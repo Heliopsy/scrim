@@ -752,6 +752,10 @@ message RedactionSettings {
   // guard_enabled names guard transform decoders that are off by default and
   // switched on (redaction.guard.enable).
   repeated string guard_enabled = 12;
+  // redactor_cache_off turns the redactor's segment cache and the LLM proxy's
+  // codec plan cache off (redaction.redactor-cache false). The zero value keeps
+  // them on.
+  bool redactor_cache_off = 13;
 }
 
 // EntropySettings tune the entropy detector. Zero fields take the data
