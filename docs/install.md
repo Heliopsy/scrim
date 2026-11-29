@@ -195,7 +195,7 @@ make scrim refuse to start, each named; [limitations.md](limitations.md#platform
 
 Each release attaches the leak and performance results measured on the commit it was built from,
 with the linux-amd64 binaries it ships: the leak suite report, the end-to-end matrix, fuzzing time,
-the latency gate and the redaction benchmarks.
+the latency report and the redaction benchmarks.
 [leak-assurance.md](leak-assurance.md#published-results) says what each file holds and which
 failures stop a release; `scrim_<version>_results.md` is the summary to read first.
 

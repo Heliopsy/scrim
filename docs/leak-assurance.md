@@ -524,14 +524,15 @@ ships, and attaches the results to the GitHub release next to the archives:
 
 | File | What it is |
 | --- | --- |
-| `scrim_<version>_results.md` | Summary: leak suite totals, every documented limitation that leaked, each matrix cell, fuzzing time and the latency gate |
+| `scrim_<version>_results.md` | Summary: leak suite totals, every documented limitation that leaked, each matrix cell, fuzzing time and the latency report |
 | `scrim_<version>_results_leak-report.json` | `scrim audit run` against `scrim proxy` (the report described under [Running it](#running-it)) |
 | `scrim_<version>_results_leak-control.json` | The same suite against a pass-through proxy, which must fail: evidence that the checker finds leaks |
 | `scrim_<version>_results_e2e-matrix.json` | One result per [end-to-end matrix](#end-to-end-matrix) cell of the `file`, `openbao`, `vault` and `awssm` stores |
 | `scrim_<version>_results_fuzz.json` | Per fuzz target, cargo-fuzz and Go: seconds, runs, result and the corpus it started from ([Fuzzing](#fuzzing)) |
-| `scrim_<version>_results_latency-gate.md` | The latency gate with the production engine against `budget.json`, with the machine it ran on ([performance.md](performance.md)) |
-| `scrim_<version>_results_latency-gate.json` | The same measurements with every round, for machines; the next release's regression check reads it |
-| `scrim_<version>_results_latency-regression.md` | The gate's results against the previous release's |
+| `scrim_<version>_results_latency-report.md` | The latency report with the production engine against the targets in `targets.json`, with the machine it ran on ([performance.md](performance.md)) |
+| `scrim_<version>_results_latency-report.json` | The same measurements with every round, for machines; the next release's trend reads it |
+| `scrim_<version>_results_latency-trend.md` | The latency report against the previous release's |
+| `scrim_<version>_results_work-trend.md` | Instructions, allocations and bytes per hot-path operation against the previous release's tag |
 | `scrim_<version>_results_redact-bench.txt` | The `scrim-redact` criterion benchmarks: throughput per secret set and body size |
 
 The release fails, and nothing is published, when the leak gate or a matrix cell fails, the

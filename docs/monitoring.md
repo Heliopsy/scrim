@@ -70,10 +70,10 @@ socket they already share and serves the families next to its own. The data plan
 If the call fails, or the data plane is older than the call, the control plane still serves its own
 metrics and `scrim_dataplane_metrics_up` is 0.
 
-Cost, from the latency gate (`cargo bench -p scrim-llm --bench latency_gate`, a shared 16-thread
+Cost, from the latency report (`cargo bench -p scrim-llm --bench latency_report`, a shared 16-thread
 host under load average 16): per request with 1,000 secrets and hits, the p50 difference between
 metrics off and on was within noise (+0.1 µs at 100 KB, -67 µs and -53 µs at 1 MB and 4 MB); per
-streamed chunk, +0.08 µs at p50 (0.67 µs to 0.74 µs) against a 50 µs budget.
+streamed chunk, +0.08 µs at p50 (0.67 µs to 0.74 µs) against a 50 µs target.
 
 ## Metrics
 

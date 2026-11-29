@@ -18,36 +18,38 @@
 #       the release binaries, one JSON result per cell in OUT_DIR.
 #
 #   bench OUT_DIR
-#       The latency gate, which fails over budget: OUT_DIR/latency-gate.md is
-#       its report, OUT_DIR/latency-gate.json every measurement with its rounds
-#       and the machine. Then the scrim-redact criterion benchmarks
+#       The latency report, the absolute numbers against the performance
+#       spec's targets (reported, never failing): OUT_DIR/latency-report.md is
+#       its report, OUT_DIR/latency-report.json every measurement with its
+#       rounds and the machine. Then the scrim-redact criterion benchmarks
 #       (OUT_DIR/redact-bench.txt). SCRIM_PERF_RUNNER names the runner class
 #       recorded in the JSON (the release workflow sets ho-z10).
 #
 #   baseline VERSION|latest OUT_DIR
-#       The latency gate results of the newest published release older than
+#       The latency report of the newest published release older than
 #       VERSION (or of the newest release, for "latest" or a development
 #       version), checked the way docs/install.md checks published results:
 #       cosign verifies checksums.txt against the release workflow's identity,
 #       then the file is checked against it. Writes OUT_DIR/baseline.json and
 #       OUT_DIR/baseline.txt (the tag), or, when no release publishes the JSON
-#       yet, only OUT_DIR/none.txt saying so. Needs curl, jq and cosign;
-#       GITHUB_TOKEN raises the API rate limit, GITHUB_REPOSITORY picks the
-#       repository (default Heliopsy/scrim). SCRIM_PERF_BASELINE_ASSET fetches
-#       another results file the same way (for example latency-gate.md, to try
-#       the check against a release from before the JSON).
+#       yet, only OUT_DIR/none.txt saying so. Releases up to 1.4 published it
+#       as latency-gate.json, which is fetched when a release has no
+#       latency-report.json. Needs curl, jq and cosign; GITHUB_TOKEN raises the
+#       API rate limit, GITHUB_REPOSITORY picks the repository (default
+#       Heliopsy/scrim).
 #
-#   regression CURRENT_JSON BASELINE_DIR OUT_MD
-#       Compares CURRENT_JSON (latency-gate.json) with the baseline in
-#       BASELINE_DIR using scripts/perfgate and the "regression" settings of
-#       dataplane/crates/scrim-llm/benches/budget.json; writes the report to
-#       OUT_MD and fails on a regression unless regression.enforce is false.
-#       Without a baseline the report says
-#       why nothing was compared.
+#   trend CURRENT_JSON BASELINE_DIR OUT_DIR
+#       Against the release in BASELINE_DIR: OUT_DIR/latency-trend.md, the
+#       change of every latency report value (`scripts/perfgate trend`), and
+#       OUT_DIR/work-trend.md, the instructions, allocations and bytes of the
+#       hot paths at this commit against that release's tag
+#       (scripts/perfgate/compare.sh without timing, needs valgrind and the
+#       tag's commit). Both are reports: neither fails. Without a baseline
+#       they say why nothing was compared.
 #
 #   assemble RESULTS_DIR RELEASE_DIR
-#       Checks the results (latency-regression.md from the regression command
-#       among them), copies them into RELEASE_DIR as
+#       Checks the results (the trend command's reports among them), copies
+#       them into RELEASE_DIR as
 #       scrim_<version>_results*, writes the summary scrim_<version>_results.md
 #       and rewrites checksums.txt over every release file. RESULTS_DIR holds
 #       the output of leak and bench at its top, one directory per store with
@@ -101,9 +103,9 @@ cmd_bench() {
   local out
   out=$(abs "$1")
   cd "$ROOT/dataplane" || exit 1
-  log "latency gate (crates/scrim-llm/benches/budget.json)"
-  SCRIM_PERF_JSON="$out/latency-gate.json" cargo bench --locked --quiet -p scrim-llm --bench latency_gate \
-    | tee "$out/latency-gate.md"
+  log "latency report (crates/scrim-llm/benches/targets.json)"
+  SCRIM_PERF_JSON="$out/latency-report.json" cargo bench --locked --quiet -p scrim-llm --bench latency_report \
+    | tee "$out/latency-report.md"
   log "scrim-redact benchmarks"
   cargo bench --locked --quiet -p scrim-redact --bench redact 2>&1 | tee "$out/redact-bench.txt"
 }
@@ -143,10 +145,16 @@ cmd_baseline() {
     if [ "$want" != latest ] && ! version_lt "$v" "$want"; then
       continue
     fi
-    f="scrim_${v}_results_${SCRIM_PERF_BASELINE_ASSET:-latency-gate.json}"
-    if ! jq -e --arg t "$tag" --arg f "$f" \
-      'any(.[]; .tag_name == $t and any(.assets[]; .name == $f))' <<<"$releases" >/dev/null; then
-      log "$tag publishes no $f"
+    f=
+    for g in latency-report.json latency-gate.json; do
+      if jq -e --arg t "$tag" --arg f "scrim_${v}_results_$g" \
+        'any(.[]; .tag_name == $t and any(.assets[]; .name == $f))' <<<"$releases" >/dev/null; then
+        f="scrim_${v}_results_$g"
+        break
+      fi
+    done
+    if [ -z "$f" ]; then
+      log "$tag publishes no latency results"
       continue
     fi
     log "baseline: $tag"
@@ -179,26 +187,28 @@ cmd_baseline() {
   log "$(cat "$out/none.txt")"
 }
 
-cmd_regression() {
-  [ $# -eq 3 ] || die "usage: $0 regression CURRENT_JSON BASELINE_DIR OUT_MD"
-  local cur base md
+cmd_trend() {
+  [ $# -eq 3 ] || die "usage: $0 trend CURRENT_JSON BASELINE_DIR OUT_DIR"
+  local cur base out tag
   cur=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
   base=$(cd "$2" && pwd)
-  mkdir -p "$(dirname "$3")"
-  md=$(cd "$(dirname "$3")" && pwd)/$(basename "$3")
+  out=$(abs "$3")
   [ -s "$cur" ] || die "missing $cur"
   if [ ! -f "$base/baseline.json" ]; then
     [ -s "$base/none.txt" ] || die "$base holds neither baseline.json nor none.txt"
-    printf '# Latency regression check\n\nNot compared: %s.\n' "$(cat "$base/none.txt")" | tee "$md"
+    printf '# Latency against the previous release\n\nNot compared: %s.\n' "$(cat "$base/none.txt")" | tee "$out/latency-trend.md"
+    printf '# Work against the previous release\n\nNot compared: %s.\n' "$(cat "$base/none.txt")" | tee "$out/work-trend.md"
     return 0
   fi
+  tag=$(cat "$base/baseline.txt")
   cd "$ROOT" || exit 1
-  {
-    printf 'Baseline: the results published with %s.\n\n' "$(cat "$base/baseline.txt")"
-  } >&2
-  GOFLAGS=-mod=readonly go run ./scripts/perfgate \
-    -current "$cur" -baseline "$base/baseline.json" \
-    -config dataplane/crates/scrim-llm/benches/budget.json -report "$md"
+  GOFLAGS=-mod=readonly go run ./scripts/perfgate trend \
+    -current "$cur" -baseline "$base/baseline.json" -report "$out/latency-trend.md" >/dev/null
+  # The tag's commit, for the comparison of the work per operation.
+  git fetch --quiet --no-tags --depth=1 origin "refs/tags/$tag:refs/tags/$tag" 2>/dev/null || true
+  PERFGATE_TIME_ROUNDS=0 PERFGATE_ACCEPT=1 scripts/perfgate/compare.sh "$tag" "$out/work" >/dev/null
+  sed "1s/.*/# Work against $tag/" "$out/work/report.md" >"$out/work-trend.md"
+  rm -rf "$out/work"
 }
 
 # summary RESULTS_DIR prints the Markdown summary of one release's results.
@@ -287,20 +297,23 @@ EOF
   echo
   echo "## Latency"
   echo
-  echo "The latency gate with the production engine; the release fails when a gated"
-  echo "value misses its budget (\`scrim_${SCRIM_VERSION}_results_latency-gate.md\`, every"
-  echo "measurement and its rounds in \`scrim_${SCRIM_VERSION}_results_latency-gate.json\`),"
-  echo "and reports the comparison with the previous release"
-  echo "(\`scrim_${SCRIM_VERSION}_results_latency-regression.md\`), which fails it only when"
-  echo "the budget file's regression.enforce is on. Criterion's redaction"
-  echo "throughput per secret set and body size is in"
+  echo "The latency report with the production engine against the performance spec's"
+  echo "targets, measured on the release runner (\`scrim_${SCRIM_VERSION}_results_latency-report.md\`,"
+  echo "every measurement and its rounds in \`scrim_${SCRIM_VERSION}_results_latency-report.json\`)."
+  echo "A missed target is reported, not a release failure: pull requests are held by the"
+  echo "comparison with their base. Against the previous release: the change of every"
+  echo "value (\`scrim_${SCRIM_VERSION}_results_latency-trend.md\`) and the instructions,"
+  echo "allocations and bytes of the hot paths (\`scrim_${SCRIM_VERSION}_results_work-trend.md\`)."
+  echo "Criterion's redaction throughput per secret set and body size is in"
   echo "\`scrim_${SCRIM_VERSION}_results_redact-bench.txt\`. docs/performance.md says how to"
   echo "read and reproduce them."
   echo
   # One heading level down, so each report's own title sits under this section.
-  sed 's/^#/##/' "$res/latency-gate.md"
+  sed 's/^#/##/' "$res/latency-report.md"
   echo
-  sed 's/^#/##/' "$res/latency-regression.md"
+  sed 's/^#/##/' "$res/latency-trend.md"
+  echo
+  sed 's/^#/##/' "$res/work-trend.md"
 }
 
 cmd_assemble() {
@@ -310,7 +323,7 @@ cmd_assemble() {
   command -v jq >/dev/null || die "jq is required"
   [ -f "$rel/checksums.txt" ] || die "no checksums.txt in $rel"
   (cd "$rel" && sha256sum --check --strict --quiet checksums.txt) || die "$rel does not match its checksums.txt"
-  for f in leak-report.json leak-control.json latency-gate.md latency-gate.json latency-regression.md redact-bench.txt; do
+  for f in leak-report.json leak-control.json latency-report.md latency-report.json latency-trend.md work-trend.md redact-bench.txt; do
     [ -s "$res/$f" ] || die "missing $res/$f"
   done
 
@@ -318,13 +331,8 @@ cmd_assemble() {
     || die "the leak report did not pass"
   jq -e '.pass == false and .summary.gated_leaks > 0' "$res/leak-control.json" >/dev/null \
     || die "the pass-through control did not leak"
-  jq -e '.schema == 1 and .pass == true and .method.quick == false' "$res/latency-gate.json" >/dev/null \
-    || die "the latency gate did not pass, or ran in quick mode"
-  # A regression fails the release only while the budget file enforces the check; report
-  # only, it stays in the results for the reader.
-  if jq -e '.regression.enforce != false' "$ROOT/dataplane/crates/scrim-llm/benches/budget.json" >/dev/null; then
-    ! grep -q '^REGRESSION:' "$res/latency-regression.md" || die "the latency regression check failed"
-  fi
+  jq -e '.schema == 2 and .method.quick == false' "$res/latency-report.json" >/dev/null \
+    || die "the latency report is not a full run of schema 2"
 
   shopt -s nullglob
   local cells=("$res"/matrix/*/*.json) fuzz=("$res"/fuzz/*.json)
@@ -343,9 +351,10 @@ cmd_assemble() {
   install -m 0644 "$res/leak-control.json" "$rel/${p}_leak-control.json"
   install -m 0644 "$res/e2e-matrix.json" "$rel/${p}_e2e-matrix.json"
   install -m 0644 "$res/fuzz.json" "$rel/${p}_fuzz.json"
-  install -m 0644 "$res/latency-gate.md" "$rel/${p}_latency-gate.md"
-  install -m 0644 "$res/latency-gate.json" "$rel/${p}_latency-gate.json"
-  install -m 0644 "$res/latency-regression.md" "$rel/${p}_latency-regression.md"
+  install -m 0644 "$res/latency-report.md" "$rel/${p}_latency-report.md"
+  install -m 0644 "$res/latency-report.json" "$rel/${p}_latency-report.json"
+  install -m 0644 "$res/latency-trend.md" "$rel/${p}_latency-trend.md"
+  install -m 0644 "$res/work-trend.md" "$rel/${p}_work-trend.md"
   install -m 0644 "$res/redact-bench.txt" "$rel/${p}_redact-bench.txt"
   summary "$res" >"$rel/$p.md"
   log "$rel/$p.md"
@@ -353,10 +362,10 @@ cmd_assemble() {
   cat "$rel/checksums.txt" >&2
 }
 
-[ $# -ge 1 ] || die "usage: $0 leak|matrix|bench|baseline|regression|assemble ..."
+[ $# -ge 1 ] || die "usage: $0 leak|matrix|bench|baseline|trend|assemble ..."
 command=$1
 shift
 case "$command" in
-  leak | matrix | bench | baseline | regression | assemble) "cmd_$command" "$@" ;;
+  leak | matrix | bench | baseline | trend | assemble) "cmd_$command" "$@" ;;
   *) die "unknown command: $command" ;;
 esac

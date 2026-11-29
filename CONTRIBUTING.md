@@ -18,7 +18,6 @@ CI runs more than that. These jobs only run there, or need a recipe of their own
   kind;
 - the eBPF kernel and install tests in VMs (`just ebpf-vm-test`, `just ebpf-install-vm-test`);
 - the macOS and Windows builds and their tests;
-- the latency gate and the regression report against the last release;
 - pinned checksums (`just pin-sums-check`) and gitleaks;
 - the separate workflows: leak suite (`just leak`), fuzzing, OpenSpec, deploy examples, CodeQL
   and Scorecard.
