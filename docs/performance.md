@@ -1,106 +1,176 @@
 # Performance gate
 
-How scrim's request-path latency is measured, which numbers stop a pull request or a release, how
-each release is compared with the one before it, and how to read and reproduce the published
-numbers. The targets come from the [performance spec](../openspec/specs/performance/spec.md).
+How a pull request is held to scrim's request-path performance, how each release measures and
+publishes its latency against the targets of the [performance spec](../openspec/specs/performance/spec.md),
+and how to read and reproduce the numbers.
 
-## What is measured
+There is no dedicated quiet machine, so nothing here compares a time with a fixed number. A pull
+request is compared with its base, both built and measured in the same job: first by work
+(instructions, allocations), which does not depend on the machine, then by time, base and head
+alternating so that the machine's noise lands on both. Absolute latencies are measured at release
+and reported against the targets; they do not gate.
 
-One benchmark binary, the latency gate (`dataplane/crates/scrim-llm/benches/latency_gate.rs`),
-measures everything that is gated. It uses the production engine: the `scrim-redact` redactor and
-guard behind the LLM proxy, built with the data plane's default configuration.
+## Pull request gate
+
+The workflow `.github/workflows/perf.yaml` runs one job, "Performance against the base", on a
+GitHub-hosted runner when a pull request changes `dataplane/`, `scripts/perfgate/` or the
+workflow, and on every such push to main. It runs `scripts/perfgate/compare.sh`:
+
+1. The head is the commit the pull request merges as (GitHub's merge ref); the base is its first
+   parent, the branch it merges into. A change that landed on main after the branch was cut is in
+   both and cancels out.
+2. The base's `dataplane/` is exported, and the head's workload is put into it:
+   `crates/scrim-llm/benches/hot_paths.rs`, `benches/workload/` and
+   `crates/scrim-redact/testdata/fixtures.rs`. Both builds run the same operations on the same
+   bytes; only the code under test differs.
+3. Both are built with the bench profile, which is the release profile (fat LTO, one codegen
+   unit): the code that ships.
+4. Every row is counted under Cachegrind, once per side, as below.
+5. Both builds are timed in rounds (10 by default), base and head alternating, the order swapped
+   every round.
+6. `go run ./scripts/perfgate compare` writes the report, which is the job summary and an
+   artifact (`perf`) with the raw counts and samples, and fails the job on a regression.
+
+When the base does not resolve (a first commit, a checkout without it) or does not build with the
+head's workload (the workload uses an API the base does not have yet), the report says so and the
+job passes: there is nothing to compare with.
+
+### The rows
+
+`benches/hot_paths.rs`, each row one operation with the production engine (the `scrim-redact`
+redactor and guard behind the LLM proxy, default configuration):
+
+| Row | Operation |
+| --- | --- |
+| `request/<secrets>/1MB/<clean\|hits>` | `outgoing::prepare` on a 1 MB body seen for the first time (the guard's verdict cache cleared first), 10, 1,000 and 10,000 secrets |
+| `turn/<secrets>/1MB` | `outgoing::prepare` on an agent's next turn right after the turn before it (the guard's cache warm, `cache_control` moved, one exchange added) |
+| `protect/<secrets>/1MB/<clean\|hits>` | `Snapshot::protect` on a first-sight 1 MB body (redaction and guard, split over threads) |
+| `redact/<secrets>/1MB` | Single-thread `Redactor::redact` over a 1 MB body with hits |
+| `overhead/passthrough/1MB` | The proxy's own work (codec plan, segmenting, copying) with a pass-through engine |
+| `stream/1000/2000-events` | Restoring a 2,000-event Anthropic stream chunk by chunk |
+| `websocket/1000/4KB` | One 4 KB Realtime client message through `websocket::prepare_message` |
+
+The secret sets and bodies come from `scrim-redact/testdata/fixtures.rs`, the Rust port of the
+`bench/redact-bench` generator, with fixed seeds.
+
+### Work: instructions, allocations, bytes
+
+For each row, `hot_paths count ROW` builds the row's state, runs the operation once to warm up,
+then once more between two Valgrind client requests that start and stop Cachegrind's
+instrumentation (`valgrind --tool=cachegrind --cache-sim=no --instr-at-start=no`), so the count is
+the operation's instructions and nothing of the setup. The bench's global allocator (the system
+allocator, which the data plane uses, with two counters) counts the heap allocations and the bytes
+requested during the same run.
+
+These counts depend on the code and the bytes, not on the machine's load or clock. Repeated runs of
+the same build agree within 0.06% on a hosted runner and within 0.22% on a laptop (the streamed
+chunk row, whose restorer uses hash maps with random seeds; every other row within 0.01%), and
+allocations and bytes do not change at all. The thresholds in
+`dataplane/crates/scrim-llm/benches/compare.json` sit just above that:
+
+- instructions: a row fails when the head executes more than 1% more than the base;
+- allocations and bytes: more than 2% and more than 4 allocations or 64 KiB, so a row with a
+  handful of allocations does not fail on one more.
+
+The design of the change that introduced the gate
+(`openspec/changes/perf-gate-merge-base/design.md`) records the measurements behind these numbers.
+
+### Time, interleaved
+
+`hot_paths time` runs every row for a fixed number of samples (11 for the 1 MB first-sight rows, up
+to 501 for the WebSocket message) after two warm-up runs, and prints every sample. The job runs it
+for base and head alternately: AB, BA, AB and so on. For each row and round, each side's median is
+taken; the ratio head/base is the median of the head's round medians over the median of the
+base's. Its 95% interval comes from a paired bootstrap over the rounds (10,000 resamples with a
+fixed seed, so the report is reproducible): a round of the base stays paired with the round of the
+head run next to it, so a slow spell of the machine moves both.
+
+A row fails on time only when the whole interval is above 1.10: slower by more than 10% with high
+confidence. The p99 ratio, over every round's samples pooled, is reported with its interval and
+never fails a row: on a shared virtual machine the tail is the hypervisor's, and telling a 10%
+change in it apart needs far more samples than a pull request job has time for.
+
+Time catches what instruction counts cannot see: cache misses (a 10,000-secret automaton costs
+more per byte than its instruction count says), memory layout, contention between the guard's
+worker threads, system calls.
+
+### Reading the report
+
+The report has two tables. Work per operation: instructions at the base and the head with the
+change, allocations and bytes at both, and the verdict (`same`, `improved`, `REGRESSED` with the
+counts that grew, `new` or `gone` for rows only one side has). Time: each side's median, the ratio
+and its interval, the p99 ratio and its interval, and the verdict.
+
+### Accepting a regression
+
+Some changes have to do more work: a new detector, a decoder the guard did not have. Explain the
+cost in the pull request and add the `perf:accepted` label; the comparison runs again, reports
+every regression, and passes. Removing the label runs it again and fails it again.
+
+### What the gate does not catch
+
+- Changes below the thresholds. Several of them in a row add up; the release's work trend (below)
+  shows the drift against the previous release.
+- A time regression under 10%, or one that needs more samples than the job takes to show.
+- Anything outside the rows: proxy plumbing (hyper, TLS, sockets), the tool proxy's HTTP path,
+  the control plane. The WebSocket socket round trip is measured only by the release's latency
+  report.
+- Parallel scaling: Valgrind runs threads one at a time, so the counts add the guard's worker
+  threads' work and say nothing about how well it spreads over cores. The timing comparison does.
+- Differences between CPUs: both sides run on the same runner, so a change that is faster on the
+  runner's CPU and slower on another is measured on the runner's.
+
+## Latency report
+
+The release measures absolute latencies with `dataplane/crates/scrim-llm/benches/latency_report.rs`
+on ho-z10, the reference runner, and publishes them. A value with a target in
+`dataplane/crates/scrim-llm/benches/targets.json` is shown as met or missed. Nothing here fails a
+release: one run on a shared machine cannot tell a slower build from a busy machine, which is what
+the pull request gate is for.
 
 | Section | Measurement ids | What it is |
 | --- | --- | --- |
-| Proxy overhead, pass-through engine | `proxy_overhead/passthrough/<size>` | What the LLM proxy adds on its own (codec plan, segmenting at verbatim spans, copying, guard hand-off) for Anthropic Messages bodies of about 100 KB, 1 MB and 4 MB |
+| Proxy overhead, pass-through engine | `proxy_overhead/passthrough/<size>` | What the LLM proxy adds on its own for Anthropic Messages bodies of about 100 KB, 1 MB and 4 MB |
 | Proxy overhead, production engine | `proxy_overhead/engine/<size>` | The same with the production engine wired in (1,000 secrets, hits), less the time spent inside its redactor and guard |
-| Added request latency, first sight | `request/<secrets>/<size>/<hits\|clean>` | `outgoing::prepare` with the production engine: redaction of every segment, then the guard over the outgoing bytes. 10, 1,000 and 10,000 secrets, on the redaction benchmark's bodies (prose, code, logs, env files and base64 blobs, one hit per 4 KiB). The guard's verdict cache is cleared before every sample, so every byte is checked and the cache's own cost is included |
-| Added request latency, next turn | `turn/<secrets>/1MB` | `outgoing::prepare` on an agent's next request right after the previous one: a 1 MB conversation built from the same messages, sent again with Claude Code's `cache_control` marker moved to the new last message and one exchange added (user text, assistant text and tool call, tool result) |
-| Redaction core | `core/protect/<secrets>/1MB/<hits\|clean>`, `core/redact_throughput/<secrets>/1MB`, `core/restore_chunk` | `scrim-redact` on its own, as its criterion benchmarks measure it: `Snapshot::protect` per request, single-thread redaction throughput, `BlockRestorer` per streamed text chunk |
-| Streamed chunks | `chunk/engine` | Time added per chunk while the proxy restores a 20,000-event Anthropic stream with the production placeholders, chunked at event and mid-event boundaries |
-| Metrics overhead | `request/1000/1MB/hits/metrics`, `chunk/engine/metrics` | The request and chunk paths with metrics on, against the same budgets |
+| Added request latency, first sight | `request/<secrets>/<size>/<hits\|clean>` | `outgoing::prepare` with the production engine on the redaction benchmark's bodies, guard verdict cache cleared before every sample |
+| Added request latency, next turn | `turn/<secrets>/1MB` | `outgoing::prepare` on an agent's next request right after the previous one |
+| Redaction core | `core/protect/<secrets>/1MB/<hits\|clean>`, `core/redact_throughput/<secrets>/1MB`, `core/restore_chunk` | `scrim-redact` on its own: `Snapshot::protect`, single-thread redaction throughput, `BlockRestorer` per chunk |
+| Streamed chunks | `chunk/engine` | Time added per chunk while the proxy restores a 20,000-event stream |
+| Metrics overhead | `request/1000/1MB/hits/metrics`, `chunk/engine/metrics` | The request and chunk paths with metrics on |
+| WebSocket messages | (report table) | A 4 KB Realtime event through the proxy to a fake provider, against the same round trip direct |
 
-The secret sets and request bodies are generated by `scrim-redact/testdata/fixtures.rs`, the Rust
-port of the `bench/redact-bench` generator, with fixed seeds, so every run measures the same bytes.
-The criterion benchmarks (`cargo bench -p scrim-redact --bench redact`) are still published with
-each release as the throughput report; they are not gated.
+Every measurement runs in rounds (5 by default); each round computes the nearest-rank p50 and p99
+of a fixed number of samples, and the reported value is the median over the rounds. On Linux, a
+sample during which the measuring thread waited more than 50 µs for a CPU (its run-queue delay in
+`/proc/thread-self/schedstat`) is dropped and counted; a round with more than half its samples
+dropped keeps them all and is reported as busy, so a saturated machine shows as busy rounds and
+high numbers.
 
-## Method
+The spec's added latency targets (5 ms for 1 MB with 1,000 secrets, 10 ms with 10,000) apply to
+the next-turn measurement, which is what an agent sends. On ho-z10 it takes 3.9 to 8.8 ms at the
+median and 4.7 to 12 ms at p99 across runs, so the 5 ms target is not met reliably there; about
+1 ms of it is the guard, the rest the codec's JSON plan and the redactor over the whole body. On a
+Xeon W-2295 workstation the same measurement is 3.7 to 5 ms at the median. A body seen for the
+first time goes through every guard decoder: 7.6 to 21 ms at the median on ho-z10 before #188,
+against the 40 ms request and 30 ms protect targets; with 10,000 secrets the targets are 60 and
+45 ms, because the guard transforms #188 turned on by default cost the most there. [limitations.md](limitations.md#implementation) lists
+this.
 
-A latency measured on a shared runner mixes what scrim does with what the machine does. The
-reference runner, ho-z10, is a scale set of pods with three CPUs each on a host other jobs share.
-Before this method the gate took the best of three rounds of one p99, and the 1 MB proxy overhead
-missed its 3 ms budget by 0.01 to 0.4 ms now and then while its median sat near 0.8 ms: a few
-samples per round had waited for the CPU.
+### Trend against the previous release
 
-The gate now:
+The release job `results-trend` compares the release with the newest published release before it,
+as two reports:
 
-1. Runs every measurement in rounds (5 by default). Each round takes a fixed number of samples and
-   computes the nearest-rank p50 and p99.
-2. Drops a sample when, during it, the measuring thread waited for a CPU for more than 50 µs. On
-   Linux the kernel counts that wait per thread (`/proc/thread-self/schedstat`, run-queue delay):
-   it grows when another process held the CPU or the cgroup's CPU quota ran out. A wakeup after the
-   engine's worker threads join takes microseconds and stays in the sample; it is part of the
-   latency. The `dropped` column counts dropped samples out of all samples.
-3. Keeps every sample of a round where more than half were dropped and reports the round as busy.
-   A machine too loaded to measure shows up as busy rounds and high numbers, never as a pass on a
-   handful of samples.
-4. Reports the median over the rounds of each statistic. A regression is in every round; load from
-   other processes lands in some of them.
-5. Times a fixed CPU workload (SHA-256 over 256 KiB, best of five) before every round and records
-   it with the round (`rounds.cal` in the JSON). The reference runner's CPU is a 15 W laptop part
-   whose clock follows load and heat: two runs of the same code measured single-thread redaction
-   at 1.57 and 0.76 GB/s. That moves every number of a run together, and no sample filter sees it.
-   The budgets leave room for it; the regression check divides it out.
+- `latency-trend.md`: every latency report value against the previous release's JSON, with the
+  change. Both are single runs on a shared runner, so read it as a trend.
+- `work-trend.md`: `scripts/perfgate/compare.sh` against the previous release's tag, counts only:
+  the instructions, allocations and bytes of every row, which drift slowly when many small
+  changes each pass the pull request gate.
 
-The filter covers the measuring thread only. The guard and `protect` split bodies of 512 KiB and
-more over worker threads; a worker that is preempted makes the measuring thread wait without a
-run-queue delay of its own, so those measurements rely on the median over rounds.
-
-To check the method, run the gate with a CPU hog on the same core. With the hog busy 4 ms out of
-every 34 ms (`taskset -c N` on both), the 1 MB pass-through overhead measured 1.23 ms at p99 with
-the filter and 4.12 ms with it off (`SCRIM_PERF_NO_FILTER=1`); the gate before this change reported
-4.16 ms and failed the 3 ms budget.
-
-## Budgets
-
-The budgets are configuration, in `dataplane/crates/scrim-llm/benches/budget.json` (or the file in
-`SCRIM_LLM_BUDGET`), each with the reason it has its value. The gate fails, naming the measurement,
-when a gated p99 is above its budget or a gated throughput is below its minimum. A measurement with
-no budget is reported and recorded, never gated.
-
-A miss is confirmed before it fails: the gate prints it as `MISSED (confirming)` and measures
-everything once more in a fresh process, and fails only when that run misses a budget too. A
-slower build misses in both runs; a shared runner that was busy for a few minutes rarely does.
-Both reports stay in the output, and the confirm run's JSON lists the first run's misses in
-`first_run_failures`. `SCRIM_PERF_CONFIRM=0` fails on the first miss, for bisecting.
-
-The budgets are written for the reference runner's CPU at a known speed, the `speed` object of
-`budget.json`. The ho-z10 runner set has nodes with two CPU models, and each is listed in
-`speed.cpus` with its own `reference_calibration_us` (its usual calibration time) and
-`budget_factor` (how much slower it is than the CPU the budgets were written for: 1.0 for the Core
-Ultra 7 155U, 1.5 for the Core i7-10510U). A measurement's budget is multiplied by its CPU's factor,
-and by how much slower than its reference the rounds' calibration workload ran (the median of the
-rounds), between 1 and `max_slowdown`: the 15 W CPUs slow down under heat and load, and a slow
-spell moves every number together, the direct baseline included. A latency budget is multiplied and
-a throughput minimum divided. A faster spell never tightens a budget, and a machine slower than the
-cap fails as before. A failure names the budget it was held to and the slowdown. A CPU not in the
-list has its budgets compared as written: the calibration workload uses SHA instructions some CPUs
-lack, so its time compares one CPU with itself, not with another. A new runner CPU needs an entry
-measured from a few runs on it.
-
-The spec's targets for added request latency (5 ms for 1 MB with 1,000 secrets, 10 ms with 10,000)
-apply to the next-turn measurement (`engine.next_turn_p99_ms`), which is what an agent sends: every
-request of a conversation repeats the ones before it. On ho-z10 it takes 3.9 to 8.8 ms at the
-median and 4.7 to 12 ms at p99 across runs, so its budgets are 10 ms (10 and 1,000 secrets) and
-12 ms (10,000), above the 5 ms target. About 1 ms of it is the guard; the rest is the codec's JSON plan and the
-redactor over the whole body, which are not cached. On a Xeon W-2295 workstation the same
-measurement is 3.7 to 5 ms at the median. A body seen for the first time has its own budgets
-(`engine.request_p99_ms` 40 ms, `core.protect_p99_ms` 30 ms; 60 and 45 ms with 10,000 secrets, where
-the guard transforms on by default since #188 cost the most): every byte goes through the guard's
-decoders, 7.6 to 21 ms at the median on ho-z10 before those transforms (it was 24 to 29 ms before
-the decoder prefilters).
-[limitations.md](limitations.md#implementation) lists this.
+The previous release's JSON is used only after cosign verifies its `checksums.txt` against the
+release workflow's identity and the file matches its line there, the same steps as
+[install.md](install.md#check-the-published-results). Releases up to 1.4 published it as
+`latency-gate.json`, which the lookup still reads.
 
 ## Guard verdict cache
 
@@ -131,79 +201,68 @@ On the next-turn measurement the guard takes about 0.7 ms of the 3.7 to 5 ms on 
 (finding the cuts, BLAKE3 over the body, the new segments); the rest is the codec plan and the
 redactor over the whole body.
 
-## Regression check
-
-The performance spec asks that a release fail when a budgeted measurement regresses against the
-previous release. `scripts/perfgate` compares two runs of the gate:
-
-- Only gated measurements are compared, each statistic the two runs both recorded rounds of (p50
-  and p99 of a latency, MB/s of a throughput), as the median of the rounds.
-- With `calibrate` on and calibration times in both runs, each round's value is first taken
-  relative to its calibration time (divided for a latency, multiplied for a throughput), so a run
-  on a slower clock does not count as a regression. The report marks those changes with `*` and
-  still shows the raw medians.
-- A statistic regresses when it is worse than the baseline by more than
-  `threshold + noise_factor x spread` and by more than the unit's floor. `spread` is the larger
-  relative median absolute deviation of the two runs' rounds, so a noisy run needs a larger change
-  before it counts, up to `max_allowed`. The settings are the `regression` object of
-  `budget.json`.
-- Runs are compared only on the same reference conditions: runner class, CPU model, CPU count,
-  architecture and full (not quick) mode must match. Otherwise the report says what differs and
-  nothing is compared.
-- `enforce` decides whether a regression fails the run. It is `false` (report only): on the shared
-  ho-z10 runner set, runs of the same code on the same CPU spread 2.5 to 4 times per measurement,
-  calibration included, so a comparison with one baseline run fails at random beyond any threshold
-  that would still catch a regression. The report is still written and published, and the absolute
-  budgets remain the hard gate. Set it to `true` once the gate runs on a dedicated runner whose runs
-  agree within the threshold.
-
-Where it runs:
-
-- Release workflow: `results-bench` runs the gate on ho-z10 and writes the JSON;
-  `results-regression` downloads the results of the newest published release older than the one
-  being built, checks them, and fails the release on a regression when `enforce` is on. Its report
-  is published as
-  `scrim_<version>_results_latency-regression.md`.
-- CI: `llm-latency-gate` runs the gate on ho-z10 on every change; `latency-regression` compares it
-  with the newest release's results.
-
-The previous release's JSON is used only after cosign verifies its `checksums.txt` against the
-release workflow's identity and the file matches its line there, the same steps as
-[install.md](install.md#check-the-published-results). A file that does not verify fails the job.
-Releases up to 1.0.0 publish no JSON; until a release does, the check reports that there was no
-baseline and passes.
-
 ## Reading the published results
 
 Each release attaches, under its signed checksums:
 
-- `scrim_<version>_results_latency-gate.md`: the gate's report. The header names the machine, the
-  runner class and the method; each table row gives p50, p99, the budget where there is one, and
-  `dropped` as dropped/total samples, with the number of busy rounds after it.
-- `scrim_<version>_results_latency-gate.json`: the same measurements for machines. Top level:
-  `schema` (1), `version`, `runner`, `machine` (`cpu`, `logical_cpus`, `os`, `arch`), `method`
-  (`rounds`, `run_queue_filter`, `quick`), `pass`, `failures`, and `measurements`. Each measurement
-  has `id`, `unit` (`ms`, `us` or `MB/s`), `better` (`lower` or `higher`), `gated`, `budget`
-  (the configured value and the `applied` one), `slowdown`, the
-  headline values (`p50` and `p99`, or `mbps`), `rounds` with the per-round values and the
-  calibration time before each round (`cal`, µs), `samples`,
-  `dropped`, `busy_rounds` and `conditions` (body size, secret count, hits, engine).
-- `scrim_<version>_results_latency-regression.md`: the comparison with the previous release: each
-  compared statistic with the baseline, this release, the change, the change allowed for that
-  pair of runs, and the verdict.
+- `scrim_<version>_results_latency-report.md`: the latency report. The header names the machine,
+  the runner class and the method; each table row gives p50, p99, the target where there is one,
+  and `dropped` as dropped/total samples, with the number of busy rounds after it. Missed targets
+  are listed at the end.
+- `scrim_<version>_results_latency-report.json`: the same for machines. Top level: `schema` (2),
+  `version`, `runner`, `machine` (`cpu`, `logical_cpus`, `os`, `arch`), `method` (`rounds`,
+  `run_queue_filter`, `quick`), `misses`, and `measurements`. Each measurement has `id`, `unit`
+  (`ms`, `us` or `MB/s`), `better` (`lower` or `higher`), `target`, `met`, the headline values
+  (`p50` and `p99`, or `mbps`), `rounds` with the per-round values, `samples`, `dropped`,
+  `busy_rounds` and `conditions` (body size, secret count, hits, engine).
+- `scrim_<version>_results_latency-trend.md` and `scrim_<version>_results_work-trend.md`: the
+  trend against the previous release.
 - `scrim_<version>_results_redact-bench.txt`: the criterion benchmarks of `scrim-redact`
   (throughput per secret set and body size), for reference.
 
-For example, the gated values and how far each is from its budget:
+For example, every value with a target and whether it was met:
 
 <!-- docs-test: skip: needs the downloaded result files -->
 
 ```sh
-jq -r '.measurements[] | select(.gated) | "\(.id) \(.p99 // .mbps) \(.unit) budget \(.budget)"' \
-  "scrim_${VERSION}_results_latency-gate.json"
+jq -r '.measurements[] | select(.target) | "\(.id) \(.p99 // .mbps) \(.unit) met=\(.met)"' \
+  "scrim_${VERSION}_results_latency-report.json"
 ```
 
 ## Reproducing the numbers
+
+### The pull request comparison
+
+Needs cargo, Go, jq and Valgrind 3.22 or later. From a checkout with your change committed or in
+the working tree, against any commit:
+
+<!-- docs-test: skip: builds the data plane twice and runs it under Valgrind -->
+
+```sh
+scripts/perfgate/compare.sh origin/main /tmp/perf
+cat /tmp/perf/report.md
+```
+
+- `PERFGATE_TIME_ROUNDS=0`: counts only, a few minutes. `PERFGATE_TIME_ROUNDS=N`: N timing rounds.
+- `PERFGATE_JOBS=N`: Cachegrind runs at once (default: every CPU).
+- `PERFGATE_VALGRIND=cmd`: another valgrind command, for example a script that runs it in a
+  podman container from an image with Valgrind installed, with the output directory mounted at
+  the same path.
+- `PERFGATE_ACCEPT=1`: report regressions without failing.
+
+One row at a time, on its own:
+
+<!-- docs-test: skip: needs Valgrind -->
+
+```sh
+cd dataplane
+cargo bench --locked -p scrim-llm --bench hot_paths -- list
+exe=$(cargo bench --locked -p scrim-llm --bench hot_paths --no-run --message-format=json \
+  | jq -r 'select(.target.name == "hot_paths" and .executable != null) | .executable')
+valgrind --tool=cachegrind --cache-sim=no --instr-at-start=no "$exe" count turn/1000/1MB
+```
+
+### The latency report
 
 The numbers are only comparable on the same kind of machine; on yours, compare runs with each
 other. From a checkout of the tag:
@@ -212,35 +271,33 @@ other. From a checkout of the tag:
 
 ```sh
 cd dataplane
-SCRIM_PERF_JSON=/tmp/gate-a.json cargo bench --locked -p scrim-llm --bench latency_gate
+SCRIM_PERF_JSON=/tmp/report-a.json cargo bench --locked -p scrim-llm --bench latency_report
 ```
 
-- `SCRIM_LLM_BENCH_QUICK=1`: two rounds, fewer samples, no 4 MB bodies. Quick runs are not
-  compared with full ones.
+- `SCRIM_LLM_BENCH_QUICK=1`: two rounds, fewer samples, no 4 MB bodies.
 - `SCRIM_PERF_ONLY=passthrough,overhead,request,turn,core,chunk,metrics`: run only some sections.
 - `SCRIM_PERF_ROUNDS=N`: rounds per measurement.
 - `SCRIM_PERF_NO_FILTER=1`: keep every sample, to see what the filter drops.
-- `SCRIM_PERF_RUNNER=name`: the runner class recorded in the JSON (CI and the release set `ho-z10`).
-- `SCRIM_LLM_BUDGET=file`: another budget file.
+- `SCRIM_PERF_RUNNER=name`: the runner class recorded in the JSON (the release sets `ho-z10`).
+- `SCRIM_LLM_TARGETS=file`: another targets file.
 
-To compare two runs, for example before and after a change:
+To compare two reports:
 
 <!-- docs-test: skip: needs two result files -->
 
 ```sh
-go run ./scripts/perfgate -current /tmp/gate-b.json -baseline /tmp/gate-a.json \
-  -config dataplane/crates/scrim-llm/benches/budget.json
+go run ./scripts/perfgate trend -current /tmp/report-b.json -baseline /tmp/report-a.json
 ```
 
-To fetch and check the results a release published, and compare a run with them (needs `curl`,
-`jq` and `cosign`; the comparison only happens when your machine matches the release's runner):
+To fetch and check the results a release published and compare a report with them (needs `curl`,
+`jq`, `cosign` and, for the work trend, Valgrind):
 
 <!-- docs-test: skip: downloads the results of a published release from GitHub -->
 
 ```sh
 scripts/release/results.sh baseline latest /tmp/baseline
-scripts/release/results.sh regression /tmp/gate-a.json /tmp/baseline /tmp/regression.md
+scripts/release/results.sh trend /tmp/report-a.json /tmp/baseline /tmp/trend
 ```
 
-`scripts/release/results.sh bench OUT_DIR` produces the release's `latency-gate.md`,
-`latency-gate.json` and `redact-bench.txt` the way the release workflow does.
+`scripts/release/results.sh bench OUT_DIR` produces the release's `latency-report.md`,
+`latency-report.json` and `redact-bench.txt` the way the release workflow does.

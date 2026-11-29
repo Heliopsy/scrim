@@ -5,7 +5,7 @@ name: Release
 # signed and notarised by Apple when the signing secrets are set), their SBOMs, a signed
 # checksums file, SLSA build provenance for every file, and the two multi-arch
 # images on ghcr.io, signed and attested, and the release's leak and performance
-# results (leak suite, end-to-end matrix, fuzzing, latency gate, redaction
+# results (leak suite, end-to-end matrix, fuzzing, latency report, redaction
 # benchmarks) under the same signed checksums. AGENTS.md (Release pipeline)
 # says why it is shaped this way; docs/install.md is how a user checks the
 # result.
@@ -50,11 +50,12 @@ name: Release
 #   podman and user namespaces, fuzzing the full address space. results-fuzz
 #   starts from the fuzz-corpus branch (fuzz.yaml), which only feeds the
 #   fuzzing results, never a build.
-# - results-bench: ho-z10, the runner the CI latency gate is measured on, so
-#   a release is held to the same budget the pull requests were.
-# - results-regression: GitHub-hosted. It measures nothing: it compares the
+# - results-bench: ho-z10, the reference runner the latency report's targets
+#   are written for. It reports the absolute numbers; it does not gate.
+# - results-trend: GitHub-hosted, it needs Valgrind. Compares the
 #   results-bench JSON with the previous release's, which it downloads and
-#   checks against that release's signed checksums.
+#   checks against that release's signed checksums, and counts the hot paths'
+#   instructions at this commit and at that release's tag. Reports only.
 # - sign, publish, image, verify: GitHub-hosted, so the Sigstore certificates
 #   and provenance record a GitHub-hosted signer.
 #
@@ -625,7 +626,7 @@ jobs:
           podman volume prune -f
 
   results-bench:
-    name: Results (latency gate and benchmarks)
+    name: Results (latency report and benchmarks)
     needs: plan
     if: inputs.chart-only != true
     runs-on: ho-z10
@@ -660,16 +661,16 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # The latency gate's results against the previous release's (performance
-  # spec, "Regression gate"): the release fails when a gated value regressed
-  # beyond the noise-aware threshold in budget.json. The previous release's
-  # JSON is used only after cosign verifies its checksums.txt and the file
-  # matches it.
-  results-regression:
-    name: Results (latency regression)
+  # The latency report and the hot paths' work against the previous release
+  # (performance spec, "Regression gate"): published as a trend, never a
+  # failure. Pull requests are what the gate holds, against their base. The
+  # previous release's JSON is used only after cosign verifies its
+  # checksums.txt and the file matches it.
+  results-trend:
+    name: Results (trend against the previous release)
     needs: [plan, results-bench]
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: read
     env:
@@ -686,10 +687,14 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Install cosign
+      - name: Set up rustup
+        run: scripts/ci-setup-rust.sh
+      - name: Install cosign and Valgrind
         run: |
           scripts/release/tools.sh "$RUNNER_TEMP/tools" cosign
           echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends valgrind
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: results-bench
@@ -697,15 +702,17 @@ jobs:
       - name: Compare with the previous release
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          CARGO_TARGET_DIR: ${{ runner.temp }}/target
         run: |
           set -euo pipefail
           scripts/release/results.sh baseline "$SCRIM_VERSION" dist/baseline
-          scripts/release/results.sh regression dist/results/latency-gate.json dist/baseline \
-            dist/regression/latency-regression.md
+          scripts/release/results.sh trend dist/results/latency-report.json dist/baseline dist/trend
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: results-regression
-          path: dist/regression/
+          name: results-trend
+          path: |
+            dist/trend/latency-trend.md
+            dist/trend/work-trend.md
           if-no-files-found: error
           retention-days: 1
 
@@ -782,7 +789,7 @@ jobs:
 
   results:
     name: Results
-    needs: [plan, package, results-leak, results-matrix, results-bench, results-regression, results-fuzz]
+    needs: [plan, package, results-leak, results-matrix, results-bench, results-trend, results-fuzz]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -810,7 +817,7 @@ jobs:
           path: dist/results
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
-          name: results-regression
+          name: results-trend
           path: dist/results
       # One directory per store: every store numbers its cells from 00.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2

@@ -456,9 +456,10 @@ Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 The shipping matcher hashes each 8-byte window, so throughput stays near constant as the secret set
 grows (design D13). The [performance spec](openspec/specs/performance/spec.md) targets p99 added
 latency under 5 ms for a 1 MB body with 1,000 secrets and under 10 ms with 10,000, and under 50 µs
-per streamed chunk. The latency gate measures the production engine and fails CI and the release
-when a value misses its budget in `dataplane/crates/scrim-llm/benches/budget.json` in two runs;
-its comparison with the previous release's published results is a report, not a gate. An agent's
+per streamed chunk. A pull request that changes the data plane is compared with its base in the
+same job: it fails when a hot path executes more instructions or allocates more than the base, or
+runs slower than the base with high confidence in interleaved timing rounds. Each release measures
+the absolute latencies against the targets and publishes them; they do not gate. An agent's
 next request resends the whole conversation, and the guard keeps hashes of the parts it found
 clean, so it checks only what is new: the request targets apply to that next-turn measurement. On
 the reference runner it takes 4.7 to 12 ms at p99 across runs, so the 5 ms target is not met
@@ -466,9 +467,10 @@ reliably; most of it is the codec's JSON plan and the redactor. A 1 MB body seen
 time takes 10 to 27 ms
 ([docs/performance.md](docs/performance.md), [docs/limitations.md](docs/limitations.md#implementation)).
 
-Each release attaches the numbers measured for it: `scrim_<version>_results_latency-gate.md` and
-`.json` (every measurement against its budget, with the machine it ran on),
-`scrim_<version>_results_latency-regression.md` (the comparison with the previous release) and
+Each release attaches the numbers measured for it: `scrim_<version>_results_latency-report.md` and
+`.json` (every measurement against its target, with the machine it ran on),
+`scrim_<version>_results_latency-trend.md` and `_work-trend.md` (the change against the previous
+release in latency and in instructions and allocations per operation) and
 `scrim_<version>_results_redact-bench.txt` (redaction throughput for 10, 1,000 and 10,000 secrets
 at 100 KB, 1 MB and 4 MB). The multi-replica load test at 1,000 concurrent streams
 is described in [docs/state-and-observability.md](docs/state-and-observability.md#load-test).
@@ -519,7 +521,7 @@ veil's per-tool policy.
 | [docs/leak-assurance.md](docs/leak-assurance.md) | The leak suite, the bypass matrix, the end-to-end matrix and published results |
 | [docs/limitations.md](docs/limitations.md) | What scrim does not protect against |
 | [ROADMAP.md](ROADMAP.md) | Decided work not yet shipped: OCR, values split across requests, next-turn latency, Windows parity, notarised macOS, live store checks |
-| [docs/performance.md](docs/performance.md) | The latency gate, its budgets, the regression check and how to reproduce the numbers |
+| [docs/performance.md](docs/performance.md) | The pull request performance gate, the latency report and its targets, and how to reproduce the numbers |
 
 The behaviour contract is one OpenSpec spec per capability in [`openspec/specs`](openspec/specs/).
 The 1.0 [proposal](openspec/changes/archive/2026-11-24-scrim-v1/proposal.md) and

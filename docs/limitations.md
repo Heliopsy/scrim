@@ -194,18 +194,19 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   The target (5 ms on a 1 MB body with 1,000 secrets, 10 ms with 10,000) is measured on an agent's
   next turn, where the guard's verdict cache skips what it checked one request earlier. On ho-z10
   that takes 4.7 to 12 ms at p99 across runs, mostly the codec's JSON plan and the redactor over
-  the whole body; the budgets are 10 and 12 ms. A 1 MB body seen for the first time, any body with
-  `redaction.guard-cache` off, and the first request after a snapshot push (which starts an empty
-  cache) go through every decoder: 10 to 27 ms at p99 on ho-z10. The latency gate fails a change
-  that misses a budget in two runs; its comparison with the previous release is report only
-  ([performance.md](performance.md#budgets)).
-- **The performance gate measures on a shared runner.** The latency gate drops samples during which
-  the measuring thread waited for a CPU, but not those where one of the guard's worker threads did;
-  those measurements rely on the median over rounds. The runner's clock speed varies between runs
-  (up to about two times), so the budgets are wide and the regression check compares measurements
-  relative to a calibration workload, which tracks clock speed better than memory or cache
-  contention. It only compares runs on the same runner class and CPU, so a change of the reference
-  runner's hardware skips a comparison instead of failing it.
+  the whole body. A 1 MB body seen for the first time, any body with `redaction.guard-cache` off,
+  and the first request after a snapshot push (which starts an empty cache) go through every
+  decoder: 10 to 27 ms at p99 on ho-z10. Each release reports these against the targets; a miss
+  does not fail it ([performance.md](performance.md#latency-report)).
+- **The performance gate compares work and relative time, not absolute latency.** A pull request
+  fails when its hot paths execute more instructions or allocate more than its base (1% and 2%),
+  or run slower than the base by more than 10% with 95% confidence, both measured in the same job.
+  Smaller changes pass one at a time and add up; the release's work trend against the previous
+  release shows the drift. Instruction counts do not see cache misses, memory layout or how the
+  guard's worker threads spread over cores, which only the timing comparison and the release's
+  latency report measure, on a shared machine. Paths outside the gate's rows (sockets, TLS, the
+  tool proxy's HTTP path) are not compared at all
+  ([performance.md](performance.md#what-the-gate-does-not-catch)).
 
 ## Identity and per-agent settings
 

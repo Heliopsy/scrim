@@ -287,7 +287,7 @@ protection (`scrim doctor` repeats it as the `redaction: detectors` check).
 
 Measured with the `detect` group of the `scrim-redact` benchmarks and its `entropy_false_positive_rates`
 test on an Intel Xeon W-2295. Encoded forms are off because they cost a third of the redactor's
-throughput, below the latency gate's floor. Entropy is off because, even with a key name, values
+throughput, below the latency report's per-core target. Entropy is off because, even with a key name, values
 that look random but must go back as they are (session ids in tests, signed URLs, nonces under a
 `token` name) would become placeholders that never resolve; the key-name context already skips
 pagination, sync and anti-forgery token names.
