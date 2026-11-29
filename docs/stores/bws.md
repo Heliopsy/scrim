@@ -103,7 +103,7 @@ stores:
 
 | Key | Environment variable (instance `bws`) | Type | Default | Meaning |
 | ----- | ---------------------------------------- | ------ | --------- | --------- |
-| `stores.<name>.token` | `SCRIM_STORES_BWS_TOKEN` | secret reference | required | The machine account access token (`0.<id>.<secret>:<key>`). `file:`, `env:`, a systemd credential or a store reference. It is resolved at the first login, not at start-up validation. |
+| `stores.<name>.token` | `SCRIM_STORES_BWS_TOKEN` | secret reference | required | The machine account access token (`0.<id>.<secret>:<key>`). `file:`, `env:`, a systemd credential or a store reference. An `env:`, `file:` or `cred:` reference is resolved when the configuration loads, and one that does not resolve stops start-up. |
 | `stores.<name>.api-url` | `SCRIM_STORES_BWS_API_URL` | URL | `https://api.bitwarden.com` | API service. The EU cloud is `https://api.bitwarden.eu`. |
 | `stores.<name>.identity-url` | `SCRIM_STORES_BWS_IDENTITY_URL` | URL | `https://identity.bitwarden.com` | Identity service. The EU cloud is `https://identity.bitwarden.eu`. |
 | `stores.<name>.server-url` | `SCRIM_STORES_BWS_SERVER_URL` | URL | none | Self-hosted shorthand, as the `bws` CLI's `--server-url`: the API at `<server-url>/api` and identity at `<server-url>/identity`. Cannot be combined with `api-url` or `identity-url`. |

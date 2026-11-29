@@ -101,7 +101,7 @@ Every command accepts these.
       --api-socket string                                   Unix socket of the local agent API. Empty uses
                                                             $XDG_RUNTIME_DIR/scrim/api.sock, or
                                                             $TMPDIR/scrim-<uid>/api.sock when $XDG_RUNTIME_DIR is
-                                                            unset.
+                                                            unset (%TEMP%\scrim\api.sock on Windows).
       --approvals-listen string                             TCP address that serves only the decision-link
                                                             endpoint, for approvals.public-url to point at
                                                             (usually through a TLS reverse proxy). Empty means

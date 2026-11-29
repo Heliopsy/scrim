@@ -127,8 +127,10 @@ A timeout or a denial fails the signature, and ssh reports `Permission denied (p
 `ssh login git@github.com`.
 
 Approving creates a grant, as for every ask ([approvals.md](approvals.md)), so later signatures
-for the same key and host go through until it expires. To approve each signature on its own, give
-the rule `grant: {scope: once}`.
+for the same key and host go through until it expires. When the request had no destination host (no
+`ssh-agent.known-hosts` name for the server, a client without a session binding, or an SSHSIG
+signature), the grant covers every signature with that key, on any server, until it expires. To
+approve each signature on its own, give the rule `grant: {scope: once}`.
 
 ## What the agent side cannot do
 

@@ -57,7 +57,7 @@ and optionally the [GitHub CLI](https://cli.github.com/) for the provenance chec
 <!-- docs-test: skip: downloads a published release from GitHub -->
 
 ```sh
-VERSION=1.2.0
+VERSION=1.3.0
 OS=linux        # linux, darwin or windows (see Windows below)
 ARCH=amd64      # amd64 or arm64
 BASE=https://github.com/Heliopsy/scrim/releases/download/v$VERSION
@@ -152,7 +152,7 @@ Download and verify the archive the same way, from Git Bash or WSL with the comm
 <!-- docs-test: skip: PowerShell on Windows, downloads a published release -->
 
 ```powershell
-$VERSION = "1.2.0"; $ARCH = "amd64"   # or arm64
+$VERSION = "1.3.0"; $ARCH = "amd64"   # or arm64
 $BASE = "https://github.com/Heliopsy/scrim/releases/download/v$VERSION"
 $ARCHIVE = "scrim_${VERSION}_windows_${ARCH}.tar.gz"
 foreach ($f in $ARCHIVE, "checksums.txt", "checksums.txt.sigstore.json") {
@@ -182,6 +182,8 @@ What runs on Windows:
   the agent API and `scrim mcp`.
 - `scrim run` with the base URL and forward proxy modes, session tokens and the CA trust variables.
   Start it from a shell; there is no `scrim install` service unit on Windows yet.
+- Configuration reloads through `config.watch` (on by default) or a restart: Windows has no
+  `SIGHUP`, and the admin API has no reload call.
 
 Where scrim keeps its files: when `HOME` is unset, scrim uses `%USERPROFILE%` for it, so the
 configuration is `%USERPROFILE%\.config\scrim\config.yaml` and state is under
@@ -235,7 +237,7 @@ against the registry:
 <!-- docs-test: skip: verifies the published image online -->
 
 ```sh
-IMAGE=ghcr.io/heliopsy/scrim:1.2.0
+IMAGE=ghcr.io/heliopsy/scrim:1.3.0
 ID='^https://github\.com/Heliopsy/scrim/\.github/workflows/release\.yaml@refs/(heads/main|tags/v.+)$'
 ISSUER=https://token.actions.githubusercontent.com
 
@@ -286,8 +288,9 @@ Use a named volume rather than a host directory: rootless podman maps the contai
 a subordinate UID that cannot write a directory owned by your user.
 
 `scrim` starts its data plane from memory (`memfd_create`). Where the kernel forbids executing
-memfds (`vm.memfd_noexec=2`), it falls back to a hash-checked file under `$XDG_RUNTIME_DIR`; give it
-a tmpfs owned by the container user then, for example
+memfds (`vm.memfd_noexec=2`), it falls back to a hash-checked file under `$XDG_RUNTIME_DIR/scrim`,
+or `~/.cache/scrim` without `$XDG_RUNTIME_DIR` (on the state volume in the image). To keep it on a
+tmpfs, give it one owned by the container user and point `XDG_RUNTIME_DIR` at it, for example
 `--tmpfs /run/scrim:rw,exec,mode=0700,U -e XDG_RUNTIME_DIR=/run/scrim` (`U` chowns it to the
 container user; podman 4.9 rejects `uid=`).
 
@@ -300,7 +303,7 @@ The data plane image runs stateless and needs no volume:
 <!-- docs-test: skip: runs the published image -->
 
 ```sh
-podman run --rm --read-only --cap-drop=all ghcr.io/heliopsy/scrim-dataplane:1.2.0 --version
+podman run --rm --read-only --cap-drop=all ghcr.io/heliopsy/scrim-dataplane:1.3.0 --version
 ```
 <!-- x-release-please-end -->
 
@@ -357,7 +360,7 @@ target musl; on Debian and Ubuntu install `musl-tools`.
 ```sh
 git clone https://github.com/Heliopsy/scrim
 cd scrim
-git checkout v1.2.0
+git checkout v1.3.0
 just release-build linux-amd64       # dist/bin/linux-amd64/{scrim,scrim-dataplane}
 ```
 <!-- x-release-please-end -->
@@ -375,7 +378,7 @@ To compare a local build with a release:
 
 ```sh
 just release-build linux-amd64
-tar -xzf "scrim_1.2.0_linux_amd64.tar.gz" -O ./scrim | sha256sum
+tar -xzf "scrim_1.3.0_linux_amd64.tar.gz" -O ./scrim | sha256sum
 sha256sum dist/bin/linux-amd64/scrim
 ```
 <!-- x-release-please-end -->

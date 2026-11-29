@@ -94,9 +94,12 @@ var (
 		Key:     "identity.client-certificates.ocsp.unreachable",
 		Default: identity.OCSPFailClosed,
 		Enum:    []string{identity.OCSPFailClosed, identity.OCSPSoftFail},
-		Description: "What happens when no valid OCSP answer can be had (responder unreachable, error status, bad signature, " +
-			"stale response): fail-closed refuses the certificate, soft-fail accepts it as if OCSP were off. A revoked or " +
-			"unknown answer always refuses.",
+		Description: "What happens when an OCSP check gets no valid answer (responder unreachable or past ocsp.timeout, an " +
+			"HTTP or OCSP error status, a response that does not verify, or one past its next update): fail-closed refuses " +
+			"the certificate unless a current CRL from its issuer covers it; soft-fail accepts it and logs a warning, even " +
+			"when no CRL covers it. Either way a revoked answer refuses, and an unknown answer refuses unless a current CRL " +
+			"covers the certificate. A certificate that names no responder (and no ocsp.responder is set) is not asked and " +
+			"needs a current CRL.",
 		RestartRequired: true,
 	})
 	CertOCSPTimeout = config.Register(config.Spec[time.Duration]{

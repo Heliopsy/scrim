@@ -32,6 +32,16 @@ versions. Listeners are reconciled after the swap. A snapshot that fails any ste
 the bundle in force stays. Before the first snapshot there are no listeners and both engines
 refuse with 503 `not_ready`.
 
+The core's `Config` comes from `Snapshot.redaction`: the minimum value length (default 8, at least
+4), the fallback detectors (`redaction.detectors.*`), the guard's transform decoders
+(`redaction.guard.enable` and `.disable`, an unknown name rejects the snapshot) and the guard's
+verdict cache (`redaction.guard-cache`, on unless the control plane sends it off). Every other
+core setting keeps the scrim-redact default. When the control plane sends `redaction_scopes`
+(only with the weakening `redaction.limit-to-agent-identity`), `scopes.rs` builds one more core
+per scope without the references that agent's store identity could not read, and the LLM proxy
+uses it only for requests that present one of those sessions' tokens; everything else keeps the
+core built from every value. Break-glass drops the scopes.
+
 Entry `i` of `values` is entry id `i` in the core. A slug that is not a valid placeholder slug is
 derived from the slug, name or reference. Without keys and values an ephemeral random key stands
 in. Routes: the snapshot's (providers `anthropic`, `openai`, `gemini`, `bedrock` and `vertex`; an

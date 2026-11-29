@@ -51,9 +51,9 @@ was forged, signed with a key scrim no longer has, issued for another approval, 
 Opening a link with GET shows the request and a confirm button and decides nothing, so chat link
 previews and mail scanners cannot approve anything. POST decides; that is what the ntfy buttons do.
 
-Rotate the signing key by adding the new key next to the old one; links signed with the old key
-keep working until it is removed. Approvals are short-lived, so one timeout after the switch the old
-key can go.
+There is one signing key. Changing it invalidates the links already sent (`token_invalid`), so
+change it when no approval is pending; an approval whose link stopped working can still be decided
+with `scrim approve`.
 
 ## Notifiers
 
@@ -224,6 +224,9 @@ A grant belongs to one agent identity and one secret reference, and covers:
 | `secret` | anything on that reference that policy would send to ask |
 | `once` | nothing: the approval releases the one operation, and the next one asks again |
 
+A request without a destination host (an SSHSIG signature, for one) leaves a `request` or `host`
+grant that covers any host.
+
 A grant only ever turns an ask into an allow. A deny rule still denies, break-glass still denies,
 and another agent never matches it. `grant.uses` limits how many operations it lets through; the
 operation the approval released does not count against it.
@@ -274,7 +277,8 @@ the handler refuses any request the listener has not attributed to an operator.
 
 Errors are `{"error": "...", "code": "..."}` with codes `already_decided` (409), `expired` (410),
 `token_invalid` (403), `token_expired` (410), `deny_all` (403), `deny_all_configured` (409),
-`not_found` (404), `bad_request` (400) and `unauthenticated` (401).
+`not_found` (404), `bad_request` (400), `unauthenticated` (401), `conflict` (409, a concurrent
+state change) and `internal` (500).
 
 The decision link endpoint, `GET` and `POST /v1/approvals/{id}/decide`, is the only part meant to be
 reachable from outside, at `approvals.public-url`.

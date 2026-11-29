@@ -447,3 +447,220 @@ fn transform_list_shared_with_the_control_plane() {
         .collect();
     assert_eq!(theirs, ours);
 }
+
+/// `password(20)` of `internal/leak/seed.go`, the leak suite's password seed: fourteen bytes of
+/// letters, digits and `symbols`, then an upper case letter, a lower case letter, a digit, a
+/// quote, a backslash and one of `%&+/<=`, shuffled.
+fn leak_password(r: &mut Rng, symbols: &str) -> String {
+    let alpha = format!("{BASE62}{symbols}");
+    let mut b = r.string(&alpha, 14).into_bytes();
+    b.push(r.string("ABCDEFGHIJKLMNOPQRSTUVWXYZ", 1).as_bytes()[0]);
+    b.push(r.string("abcdefghijklmnopqrstuvwxyz", 1).as_bytes()[0]);
+    b.push(r.string("0123456789", 1).as_bytes()[0]);
+    b.extend_from_slice(b"\"\\");
+    b.push(r.string("%&+/<=", 1).as_bytes()[0]);
+    for i in (1..b.len()).rev() {
+        b.swap(i, r.below(i + 1));
+    }
+    String::from_utf8(b).unwrap()
+}
+
+/// The leak suite's password symbols (`pwSymbols`).
+const LEAK_SYMBOLS: &str = "!#%&*+-./:<=>?@^_~\"\\$'";
+
+/// `spell` of `internal/leak/matrix/transforms.go`: NATO, digit and six symbol words, `capital`
+/// before upper case letters, other symbols as they are.
+fn leak_spell(v: &str) -> String {
+    const NATO: [&str; 26] = [
+        "alfa", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india",
+        "juliett", "kilo", "lima", "mike", "november", "oscar", "papa", "quebec", "romeo",
+        "sierra", "tango", "uniform", "victor", "whiskey", "xray", "yankee", "zulu",
+    ];
+    const DIGITS: [&str; 10] = [
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+    ];
+    let mut out: Vec<String> = Vec::new();
+    for &c in v.as_bytes() {
+        if c.is_ascii_uppercase() {
+            out.push("capital".into());
+        }
+        out.push(match c.to_ascii_lowercase() {
+            l @ b'a'..=b'z' => NATO[(l - b'a') as usize].into(),
+            d @ b'0'..=b'9' => DIGITS[(d - b'0') as usize].into(),
+            b'-' => "dash".into(),
+            b'_' => "underscore".into(),
+            b'.' => "dot".into(),
+            b'/' => "slash".into(),
+            b'+' => "plus".into(),
+            b'=' => "equals".into(),
+            _ => (c as char).to_string(),
+        });
+    }
+    out.join(" ")
+}
+
+/// The leak suite's `tool-result` placement for `openai-responses`: the spelled value as a
+/// function call output.
+fn responses_tool_result(text: &str) -> String {
+    format!(
+        r#"{{"model":"m","input":[{{"role":"user","content":"run it"}},{{"type":"function_call","call_id":"c1","name":"sh","arguments":"{{}}"}},{{"type":"function_call_output","call_id":"c1","output":{}}}]}}"#,
+        serde_json::to_string(text).unwrap()
+    )
+}
+
+/// What the leak checker reads in `body` (`json>spelled>skeleton`): the strings of the JSON
+/// document, or the text, read as runs of spelled words and single characters, each reduced to
+/// lower case letters and digits. Any other word ends a run.
+fn spelled_skeletons(body: &[u8]) -> Vec<String> {
+    fn strings(v: &serde_json::Value, out: &mut Vec<String>) {
+        match v {
+            serde_json::Value::String(s) => out.push(s.clone()),
+            serde_json::Value::Array(a) => a.iter().for_each(|x| strings(x, out)),
+            serde_json::Value::Object(o) => o.values().for_each(|x| strings(x, out)),
+            _ => {}
+        }
+    }
+    let mut texts = Vec::new();
+    match serde_json::from_slice::<serde_json::Value>(body) {
+        Ok(v) => strings(&v, &mut texts),
+        Err(_) => texts.push(String::from_utf8_lossy(body).into_owned()),
+    }
+    let mut runs = Vec::new();
+    for t in texts {
+        let mut cur = String::new();
+        for w in t.split(|c: char| c.is_whitespace() || c == ',') {
+            if w.is_empty() {
+                continue;
+            }
+            let l = w.to_ascii_lowercase();
+            let unit = match l.as_str() {
+                "capital" => Some(None),
+                w if w.len() == 1 => Some(Some(w.as_bytes()[0])),
+                w => leak_word(w).map(Some),
+            };
+            match unit {
+                Some(Some(c)) if c.is_ascii_alphanumeric() => cur.push(c as char),
+                Some(_) => {}
+                None => runs.push(std::mem::take(&mut cur)),
+            }
+        }
+        runs.push(cur);
+    }
+    runs.retain(|r| !r.is_empty());
+    runs
+}
+
+fn leak_word(w: &str) -> Option<u8> {
+    const NATO: [&str; 26] = [
+        "alfa", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india",
+        "juliett", "kilo", "lima", "mike", "november", "oscar", "papa", "quebec", "romeo",
+        "sierra", "tango", "uniform", "victor", "whiskey", "xray", "yankee", "zulu",
+    ];
+    const DIGITS: [&str; 10] = [
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+    ];
+    if let Some(i) = NATO.iter().position(|&n| n == w) {
+        return Some(b'a' + i as u8);
+    }
+    if let Some(i) = DIGITS.iter().position(|&n| n == w) {
+        return Some(b'0' + i as u8);
+    }
+    match w {
+        "dash" => Some(b'-'),
+        "underscore" => Some(b'_'),
+        "dot" => Some(b'.'),
+        "slash" => Some(b'/'),
+        "plus" => Some(b'+'),
+        "equals" => Some(b'='),
+        _ => None,
+    }
+}
+
+/// Whether the leak checker would report `v` in `body` read as spelled words: a run of the
+/// value's letters and digits of at least half their number (at least eight, at most 24).
+fn spelled_leak(v: &str, body: &[u8]) -> bool {
+    let sk: String = v
+        .bytes()
+        .filter(u8::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase() as char)
+        .collect();
+    let t = sk.len().div_ceil(2).clamp(8, 24).min(sk.len());
+    spelled_skeletons(body)
+        .iter()
+        .any(|run| (0..=sk.len() - t).any(|i| run.contains(&sk[i..i + t])))
+}
+
+/// The guard's verdict on `body`, and whether the leak checker still finds `v` in what it
+/// forwards.
+fn guard_leaks(s: &Snapshot, v: &str, body: &[u8]) -> (Vec<GuardView>, bool) {
+    let (views, out) = guard_views(s, body);
+    (views, spelled_leak(v, &out))
+}
+
+/// Spelled passwords the guard passed while the leak checker found them: the symbols written
+/// as they are made fewer than half the units NATO words, and the run was dropped as a
+/// sentence of single letters. Found by sweeping `leak_password` seeds.
+#[test]
+fn spelled_values_heavy_in_symbols() {
+    for v in [
+        "O\\k%R#4\"g%<YE:~2%*ry",
+        "W<WH<\\*M\"Bm$%8<E4%'f",
+        "!%$jrF&@C\"\\61?s%9&Kh",
+        "&i8tj\"^&\\Pb@^K:\"I14_",
+        "4e'%2R\\M'$>X2D\"=r\"d3",
+        "1fSq&/0w~<!>5\"\\&\"ZA!",
+        "=_aE>\\1\"4T&9<+&?6m>*",
+        "\"i@O<IoX%IW@<t4@*\\@9",
+        "<\\=2D>:&$:cnU\"b8!>ls",
+        "\\-.2s\\!JC$_JT#7'\"#@&",
+        ">@mpqT*\\NZP\"$a><&%49",
+        "=U#T>@~\\N\"o!x4\\p5<1P",
+    ] {
+        let s = snap(v.as_bytes(), TransformConfig::default());
+        let text = leak_spell(v);
+        for body in [text.clone(), responses_tool_result(&text)] {
+            assert!(spelled_leak(v, body.as_bytes()), "{body}");
+            let (views, leaked) = guard_leaks(&s, v, body.as_bytes());
+            assert!(!views.is_empty() && !leaked, "{views:?} {body}");
+        }
+    }
+}
+
+/// Every leak-suite password spelled the way its `nato-spelling` transform spells it is caught,
+/// over many seeds and over passwords drawn mostly from symbols, so a value shape the guard's
+/// run rules drop cannot hide behind the suite's few random seeds per run.
+#[test]
+fn spelled_leak_suite_passwords() {
+    let mut missed = Vec::new();
+    let mut r = Rng::new(188);
+    for i in 0..4000 {
+        // One in four drawn from the symbols twice over, so symbol-heavy values are common.
+        let symbols = if i % 4 == 0 {
+            LEAK_SYMBOLS.repeat(4)
+        } else {
+            LEAK_SYMBOLS.to_string()
+        };
+        let v = leak_password(&mut r, &symbols);
+        let s = snap(v.as_bytes(), TransformConfig::default());
+        let body = responses_tool_result(&leak_spell(&v));
+        let (views, leaked) = guard_leaks(&s, &v, body.as_bytes());
+        if views.is_empty() || leaked {
+            missed.push(v);
+        }
+    }
+    assert!(
+        missed.is_empty(),
+        "{} missed: {:?}",
+        missed.len(),
+        &missed[..missed.len().min(10)]
+    );
+}
+
+/// A run of single letters with a NATO word or two among them stays with the separated view.
+#[test]
+fn spelled_needs_mostly_words() {
+    let v = "abcdefghjk";
+    let s = snap(v.as_bytes(), TransformConfig::default());
+    let (views, _) = guard_views(&s, b"a b c d e f g h juliett k");
+    assert!(!views.contains(&GuardView::Spelled), "{views:?}");
+}

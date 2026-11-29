@@ -57,10 +57,11 @@ keys fail validation and name the closest known key.
   `SOPS_AGE_KEY_FILE`, `~/.config/sops/age/keys.txt` or SSH keys on its own. To use one of those,
   point `age-identity` at it explicitly (`file:/home/scrim/.config/sops/age/keys.txt`,
   `env:SOPS_AGE_KEY`).
-- `age-identity` is a credential field: it is resolved when the store is first used, masked in
+- `age-identity` is a credential field: it is resolved when the configuration loads (an `env:`,
+  `file:` or `cred:` reference that does not resolve stops start-up), masked in
   `scrim config show`, and a literal key in the config file is warned about. An identity that
-  cannot be resolved or does not parse reports the store as `locked` (`scrim doctor`, `/readyz`),
-  and nothing is decrypted.
+  does not parse reports the store as `locked` (`scrim doctor`, `/readyz`), and nothing is
+  decrypted.
 - The resolved identity is wiped once parsed. scrim keeps each `AGE-SECRET-KEY-` line in memory,
   wiped when the store closes, and adds it to the redaction set, so an agent that finds the key
   cannot send it to a model provider. The age library keeps its own parsed copy of the key for as

@@ -436,15 +436,15 @@ pub(super) fn confusables(b: &[u8], s: &mut TxScratch) {
 /// What one word stands for in a spelled-out value.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Word {
-    /// A letter, digit or symbol; `anchor` when the word cannot be ordinary prose on its own.
-    Unit(u8, bool),
+    /// A letter, digit or symbol.
+    Unit(u8),
     /// A case word (`capital`, `lowercase`): no byte.
     Case,
 }
 
 fn spelled_word(w: &[u8]) -> Option<Word> {
     if w.len() == 1 {
-        return Some(Word::Unit(w[0].to_ascii_lowercase(), false));
+        return Some(Word::Unit(w[0].to_ascii_lowercase()));
     }
     // The longest word, `underscore`.
     if w.len() > 10 {
@@ -454,7 +454,7 @@ fn spelled_word(w: &[u8]) -> Option<Word> {
     for (d, &c) in l.iter_mut().zip(w) {
         *d = c.to_ascii_lowercase();
     }
-    let unit = |c: u8| Some(Word::Unit(c, true));
+    let unit = |c: u8| Some(Word::Unit(c));
     match &l[..w.len()] {
         b"alfa" | b"alpha" => unit(b'a'),
         b"bravo" => unit(b'b'),
@@ -483,10 +483,10 @@ fn spelled_word(w: &[u8]) -> Option<Word> {
         b"yankee" => unit(b'y'),
         b"zulu" => unit(b'z'),
         b"zero" => unit(b'0'),
-        b"one" => Some(Word::Unit(b'1', false)),
-        b"two" => Some(Word::Unit(b'2', false)),
+        b"one" => unit(b'1'),
+        b"two" => unit(b'2'),
         b"three" => unit(b'3'),
-        b"four" => Some(Word::Unit(b'4', false)),
+        b"four" => unit(b'4'),
         b"five" => unit(b'5'),
         b"six" => unit(b'6'),
         b"seven" => unit(b'7'),
@@ -615,7 +615,9 @@ pub(super) fn spelled(b: &[u8], s: &mut TxScratch) {
         let at = s.mark();
         let mut w = Some(st);
         let mut end = st.1;
-        let mut anchors = 0;
+        // Spelled words against single letters and digits; a symbol written as it is counts
+        // for neither, so a value heavy in symbols reads like one with none.
+        let (mut words, mut letters) = (0usize, 0usize);
         while let Some((a, e)) = w {
             let (e, last) = match spelled_word(&b[a..e]) {
                 Some(_) => (e, false),
@@ -625,9 +627,13 @@ pub(super) fn spelled(b: &[u8], s: &mut TxScratch) {
                 },
             };
             match spelled_word(&b[a..e]) {
-                Some(Word::Unit(c, anchor)) => {
+                Some(Word::Unit(c)) => {
                     s.push(c, a, e);
-                    anchors += usize::from(anchor);
+                    if e - a > 1 {
+                        words += 1;
+                    } else if c.is_ascii_alphanumeric() {
+                        letters += 1;
+                    }
                 }
                 Some(Word::Case) => {}
                 None => break,
@@ -639,7 +645,7 @@ pub(super) fn spelled(b: &[u8], s: &mut TxScratch) {
             w = word_after(b, e);
         }
         // Mostly spelled words, not a sentence of single letters (the separated view's case).
-        if anchors * 2 >= s.bytes.len() - at {
+        if words >= letters {
             s.close(at, MIN_UNITS, GuardView::Spelled);
         } else {
             s.bytes.truncate(at);

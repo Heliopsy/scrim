@@ -19,6 +19,9 @@ Docs: [interception, DNS override](../../../docs/interception.md#4-dns-override)
   An unspecified address stands for every loopback address of its family.
 - `resolve(host)`: system resolver first, direct queries when the answer points at scrim.
 - `LoopSafeResolver`: the same as a resolver for hyper's `HttpConnector`.
+- `FixedResolver`: a resolver for hyper's `HttpConnector` that answers every name with addresses
+  resolved and checked beforehand (`scrim-llm` fetching remote attachments), so a second lookup
+  cannot rebind the connection to another address.
 - `parse_resolv_conf`, `encode_query`, `parse_answer`, `Answer`: the minimal DNS client, public
   for tests.
 

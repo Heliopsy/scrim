@@ -169,8 +169,8 @@ scrim fails closed on every plugin fault and says which plugin and what happened
 | The binary fails a check | The plugin is not started; the error names the check. |
 | No answer to the handshake or configuration within `start-timeout` | The process is killed; the start fails. |
 | Protocol or kind mismatch, no `read`, an unknown capability | The process is killed; the start fails, naming both sides. |
-| The plugin exits | The call in flight fails with "plugin exited during read (exit status 2)". |
-| A call runs past `timeout` | The call fails and the process group is killed. |
+| The plugin exits | The call in flight fails with "plugin acme: exited during read (exit status 2)". |
+| A call runs past `timeout` | The call fails with "plugin acme: did not answer read within 10s; stopped it" and the process group is killed. |
 | An answer out of contract (another path, a listing outside the prefix, a watch that never confirms) | The call fails as unavailable; the answer is discarded. |
 | Capabilities change across a restart | The restart fails. |
 

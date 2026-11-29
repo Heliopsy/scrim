@@ -189,6 +189,7 @@ only. A database migrated by a newer scrim is refused with both schema versions 
 | --- | --- |
 | 1 | approvals, grants, sessions, audit log, events |
 | 2 | sessions keep what `scrim run` binds them to (user, root process, scopes, name, end reason), so they survive a restart |
+| 3 | `redaction_tokens`: shared scrim tokens, sealed with AES-256-GCM, so every replica redacts them ([Shared tokens](#shared-tokens)) |
 
 ### No values in state
 
