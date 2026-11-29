@@ -376,7 +376,7 @@ agent's own tools make of a value, because agents run `cat`, `rev`, `base64`, `b
 | truncation and substrings | any run of at least half a value (at least the minimum length, at most 24 bytes) outside its format-fixed parts (PEM armour, a JWT header) |
 | the above inside a text document sent as a base64 data URL | the document is decoded and the same views are taken over its text |
 | look-alike Unicode: Cyrillic, Greek and Armenian look-alikes, fullwidth and mathematical letters, ligatures, accents, tag characters, zero-width and other invisible characters (`confusables`) | runs around such a character are read as their ASCII skeleton (NFKC, Unicode's confusables, `0` as `o`, `1` and `I` as `l`); the skeleton of each value is indexed too |
-| NATO, digit and symbol words (`spelled-out`) | runs of at least eight units, at least half of them words, found from a NATO word or a rare digit word |
+| NATO, digit and symbol words (`spelled-out`) | runs of at least eight units, with no fewer words than single letters and digits (symbols written as they are count for neither), found from a NATO word or a rare digit word |
 | short pieces of a value in separate fields of one request (`split-fragments`) | pieces of at least the minimum length count when together they cover the value but its last 7 bytes at most |
 | Ascii85, Z85 and RFC 1924 base85 (`base85`, off by default) | the inner forms of each value at the four alignments are indexed, as the inner base64 forms are |
 | gzip, zlib, zstd, brotli or raw deflate in base64, wrapped or not (`compressed`, off by default) | streams with a header, and headerless ones in runs that are no known file format, are inflated (64 MiB per request at most) and their text gets every view; a value found replaces the whole run |
@@ -524,14 +524,15 @@ ships, and attaches the results to the GitHub release next to the archives:
 
 | File | What it is |
 | --- | --- |
-| `scrim_<version>_results.md` | Summary: leak suite totals, every documented limitation that leaked, each matrix cell, fuzzing time and the latency gate |
+| `scrim_<version>_results.md` | Summary: leak suite totals, every documented limitation that leaked, each matrix cell, fuzzing time and the latency report |
 | `scrim_<version>_results_leak-report.json` | `scrim audit run` against `scrim proxy` (the report described under [Running it](#running-it)) |
 | `scrim_<version>_results_leak-control.json` | The same suite against a pass-through proxy, which must fail: evidence that the checker finds leaks |
 | `scrim_<version>_results_e2e-matrix.json` | One result per [end-to-end matrix](#end-to-end-matrix) cell of the `file`, `openbao`, `vault` and `awssm` stores |
 | `scrim_<version>_results_fuzz.json` | Per fuzz target, cargo-fuzz and Go: seconds, runs, result and the corpus it started from ([Fuzzing](#fuzzing)) |
-| `scrim_<version>_results_latency-gate.md` | The latency gate with the production engine against `budget.json`, with the machine it ran on ([performance.md](performance.md)) |
-| `scrim_<version>_results_latency-gate.json` | The same measurements with every round, for machines; the next release's regression check reads it |
-| `scrim_<version>_results_latency-regression.md` | The gate's results against the previous release's |
+| `scrim_<version>_results_latency-report.md` | The latency report with the production engine against the targets in `targets.json`, with the machine it ran on ([performance.md](performance.md)) |
+| `scrim_<version>_results_latency-report.json` | The same measurements with every round, for machines; the next release's trend reads it |
+| `scrim_<version>_results_latency-trend.md` | The latency report against the previous release's |
+| `scrim_<version>_results_work-trend.md` | Instructions, allocations and bytes per hot-path operation against the previous release's tag |
 | `scrim_<version>_results_redact-bench.txt` | The `scrim-redact` criterion benchmarks: throughput per secret set and body size |
 
 The release fails, and nothing is published, when the leak gate or a matrix cell fails, the

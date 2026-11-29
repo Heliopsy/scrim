@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,232 +11,232 @@ import (
 )
 
 var cfg = Config{
-	Threshold:   0.10,
-	NoiseFactor: 3,
-	MaxAllowed:  0.5,
-	Floor:       map[string]float64{"ms": 0.05, "us": 0.5, "MB/s": 5},
-	Stats:       []string{"p50", "p99", "mbps"},
-	Match:       []string{"runner", "machine.cpu", "machine.logical_cpus"},
+	Instructions: Limit{MaxIncrease: 0.01},
+	Allocations:  Limit{MaxIncrease: 0.01, MinIncrease: 4},
+	Bytes:        Limit{MaxIncrease: 0.01, MinIncrease: 4096},
+	Time:         TimeConfig{Rounds: 10, SlowerBy: 0.10, Confidence: 0.95, Resamples: 2000, Seed: 1},
 }
 
-func results(ms ...Measurement) Results {
-	return Results{
-		Schema:       1,
-		Version:      "1.1.0",
-		Runner:       "ho-z10",
-		Machine:      map[string]any{"cpu": "Example CPU", "logical_cpus": 3.0},
-		Measurements: ms,
+func verdicts(rows []CountRow) map[string]Verdict {
+	m := map[string]Verdict{}
+	for _, r := range rows {
+		m[r.Row] = r.Verdict
+	}
+	return m
+}
+
+func TestCountsWithinThresholdPass(t *testing.T) {
+	base := []Count{{Row: "a", Instructions: 1e8, Allocations: 40, Bytes: 1 << 20}}
+	head := []Count{{Row: "a", Instructions: 1.009e8, Allocations: 40, Bytes: 1 << 20}}
+	if v := verdicts(CompareCounts(base, head, cfg))["a"]; v != Same {
+		t.Fatalf("0.9%% more instructions: %s, want same", v)
 	}
 }
 
-func latency(id string, p50, p99 []float64) Measurement {
-	return Measurement{ID: id, Unit: "ms", Better: "lower", Gated: true,
-		Rounds: map[string][]float64{"p50": p50, "p99": p99}}
+func TestInstructionIncreaseFails(t *testing.T) {
+	base := []Count{{Row: "a", Instructions: 1e8}}
+	head := []Count{{Row: "a", Instructions: 1.011e8}}
+	rows := CompareCounts(base, head, cfg)
+	if rows[0].Verdict != Regressed || rows[0].Why[0] != "instructions" {
+		t.Fatalf("1.1%% more instructions: %+v, want regressed on instructions", rows[0])
+	}
 }
 
-func verdicts(c Comparison) map[string]Verdict {
-	out := map[string]Verdict{}
-	for _, r := range c.Rows {
-		out[r.ID+" "+r.Stat] = r.Verdict
+func TestAllocationsNeedRelativeAndAbsoluteGrowth(t *testing.T) {
+	base := []Count{
+		{Row: "few", Instructions: 1, Allocations: 8, Bytes: 100},
+		{Row: "many", Instructions: 1, Allocations: 100, Bytes: 100},
+		{Row: "bytes", Instructions: 1, Allocations: 1, Bytes: 1 << 20},
+	}
+	head := []Count{
+		// +25% but only 2 more: under min_increase.
+		{Row: "few", Instructions: 1, Allocations: 10, Bytes: 100},
+		{Row: "many", Instructions: 1, Allocations: 110, Bytes: 100},
+		{Row: "bytes", Instructions: 1, Allocations: 1, Bytes: 2 << 20},
+	}
+	got := verdicts(CompareCounts(base, head, cfg))
+	want := map[string]Verdict{"few": Same, "many": Regressed, "bytes": Regressed}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s: %s, want %s", k, got[k], v)
+		}
+	}
+}
+
+func TestNewGoneAndImprovedRows(t *testing.T) {
+	base := []Count{{Row: "gone", Instructions: 5}, {Row: "faster", Instructions: 100}}
+	head := []Count{{Row: "new", Instructions: 5}, {Row: "faster", Instructions: 50}}
+	got := verdicts(CompareCounts(base, head, cfg))
+	if got["new"] != New || got["gone"] != Gone || got["faster"] != Improved {
+		t.Fatalf("got %v", got)
+	}
+}
+
+// rounds makes n rounds of k samples around center, with each round's machine
+// speed drawn from the shared drift (so base and head of round i share it) and
+// a few slow outliers per round.
+func rounds(rng *rand.Rand, drift []float64, center float64, k int) []TimeRun {
+	var out []TimeRun
+	for _, d := range drift {
+		ns := make([]float64, k)
+		for j := range ns {
+			ns[j] = center * d * (1 + 0.05*rng.NormFloat64())
+			if rng.IntN(10) == 0 {
+				ns[j] *= 3
+			}
+		}
+		r := TimeRun{}
+		r.Rows = append(r.Rows, struct {
+			Row string    `json:"row"`
+			NS  []float64 `json:"ns"`
+		}{Row: "x", NS: ns})
+		out = append(out, r)
 	}
 	return out
 }
 
-func TestRegressionBeyondThreshold(t *testing.T) {
-	base := results(latency("request/1000/1MB/hits", []float64{20, 20, 20, 20, 20}, []float64{25, 25, 25, 25, 25}))
-	cur := results(latency("request/1000/1MB/hits", []float64{23, 23, 23, 23, 23}, []float64{26, 26, 26, 26, 26}))
-	c := Compare(cur, base, cfg)
-	v := verdicts(c)
-	if v["request/1000/1MB/hits p50"] != Regressed {
-		t.Errorf("p50 +15%% with no spread: got %s, want regressed", v["request/1000/1MB/hits p50"])
+func drift(rng *rand.Rand, n int) []float64 {
+	d := make([]float64, n)
+	for i := range d {
+		// The machine slows down by up to 2.5 times between rounds.
+		d[i] = 1 + 1.5*rng.Float64()
 	}
-	if v["request/1000/1MB/hits p99"] != Same {
-		t.Errorf("p99 +4%%: got %s, want same", v["request/1000/1MB/hits p99"])
-	}
-	if len(c.Regressions()) != 1 {
-		t.Errorf("regressions: %+v", c.Regressions())
+	return d
+}
+
+func TestTimeVerdicts(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		slow  float64
+		want  Verdict
+		seeds int
+	}{
+		{"same code on a drifting machine", 1.0, Same, 20},
+		{"5% slower is inside the margin", 1.05, Same, 20},
+		{"40% slower fails", 1.4, Regressed, 20},
+		{"30% faster is reported", 0.7, Improved, 20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for seed := range uint64(tc.seeds) {
+				rng := rand.New(rand.NewPCG(seed, 7))
+				d := drift(rng, 10)
+				// The head of a round runs right after its base, at the same speed.
+				base := rounds(rng, d, 1e7, 11)
+				head := rounds(rng, d, 1e7*tc.slow, 11)
+				rows := CompareTimes(base, head, cfg.Time)
+				if rows[0].Verdict != tc.want {
+					t.Fatalf("seed %d: %s (ratio %.3f, %.3f to %.3f), want %s", seed, rows[0].Verdict,
+						rows[0].Median.Est, rows[0].Median.Lo, rows[0].Median.Hi, tc.want)
+				}
+			}
+		})
 	}
 }
 
-func TestNoiseWidensTheThreshold(t *testing.T) {
-	// The same +15 % median, but the baseline's rounds spread by about 10 %: the
-	// allowed change becomes 10 % + 3 * 10 %, and the shift is noise.
-	base := results(latency("x", []float64{18, 20, 22, 20, 24}, []float64{30, 30, 30, 30, 30}))
-	cur := results(latency("x", []float64{23, 23, 23, 23, 23}, []float64{30, 30, 30, 30, 30}))
-	c := Compare(cur, base, cfg)
-	if v := verdicts(c)["x p50"]; v != Same {
-		t.Fatalf("got %s, want same: %+v", v, c.Rows)
-	}
-	// Noise never allows more than max_allowed.
-	cur = results(latency("x", []float64{40, 40, 40, 40, 40}, []float64{30, 30, 30, 30, 30}))
-	if v := verdicts(Compare(cur, base, cfg))["x p50"]; v != Regressed {
-		t.Fatalf("a doubling within noise: got %s, want regressed", v)
-	}
-}
-
-func TestOneSlowRoundIsNotARegression(t *testing.T) {
-	base := results(latency("x", []float64{1, 1, 1, 1, 1}, []float64{2, 2, 2, 2, 2}))
-	cur := results(latency("x", []float64{1, 1, 1, 1, 1}, []float64{2, 2, 2, 2, 9}))
-	if r := Compare(cur, base, cfg).Regressions(); len(r) != 0 {
-		t.Fatalf("one disturbed round out of five: %+v", r)
-	}
-}
-
-func TestFloorIgnoresTinyAbsoluteChanges(t *testing.T) {
-	base := results(latency("x", []float64{0.1, 0.1, 0.1}, []float64{0.12, 0.12, 0.12}))
-	cur := results(latency("x", []float64{0.14, 0.14, 0.14}, []float64{0.15, 0.15, 0.15}))
-	if r := Compare(cur, base, cfg).Regressions(); len(r) != 0 {
-		t.Fatalf("+40 µs is under the 50 µs floor: %+v", r)
-	}
-}
-
-func TestThroughputLowerIsWorse(t *testing.T) {
-	m := func(v float64) Measurement {
-		return Measurement{ID: "tp", Unit: "MB/s", Better: "higher", Gated: true,
-			Rounds: map[string][]float64{"mbps": {v, v, v}}}
-	}
-	if v := verdicts(Compare(results(m(800)), results(m(1000)), cfg))["tp mbps"]; v != Regressed {
-		t.Errorf("throughput -20%%: got %s", v)
-	}
-	if v := verdicts(Compare(results(m(1200)), results(m(1000)), cfg))["tp mbps"]; v != Improved {
-		t.Errorf("throughput +20%%: got %s", v)
-	}
-}
-
-func TestUngatedAndNewMeasurements(t *testing.T) {
-	ungated := latency("ungated", []float64{1}, []float64{1})
-	ungated.Gated = false
-	slow := latency("ungated", []float64{9}, []float64{9})
-	slow.Gated = false
-	base := results(ungated)
-	cur := results(slow, latency("added", []float64{1}, []float64{1}))
-	c := Compare(cur, base, cfg)
-	v := verdicts(c)
-	if _, ok := v["ungated p50"]; ok {
-		t.Error("an ungated measurement was compared")
-	}
-	if v["added p50"] != NoBaseline {
-		t.Errorf("a measurement the baseline lacks: got %s", v["added p50"])
-	}
-	if len(c.Regressions()) != 0 {
-		t.Errorf("regressions: %+v", c.Regressions())
-	}
-}
-
-func TestDifferentMachinesAreNotCompared(t *testing.T) {
-	base := results(latency("x", []float64{1}, []float64{1}))
-	cur := results(latency("x", []float64{9}, []float64{9}))
-	cur.Machine["cpu"] = "Other CPU"
-	c := Compare(cur, base, cfg)
-	if c.Comparable || !strings.Contains(c.Reason, "machine.cpu") {
-		t.Fatalf("got %+v", c)
-	}
-	cur.Machine["cpu"] = "Example CPU"
-	cur.Runner = "ubuntu-24.04"
-	if c := Compare(cur, base, cfg); c.Comparable {
-		t.Fatal("different runner classes were compared")
-	}
-}
-
-func write(t *testing.T, dir, name string, v any) string {
+func write(t *testing.T, path string, v any) {
 	t.Helper()
 	b, err := json.Marshal(v)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := filepath.Join(dir, name)
-	if err := os.WriteFile(p, b, 0o644); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return p
+	if err := os.WriteFile(path, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
-func TestRunExitStatus(t *testing.T) {
-	dir := t.TempDir()
-	conf := write(t, dir, "budget.json", map[string]any{"regression": cfg})
-	base := write(t, dir, "base.json", results(latency("request/1000/1MB/hits", []float64{20, 20, 20}, []float64{25, 25, 25})))
-	same := write(t, dir, "same.json", results(latency("request/1000/1MB/hits", []float64{20.5, 20, 19.5}, []float64{25, 26, 25})))
-	slow := write(t, dir, "slow.json", results(latency("request/1000/1MB/hits", []float64{30, 30, 30}, []float64{36, 36, 36})))
-	other := results(latency("request/1000/1MB/hits", []float64{30, 30, 30}, []float64{36, 36, 36}))
-	other.Runner = "local"
-	elsewhere := write(t, dir, "elsewhere.json", other)
-	off := false
-	reportOnly := cfg
-	reportOnly.Enforce = &off
-	confReport := write(t, dir, "budget-report-only.json", map[string]any{"regression": reportOnly})
-	report := filepath.Join(dir, "report.md")
-
-	cases := []struct {
-		name string
-		args []string
-		code int
-		out  string
-	}{
-		{"no regression", []string{"-current", same, "-baseline", base, "-config", conf}, 0, "No regression."},
-		{"regression", []string{"-current", slow, "-baseline", base, "-config", conf, "-report", report}, 1, "REGRESSION: request/1000/1MB/hits p50"},
-		{"regression, report only", []string{"-current", slow, "-baseline", base, "-config", confReport}, 0, "Report only: regression.enforce is false"},
-		{"other runner", []string{"-current", elsewhere, "-baseline", base, "-config", conf}, 0, "Not compared: runner differs"},
-		{"other runner, strict", []string{"-current", elsewhere, "-baseline", base, "-config", conf, "-require-comparable"}, 1, "Not compared"},
-		{"missing flag", []string{"-current", same}, 2, ""},
-		{"no regression config", []string{"-current", same, "-baseline", base, "-config", base}, 2, ""},
+func TestCompareExitStatus(t *testing.T) {
+	setup := func(head float64) (string, string) {
+		dir := t.TempDir()
+		conf := filepath.Join(dir, "compare.json")
+		write(t, conf, cfg)
+		write(t, filepath.Join(dir, "counts-base.json"), []Count{{Row: "a", Instructions: 1e8}})
+		write(t, filepath.Join(dir, "counts-head.json"), []Count{{Row: "a", Instructions: head}})
+		rng := rand.New(rand.NewPCG(1, 2))
+		d := drift(rng, 4)
+		for i, r := range rounds(rng, d, 1e6, 11) {
+			write(t, filepath.Join(dir, "time", "base-"+string(rune('1'+i))+".json"), r)
+		}
+		for i, r := range rounds(rng, d, 1e6, 11) {
+			write(t, filepath.Join(dir, "time", "head-"+string(rune('1'+i))+".json"), r)
+		}
+		return dir, conf
 	}
-	for _, tc := range cases {
+	for _, tc := range []struct {
+		name   string
+		head   float64
+		accept bool
+		want   int
+		says   string
+	}{
+		{"pass", 1e8, false, 0, "No regression."},
+		{"regression", 1.05e8, false, 1, "Regressed: a (instructions)"},
+		{"accepted", 1.05e8, true, 0, "accepted by the `perf:accepted` label"},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var out, errb bytes.Buffer
-			if code := run(tc.args, &out, &errb); code != tc.code {
-				t.Fatalf("exit %d, want %d\nstdout: %s\nstderr: %s", code, tc.code, out.String(), errb.String())
+			dir, conf := setup(tc.head)
+			args := []string{"compare", "-dir", dir, "-config", conf, "-report", filepath.Join(dir, "r.md")}
+			if tc.accept {
+				args = append(args, "-accept")
 			}
-			if !strings.Contains(out.String(), tc.out) {
-				t.Fatalf("stdout lacks %q:\n%s", tc.out, out.String())
+			var out, errb bytes.Buffer
+			if got := run(args, &out, &errb); got != tc.want {
+				t.Fatalf("exit %d, want %d; stderr %s", got, tc.want, errb.String())
+			}
+			if !strings.Contains(out.String(), tc.says) {
+				t.Fatalf("report lacks %q:\n%s", tc.says, out.String())
+			}
+			if !strings.Contains(out.String(), "## Time, interleaved") {
+				t.Fatalf("report lacks the timing table:\n%s", out.String())
 			}
 		})
 	}
-	b, err := os.ReadFile(report)
-	if err != nil || !strings.Contains(string(b), "REGRESSED") {
-		t.Fatalf("report: %v\n%s", err, b)
+	t.Run("missing counts", func(t *testing.T) {
+		dir := t.TempDir()
+		conf := filepath.Join(dir, "compare.json")
+		write(t, conf, cfg)
+		var out, errb bytes.Buffer
+		if got := run([]string{"compare", "-dir", dir, "-config", conf}, &out, &errb); got != 2 {
+			t.Fatalf("exit %d, want 2", got)
+		}
+	})
+}
+
+func TestCountsOnlyHasNoTimingTable(t *testing.T) {
+	md := Markdown(CompareCounts([]Count{{Row: "a", Instructions: 1}}, []Count{{Row: "a", Instructions: 1}}, cfg), nil, cfg, false)
+	if strings.Contains(md, "## Time") {
+		t.Fatalf("timing table without timing rounds:\n%s", md)
 	}
 }
 
-func TestCalibrationAbsorbsAClockChange(t *testing.T) {
-	with := func(p50, cal float64) Measurement {
-		m := latency("x", []float64{p50, p50, p50}, []float64{p50 * 1.5, p50 * 1.5, p50 * 1.5})
-		m.Rounds["cal"] = []float64{cal, cal, cal}
-		return m
-	}
-	c := cfg
-	c.Calibrate = true
-	base := results(with(20, 500))
-	// The whole machine ran 1.6 times slower: the workload took 1.6 times as long too.
-	slowClock := results(with(32, 800))
-	if r := Compare(slowClock, base, c).Regressions(); len(r) != 0 {
-		t.Fatalf("a slower clock counted as a regression: %+v", r)
-	}
-	if r := Compare(slowClock, base, cfg).Regressions(); len(r) == 0 {
-		t.Fatal("without calibration the same runs should regress")
-	}
-	// Same clock, slower code.
-	if r := Compare(results(with(32, 500)), base, c).Regressions(); len(r) != 2 {
-		t.Fatalf("a real slowdown at the same clock: %+v", r)
-	}
-	// A baseline without calibration falls back to the raw values.
-	raw := results(latency("x", []float64{20, 20, 20}, []float64{30, 30, 30}))
-	rows := Compare(slowClock, raw, c).Rows
-	if rows[0].Calibrated || rows[0].Verdict != Regressed {
-		t.Fatalf("fallback: %+v", rows[0])
-	}
-}
+func f(x float64) *float64 { return &x }
 
-func TestCalibratedThroughput(t *testing.T) {
-	m := func(v, cal float64) Measurement {
-		return Measurement{ID: "tp", Unit: "MB/s", Better: "higher", Gated: true,
-			Rounds: map[string][]float64{"mbps": {v, v, v}, "cal": {cal, cal, cal}}}
+func TestTrendDirections(t *testing.T) {
+	met := true
+	base := Report{Schema: 1, Version: "1.4.0", Measurements: []Measurement{
+		{ID: "lat", Unit: "ms", Better: "lower", P50: f(10), P99: f(20)},
+		{ID: "tp", Unit: "MB/s", Better: "higher", MBps: f(1000)},
+	}}
+	cur := Report{Schema: 2, Version: "1.5.0", Measurements: []Measurement{
+		{ID: "lat", Unit: "ms", Better: "lower", P50: f(12), P99: f(18), Met: &met},
+		{ID: "tp", Unit: "MB/s", Better: "higher", MBps: f(500)},
+		{ID: "new", Unit: "ms", Better: "lower", P99: f(1)},
+	}}
+	rows := Trend(cur, base)
+	want := map[string]float64{"lat p50": 0.2, "lat p99": -0.1, "tp MB/s": 1}
+	for _, r := range rows {
+		w, ok := want[r.ID+" "+r.Stat]
+		if !ok {
+			continue
+		}
+		if d := r.Change - w; d > 1e-9 || d < -1e-9 {
+			t.Errorf("%s %s: change %.3f, want %.3f", r.ID, r.Stat, r.Change, w)
+		}
 	}
-	c := cfg
-	c.Calibrate = true
-	if r := Compare(results(m(800, 1000)), results(m(1600, 500)), c).Regressions(); len(r) != 0 {
-		t.Fatalf("half the throughput at half the clock: %+v", r)
-	}
-	if r := Compare(results(m(800, 500)), results(m(1600, 500)), c).Regressions(); len(r) != 1 {
-		t.Fatalf("half the throughput at the same clock: %+v", r)
+	md := TrendMarkdown(cur, base, rows)
+	if !strings.Contains(md, "| `new` | p99 | - |") || !strings.Contains(md, "| met |") {
+		t.Fatalf("report:\n%s", md)
 	}
 }

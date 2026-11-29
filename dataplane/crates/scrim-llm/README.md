@@ -147,7 +147,7 @@ provider, strip-prefix, chain, hosts), `limits` (max-request-body 32 MiB, max-re
 Memory per stream is bounded by `max-event + open blocks x (max placeholder length - 1) +
 max-buffered-tool-input`, independent of stream length.
 
-## Tests and the latency gate
+## Tests and performance
 
 `cargo test -p scrim-llm`: unit and property tests per module (span scanner against serde_json,
 SSE framing at every split, holdback at every cut), and integration tests against a recording
@@ -156,13 +156,15 @@ fake upstream: recorded Claude Code, Chat Completions and Codex-style Responses 
 through a compression stand-in, h2c, Unix socket, upstream TLS with a private CA and connection
 reuse, and the forward proxy with `curl` and `HTTPS_PROXY`.
 
-`cargo bench -p scrim-llm --bench latency_gate` measures proxy overhead (with a pass-through engine
-and with the production engine), added request latency with the production engine for 10, 1,000
-and 10,000 secrets, the `scrim-redact` core on its own, and per-chunk restore time on a
-20,000-event stream, and exits non-zero when a gated value misses `benches/budget.json`.
-`SCRIM_PERF_JSON` writes the results as JSON for the regression check against the previous
-release. [docs/performance.md](../../../docs/performance.md) describes the method and how to read
-the report.
+`cargo bench -p scrim-llm --bench hot_paths` runs the request path's hot paths one operation at
+a time (first-sight and next-turn requests, protect, redact, streamed chunks, a WebSocket
+message), counted under Cachegrind or timed; `scripts/perfgate/compare.sh` uses it to compare a
+pull request with its base. `cargo bench -p scrim-llm --bench latency_report` measures the
+absolute latencies each release publishes against `benches/targets.json`: proxy overhead, added
+request latency for 10, 1,000 and 10,000 secrets, the `scrim-redact` core on its own, per-chunk
+restore time on a 20,000-event stream and WebSocket messages. Both use the workload in
+`benches/workload/`. [docs/performance.md](../../../docs/performance.md) describes the method and
+how to read the reports.
 
 ## Limitations
 

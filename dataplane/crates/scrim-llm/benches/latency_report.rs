@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Latency budget gate (performance spec), with the production engine (`scrim-redact`).
+//! Latency report (performance spec), with the production engine (`scrim-redact`): the
+//! absolute numbers each release publishes against the spec's targets. It gates nothing; pull
+//! requests are compared with their merge base by `hot_paths` (docs/performance.md).
 //!
-//! Measures, on generated reference fixtures:
+//! Measures, on the generated reference workload (`workload/mod.rs`):
 //!
 //! - proxy overhead per request: codec plan, segmenting and guard hand-off for Anthropic
 //!   Messages bodies of about 100 KB, 1 MB and 4 MB, once with a pass-through engine and once
@@ -32,17 +34,14 @@
 //! and counted.
 //! A round where more than half the samples were dropped keeps all of them and is reported as
 //! busy, so a saturated machine shows up in the report instead of passing on a handful of
-//! samples. A regression is in every round; load from other processes is in some.
+//! samples.
 //!
-//! Each gated value is compared with `benches/budget.json` (or the file in
-//! `SCRIM_LLM_BUDGET`). When a budget is missed the whole gate runs once more, in a fresh
-//! process, and the process exits non-zero, naming the measurement, only when that confirm
-//! run misses a budget too: a slower build misses in both runs, a busy shared runner rarely
-//! does. Both runs' reports are printed; the confirm run's JSON names the first run's misses.
-//! `SCRIM_PERF_CONFIRM=0` fails on the first miss. `SCRIM_PERF_JSON=<file>` also writes every measurement, its rounds and the machine
-//! as JSON, which `scripts/perfgate` compares with the previous release's.
+//! Each value with a target in `benches/targets.json` (or the file in `SCRIM_LLM_TARGETS`) is
+//! reported as met or missed; a miss does not fail the run. `SCRIM_PERF_JSON=<file>` also
+//! writes every measurement, its rounds and the machine as JSON, which `scripts/perfgate trend`
+//! compares with the previous release's.
 //!
-//! Run with `cargo bench -p scrim-llm --bench latency_gate`; `SCRIM_LLM_BENCH_QUICK=1`
+//! Run with `cargo bench -p scrim-llm --bench latency_report`; `SCRIM_LLM_BENCH_QUICK=1`
 //! shortens it (fewer rounds and samples, no 4 MB bodies).
 
 #![allow(
@@ -53,8 +52,7 @@
     reason = "benchmark binary: prints its report and fails loudly"
 )]
 
-#[path = "../../scrim-redact/testdata/fixtures.rs"]
-mod fixtures;
+mod workload;
 
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -62,192 +60,20 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use scrim_llm::config::Limits;
-use scrim_llm::core::CoreEngine;
-use scrim_llm::engine::{
-    BinaryPolicy, EngineError, Guard, GuardVerdict, RedactReport, Redactor, RestoreDecision,
-    RestorePolicy, RestoreSite, SecretRef, Snapshot, ValueClass,
-};
+use scrim_llm::engine::{EngineError, Guard, GuardVerdict, RedactReport, Redactor, Snapshot};
 use scrim_llm::metrics::{LlmMetrics, Stage};
 use scrim_llm::outgoing;
 use scrim_llm::testing::Fixture;
 use scrim_llm::{Api, SseRestorer};
 use scrim_redact as rc;
 use serde_json::{Value, json};
-
-/// Deterministic xorshift, so fixtures have the same shape on every run.
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        let mut x = self.0;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.0 = x;
-        x
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
-}
-
-const WORDS: &[&str] = &[
-    "const", "let", "return", "error", "config", "deploy", "func", "value", "the", "user", "file",
-    "path", "read", "write", "test", "build", "server", "client", "token", "request", "fn", "impl",
-    "match", "string", "result",
-];
-
-fn prose(rng: &mut Rng, bytes: usize) -> String {
-    let mut s = String::with_capacity(bytes + 16);
-    while s.len() < bytes {
-        s.push_str(WORDS[rng.below(WORDS.len())]);
-        s.push(if rng.below(12) == 0 { '\n' } else { ' ' });
-    }
-    s
-}
-
-/// A Claude Code style conversation of about `size` bytes, with a thinking block (a verbatim
-/// span) per turn. With `values`, one of them is embedded in every ~4 KB tool result.
-fn anthropic_body(values: &[String], rng: &mut Rng, size: usize) -> Vec<u8> {
-    let mut messages = Vec::new();
-    let mut total = 0;
-    let mut turn = 0;
-    while total < size {
-        let mut out = prose(rng, 4096.min(size - total + 64));
-        if !values.is_empty() {
-            out.push_str(&values[rng.below(values.len())]);
-        }
-        total += out.len() + 200;
-        let id = format!("toolu_{turn:08}");
-        messages.push(json!({"role": "assistant", "content": [
-            {"type": "thinking", "thinking": "Let me look at the file.", "signature": "EqQBCkgIARABGAIiQKsfY2s0bWVzaWduYXR1cmU="},
-            {"type": "tool_use", "id": id, "name": "Read", "input": {"file_path": format!("/src/f{turn}.rs")}}
-        ]}));
-        messages.push(json!({"role": "user", "content": [
-            {"type": "tool_result", "tool_use_id": id, "content": out}
-        ]}));
-        turn += 1;
-    }
-    serde_json::to_vec(&json!({
-        "model": "claude-sonnet-4-5", "max_tokens": 32000, "stream": true,
-        "system": [{"type": "text", "text": "You are Claude Code."}],
-        "messages": messages,
-    }))
-    .unwrap()
-}
-
-/// An Anthropic stream of `events` events with one of `phs` in about one delta in five, split
-/// into chunks at event boundaries and, for one event in four, inside the event.
-fn stream_chunks(phs: &[String], rng: &mut Rng, events: usize) -> Vec<Vec<u8>> {
-    let mut s = String::new();
-    let mut n = 0;
-    let mut index = 0;
-    while n < events {
-        let (start, dtype, field) = match rng.below(10) {
-            0 => (
-                r#"{"type":"thinking","thinking":"","signature":""}"#,
-                "thinking_delta",
-                "thinking",
-            ),
-            1 => (
-                r#"{"type":"tool_use","id":"t","name":"Bash","input":{}}"#,
-                "input_json_delta",
-                "partial_json",
-            ),
-            _ => (r#"{"type":"text","text":""}"#, "text_delta", "text"),
-        };
-        let _ = write!(
-            s,
-            "event: content_block_start\ndata: {{\"type\":\"content_block_start\",\"index\":{index},\"content_block\":{start}}}\n\n"
-        );
-        n += 1;
-        let deltas = 20 + rng.below(80);
-        for d in 0..deltas {
-            let len = 10 + rng.below(40);
-            let mut t = prose(rng, len);
-            if field == "partial_json" && d == 0 {
-                t = format!("{{\"command\": \"{t}");
-            }
-            if rng.below(5) == 0 && !phs.is_empty() {
-                t.push_str(&phs[rng.below(phs.len())]);
-            }
-            let v = serde_json::to_string(&t).unwrap();
-            let _ = write!(
-                s,
-                "event: content_block_delta\ndata: {{\"type\":\"content_block_delta\",\"index\":{index},\"delta\":{{\"type\":\"{dtype}\",\"{field}\":{v}}}}}\n\n"
-            );
-            n += 1;
-        }
-        let _ = write!(
-            s,
-            "event: content_block_stop\ndata: {{\"type\":\"content_block_stop\",\"index\":{index}}}\n\n"
-        );
-        n += 1;
-        index += 1;
-    }
-    let b = s.into_bytes();
-    let mut chunks = Vec::new();
-    let mut pos = 0;
-    while pos < b.len() {
-        let end = b[pos..]
-            .windows(2)
-            .position(|w| w == b"\n\n")
-            .map_or(b.len(), |p| pos + p + 2);
-        if rng.below(4) == 0 && end - pos > 8 {
-            let mid = pos + 1 + rng.below(end - pos - 1);
-            chunks.push(b[pos..mid].to_vec());
-            chunks.push(b[mid..end].to_vec());
-        } else {
-            chunks.push(b[pos..end].to_vec());
-        }
-        pos = end;
-    }
-    chunks
-}
+use workload::{
+    Rng, anthropic_body, core, engine, fixtures, next_turn, redact_bench_body, secrets,
+    stream_chunks,
+};
 
 // ---------------------------------------------------------------------------------------------
-// The production engine.
-
-/// The redaction benchmark's secret set of `n` values (same seeds as `scrim-redact`'s bench).
-fn secrets(n: usize) -> Vec<String> {
-    fixtures::gen_secrets(20_261_120 + n as u64, n)
-}
-
-/// A core snapshot over `set`, built with the data plane's default configuration.
-fn core(set: &[String], class: rc::ValueClass) -> Arc<rc::Snapshot> {
-    let kr = Arc::new(rc::Keyring::new(
-        rc::PlaceholderKey::new(1, &[0x5a; 32]).unwrap(),
-    ));
-    let entries = set
-        .iter()
-        .enumerate()
-        .map(|(i, s)| {
-            rc::Entry::new(
-                i as u64,
-                rc::RefSlug::new("secret").unwrap(),
-                class,
-                rc::SecretValue::from_slice(s.as_bytes()),
-            )
-        })
-        .collect();
-    Arc::new(rc::Snapshot::build(entries, kr, &rc::Config::default()).unwrap())
-}
-
-/// Resolves every placeholder the proxy offers, without recording anything.
-struct ResolveAll;
-
-impl RestorePolicy for ResolveAll {
-    fn decide(&self, _: &RestoreSite<'_>, _: &SecretRef, _: ValueClass) -> RestoreDecision {
-        RestoreDecision::Resolve
-    }
-}
-
-/// The proxy's engine snapshot over `core`, as the data plane builds it.
-fn engine(core: &Arc<rc::Snapshot>, n: usize) -> Snapshot {
-    let refs = (0..n as u64).map(|i| (rc::EntryId(i), SecretRef::new(format!("bench#s{i}"))));
-    CoreEngine::new(Arc::clone(core), refs).snapshot(1, Arc::new(ResolveAll), BinaryPolicy::Pass)
-}
+// Timing the engine.
 
 /// Adds the time spent in the wrapped redactor to a shared counter.
 struct TimedRedactor(Arc<dyn Redactor>, Arc<AtomicU64>);
@@ -303,26 +129,6 @@ fn run_delay() -> Option<u64> {
 /// another process preempted, or that its cgroup's CPU quota throttled, waits milliseconds.
 const DISTURBED_NS: u64 = 50_000;
 
-/// A fixed CPU workload (SHA-256 over 256 KiB), best of five, in µs. Run before every round, so
-/// the regression check can compare measurements relative to how fast the machine was at that
-/// moment: the reference runner's laptop-class CPU changes clock speed with load and heat, which
-/// shifts every number of a run together and which no sample filter sees.
-fn calibrate() -> f64 {
-    use sha2::{Digest, Sha256};
-    static BUF: [u8; 64 << 10] = [0x5c; 64 << 10];
-    let mut best = f64::MAX;
-    for _ in 0..5 {
-        let t = Instant::now();
-        let mut h = Sha256::new();
-        for _ in 0..4 {
-            h.update(BUF);
-        }
-        std::hint::black_box(h.finalize());
-        best = best.min(t.elapsed().as_secs_f64() * 1e6);
-    }
-    best
-}
-
 fn nearest_rank(sorted: &[f64], q: f64) -> f64 {
     let i = ((sorted.len() as f64) * q).ceil() as usize;
     sorted[i.saturating_sub(1).min(sorted.len() - 1)]
@@ -344,8 +150,6 @@ fn median(v: &[f64]) -> f64 {
 struct Rounds {
     p50: Vec<f64>,
     p99: Vec<f64>,
-    /// The calibration workload's time before each round, in µs.
-    cal: Vec<f64>,
     samples: usize,
     dropped: usize,
     busy: usize,
@@ -375,7 +179,6 @@ impl Sampler {
         let mut all = Vec::with_capacity(per_round);
         let mut kept = Vec::with_capacity(per_round);
         for _ in 0..self.rounds {
-            r.cal.push(calibrate());
             all.clear();
             kept.clear();
             for _ in 0..per_round {
@@ -409,85 +212,37 @@ impl Sampler {
 
 struct Report {
     measurements: Vec<Value>,
-    failures: Vec<String>,
-    /// The budget file's `speed` entry for this CPU. `None` (no `speed`, or a CPU it does not
-    /// list, whose calibration time says nothing about the listed ones') compares budgets as
-    /// written.
-    speed: Option<Speed>,
-}
-
-/// One reference CPU of the budget file's `speed.cpus`, with its `speed.max_slowdown`.
-#[derive(Clone, Copy)]
-struct Speed {
-    /// The calibration time (µs) this CPU measures at its usual speed.
-    reference: f64,
-    /// How much slower this CPU is than the one the budgets were written for, at its usual
-    /// speed: every budget is multiplied by it (a throughput floor divided).
-    factor: f64,
-    /// The largest stretch a slower calibration time adds on top of `factor`.
-    cap: f64,
-}
-
-/// The `speed.cpus` entry for `cpu`, if the budget file lists it.
-fn speed_for(budget: &Value, cpu: &str) -> Option<Speed> {
-    let s = budget.get("speed")?;
-    let cap = s.get("max_slowdown")?.as_f64()?;
-    s.get("cpus")?.as_array()?.iter().find_map(|c| {
-        (c.get("cpu")?.as_str()? == cpu).then_some(())?;
-        Some(Speed {
-            reference: c.get("reference_calibration_us")?.as_f64()?,
-            factor: c
-                .get("budget_factor")
-                .and_then(Value::as_f64)
-                .unwrap_or(1.0),
-            cap,
-        })
-    })
+    /// The measurements that missed their target, which the report lists; none fails the run.
+    misses: Vec<String>,
 }
 
 impl Report {
-    /// How much a measurement's budget is stretched: the CPU's budget factor times how much
-    /// slower than its reference the machine ran, from the rounds' calibration times. The second
-    /// part is at least 1 (a faster spell never tightens a budget) and at most the configured cap
-    /// (a machine slower than that fails the budget as before).
-    fn slowdown(&self, cal: &[f64]) -> f64 {
-        match self.speed {
-            Some(s) if !cal.is_empty() => s.factor * (median(cal) / s.reference).clamp(1.0, s.cap),
-            Some(s) => s.factor,
-            None => 1.0,
-        }
-    }
-
-    /// Records a latency measurement; `budget` is the p99 limit, when gated.
+    /// Records a latency measurement; `target` is its p99 target, when it has one.
     fn latency(
         &mut self,
         id: &str,
         unit: &str,
         r: &Rounds,
-        budget: Option<f64>,
+        target: Option<f64>,
         conditions: Value,
     ) {
         let p99 = r.p99();
-        let slow = self.slowdown(&r.cal);
-        if let Some(b) = budget
-            && p99 > b * slow
+        if let Some(t) = target
+            && p99 > t
         {
-            self.failures.push(format!(
-                "{id}: p99 {p99:.3} {unit} > budget {b} {unit}{}",
-                stretched(b * slow, slow, unit)
-            ));
+            self.misses
+                .push(format!("{id}: p99 {p99:.3} {unit} > target {t} {unit}"));
         }
         let r3 = |v: &[f64]| v.iter().copied().map(round3).collect::<Vec<_>>();
         self.measurements.push(json!({
             "id": id,
             "unit": unit,
             "better": "lower",
-            "gated": budget.is_some(),
-            "budget": budget.map(|b| json!({"p99": {"max": b, "applied": round3(b * slow)}})),
-            "slowdown": round3(slow),
+            "target": target.map(|t| json!({"p99": {"max": t}})),
+            "met": target.map(|t| p99 <= t),
             "p50": round3(r.p50()),
             "p99": round3(p99),
-            "rounds": {"p50": r3(&r.p50), "p99": r3(&r.p99), "cal": r3(&r.cal)},
+            "rounds": {"p50": r3(&r.p50), "p99": r3(&r.p99)},
             "samples": r.samples,
             "dropped": r.dropped,
             "busy_rounds": r.busy,
@@ -495,46 +250,26 @@ impl Report {
         }));
     }
 
-    /// Records a throughput measurement (higher is better); `min` is the floor, when gated.
-    fn throughput(
-        &mut self,
-        id: &str,
-        rounds: &[f64],
-        cal: &[f64],
-        min: Option<f64>,
-        conditions: Value,
-    ) {
+    /// Records a throughput measurement (higher is better); `min` is its target, when it has
+    /// one.
+    fn throughput(&mut self, id: &str, rounds: &[f64], min: Option<f64>, conditions: Value) {
         let v = median(rounds);
-        let slow = self.slowdown(cal);
         if let Some(m) = min
-            && v < m / slow
+            && v < m
         {
-            self.failures.push(format!(
-                "{id}: {v:.1} MB/s < minimum {m} MB/s{}",
-                stretched(m / slow, slow, "MB/s")
-            ));
+            self.misses
+                .push(format!("{id}: {v:.1} MB/s < target {m} MB/s"));
         }
         self.measurements.push(json!({
             "id": id,
             "unit": "MB/s",
             "better": "higher",
-            "gated": min.is_some(),
-            "budget": min.map(|m| json!({"mbps": {"min": m, "applied": round3(m / slow)}})),
-            "slowdown": round3(slow),
+            "target": min.map(|m| json!({"mbps": {"min": m}})),
+            "met": min.map(|m| v >= m),
             "mbps": round3(v),
-            "rounds": {"mbps": rounds.iter().copied().map(round3).collect::<Vec<_>>(),
-                       "cal": cal.iter().copied().map(round3).collect::<Vec<_>>()},
+            "rounds": {"mbps": rounds.iter().copied().map(round3).collect::<Vec<_>>()},
             "conditions": conditions,
         }));
-    }
-}
-
-/// The budget actually applied, when the machine's slowdown stretched it.
-fn stretched(applied: f64, slow: f64, unit: &str) -> String {
-    if slow > 1.0 {
-        format!(" ({applied:.3} {unit} at slowdown {slow:.2})")
-    } else {
-        String::new()
     }
 }
 
@@ -569,8 +304,8 @@ fn machine() -> (String, usize) {
     (cpu, cpus)
 }
 
-fn budget_at(budget: &Value, path: &[&str]) -> Option<f64> {
-    let mut v = budget;
+fn target_at(targets: &Value, path: &[&str]) -> Option<f64> {
+    let mut v = targets;
     for p in path {
         v = v.get(p)?;
     }
@@ -585,56 +320,12 @@ fn size_name(size: usize) -> &'static str {
     }
 }
 
-fn redact_bench_body(size: usize, n: usize, set: &[String], hits: bool) -> Vec<u8> {
-    if hits {
-        fixtures::gen_body(size as u64 + n as u64, size, set).0
-    } else {
-        fixtures::gen_body(size as u64, size, &[]).0
-    }
-}
-
-/// Two consecutive requests of one conversation: turn N, about `size` bytes, and turn N+1,
-/// which repeats it and adds one exchange (user text, assistant text and tool call, tool
-/// result). As Claude Code sends them, the last content block of the last message carries the
-/// `cache_control` marker, which moves to the new last message in turn N+1. Built from the
-/// redaction benchmark's messages, with hits, and serialised compactly as SDKs do.
-fn next_turn(n: usize, set: &[String], size: usize) -> (Vec<u8>, Vec<u8>) {
-    let full = fixtures::gen_body(
-        (size + (size >> 2)) as u64 + n as u64,
-        size + (size >> 2),
-        set,
-    )
-    .0;
-    let mut doc: Value = serde_json::from_slice(&full).unwrap();
-    let messages = doc["messages"].as_array().cloned().unwrap();
-    let render = |doc: &mut Value, upto: usize| {
-        let mut m = messages[..upto].to_vec();
-        if let Some(last) = m
-            .last_mut()
-            .and_then(|x| x["content"].as_array_mut())
-            .and_then(|c| c.last_mut())
-        {
-            last["cache_control"] = json!({"type": "ephemeral"});
-        }
-        doc["messages"] = Value::Array(m);
-        serde_json::to_vec(doc).unwrap()
-    };
-    // Turn N ends with a tool result (a user message), like an agent loop's requests.
-    let mut k = 3;
-    while k + 3 <= messages.len() && render(&mut doc, k + 3).len() <= size {
-        k += 3;
-    }
-    let prev = render(&mut doc, k);
-    let next = render(&mut doc, (k + 3).min(messages.len()));
-    (prev, next)
-}
-
 fn main() {
     let quick = std::env::var_os("SCRIM_LLM_BENCH_QUICK").is_some();
-    let budget_path = std::env::var("SCRIM_LLM_BUDGET").unwrap_or_else(|_| {
-        concat!(env!("CARGO_MANIFEST_DIR"), "/benches/budget.json").to_string()
+    let targets_path = std::env::var("SCRIM_LLM_TARGETS").unwrap_or_else(|_| {
+        concat!(env!("CARGO_MANIFEST_DIR"), "/benches/targets.json").to_string()
     });
-    let budget: Value = serde_json::from_slice(&std::fs::read(&budget_path).unwrap()).unwrap();
+    let targets: Value = serde_json::from_slice(&std::fs::read(&targets_path).unwrap()).unwrap();
     let rounds = std::env::var("SCRIM_PERF_ROUNDS")
         .ok()
         .and_then(|s| s.parse().ok())
@@ -646,14 +337,13 @@ fn main() {
     let (cpu, cpus) = machine();
     let mut report = Report {
         measurements: Vec::new(),
-        failures: Vec::new(),
-        speed: speed_for(&budget, &cpu),
+        misses: Vec::new(),
     };
     let mut rng = Rng(0x5c41_1d00_c0ff_ee01);
     let ms = 1e3;
     let us = 1e6;
 
-    println!("# scrim latency gate\n");
+    println!("# scrim latency report\n");
     println!(
         "- machine: {cpu}, {cpus} logical CPUs, {} {}",
         std::env::consts::OS,
@@ -669,20 +359,7 @@ fn main() {
             "release"
         }
     );
-    println!("- budget: {budget_path}");
-    match report.speed {
-        None if budget.get("speed").is_some() => {
-            println!("- speed: budgets are not stretched (this CPU is not in speed.cpus)");
-        }
-        None => {}
-        Some(Speed {
-            reference,
-            factor,
-            cap,
-        }) => println!(
-            "- speed: this CPU's budgets are the written ones times {factor}, and its usual calibration time is {reference} µs; a measurement whose rounds' median calibration time is longer has its budget stretched by that ratio too, up to {cap}x; the tables show the budgets as configured, a failure and the JSON field \"slowdown\" show the stretch"
-        ),
-    }
+    println!("- targets: {targets_path}");
     println!(
         "- method: {rounds} rounds per measurement; each value is the median of the rounds' nearest-rank p50 or p99. {}",
         if filter {
@@ -751,12 +428,12 @@ fn main() {
         )
     };
     let mut out = Vec::with_capacity(1 << 16);
-    let limit = budget_at(&budget, &["chunk_p99_us"]);
+    let limit = target_at(&targets, &["chunk_p99_us"]);
 
     // ---- Proxy overhead, pass-through engine.
     if want("passthrough") {
         println!(
-            "## Proxy overhead, pass-through engine\n\nWhat the LLM proxy adds on its own: codec plan, segmenting at verbatim spans, copying, guard hand-off.\n\n| body | p50 | p99 | budget (p99) | dropped |\n|---|---|---|---|---|"
+            "## Proxy overhead, pass-through engine\n\nWhat the LLM proxy adds on its own: codec plan, segmenting at verbatim spans, copying, guard hand-off.\n\n| body | p50 | p99 | target (p99) | dropped |\n|---|---|---|---|---|"
         );
         let mut empty = Fixture::new(&[]);
         empty.fast_guard = true;
@@ -774,7 +451,7 @@ fn main() {
                 std::hint::black_box(o);
                 d
             });
-            let b = budget_at(&budget, &["proxy_overhead_p99_ms", name]);
+            let b = target_at(&targets, &["proxy_overhead_p99_ms", name]);
             println!(
                 "| {name} ({} B) | {:.3} ms | {:.3} ms | {} | {} |",
                 body.len(),
@@ -796,7 +473,7 @@ fn main() {
     // ---- Proxy overhead with the production engine.
     if want("overhead") {
         println!(
-            "\n## Proxy overhead, production engine\n\nThe same with the production engine wired in (1,000 secrets, one hit per ~4 KB tool result), less the time spent inside its redactor and guard.\n\n| body | p50 | p99 | budget (p99) | dropped |\n|---|---|---|---|---|"
+            "\n## Proxy overhead, production engine\n\nThe same with the production engine wired in (1,000 secrets, one hit per ~4 KB tool result), less the time spent inside its redactor and guard.\n\n| body | p50 | p99 | target (p99) | dropped |\n|---|---|---|---|---|"
         );
         let (eng1k_timed, spent) = timed(&engine(core1k, 1000));
         for &size in sizes {
@@ -813,7 +490,7 @@ fn main() {
                 std::hint::black_box(o);
                 d.saturating_sub(Duration::from_nanos(spent.load(Ordering::Relaxed)))
             });
-            let b = budget_at(&budget, &["proxy_overhead_p99_ms", name]);
+            let b = target_at(&targets, &["proxy_overhead_p99_ms", name]);
             println!(
                 "| {name} ({} B) | {:.3} ms | {:.3} ms | {} | {} |",
                 body.len(),
@@ -835,7 +512,7 @@ fn main() {
     // ---- Added request latency through the proxy, production engine.
     if want("request") {
         println!(
-            "\n## Added request latency, production engine\n\n`outgoing::prepare` with the `scrim-redact` redactor and guard, on the redaction benchmark's request bodies (prose, code, logs, env files, base64 blobs; one hit per 4 KiB). Each body is seen for the first time: the guard's verdict cache is cleared before every sample, so every byte is checked and the cache's own cost (cuts, hashes) is included.\n\n| secrets | body | hits | p50 | p99 | budget (p99) | dropped |\n|---|---|---|---|---|---|---|"
+            "\n## Added request latency, production engine\n\n`outgoing::prepare` with the `scrim-redact` redactor and guard, on the redaction benchmark's request bodies (prose, code, logs, env files, base64 blobs; one hit per 4 KiB). Each body is seen for the first time: the guard's verdict cache is cleared before every sample, so every byte is checked and the cache's own cost (cuts, hashes) is included.\n\n| secrets | body | hits | p50 | p99 | target (p99) | dropped |\n|---|---|---|---|---|---|---|"
         );
         for (n, set, c) in &cores {
             let (n, set) = (*n, set.as_slice());
@@ -856,7 +533,10 @@ fn main() {
                         std::hint::black_box(o);
                         d
                     });
-                    let b = budget_at(&budget, &["engine", "request_p99_ms", name, &n.to_string()]);
+                    let b = target_at(
+                        &targets,
+                        &["engine", "request_p99_ms", name, &n.to_string()],
+                    );
                     println!(
                         "| {n} | {name} | {hits} | {:.3} ms | {:.3} ms | {} | {} |",
                         r.p50(),
@@ -882,7 +562,7 @@ fn main() {
     // ---- An agent's next turn: the previous request again plus a new exchange.
     if want("turn") {
         println!(
-            "\n## Next turn of a conversation, production engine\n\n`outgoing::prepare` on turn N+1 of a conversation right after turn N: turn N is a 1 MB Anthropic Messages body (the redaction benchmark's messages, with hits), turn N+1 repeats it, moves the `cache_control` marker to its new last message as Claude Code does, and adds one exchange (user text, assistant text and tool call, tool result). The guard's verdict cache is cleared before turn N, which is not timed.\n\n| secrets | turn N | turn N+1 | new bytes | p50 | p99 | budget (p99) | dropped |\n|---|---|---|---|---|---|---|---|"
+            "\n## Next turn of a conversation, production engine\n\n`outgoing::prepare` on turn N+1 of a conversation right after turn N: turn N is a 1 MB Anthropic Messages body (the redaction benchmark's messages, with hits), turn N+1 repeats it, moves the `cache_control` marker to its new last message as Claude Code does, and adds one exchange (user text, assistant text and tool call, tool result). The guard's verdict cache is cleared before turn N, which is not timed.\n\n| secrets | turn N | turn N+1 | new bytes | p50 | p99 | target (p99) | dropped |\n|---|---|---|---|---|---|---|---|"
         );
         for (n, set, c) in &cores {
             let (n, set) = (*n, set.as_slice());
@@ -905,8 +585,8 @@ fn main() {
                 std::hint::black_box(o);
                 d
             });
-            let b = budget_at(
-                &budget,
+            let b = target_at(
+                &targets,
                 &["engine", "next_turn_p99_ms", "1MB", &n.to_string()],
             );
             println!(
@@ -932,7 +612,7 @@ fn main() {
     // ---- The redaction core on its own.
     if want("core") {
         println!(
-            "\n## Redaction core (`scrim-redact`)\n\n`Snapshot::protect` per 1 MB request seen for the first time (redaction and guard, both split over threads for large bodies, as the tool proxy runs them), `Redactor::redact` throughput on one core, and `BlockRestorer` per streamed text chunk.\n\n| measurement | secrets | p50 | p99 | budget | dropped |\n|---|---|---|---|---|---|"
+            "\n## Redaction core (`scrim-redact`)\n\n`Snapshot::protect` per 1 MB request seen for the first time (redaction and guard, both split over threads for large bodies, as the tool proxy runs them), `Redactor::redact` throughput on one core, and `BlockRestorer` per streamed text chunk.\n\n| measurement | secrets | p50 | p99 | target | dropped |\n|---|---|---|---|---|---|"
         );
         for (n, set, c) in &cores {
             let size = 1 << 20;
@@ -950,7 +630,7 @@ fn main() {
                     std::hint::black_box(len);
                     d
                 });
-                let b = budget_at(&budget, &["core", "protect_p99_ms", "1MB", &n.to_string()]);
+                let b = target_at(&targets, &["core", "protect_p99_ms", "1MB", &n.to_string()]);
                 let h = if hits { "hits" } else { "clean" };
                 println!(
                     "| protect 1MB {h} | {n} | {:.3} ms | {:.3} ms | {} | {} |",
@@ -976,7 +656,10 @@ fn main() {
                 t.elapsed()
             });
             let mbps: Vec<f64> = r.p50.iter().map(|s| body.len() as f64 / 1e6 / s).collect();
-            let min = budget_at(&budget, &["core", "redact_min_mbps", "1MB", &n.to_string()]);
+            let min = target_at(
+                &targets,
+                &["core", "redact_min_mbps", "1MB", &n.to_string()],
+            );
             println!(
                 "| redact throughput 1MB hits, one core | {n} | {:.0} MB/s | - | {} | {} |",
                 median(&mbps),
@@ -986,7 +669,6 @@ fn main() {
             report.throughput(
             &format!("core/redact_throughput/{n}/1MB"),
             &mbps,
-            &r.cal,
             min,
             json!({"body_bytes": body.len(), "secrets": n, "hits": true, "body": "redact-bench", "threads": 1}),
         );
@@ -1027,7 +709,7 @@ fn main() {
             i += 1;
             d
         });
-        let b = budget_at(&budget, &["chunk_p99_us"]);
+        let b = target_at(&targets, &["chunk_p99_us"]);
         println!(
             "| restore per chunk | 1000 | {:.2} µs | {:.2} µs | {} | {} |",
             r.p50(),
@@ -1065,7 +747,7 @@ fn main() {
             d
         });
         println!(
-            "| events | chunks | output bytes | p50 per chunk | p99 per chunk | budget (p99) | dropped |\n|---|---|---|---|---|---|---|"
+            "| events | chunks | output bytes | p50 per chunk | p99 per chunk | target (p99) | dropped |\n|---|---|---|---|---|---|---|"
         );
         println!(
             "| {events} | {} | {bytes} | {:.2} µs | {:.2} µs | {} | {} |",
@@ -1087,7 +769,7 @@ fn main() {
     // ---- Metrics on and off.
     if want("metrics") {
         println!(
-            "\n## Metrics overhead (production engine, 1,000 secrets, hits, metrics off vs on)\n\n| path | off p50 | off p99 | on p50 | on p99 | p50 delta | budget (p99) |\n|---|---|---|---|---|---|---|"
+            "\n## Metrics overhead (production engine, 1,000 secrets, hits, metrics off vs on)\n\n| path | off p50 | off p99 | on p50 | on p99 | p50 delta | target (p99) |\n|---|---|---|---|---|---|---|"
         );
         let metrics = LlmMetrics::default();
         let snap1k = engine(core1k, 1000);
@@ -1119,7 +801,7 @@ fn main() {
                 std::hint::black_box(o);
                 d
             });
-            let b = budget_at(&budget, &["engine", "request_p99_ms", "1MB", "1000"]);
+            let b = target_at(&targets, &["engine", "request_p99_ms", "1MB", "1000"]);
             println!(
                 "| request 1MB | {:.3} ms | {:.3} ms | {:.3} ms | {:.3} ms | {:+.1} µs | {} |",
                 off.p50(),
@@ -1181,69 +863,40 @@ fn main() {
         }
     }
 
-    websocket_messages(&budget, quick, rounds, &mut report.failures);
+    websocket_messages(&targets, quick, rounds, &mut report.misses);
 
     println!();
-    let pass = report.failures.is_empty();
     if let Ok(path) = std::env::var("SCRIM_PERF_JSON") {
         let doc = json!({
-            "schema": 1,
-            "gate": "scrim-llm latency_gate",
+            "schema": 2,
+            "report": "scrim-llm latency_report",
             "version": version(),
             "profile": if cfg!(debug_assertions) { "debug" } else { "release" },
             "runner": runner,
             "machine": {"cpu": cpu, "logical_cpus": cpus, "os": std::env::consts::OS, "arch": std::env::consts::ARCH},
             "method": {"rounds": rounds, "statistic": "median over rounds of nearest-rank p50 and p99", "run_queue_filter": filter, "quick": quick},
-            "budget_file": budget_path,
-            "pass": pass,
-            "failures": report.failures,
-            "first_run_failures": first_run_failures(),
+            "targets_file": targets_path,
+            "misses": report.misses,
             "measurements": report.measurements,
         });
         std::fs::write(&path, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
         println!("Results written to {path}.\n");
     }
-    if pass {
-        println!("All budgets met.");
-        return;
-    }
-    if first_run_failures().is_none() && std::env::var("SCRIM_PERF_CONFIRM").as_deref() != Ok("0") {
-        for f in &report.failures {
-            println!("MISSED (confirming): {f}");
-        }
+    if report.misses.is_empty() {
+        println!("Every target met.");
+    } else {
         println!(
-            "\nA budget was missed; measuring everything again to tell a busy runner from a slower build.\n"
+            "Targets missed on this machine (reported, not gated; docs/performance.md says how to read them):\n"
         );
-        confirm(&report.failures);
+        for m in &report.misses {
+            println!("- {m}");
+        }
     }
-    for f in &report.failures {
-        println!("BUDGET EXCEEDED: {f}");
-    }
-    std::process::exit(1);
 }
 
 /// The release being measured: `SCRIM_VERSION` (set by the release workflow), else the crate's.
 fn version() -> String {
     std::env::var("SCRIM_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_string())
-}
-
-/// In the confirm run, the misses of the first run.
-fn first_run_failures() -> Option<Vec<String>> {
-    std::env::var("SCRIM_PERF_FIRST_RUN_FAILURES")
-        .ok()
-        .map(|s| s.lines().map(str::to_string).collect())
-}
-
-/// Runs the gate again in a fresh process and exits with its status.
-fn confirm(failures: &[String]) -> ! {
-    use std::io::Write;
-    std::io::stdout().flush().unwrap();
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(std::env::args_os().skip(1))
-        .env("SCRIM_PERF_FIRST_RUN_FAILURES", failures.join("\n"))
-        .status()
-        .unwrap();
-    std::process::exit(status.code().unwrap_or(1));
 }
 
 /// Round trips of one text message on `c`, sorted.
@@ -1267,17 +920,18 @@ where
     v
 }
 
-/// WebSocket message budget (performance spec, "WebSocket message budget").
+/// WebSocket message latency against its target (performance spec, "WebSocket message
+/// budget").
 fn websocket_messages(
-    budget: &serde_json::Value,
+    targets: &serde_json::Value,
     quick: bool,
     rounds: usize,
-    failures: &mut Vec<String>,
+    misses: &mut Vec<String>,
 ) {
     use scrim_llm::testing::FakeWsUpstream;
     use scrim_llm::{Provider, Proxy, ProxyConfig, RouteConfig, SnapshotCell};
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-    let Some(limit) = budget["websocket_message_p99_ms"].as_f64() else {
+    let Some(limit) = targets["websocket_message_p99_ms"].as_f64() else {
         return;
     };
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -1350,7 +1004,7 @@ fn websocket_messages(
     let ms = |d: Duration| d.as_secs_f64() * 1e3;
     let added = ms(via.saturating_sub(direct));
     println!(
-        "\n## WebSocket messages (4 KB Realtime event, 1,000 secrets)\n\n| via proxy p99 | direct p99 | added p99 | budget |\n|---|---|---|---|"
+        "\n## WebSocket messages (4 KB Realtime event, 1,000 secrets)\n\n| via proxy p99 | direct p99 | added p99 | target |\n|---|---|---|---|"
     );
     println!(
         "| {:.3} ms | {:.3} ms | {added:.3} ms | {limit} ms |",
@@ -1358,8 +1012,8 @@ fn websocket_messages(
         ms(direct)
     );
     if added > limit {
-        failures.push(format!(
-            "websocket message added p99: {added:.3} ms > {limit} ms"
+        misses.push(format!(
+            "websocket message added p99: {added:.3} ms > target {limit} ms"
         ));
     }
 }

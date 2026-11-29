@@ -38,7 +38,8 @@ name: Fuzz
 #
 # GitHub-hosted: libFuzzer with AddressSanitizer needs no podman but does need
 # the runner's full address space, which the ho-z10 pods do not promise, and
-# ho-z10 measures the latency gate, which an hour of fuzzing would disturb.
+# ho-z10 measures the release latency report, which an hour of fuzzing would
+# disturb.
 # scripts/fuzz.sh pins the nightly toolchain by date (Renovate's
 # custom.rust-nightly datasource, renovate.json), installed through rustup,
 # which scripts/ci-setup-rust.sh provides, and cargo-fuzz as its release

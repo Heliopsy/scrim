@@ -1,0 +1,21 @@
+{
+  "comment": "Thresholds of the pull request performance gate (scripts/perfgate/compare.sh, benches/hot_paths.rs, docs/performance.md). The head and its merge base are built and measured in the same job. Counts are deterministic: on ubuntu-24.04 hosted runners and a laptop, repeated Cachegrind runs of the same build agree within 0.08% on the streamed chunk row and 0.03% on every other (the design of openspec/changes/perf-gate-merge-base records the measurements), and allocations and bytes do not move at all, so a row fails on an instruction increase above max_increase. Allocations fail above max_increase and min_increase together, so a row with a handful of allocations does not fail on one more. Timing fails a row only when the whole confidence interval of head/base is above 1 + slower_by.",
+  "instructions": {
+    "max_increase": 0.01
+  },
+  "allocations": {
+    "max_increase": 0.02,
+    "min_increase": 4
+  },
+  "bytes": {
+    "max_increase": 0.02,
+    "min_increase": 65536
+  },
+  "time": {
+    "rounds": 10,
+    "slower_by": 0.1,
+    "confidence": 0.95,
+    "resamples": 10000,
+    "seed": 1
+  }
+}
