@@ -32,9 +32,10 @@ daemon `scrim run` starts for its session when none runs.
 scrim proxy
 ```
 
-It listens on `$XDG_RUNTIME_DIR/scrim/api.sock` (setting `api.socket`; the system service uses
-`/run/scrim/api.sock`) and serves the human entry page on a free loopback port (setting
-`entry.listen`). Check what identity a process gets:
+It listens on `api.sock` in the [runtime directory](running.md#runtime-directory):
+`$XDG_RUNTIME_DIR/scrim/api.sock`, or `$TMPDIR/scrim-<uid>/api.sock` when `$XDG_RUNTIME_DIR` is
+unset (setting `api.socket`; the system service uses `/run/scrim/api.sock`). It serves the human
+entry page on a free loopback port (setting `entry.listen`). Check what identity a process gets:
 
 ```sh test proxied
 scrim api whoami
@@ -182,8 +183,9 @@ there and refuses the write when it may not, or when the agent has no identity f
 
 Stores that cannot check a write without writing (`awssm`, `ssm`, `azkv`, `infisical`, `doppler`,
 `onepassword`) take it with scrim's own identity once the rules allow it, unless
-`identity.refuse-unchecked-writes` names them. Stores without per-agent identity are written with
-scrim's own identity, as before. `identity.skip-agent-write-checks` (weakening) turns the check off.
+`identity.refuse-unchecked-writes` names the store instance (`*` for all of them). Stores without
+per-agent identity are written with scrim's own identity, as before.
+`identity.skip-agent-write-checks` (weakening) turns the check off.
 
 ### secret_gen
 
