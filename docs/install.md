@@ -182,6 +182,8 @@ What runs on Windows:
   the agent API and `scrim mcp`.
 - `scrim run` with the base URL and forward proxy modes, session tokens and the CA trust variables.
   Start it from a shell; there is no `scrim install` service unit on Windows yet.
+- Configuration reloads through `config.watch` (on by default) or a restart: Windows has no
+  `SIGHUP`, and the admin API has no reload call.
 
 Where scrim keeps its files: when `HOME` is unset, scrim uses `%USERPROFILE%` for it, so the
 configuration is `%USERPROFILE%\.config\scrim\config.yaml` and state is under
@@ -286,7 +288,8 @@ Use a named volume rather than a host directory: rootless podman maps the contai
 a subordinate UID that cannot write a directory owned by your user.
 
 `scrim` starts its data plane from memory (`memfd_create`). Where the kernel forbids executing
-memfds (`vm.memfd_noexec=2`), it falls back to a hash-checked file under `$XDG_RUNTIME_DIR`; give it
+memfds (`vm.memfd_noexec=2`), it falls back to a hash-checked file under `$XDG_RUNTIME_DIR/scrim` (the user cache directory
+without `$XDG_RUNTIME_DIR`); give it
 a tmpfs owned by the container user then, for example
 `--tmpfs /run/scrim:rw,exec,mode=0700,U -e XDG_RUNTIME_DIR=/run/scrim` (`U` chowns it to the
 container user; podman 4.9 rejects `uid=`).

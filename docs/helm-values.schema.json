@@ -1058,7 +1058,7 @@
                 },
                 "unreachable": {
                   "type": "string",
-                  "description": "When no valid answer can be had (responder down, error, bad signature): `fail-closed` refuses the certificate, `soft-fail` accepts it as if OCSP were off. A revoked or unknown answer always refuses.",
+                  "description": "When no valid answer can be had (responder down or slow, error status, bad signature, stale response): `fail-closed` refuses the certificate unless a current CRL covers it, `soft-fail` accepts it and logs a warning. A revoked answer always refuses; an unknown one refuses unless a current CRL covers the certificate.",
                   "enum": [
                     "fail-closed",
                     "soft-fail"

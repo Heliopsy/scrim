@@ -535,10 +535,13 @@ covers it and neither says it is revoked:
 | none | unknown, or no responder | `revocation status unknown` |
 | none | no valid answer | `ocsp unavailable`, or accepted with `soft-fail` |
 
-`identity.client-certificates.ocsp.unreachable` decides the last row. `fail-closed` (the default)
-refuses: a check that passes whenever the responder is down checks nothing against an attacker who
-can block it. `soft-fail` accepts and logs a warning, for responders you do not trust to stay up.
-Revoked and unknown answers refuse either way. `ocsp.timeout` (5s, at most 10s) bounds each request;
+`identity.client-certificates.ocsp.unreachable` decides the last row. No valid answer means the
+responder could not be reached within `ocsp.timeout`, answered with an HTTP or OCSP error, or sent
+a response that does not verify or is past its next update. `fail-closed` (the default) refuses: a
+check that passes whenever the responder is down checks nothing against an attacker who can block
+it. `soft-fail` accepts and logs a warning, for responders you do not trust to stay up. It does not
+change the other rows: a revoked answer refuses, and an unknown answer refuses unless a current CRL
+covers the certificate. `ocsp.timeout` (5s, at most 10s) bounds each request;
 the requests for one chain run in parallel.
 
 Where the check runs: the data plane terminates TLS and checks CRLs in the handshake as before. With

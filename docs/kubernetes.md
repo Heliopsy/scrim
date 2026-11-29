@@ -665,8 +665,8 @@ identity:
   overrides the one the certificate names). The requests go from scrim's pod, through
   `upstreamProxy` when it is set; with `networkPolicy.enabled` the chart allows them with
   `networkPolicy.ocspEgress` (port 80 anywhere by default; narrow it, or empty it when the proxy
-  carries them). `ocsp.unreachable: soft-fail` accepts a certificate when no responder answers;
-  the default `fail-closed` refuses it.
+  carries them). `ocsp.unreachable: soft-fail` accepts a certificate when its responder gives no
+  valid answer; the default `fail-closed` refuses it unless a current CRL covers it.
 - With `edge.enabled`, the edge listener also accepts a forwarder that presents a certificate
   (`edge-forwarder.client-cert-file`) instead of the pod's token. The forwarder the chart injects
   always sends the token ([edge-forwarder.md](edge-forwarder.md#the-channel)).

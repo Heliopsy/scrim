@@ -687,8 +687,10 @@ set
 ## Which scrim serves the run
 
 With neither `admin.url` nor `api.socket` set, `scrim run` looks for this user's daemon (its admin
-socket, `$XDG_RUNTIME_DIR/scrim/admin.sock`), then for the system service's agent API at
-`/run/scrim/api.sock` ([service.md](service.md#how-agents-find-the-service)). With either setting
+socket, `admin.sock` in the [runtime directory](running.md#runtime-directory), which is
+`$XDG_RUNTIME_DIR/scrim`, or `$TMPDIR/scrim-<uid>` without `$XDG_RUNTIME_DIR`), then for the
+system service's agent API at `/run/scrim/api.sock`
+([service.md](service.md#how-agents-find-the-service)). With either setting
 given it skips the system service and asks only the daemon behind `admin.url` (by default this
 user's admin socket). When one runs, the agent uses it and it keeps running after the
 agent exits; a system service that does not answer or is not ready is an error. When none runs,

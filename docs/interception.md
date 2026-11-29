@@ -48,7 +48,7 @@ These settings come up throughout. Each has a config key, a `SCRIM_*` variable a
 | `proxy.socket` | empty (off) | the same LLM proxy on a Unix socket |
 | `proxy.forward-listen` | `127.0.0.1:9791` | forward proxy (`CONNECT` with TLS interception); empty turns it off |
 | `tool-proxy.listen` | empty (off) | the HTTPS tool proxy on its own |
-| `api.socket` | `$XDG_RUNTIME_DIR/scrim/api.sock` | local agent API, used by `scrim mcp` and `scrim secret` |
+| `api.socket` | `api.sock` in the [runtime directory](running.md#runtime-directory) (`$XDG_RUNTIME_DIR/scrim`, else `$TMPDIR/scrim-<uid>`) | local agent API, used by `scrim mcp` and `scrim secret` |
 | `proxy.upstream.anthropic` | `https://api.anthropic.com` | where redacted Anthropic requests go |
 | `proxy.upstream.openai` | `https://api.openai.com` | where redacted OpenAI requests go |
 | `proxy.upstream.gemini` | `https://generativelanguage.googleapis.com` | where redacted Gemini API requests go |
@@ -109,8 +109,8 @@ scrim run --print-env -- claude      # show what would be set, start nothing
 
 `scrim run` finds the scrim already running for your user or starts one, waits until its data
 plane is ready to redact, mints a session token bound to its own process tree, creates a session
-directory under `$XDG_RUNTIME_DIR/scrim/run/` and starts the agent. When the agent exits the
-session is revoked and the directory removed.
+directory under `run/` in the [runtime directory](running.md#runtime-directory) and starts the
+agent. When the agent exits the session is revoked and the directory removed.
 
 What it sets, in short:
 
