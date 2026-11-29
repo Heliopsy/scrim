@@ -24,8 +24,8 @@ scrim is a local proxy that replaces every known secret value in an agent's requ
 placeholder before they reach the model provider, and puts the real credential back only on
 connections to the hosts it belongs to.
 
-This README describes scrim 1.0. What it does not protect against is in
-[docs/limitations.md](docs/limitations.md).
+This README describes the `main` branch; [CHANGELOG.md](CHANGELOG.md) lists what each release
+added. What scrim does not protect against is in [docs/limitations.md](docs/limitations.md).
 
 ## The problem
 
@@ -139,7 +139,9 @@ read on your machine (see [What scrim does not protect](#what-scrim-does-not-pro
 - Deterministic placeholders with a versioned key. Placeholders made before a key rotation keep
   resolving.
 - An independent guard over the exact outgoing bytes that decodes transforms the redactor does not
-  attempt, then repairs or refuses.
+  attempt, then repairs or refuses. By default it also reads look-alike Unicode, values spelled out
+  as NATO, digit and symbol words, and pieces of a value spread over one request; base85 and
+  compressed data are read when `redaction.guard.enable` names them.
 - Fail closed: a redaction or guard error refuses the request. There is no unredacted fallback.
 - Unknown request fields are redacted by default. Thinking blocks, signatures and encrypted
   reasoning pass byte-identical.
@@ -217,8 +219,10 @@ and bulk prefix mapping.
 - `secret_ask_human` opens a local entry page where a person types the value. The agent only
   learns whether it was stored.
 - `scrim secret put <ref> --stdin` stores a value from a pipe without echoing it.
-- Both talk to the local agent API (`scrim api serve`). Register the MCP server with
-  `claude mcp add scrim -- scrim mcp`; [docs/agent-tools.md](docs/agent-tools.md) covers Codex.
+- Both talk to the local agent API, which the daemon serves (`scrim proxy`, a service from
+  `scrim install`, or the daemon `scrim run` starts for its session). Register the MCP server with
+  `claude mcp add scrim -- scrim mcp`; [docs/agent-tools.md](docs/agent-tools.md) covers Codex and
+  OpenCode.
 - The caller's identity comes from Unix socket peer credentials, the session token `scrim run`
   mints or a Kubernetes service account token, never from a tool argument. scrim can also issue
   its own identity tokens and log in to a store as each agent by token exchange, so a store's own
@@ -285,14 +289,15 @@ and bulk prefix mapping.
 
 Download the archive for your platform and the checksum files from the
 [latest release](https://github.com/heliopsy/scrim/releases/latest), check the signature over
-`checksums.txt`, then check the archive against it:
+`checksums.txt`, then check the archive against it. Replace `X\.Y\.Z` with the version you
+downloaded, dots escaped (`1\.3\.0`):
 
 <!-- docs-test: skip: verifies the release files downloaded from GitHub; docs/install.md has the full steps -->
 
 ```sh
 cosign verify-blob \
   --bundle checksums.txt.sigstore.json \
-  --certificate-identity-regexp '^https://github\.com/Heliopsy/scrim/\.github/workflows/release\.yaml@' \
+  --certificate-identity-regexp '^https://github\.com/Heliopsy/scrim/\.github/workflows/release\.yaml@refs/(heads/main|tags/vX\.Y\.Z)$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   checksums.txt
 sha256sum --check --ignore-missing checksums.txt
@@ -367,11 +372,11 @@ suite against your setup, see [docs/leak-assurance.md](docs/leak-assurance.md).
 | Wrapper | `scrim run -- <agent>` sets everything for one process |
 | Base URL | the agent's provider base URL points at scrim |
 | Forward proxy | `HTTPS_PROXY` with TLS interception, provider and tool traffic on one listener |
-| Transparent (nftables) | redirect per UID or cgroup, direct egress denied (`scrim install --transparent`) |
+| Transparent (nftables) | redirect per UID or cgroup, direct egress denied (`scrim install --system --transparent`) |
 | Managed agent settings | the agent's managed settings pin the endpoint to scrim (`scrim install --managed-settings`) |
 | Kubernetes injection | injection by label, with a NetworkPolicy (Helm chart and Kyverno) |
-| Transparent (eBPF) | cgroup connect hooks, privileged loader (`scrim ebpf attach`) |
-| DNS override | provider hostnames resolve to scrim (`scrim install --dns`) |
+| Transparent (eBPF) | cgroup connect hooks, privileged loader (`scrim install --system --ebpf`, or `scrim ebpf attach`) |
+| DNS override | provider hostnames resolve to scrim (`scrim install --system --dns`) |
 | Agent hooks | the agent's hooks call scrim; reported as partial protection (`scrim install --hooks`) |
 
 The wrapper, base URL and forward proxy modes rely on the agent using the settings it is given. The
@@ -428,10 +433,14 @@ The model, the agent, the agent's tools and anything they fetch from the network
 
 - The agent's local transcript, memory and history files. scrim protects the wire, not the agent's
   disk.
-- Text rendered into image pixels (no OCR), and attachments referenced by URL, which scrim does
-  not fetch.
-- Transforms outside the bypass matrix, such as look-alike Unicode, spelled-out values, compressed
-  or base85 content, and values the agent splits across fields or requests.
+- Text rendered into image pixels (no OCR). Attachments referenced by URL are fetched and scanned,
+  but without the agent's credentials, so a URL that needs them fails.
+- Transforms the guard does not read: spelling in other languages, look-alikes outside Unicode's
+  Cyrillic, Greek, Armenian and Latin confusables, and encodings of encodings beyond the listed
+  ones. Compressed and base85 content are read only when `redaction.guard.enable` names them.
+- Values the agent splits across requests. Each request is checked alone, so only a piece of at
+  least half the value is caught; within one request, pieces of at least the minimum length are
+  joined.
 - Secrets that no configured store holds and the fallback detectors miss.
 - Fragments of values shorter than the minimum length (8 bytes by default). Those are matched only
   whole.
@@ -509,7 +518,7 @@ veil's per-tool policy.
 | [docs/kubernetes.md](docs/kubernetes.md) | The Helm chart, injection, identity and scaling |
 | [docs/leak-assurance.md](docs/leak-assurance.md) | The leak suite, the bypass matrix, the end-to-end matrix and published results |
 | [docs/limitations.md](docs/limitations.md) | What scrim does not protect against |
-| [ROADMAP.md](ROADMAP.md) | Decided work not yet scheduled: OCR, remote attachments, Windows parity, notarised macOS, live store checks |
+| [ROADMAP.md](ROADMAP.md) | Decided work not yet shipped: OCR, values split across requests, next-turn latency, Windows parity, notarised macOS, live store checks |
 | [docs/performance.md](docs/performance.md) | The latency gate, its budgets, the regression check and how to reproduce the numbers |
 
 The behaviour contract is one OpenSpec spec per capability in [`openspec/specs`](openspec/specs/).
