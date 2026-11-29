@@ -148,13 +148,15 @@ dropped keeps them all and is reported as busy, so a saturated machine shows as 
 high numbers.
 
 The spec's added latency targets (5 ms for 1 MB with 1,000 secrets, 10 ms with 10,000) apply to
-the next-turn measurement, which is what an agent sends. On ho-z10 it takes 3.9 to 8.8 ms at the
-median and 4.7 to 12 ms at p99 across runs, so the 5 ms target is not met reliably there; about
-1 ms of it is the guard, the rest the codec's JSON plan and the redactor over the whole body. On a
-Xeon W-2295 workstation the same measurement is 3.7 to 5 ms at the median. A body seen for the
-first time goes through every guard decoder: 7.6 to 21 ms at the median on ho-z10 before #188,
-against the 40 ms request and 30 ms protect targets; with 10,000 secrets the targets are 60 and
-45 ms, because the guard transforms #188 turned on by default cost the most there.
+the next-turn measurement, which is what an agent sends. In #183's runs on ho-z10 it took 3.9,
+4.6 and 5.5 ms at the median and 4.7, 6.8 and 7.8 ms at p99 for 10, 1,000 and 10,000 secrets, so
+the 5 ms target for 1,000 secrets is not met reliably there; about 1 ms of it is the guard, the
+rest the codec's JSON plan and the redactor over the whole body. On a Xeon W-2295 workstation the
+same measurement is 3.7 to 5 ms at the median. A body seen for the first time goes through every
+guard decoder: 7.6 to 21 ms at the median on ho-z10 before #188 (24 to 29 ms before the
+[decoder prefilters](#guard-decoder-prefilters)), against the 40 ms request and 30 ms protect
+targets; with 10,000 secrets the targets are 60 and 45 ms, because the guard transforms #188
+turned on by default cost the most there.
 [limitations.md](limitations.md#implementation) lists this.
 
 ### Trend against the previous release
@@ -188,8 +190,8 @@ new turn, split across the boundary to the old one, and in every encoding the gu
 
 The split-fragments transform joins short pieces of a value from anywhere in one request, so a
 piece in an old segment can complete pieces in new ones. When the new segments hold any piece too
-short to count alone, the guard checks the whole body instead, and a segment holding one is never
-cached. A conversation that carries such a piece is therefore checked whole on every turn, with or
+short to count alone, the guard checks the whole body instead and caches none of that body's
+segments. A conversation that carries such a piece is therefore checked whole on every turn, with or
 without the cache.
 
 The cache holds hashes only, never bytes or values: at most 65,536 per redaction set (about 3 MB),
@@ -201,6 +203,18 @@ whole. `redaction.guard-cache: false` turns it off ([configuration.md](configura
 On the next-turn measurement the guard takes about 0.7 ms of the 3.7 to 5 ms on the workstation
 (finding the cuts, BLAKE3 over the body, the new segments); the rest is the codec plan and the
 redactor over the whole body.
+
+## Guard decoder prefilters
+
+The guard's transform decoders for separated units, byte dumps and base32 (`guard_tx.rs`) only
+look at positions where a run of their kind can start. They first build class bitmaps of the input,
+then skip ahead: a separated-character run cannot start within thirteen bytes of three word bytes
+in a row, a quoted, decimal or `0x` run within nine of seven, a dump starts only at a hex digit or
+space after a line break, quote, `=`, `:` or tab, and a base32 run needs thirteen or more letters,
+digits and joined line breaks with no lower-case letter. The byte-by-byte decoders are kept in
+`guard_tx_ref.rs`, and property tests check that both find the same runs. On bodies split over
+threads, the decoders and the fragment search run on threads of their own. The prefilters change
+how fast the guard is, not what it finds.
 
 ## Reading the published results
 

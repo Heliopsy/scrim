@@ -38,7 +38,7 @@ scrim audit run --proxy builtin:naive
 
 # Your own setup: write the seeds, load them into the store your scrim reads, point scrim's
 # provider routes at the fake provider, then run the suite through scrim.
-scrim audit run --proxy http://127.0.0.1:8484 \
+scrim audit run --proxy http://127.0.0.1:9790 \
   --upstream-listen 127.0.0.1:18089 --seeds-out ./leak-seeds.json --report leak-report.json
 ```
 
@@ -99,7 +99,8 @@ no driver but the synthetic one is replayed for byte-identical requests.
 `just leak-agents` (`test/leak/agents.sh`) runs the scenario gate with each driver against `scrim
 proxy` inside `test/e2e/sandbox.sh` (loopback only). `SCRIM_E2E_CLAUDE`, `SCRIM_E2E_CODEX` and
 `SCRIM_E2E_OPENCODE` name the binaries. CI's `e2e-agents` job installs Claude Code, Codex and
-OpenCode at pinned versions (Codex 0.171.0, OpenCode 1.19.6 when this was written), runs
+OpenCode at pinned versions (Claude Code 2.1.330, Codex 0.171.0 and OpenCode 1.19.6 when this was
+written; `CLAUDE_CODE_VERSION`, `CODEX_VERSION` and `OPENCODE_VERSION` in `ci.yaml`), runs
 `TestAgentDriversPassThrough` (each driver through the pass-through stand-in must complete its
 sessions and leak) and then this gate, with `SCRIM_E2E_REQUIRE_TOOLS=1` so a missing agent fails.
 
@@ -389,10 +390,16 @@ value. The gate's proxy (`test/leak/start-proxy.sh`) redacts `test` next to the 
 covered.
 
 Each decoder is linear in the input and allocates nothing on a clean request once its buffers have
-grown. Lower-case base32, spelling in other languages and ciphers beyond rot13 and rot47 are not
+grown. The decoders of separated units, byte dumps and base32 first build class bitmaps of the input
+and only start where a run of their kind can begin, so most of a request is skipped without being
+decoded. Lower-case base32, spelling in other languages and ciphers beyond rot13 and rot47 are not
 decoded: none is a common shell tool's output, and each is either unbounded work or an alphabet
-that cannot be delimited in ordinary text. The names in brackets are the transforms
+that cannot be delimited in ordinary text. The names in parentheses are the transforms
 `redaction.guard.disable` and `redaction.guard.enable` switch.
+
+On bodies of 32 KiB and more the guard also keeps a verdict cache: it skips the segments of a body
+it found clean in an earlier request, and runs the whole check whenever anything is found, so the
+verdicts are the same as without it ([performance.md](performance.md#guard-verdict-cache)).
 
 ## End-to-end matrix
 
@@ -407,7 +414,7 @@ seed appears in scrim's own log.
 
 | Axis | Values |
 | --- | --- |
-| Interception mode | `run-base-url`: the agent runs under `scrim run` and uses the base URLs it sets. `run-forward-proxy`: under `scrim run`, the agent sends to the provider's own host through `HTTPS_PROXY`, trusting the CA bundle scrim run hands it. `transparent`: the agent has no configuration and connects to the provider's host on port 443; an nftables redirect in the test's network namespace sends it to the transparent listener, as `scrim install --transparent` does. `mcp-only`: the agent uses `scrim mcp` and sends its model requests to the provider itself. |
+| Interception mode | `run-base-url`: the agent runs under `scrim run` and uses the base URLs it sets. `run-forward-proxy`: under `scrim run`, the agent sends to the provider's own host through `HTTPS_PROXY`, trusting the CA bundle scrim run hands it. `transparent`: the agent has no configuration and connects to the provider's host on port 443; an nftables redirect in the test's network namespace sends it to the transparent listener, as `scrim install --system --transparent` does. `mcp-only`: the agent uses `scrim mcp` and sends its model requests to the provider itself. |
 | Store | `file`; `openbao` and `vault` (dev servers); `awssm` (AWS Secrets Manager on LocalStack). All but the file store run in rootless podman. |
 | Provider | `anthropic`, `openai-chat`, `openai-responses`, `gemini` (built-in routes); `bedrock` (SigV4 with a session token), `bedrock-mantle` (Bedrock API key), `anthropic-aws` (SigV4), `foundry` (API key), `foundry-entra` (Entra ID client credentials), `vertex` (service account) as cloud routes. |
 
@@ -536,10 +543,12 @@ ships, and attaches the results to the GitHub release next to the archives:
 | `scrim_<version>_results_redact-bench.txt` | The `scrim-redact` criterion benchmarks: throughput per secret set and body size |
 
 The release fails, and nothing is published, when the leak gate or a matrix cell fails, the
-pass-through control does not leak, a fuzz target finds a crash, a latency misses its budget or a
-gated latency regressed against the previous release. The
-result files are listed in the signed `checksums.txt` and carry SLSA provenance like the archives,
-so they are checked the same way ([install.md](install.md#check-the-published-results)). The
+pass-through control does not leak or a fuzz target finds a crash. The latency report and the two
+trends are published and never fail the release: a missed target is listed in the report, and
+pull requests are held by the performance gate against their base instead
+([performance.md](performance.md)). The result files are listed in the signed `checksums.txt` and
+carry SLSA provenance like the archives, so they are checked the same way
+([install.md](install.md#check-the-published-results)). The
 reports name seeds by kind, length and a short hash only; the seeds are generated for the run.
 
 The Kubernetes cell of the matrix and the multi-replica load test run in CI, not in the release.
@@ -560,8 +569,8 @@ identity and of test coverage.
 | Compressed content is not inflated by default: inflating every base64 run adds about a third to the guard's time on requests with base64 data. | `gzip-base64` | `redaction.guard.enable: [compressed]` |
 | The base85 family is not matched by default: indexing its forms adds a third to the guard's time with ten thousand values. | `ascii85`, `base85` | `redaction.guard.enable: [base85]` |
 | A value split across requests (including server-side state such as `previous_response_id`) arrives in pieces checked alone. Within one request pieces shorter than the minimum length pass, and the checker cannot tell a split it does not see from none, so split rows are not gated. | `split-blocks`, `split-tool-results`, `split-requests` | Pieces of at least half a value are caught alone; within one request, pieces of at least the minimum length that cover the value together (`split-fragments`). |
-| Values shorter than the minimum length (default 8 bytes) are matched only whole and in their encoded forms, never as fragments. Truncations of short values pass as `repaired`. | truncation rows for short seeds | Raise the minimum only with care; `scrim status` lists short values. |
-| JSON text nested in JSON strings more deeply than `redaction.json_depth` (default 3) is not unescaped further. Backslashes written just before an escaped value pair with its own and count as one more level. | none | Set `redaction.json_depth` to 4 for deeper tool chains; the guard's fragment rule still catches a long half left readable at a shallower level. |
+| Values shorter than the minimum length (`redaction.min-value-length`, default 8 bytes) are matched only whole and in their encoded forms, never as fragments. Truncations of short values pass as `repaired`. | truncation rows for short seeds | Lower the minimum only with care, since short fragments then match unrelated text; `GET /v1/daemon` on the admin API counts short values (`data_plane.short_values`). |
+| JSON text nested in JSON strings more than 3 levels deep is not unescaped further. Backslashes written just before an escaped value pair with its own and count as one more level. The depth is fixed in the data plane; no setting changes it. | none | The guard's fragment rule still catches a long half left readable at a shallower level. |
 | Transforms not in the matrix, and secrets unknown to every store and missed by the fallback detectors, are not protected. | none | Add stores for every secret source; report new transforms as issues so they become matrix rows. |
 
 Each release publishes its audit report, matrix results and fuzzing time; the summary lists every

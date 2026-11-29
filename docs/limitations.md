@@ -1,6 +1,6 @@
 # Limitations
 
-What scrim 1.0 does not protect against, what it protects only partly, and what its tests do not
+What scrim does not protect against, what it protects only partly, and what its tests do not
 cover. Each entry says what happens and what you can do about it. The redaction limits that the
 bypass matrix can express also have matrix rows; [leak-assurance.md](leak-assurance.md#known-limitations)
 lists them, and every release's results list the ones that leaked in that run
@@ -63,7 +63,9 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   most 24 bytes) is caught. Within one request, pieces of at least the minimum length that
   together cover the value are caught wherever they sit (`split-fragments`).
 - **Short values.** Values shorter than the minimum length (8 bytes by default) are matched only
-  whole and in their encoded forms, never as fragments. `scrim status` lists them.
+  whole and in their encoded forms, never as fragments (`redaction.min-value-length`). scrim does
+  not name them: the admin API's `GET /v1/daemon` reports only how many there are
+  (`data_plane.short_values`).
 - **Text in image pixels is not read.** Under the default `redaction.binary: scan`, scrim decodes
   images, PDFs and other attachments and scans their bytes, metadata and document text, and refuses
   a request whose attachment holds a secret. It does not recognise text rendered into pixels (no
@@ -76,7 +78,8 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   authentication fails (presigned URLs work), and it fetches only from public addresses unless
   `redaction.remote-attachments-allowed-networks` names the network. Through an upstream proxy, the
   proxy resolves names scrim cannot. A provider file ID passes only when its upload went through
-  scrim on the same route and replica since the last restart; Cloud Storage and S3 locations,
+  scrim on the same route and replica since the last restart, among the last 4,096 uploads of
+  that route; Cloud Storage and S3 locations,
   YouTube URIs and other file IDs are refused, and so is any reference in a WebSocket message.
   `pass` forwards references unfetched (weakening, reported by `scrim status` and `scrim doctor`).
 - **Attachments scrim cannot decode are refused.** Encrypted PDFs, archives other than gzip and
@@ -104,16 +107,16 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   session to act for it over a Unix socket in the filesystem: the session and system buses, the
   systemd user manager, the host's name resolvers (systemd-resolved, nscd, avahi), X11 and Wayland,
   podman, docker and tmux sockets are covered, others (screen, editor servers, ssh `ControlMaster`
-  sockets) are not. Because the system bus is masked, tools that talk to system services over it
-  (`nmcli`, `resolvectl`, `timedatectl`, desktop notifications, the keyring) do not work inside the
-  session, nor do GUI programs or the clipboard. ssh and git over ssh cannot connect, and scrim's
-  database proxies and chained upstreams are not reachable from the session
+  sockets) are not. Because the system and session buses are masked, tools that talk over them
+  (`nmcli`, `resolvectl`, `timedatectl`, desktop notifications, the Secret Service keyring) do not
+  work inside the session, nor do GUI programs or the clipboard. ssh and git over ssh cannot
+  connect, and scrim's database proxies and chained upstreams are not reachable from the session
   ([run.md](run.md#agent-network)).
 - **MCP-only use intercepts nothing.** The agent's model requests go straight to the provider.
 - **WebSocket restore covers the Realtime and Gemini Live protocols.** Client messages on every
   provider route are redacted and guarded like request bodies. Placeholders in provider messages
-  are restored for the OpenAI Realtime API (`/v1/realtime`, also Azure Voice Live and Azure
-  OpenAI Realtime under `/openai/` on a Foundry route), the Responses API WebSocket mode
+  are restored for the OpenAI Realtime API (`/v1/realtime`; on a Foundry route also Azure
+  OpenAI Realtime under `/openai/` and Azure Voice Live at `/voice-live/realtime`), the Responses API WebSocket mode
   (`/v1/responses`) and the Gemini Live API (`BidiGenerateContent` on the Gemini API and Vertex
   AI). Elsewhere the agent sees placeholders: OpenAI's GPT-Live sessions (`/v1/live/sessions`)
   and any other WebSocket on a provider route. Azure OpenAI's own host
@@ -180,7 +183,7 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
 - **Short credentials of scrim's own are not redacted.** scrim's own credentials (notifier
   tokens, the admin and metrics tokens, audit sink, Valkey, NATS and Postgres passwords, signing
   keys, store credentials) are in the redaction set, but a value shorter than 8 bytes is left out
-  and named in a start-up warning, because redacting it would rewrite unrelated text. Per-agent
+  and named in a warning at start-up and on reload, because redacting it would rewrite unrelated text. Per-agent
   store tokens (`identity.store-credentials`) and the edge forwarder's token file are not in the
   set either: scrim does not keep the first in memory, and the second lives in the agent pod.
 - **The chart's generated edge CA is not name-constrained.** The edge listener has a CA of its own,
@@ -192,11 +195,13 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   trust the interception CA for the edge listener.
 - **Added request latency is above the performance spec's 5 ms target on the reference runner.**
   The target (5 ms on a 1 MB body with 1,000 secrets, 10 ms with 10,000) is measured on an agent's
-  next turn, where the guard's verdict cache skips what it checked one request earlier. On ho-z10
-  that takes 4.7 to 12 ms at p99 across runs, mostly the codec's JSON plan and the redactor over
-  the whole body. A 1 MB body seen for the first time, any body with `redaction.guard-cache` off,
-  and the first request after a snapshot push (which starts an empty cache) go through every
-  decoder: 10 to 27 ms at p99 on ho-z10. Each release reports these against the targets; a miss
+  next turn, where the guard's verdict cache skips what it checked one request earlier. In #183's
+  runs on ho-z10 that took 4.7 to 7.8 ms at p99 (6.8 ms with 1,000 secrets), mostly the codec's
+  JSON plan and the redactor over the whole body. A 1 MB body seen for the first time, any body
+  with `redaction.guard-cache` off, a body under 32 KiB (always checked whole), and the first
+  request after a snapshot push (which starts an empty cache) go through every decoder: 9.8 to
+  27 ms at p99 on ho-z10 before #188 turned on the default guard transforms, and 48.9 ms with
+  10,000 secrets after (target 60 ms). Each release reports these against the targets; a miss
   does not fail it ([performance.md](performance.md#latency-report)).
 - **The performance gate compares work and relative time, not absolute latency.** A pull request
   fails when its hot paths execute more instructions or allocate more than its base (1% and 2%),
@@ -236,9 +241,11 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   a responder outage refuses every certificate no current CRL covers. Without CRLs or OCSP, a stolen
   client certificate and key work until the certificate expires; use short-lived certificates
   ([identity.md](identity.md#revocation)).
-- **Per-agent store identity is not available for every store.** `openbao`, `vault`, `awssm`,
-  `ssm`, `gcpsm`, `azkv`, `infisical`, `doppler`, `onepassword`, `bws` and `vaultwarden` take
-  per-agent credentials; a store configured for one that does not (`env`, `file`, `sops`,
+- **Per-agent store identity is not available for every store.** `openbao`, `vault`, `gcpsm`,
+  `azkv`, `infisical`, `doppler`, `onepassword`, `bws` and `vaultwarden` take per-agent
+  credentials, and `awssm` and `ssm` take a per-agent identity by token exchange only
+  (`identity.store-login` with `aws-web-identity`), so `redaction.limit-to-agent-identity` never
+  narrows them; a store configured for one that does not (`env`, `file`, `sops`,
   `keyring`, `kubernetes`, plugins) refuses every use. 1Password takes Connect tokens only, not
   service account tokens. Vaultwarden needs an account per agent (a seat each on bitwarden.com).
   [identity.md](identity.md#stores-without-a-token-exchange)
@@ -273,13 +280,18 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   SOPS, the keyring, `env` and plugins are not in it either. Their adapters pass the store
   conformance suite against fakes or containers, and they feed the same redaction set as the stores
   in the matrix.
-- **Google and Azure token exchange are tested against in-process fakes only**, as is Vault JWT
-  login (OpenBao JWT login is tested against a real server).
+- **Google and Azure token exchange are tested against in-process fakes only**, as is an agent's
+  own Vault JWT login (`TestAgentCanJWT`). An agent's OpenBao JWT login, and the Vault store's own
+  JWT login, are tested against real servers.
 - **AWS per-agent identity is tested against LocalStack, which does not verify the web identity
   token or enforce IAM.** The assume-role flow and the session name CloudTrail records are tested;
   the refusals are not, against real IAM.
-- **The Kubernetes cell of the matrix and the multi-replica load test run in CI on every change,
-  not in the release workflow**, so their results are not among a release's files.
+- **The Kubernetes cell of the matrix and the load tests run in CI, not in the release
+  workflow**, so their results are not among a release's files. The Kubernetes cell
+  (`e2e-matrix-kubernetes`) and the in-process multi-replica test (`TestReplicasLoad` in the
+  `scale` job) run on every change. The proxy-level load test (`load.yaml`: three replicas in
+  podman) runs its 60-stream smoke profile only on changes to the request path, and the
+  1,000-stream full profile weekly, on demand, or on a pull request labelled `load-test:full`.
 - **The agent drivers of the leak suite cover one provider API each and pinned releases.** `scrim
   audit run --driver` plays the agent sessions with Claude Code and OpenCode on the Anthropic
   Messages API and with Codex on the Responses API over WebSocket, at the versions CI pins
@@ -309,17 +321,17 @@ These pages list their own limits in more detail:
 
 ## Platforms
 
-- **The macOS binaries are notarised only once the maintainers have added Apple's signing
-  credentials** ([install.md](install.md#for-maintainers-macos-signing-and-notarisation)). Until
-  then the release notes say the darwin binaries are not notarised, and a browser download has to
-  have its quarantine attribute cleared after you verify it. Signed or not, the checksums are signed
-  and every archive has provenance.
+- **The macOS binaries are not notarised.** The release workflow signs and notarises them only
+  when Apple's signing credentials are set as repository secrets, and they are not set yet
+  ([install.md](install.md#for-maintainers-macos-signing-and-notarisation)). The release notes say
+  so, and a browser download has to have its quarantine attribute cleared after you verify it. The
+  checksums are signed and every archive has provenance either way.
 - **Windows runs a subset of scrim** ([install.md](install.md#windows)). scrim refuses to start on
   Windows, naming the setting, when any of these is configured: `proxy.socket` (Unix socket LLM
-  listeners), `proxy.transparent-listen` and `interception.ebpf.*` (transparent and eBPF
+  listeners), `proxy.transparent-listen` and `interception.ebpf.cgroups` (transparent and eBPF
   interception), `exec.commands` (brokered commands, `secret_exec`), `databases` (the database
-  proxies), `api.permissions` and `api.group`, `identity.peers` selectors by `uid:`, `gid:` or
-  `group:`, and `dataplane.memory-lock: require`.
+  proxies), `api.permissions` other than `0600` and `api.group`, `identity.peers` selectors by
+  `uid:`, `gid:` or `group:`, and `dataplane.memory-lock: require`.
 - **On Windows, other accounts are not told apart.** A caller on scrim's sockets is either the
   account scrim runs as or unknown; `identity.peers` can name only that account. Separate agents
   with `scrim run` session tokens. A peer is identified by the process ID Windows records when it
@@ -330,7 +342,9 @@ These pages list their own limits in more detail:
   profile stay readable from the session), the docker credential helper when neither a symbolic nor a
   hard link to `scrim.exe` can be made, `scrim install`, the Windows certificate store (`scrim ca install`
   writes the bundle files only; import the CA with `certutil -user -addstore Root`), configuration reload on
-  `SIGHUP` (use `config.watch` or the admin API) and the CA directory lock between two processes.
+  `SIGHUP` and the CA directory lock between two processes. The configuration reloads only when a
+  watched file changes (`config.watch`, on by default); with `config.watch: false` a change needs a
+  restart. The admin API has no reload call on any platform.
 - **The Windows data plane does not lock its memory or suppress crash dumps.** Values can be paged
   to disk and end up in a Windows Error Reporting dump. Keep the page file and dumps on an encrypted
   disk (BitLocker).
