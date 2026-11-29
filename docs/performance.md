@@ -154,8 +154,8 @@ median and 4.7 to 12 ms at p99 across runs, so the 5 ms target is not met reliab
 Xeon W-2295 workstation the same measurement is 3.7 to 5 ms at the median. A body seen for the
 first time goes through every guard decoder: 7.6 to 21 ms at the median on ho-z10 before #188,
 against the 40 ms request and 30 ms protect targets; with 10,000 secrets the targets are 60 and
-45 ms, because the guard transforms #188 turned on by default cost the most there. [limitations.md](limitations.md#implementation) lists
-this.
+45 ms, because the guard transforms #188 turned on by default cost the most there.
+[limitations.md](limitations.md#implementation) lists this.
 
 ### Trend against the previous release
 
