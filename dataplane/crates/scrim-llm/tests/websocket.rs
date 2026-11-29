@@ -715,7 +715,7 @@ async fn route_authentication_replaces_the_agents_on_the_handshake() {
 #[tokio::test(flavor = "multi_thread")]
 async fn added_latency_per_message_is_small() {
     // Round trip of one event through the proxy against the same round trip direct to the
-    // fake provider. The budget is enforced by the latency gate on a quiet machine; this
+    // fake provider. The release's latency report measures it against its target; this
     // only catches a relay that waits on something it should not (a timer, a flush).
     let fx = Fixture::generated(100);
     let up = FakeWsUpstream::start(vec![], |m| {

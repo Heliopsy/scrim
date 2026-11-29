@@ -32,8 +32,10 @@ Rules for anyone, human or agent, changing scrim. Terse by design. Read before w
   labelled `io.heliopsy.scrim-test`, killed after 2 h); after any test run
   `podman ps -a --filter label=io.heliopsy.scrim-test` and every `/tmp/scrim-test-home-*` store
   must be empty: stop leaked containers before deleting a test home, never instead.
-- The leak suite (fixtures, bypass matrix, recorded provider streams) and the latency budget are
-  release gates, not reports.
+- The leak suite (fixtures, bypass matrix, recorded provider streams) is a release gate, not a
+  report. Performance is gated per pull request against its base (instructions, allocations and
+  interleaved time, docs/performance.md); `perf:accepted` is for a cost the pull request explains,
+  never for a flake. Absolute latency is a release report against the spec's targets.
 - A test you have not watched fail is not evidence. Break the behaviour, watch the guard fail,
   restore against git.
 - CI red is handled when it goes red: anything waiting on a pull request or release stops on a

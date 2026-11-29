@@ -1,0 +1,44 @@
+{
+  "comment": "Targets of the latency report (performance spec, benches/latency_report.rs): absolute numbers each release measures and publishes, met or missed. They gate nothing: a pull request is compared with its merge base by instruction counts and an interleaved timing comparison (benches/hot_paths.rs, benches/compare.json, docs/performance.md). Change a target here with a recorded reason. Each value is the median over the report's rounds of a per-round p99 (or of the throughput), on whatever machine ran it; the release runs it on ho-z10.",
+  "proxy_overhead_p99_ms": {
+    "100KB": 0.5,
+    "1MB": 3.0,
+    "4MB": 16.0
+  },
+  "chunk_p99_us": 50.0,
+  "websocket_message_p99_ms": 1.0,
+  "engine": {
+    "comment": "Added request latency through the LLM proxy with the production engine. request_p99_ms: the redaction benchmark's 1 MB bodies seen for the first time (guard verdict cache cleared before every sample); 40 ms was the budget after the guard's decoder prefilters (PR #183). next_turn_p99_ms: an agent's next turn, the previous 1 MB request again with the cache_control marker moved and one new exchange; these are the spec's targets (5 ms for 1,000 secrets, 10 ms for 10,000), with 10 secrets held to the 1,000-secret target. With 10,000 secrets the request target is 60 ms since #214: the guard transforms #188 turned on by default measured 48.9 ms (51.5 ms raw) on ho-z10.",
+    "request_p99_ms": {
+      "1MB": {
+        "10": 40.0,
+        "1000": 40.0,
+        "10000": 60.0
+      }
+    },
+    "next_turn_p99_ms": {
+      "1MB": {
+        "10": 5.0,
+        "1000": 5.0,
+        "10000": 10.0
+      }
+    }
+  },
+  "core": {
+    "comment": "The redaction core on its own: Snapshot::protect per first-sight 1 MB request with the default thread count, and single-thread Redactor::redact throughput (the spec's per-core minimum). With 10,000 secrets the protect target is 45 ms since #214, for the same transforms: p99 31.7 to 37.9 ms on ho-z10.",
+    "protect_p99_ms": {
+      "1MB": {
+        "10": 30.0,
+        "1000": 30.0,
+        "10000": 45.0
+      }
+    },
+    "redact_min_mbps": {
+      "1MB": {
+        "10": 600.0,
+        "1000": 400.0,
+        "10000": 400.0
+      }
+    }
+  }
+}
