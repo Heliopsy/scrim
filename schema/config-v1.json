@@ -49,7 +49,7 @@
         },
         "socket": {
           "default": "",
-          "description": "Unix socket of the local agent API. Empty uses $XDG_RUNTIME_DIR/scrim/api.sock, or $TMPDIR/scrim-<uid>/api.sock when $XDG_RUNTIME_DIR is unset.",
+          "description": "Unix socket of the local agent API. Empty uses $XDG_RUNTIME_DIR/scrim/api.sock, or $TMPDIR/scrim-<uid>/api.sock when $XDG_RUNTIME_DIR is unset (%TEMP%\\scrim\\api.sock on Windows).",
           "type": "string",
           "x-scrim-env": "SCRIM_API_SOCKET",
           "x-scrim-flag": "--api-socket",
@@ -548,7 +548,7 @@
         ],
         "type": "object"
       },
-      "description": "Databases the auth proxies and the read-only database tool reach, by name: `kind` (postgres or mysql), `address` (host:port of the server), `user` and `password` (a reference) scrim logs in with, optional `database` (the only database the agent gets; default the one its client asks for), `listen` (unix:/path or host:port; default a Unix socket under $XDG_RUNTIME_DIR/scrim/db/<name>), `listen-permissions` (octal, default 0600), `tls` (verify-full, the default, or insecure-plaintext, which weakens the protection of the session and the server's identity), `tls-ca` (PEM file; default the system roots), `tls-server-name`, `connect-timeout`, `tool` (false turns the read-only database tool off for this database), `query-timeout` (default 10s) and `query-max-rows` (default 1000).",
+      "description": "Databases the auth proxies and the read-only database tool reach, by name: `kind` (postgres or mysql), `address` (host:port of the server), `user` and `password` (a reference) scrim logs in with, optional `database` (the only database the agent gets; default the one its client asks for), `listen` (unix:/path or host:port; default a Unix socket under $XDG_RUNTIME_DIR/scrim/db/<name>, or $TMPDIR/scrim-<uid>/db/<name> when $XDG_RUNTIME_DIR is unset), `listen-permissions` (octal, default 0600), `tls` (verify-full, the default, or insecure-plaintext, which weakens the protection of the session and the server's identity), `tls-ca` (PEM file; default the system roots), `tls-server-name`, `connect-timeout`, `tool` (false turns the read-only database tool off for this database), `query-timeout` (default 10s) and `query-max-rows` (default 1000).",
       "propertyNames": {
         "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
       },
@@ -1070,7 +1070,7 @@
                 },
                 "unreachable": {
                   "default": "fail-closed",
-                  "description": "What happens when no valid OCSP answer can be had (responder unreachable, error status, bad signature, stale response): fail-closed refuses the certificate, soft-fail accepts it as if OCSP were off. A revoked or unknown answer always refuses.",
+                  "description": "What happens when an OCSP check gets no valid answer (responder unreachable or past ocsp.timeout, an HTTP or OCSP error status, a response that does not verify, or one past its next update): fail-closed refuses the certificate unless a current CRL from its issuer covers it; soft-fail accepts it and logs a warning, even when no CRL covers it. Either way a revoked answer refuses, and an unknown answer refuses unless a current CRL covers the certificate. A certificate that names no responder (and no ocsp.responder is set) is not asked and needs a current CRL.",
                   "enum": [
                     "fail-closed",
                     "soft-fail"

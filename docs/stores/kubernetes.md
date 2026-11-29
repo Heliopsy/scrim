@@ -1,7 +1,8 @@
 # Kubernetes Secrets
 
-The `kubernetes` adapter reads Secrets from a Kubernetes cluster: from the namespace scrim runs in,
-with its pod's service account, or from any cluster named by a kubeconfig file and context. Each
+The `kubernetes` adapter reads Secrets from the namespaces you configure (`namespace` or
+`namespaces`, one is required): in the cluster scrim runs in, with its pod's service account, or in
+any cluster named by a kubeconfig file and context. Each
 data key of a Secret is a field. The source is read-only unless you set `writable: true`.
 
 ## References

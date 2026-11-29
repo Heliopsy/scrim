@@ -41,7 +41,7 @@ whose chart refuses to upgrade while a ClusterPolicy remains.
 | ConfigMaps and Secrets `*-sidecar-*`, `*-agent-env-sidecar` | every agent namespace, `sidecar.enabled` | the in-pod scrim's configuration, CA and keys |
 | MutatingPolicies `<fullname>-<namespace>-inject-central` and `-inject-sidecar`, ValidatingPolicy `<fullname>-<namespace>-require-prepared-namespace` | `kyverno.enabled` | inject labelled pods (pods only, never their controllers), refuse them outside the prepared namespaces |
 | NetworkPolicies | `networkPolicy.enabled` | scrim's ingress and egress, agent pods' egress |
-| ServiceMonitor, PodMonitor, PrometheusRule, dashboard ConfigMap | their `enabled` values, with `metrics.enabled` | Prometheus Operator and Grafana |
+| ServiceMonitor, PodMonitor, PrometheusRule, dashboard ConfigMap | their `enabled` values; ServiceMonitor and PodMonitor also need `metrics.enabled` | Prometheus Operator and Grafana |
 | ClusterRole and ClusterRoleBinding `<fullname>-<namespace>-tokenreview` | `identity.kubernetes.enabled` (default) | create TokenReviews only, for scrim's service account and, in sidecar mode, the service accounts of the agent namespaces |
 | Service `<fullname>-issuer`, PersistentVolumeClaim `<fullname>-issuer-keys` | `identity.issuer.enabled`; the claim with `identity.issuer.keyStore.type: pvc` and no `existingClaim` | the issuer's discovery document and JWKS (public keys only) on `identity.issuer.port`, for an Ingress or Gateway to publish; the generated signing keys |
 | Secret `<fullname>-metrics` | `metrics.enabled`, no `secrets.existing.metrics` | the generated metrics bearer token, kept |
@@ -60,7 +60,10 @@ reference the files. Better still, let scrim log in to the store with its own se
 
 The chart refuses `config.state`, `config.events`, `config.deployment`, `config.metrics` and
 `config.identity.kubernetes`: it sets them from the `postgres`, `central`, `metrics` and
-`identity` values. Static credentials look like this:
+`identity` values. It also refuses `config.valkey`, `config.nats`, `config.identity.issuer`,
+`config.ratelimit.backend` and the `config.audit` sinks, which come from their own values, and
+settings that conflict with values it owns (client certificates, the upstream proxy, the TLS
+listeners). Static credentials look like this:
 
 ```yaml
 secretMounts:

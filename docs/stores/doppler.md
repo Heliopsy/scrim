@@ -99,7 +99,7 @@ stores:
 
 | Key | Environment variable (instance `dop`) | Type | Default | Meaning |
 | ----- | ---------------------------------------- | ------ | --------- | --------- |
-| `stores.<name>.token` | `SCRIM_STORES_DOP_TOKEN` | secret reference | required | The Doppler token: `file:`, `env:`, a systemd credential or a store reference. A reference that does not resolve, or resolves to an empty value, fails the first request. A literal works but logs a warning. |
+| `stores.<name>.token` | `SCRIM_STORES_DOP_TOKEN` | secret reference | required | The Doppler token: `file:`, `env:`, a systemd credential or a store reference. An `env:`, `file:` or `cred:` reference that does not resolve, or resolves to an empty value, stops start-up; a store reference is read through that store when the configuration is built. A literal works but logs a warning. |
 | `stores.<name>.address` | `SCRIM_STORES_DOP_ADDRESS` | URL | `https://api.doppler.com` | Base URL of the API. Change it only for a proxy in front of Doppler. |
 | `stores.<name>.timeout` | `SCRIM_STORES_DOP_TIMEOUT` | duration | `10s` | Per-request timeout. A timed-out request counts as the store being unavailable. |
 | `stores.<name>.tls.ca-file` | `SCRIM_STORES_DOP_TLS_CA_FILE` | path | system roots | PEM bundle to verify the server with, for a proxy with a private CA. |

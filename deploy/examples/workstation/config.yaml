@@ -1,10 +1,9 @@
 # ~/.config/scrim/config.yaml for one developer machine.
 #
 # Secrets come from scrim's own environment here, so the example works without
-# a secret store. Each variable to redact is listed by name: a redact target
-# ending in /* loads a folder of a store, and environment variables have no
-# folders. For real use point a store at OpenBao, Infisical or Vaultwarden
-# (docs/stores) and redact a folder of it instead.
+# a secret store. Each variable to redact is listed by name; a glob such as
+# local://SCRIM_SECRET_* also works. For real use point a store at OpenBao,
+# Infisical or Vaultwarden (docs/stores) and redact a folder of it instead.
 apiVersion: scrim.dev/v1
 kind: Config
 

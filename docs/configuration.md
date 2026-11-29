@@ -219,6 +219,9 @@ anything changes. If any part is invalid, scrim keeps the running configuration,
 reports the rejection in `scrim status`. Settings marked "restart required" keep their running value
 when changed; the reload applies the rest and reports that a restart is needed for them.
 
+Windows has no `SIGHUP`: there a change applies through `config.watch` or a restart. There is no
+reload call in the admin API.
+
 ## Upstream proxy
 
 On a network where traffic leaves only through a proxy, scrim's own connections go through it:
@@ -296,6 +299,34 @@ With `encoded`, base64 runs of at least 24 characters (up to 16 KiB), hex runs o
 digits and percent-encoded spans of up to 4 KiB are decoded when their first bytes are text, and
 the characters that encode a match are replaced. Encodings of encodings and base64 wrapped across
 lines are not decoded.
+
+## Guard transforms
+
+The guard runs over the exact bytes about to leave, after the redactor, and decodes forms of a value
+the redactor does not look for. Besides its fixed decoders it has five named transforms, switched by
+`redaction.guard.disable` (a [weakening setting](#weakening-settings)) and `redaction.guard.enable`.
+`scrim status` lists which are on under the `guard transforms` protection, and `scrim doctor` warns
+(the `redaction: guard transforms` check) while `redaction.guard.disable` names any.
+
+| Transform | Default | Reads |
+| --- | --- | --- |
+| `confusables` | on | look-alike Unicode (Cyrillic, Greek, Armenian and Latin confusables, fullwidth and mathematical letters), tag characters as the ASCII they spell, invisible characters dropped |
+| `spelled-out` | on | values written as NATO, digit and symbol words |
+| `split-fragments` | on | pieces of a value, each at least `redaction.min-value-length` long, from two or more places of one request that together cover it |
+| `base85` | off | the Ascii85, Z85 and RFC 1924 forms of each value |
+| `compressed` | off | gzip, zlib, zstd, brotli and raw deflate streams in base64 runs, inflated up to 64 MiB per request |
+
+The three default transforms add 2.3 to 3.3 ms per MB of request to the guard on one core. `base85`
+costs about a third more guard time with ten thousand values (nothing measurable with a thousand),
+and `compressed` about a third more on requests that carry base64 data. A name may not be in both
+lists; that configuration is rejected. What is still not read is in
+[limitations.md](limitations.md).
+
+```yaml
+redaction:
+  guard:
+    enable: [compressed]
+```
 
 ## Weakening settings
 
@@ -581,7 +612,7 @@ Catalog entries by logical name: ref, profiles, variants, prefix, template, host
 
 ### `databases.<name>`
 
-Databases the auth proxies and the read-only database tool reach, by name: `kind` (postgres or mysql), `address` (host:port of the server), `user` and `password` (a reference) scrim logs in with, optional `database` (the only database the agent gets; default the one its client asks for), `listen` (unix:/path or host:port; default a Unix socket under $XDG_RUNTIME_DIR/scrim/db/<name>), `listen-permissions` (octal, default 0600), `tls` (verify-full, the default, or insecure-plaintext, which weakens the protection of the session and the server's identity), `tls-ca` (PEM file; default the system roots), `tls-server-name`, `connect-timeout`, `tool` (false turns the read-only database tool off for this database), `query-timeout` (default 10s) and `query-max-rows` (default 1000).
+Databases the auth proxies and the read-only database tool reach, by name: `kind` (postgres or mysql), `address` (host:port of the server), `user` and `password` (a reference) scrim logs in with, optional `database` (the only database the agent gets; default the one its client asks for), `listen` (unix:/path or host:port; default a Unix socket under $XDG_RUNTIME_DIR/scrim/db/<name>, or $TMPDIR/scrim-<uid>/db/<name> when $XDG_RUNTIME_DIR is unset), `listen-permissions` (octal, default 0600), `tls` (verify-full, the default, or insecure-plaintext, which weakens the protection of the session and the server's identity), `tls-ca` (PEM file; default the system roots), `tls-server-name`, `connect-timeout`, `tool` (false turns the read-only database tool off for this database), `query-timeout` (default 10s) and `query-max-rows` (default 1000).
 
 | | |
 |---|---|
@@ -735,7 +766,7 @@ Permission bits of the API socket, octal. Widen (for example 0660) only to let a
 
 #### `api.socket`
 
-Unix socket of the local agent API. Empty uses $XDG_RUNTIME_DIR/scrim/api.sock, or $TMPDIR/scrim-<uid>/api.sock when $XDG_RUNTIME_DIR is unset.
+Unix socket of the local agent API. Empty uses $XDG_RUNTIME_DIR/scrim/api.sock, or $TMPDIR/scrim-<uid>/api.sock when $XDG_RUNTIME_DIR is unset (%TEMP%\scrim\api.sock on Windows).
 
 | | |
 |---|---|
@@ -1849,7 +1880,7 @@ How long one OCSP request may take. Requests for one chain run in parallel. At m
 
 #### `identity.client-certificates.ocsp.unreachable`
 
-What happens when no valid OCSP answer can be had (responder unreachable, error status, bad signature, stale response): fail-closed refuses the certificate, soft-fail accepts it as if OCSP were off. A revoked or unknown answer always refuses.
+What happens when an OCSP check gets no valid answer (responder unreachable or past ocsp.timeout, an HTTP or OCSP error status, a response that does not verify, or one past its next update): fail-closed refuses the certificate unless a current CRL from its issuer covers it; soft-fail accepts it and logs a warning, even when no CRL covers it. Either way a revoked answer refuses, and an unknown answer refuses unless a current CRL covers the certificate. A certificate that names no responder (and no ocsp.responder is set) is not asked and needs a current CRL.
 
 | | |
 |---|---|

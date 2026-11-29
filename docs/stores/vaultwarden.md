@@ -63,8 +63,9 @@ itself as locked.
 
 ## Locked store
 
-If the unlock reference is missing, empty, unreadable or does not decrypt the account key, the store
-is **locked**: health reports it, and every operation that needs a value fails with `store locked`.
+An `unlock` reference that does not resolve (a missing file, an unset variable, an empty value)
+stops start-up like any other credential reference. If the value does not decrypt the account key,
+the store is **locked**: health reports it, and every operation that needs a value fails with `store locked`.
 Nothing is injected from a locked store. scrim retries the unlock at most every five seconds.
 
 ## References
