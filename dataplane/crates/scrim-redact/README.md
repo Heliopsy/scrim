@@ -14,18 +14,28 @@ D13.
 Snapshot::build(Vec<Entry>, Arc<Keyring>, &Config) -> Result<Snapshot, BuildError>
   .protect(&[u8], &mut Workspace) -> Result<Protected, Error>   redact + guard, the outbound check
   .redactor() -> &Redactor    redact / redact_with / find_matches / max_match_len / engine
-  .guard()    -> &Guard       check(&[u8], &mut GuardScratch) -> Verdict
+  .guard()    -> &Guard       check(&[u8], &mut GuardScratch) -> Verdict   (with the verdict cache)
+                              check_whole (no cache) / caches / clear_cache
   .resolver() -> &Resolver    resolve / meta / covering / substitute_into
-  .report()   -> &BuildReport values, duplicates, short, rejected ids, patterns, engine
+  .report()   -> &BuildReport values, duplicates, short, rejected ids, patterns, engine,
+                              shape_fallback ids
 SnapshotHandle  new / store(Arc<Snapshot>) / load() -> Result<Arc<Snapshot>, Error::NotReady>
+                / is_ready
+Workspace, GuardScratch   per-request buffers: new / wipe
 BlockRestorer   new / push(&Resolver, &dyn RestorePolicy, &str, &mut String) / finish / held_len
 RestorePolicy   trait: allow(&EntryMeta) -> bool   (KeepAll, RestoreDisplay, any Fn(&EntryMeta) -> bool)
-restore_text, placeholder_for, find_placeholders, next_placeholder, json_escape_into
-Entry, EntryMeta, EntryId, RefSlug, ValueClass, SecretValue, PlaceholderKey, Keyring
-Config, DetectorConfig, EntropyConfig, EngineChoice, EngineKind, builtin_rule_names
-Stats, Hit, Variant, Protected, GuardOutcome, GuardFinding, GuardView, Verdict, RestoreStats
-Error { NotReady, InputTooLarge, Withheld(WithholdReason) }, BuildError
+restore_text, placeholder_for, shaped_placeholder_for, percent_form, find_placeholders,
+next_placeholder, json_escape_into
+Entry (with_shape), EntryMeta, EntryId, RefSlug, ValueClass, SecretValue, PlaceholderKey, Keyring
+Config, DetectorConfig, EntropyConfig, TransformConfig, EngineChoice, EngineKind
+builtin_rule_names, default_off_rule_names, TRANSFORM_NAMES
+Stats, Hit, Variant, B64Alphabet, Protected, GuardOutcome, GuardFinding, GuardView, Verdict,
+Resolved, RestoreStats, ParsedPlaceholder, PlaceholderAt
+Error { NotReady, InputTooLarge, Withheld(WithholdReason) }, WithholdReason, BuildError
 ```
+
+Feature `oracle` keeps the pre-optimisation guard next to the real one and adds
+`Guard::agrees_with_oracle`, for the fuzz targets; never enable it in production.
 
 Thread safety: `Snapshot`, `Redactor`, `Guard`, `Resolver` and `SnapshotHandle` are `Send + Sync`
 and used through `&self`. `Workspace`, `GuardScratch` and `BlockRestorer` belong to one request or
@@ -122,26 +132,35 @@ is percent-encoded. The resolver indexes the tags of every retained key, so
 placeholders from before a rotation keep resolving; acceptance compares tag and slug in constant
 time.
 
+**Format-preserving placeholders (`shape.rs`).** An entry built `with_shape(true)` (a credential
+whose client checks the token's shape) gets a placeholder that keeps the value's known prefix
+(`ghp_`, `AKIA`, `xoxb-`, ... from `PREFIXES`), its length and its alphabet, or a JWT with an
+`alg: none` header. It is still a keyed HMAC of the value, never passes a GitHub token checksum,
+and is resolved like the bracket form. A value with no usable shape (under 16 or over 1,024 bytes,
+fewer than 64 drawn bits, not visible ASCII), or a display value, keeps the bracket form and is
+listed in `BuildReport::shape_fallback`. The Go control plane computes the same function
+(`internal/placeholder`, vectors in `internal/placeholder/testdata/shaped.json`).
+
 **Guard (`guard.rs`).** Shares no matching code with the redactor and works the other way round:
 it decodes the bytes into views and searches the raw values there, ASCII case-insensitively. Views:
 raw, JSON-unescaped once, twice and up to `json_depth` times, percent-decoded, every base64 run
 (both alphabets, joined across line breaks) at all four alignments, every hex run (any case) at
-both alignments. Values are indexed by five-byte grams at offsets 0 to 3, so only every fourth position of a view is probed;
-a probe folds bit 5 of every byte and tests a blocked Bloom filter (one word, two bits, about 16
-bits per gram) before the exact, case-insensitive check. Exact necessary conditions keep the cost
-down: one pass builds bitmaps of base64 and hex characters, from which runs of eleven base64
-characters and sixteen hex digits are found by shift-and, so other text is never walked byte by
-byte; runs whose character classes cannot hold any value's encoding are not decoded; each run is
-decoded once into its bit stream and the other alignments are read from it at a bit offset; values
-containing a backslash (which only the raw bytes show) are found from the backslash positions the
-JSON pass records; and the second JSON view and the URL view are only scanned near decoded units,
-within the longest value containing a byte those units produced. A further round of JSON
-unescaping is skipped only when no escape of the previous view decodes to a byte a value contains
-and, before the last round, none decodes to a backslash or is a `\u` whose hex digits are cut
-short by one: those spell the next round's escapes (`\u005c\u0075\u0030\u0030\u0030\u0030` is
-`\u0000`, though no value holds `\`, `u` or `0`). Bodies of at least
-`parallel_min_bytes` (512 KiB) are split into up to `parallel_threads` (4) regions checked on scoped
-threads, with region ends where no base64 run can cross; the verdict is the same as on one
+both alignments, plus the transform views below (`GuardView` names each). Values are indexed by
+five-byte grams at offsets 0 to 3, so only every fourth position of a view is probed; a probe folds
+bit 5 of every byte and tests a blocked Bloom filter (one word, two bits, about 16 bits per gram)
+before the exact, case-insensitive check. Exact necessary conditions keep the cost down: one pass
+builds bitmaps of base64 and hex characters, from which runs of eleven base64 characters and sixteen
+hex digits are found by shift-and, so other text is never walked byte by byte; runs whose character
+classes cannot hold any value's encoding are not decoded; each run is decoded once into its bit
+stream and the other alignments are read from it at a bit offset; values containing a backslash
+(which only the raw bytes show) are found from the backslash positions the JSON pass records; and
+the second JSON view and the URL view are only scanned near decoded units, within the longest value
+containing a byte those units produced. A further round of JSON unescaping is skipped only when no
+escape of the previous view decodes to a byte a value contains and, before the last round, none
+decodes to a backslash or is a `\u` whose hex digits are cut short by one: those spell the next
+round's escapes (`\u005c\u0075\u0030\u0030\u0030\u0030` is `\u0000`, though no value holds `\`, `u`
+or `0`). Bodies of at least `parallel_min_bytes` (512 KiB) are split into up to `parallel_threads`
+(4) regions checked on scoped threads, with region ends where no base64 run can cross; the verdict is the same as on one
 thread. Findings are mapped back to the outgoing bytes and replaced with the value's placeholder;
 the repaired body is checked again. A value still present, or more findings than
 `guard_max_repairs`, withholds the request. The guard as it was before these optimisations is kept
@@ -149,13 +168,40 @@ as a test oracle (`guard_oracle.rs`, feature `oracle`), except that it unescapes
 to the depth while escapes remain: property tests and the `guard` fuzz target check that both reach
 the same verdict, repaired bytes and findings.
 
-The transform decoders (`guard_tx.rs`: separated units, byte dumps, base32) only look at
-positions their class bitmaps allow: a `Char` run cannot start within thirteen bytes of three word
-bytes in a row, a quoted, decimal or `0x` run within nine of seven, a dump only at a hex digit or
-space after a line break, quote, `=`, `:` or tab, a base32 run only on a run of thirteen or more
-letters, digits and joined line breaks without a lower-case letter. `guard_tx_ref.rs` keeps the
+**Transforms (`guard_tx.rs`, `guard_extra.rs`).** The guard also reads what an agent's own tools
+make of a value (`rev`, `tr`, `base32`, `xxd`, `od`, `fold`, one-line scripts). Two kinds:
+
+* Forms indexed next to each value, found by the ordinary scan of every view at no cost per
+  request: the value reversed, rot13 and rot47, its inner base64 forms at offsets 0 to 2 (base64
+  of base64), with `base85` its inner Ascii85, Z85 and RFC 1924 forms at the four alignments, and
+  with `confusables` its ASCII skeleton when it holds `0`, `1`, `I` or `|`.
+* Decoded views of the once-unescaped bytes, scanned with the guard's own matcher: separated
+  units (spaced or separated characters, character and byte lists, decimal and `0x` bytes, runs of
+  `\x41`, `\101`, `&#65;`, `&#x41;`, `%2541`), byte dumps (`xxd`, `xxd -p`, `hexdump -C`, `od`),
+  base32 and base32hex, fragments (a run of at least half a value or of its reversal, at least
+  `min_len`, at most 24 bytes), and the same views over a text document sent as a base64 data URL.
+  `guard_extra.rs` adds look-alike Unicode (`confusables`: NFKC, Unicode confusables for Cyrillic,
+  Greek, Armenian and Latin, tag characters, invisible characters dropped, read as the ASCII
+  skeleton), values spelled out as NATO, digit and symbol words (`spelled-out`), pieces of at
+  least `min_len` that together cover all of a value but its last 7 bytes, from two or more
+  places of one request (`split-fragments`), and gzip, zlib, zstd, brotli or raw deflate streams
+  in base64 runs (`compressed`), inflated within 64 MiB per request, whose text gets every view;
+  a value found there replaces the whole run.
+
+`TransformConfig` switches the optional ones by the names in `TRANSFORM_NAMES`
+(`redaction.guard.enable` and `redaction.guard.disable`): `confusables`, `spelled-out` and
+`split-fragments` are on by default, `base85` and `compressed` off. The reversal, rot, base32,
+dump, unit and fragment decoders are always on.
+
+The decoders only look at positions their class bitmaps allow: a `Char` run cannot start within
+thirteen bytes of three word bytes in a row, a quoted, decimal or `0x` run within nine of seven, a
+dump only at a hex digit or space after a line break, quote, `=`, `:` or tab, a base32 run only on a
+run of thirteen or more letters, digits and joined line breaks without a lower-case letter. `guard_tx_ref.rs` keeps the
 byte-by-byte decoders and property tests check that both produce the same runs. On bodies split
-over threads the decoders and the fragment search run on threads of their own.
+over threads the decoders and the fragment search run on threads of their own. The confusables
+decoder only decodes runs around a non-ASCII look-alike (text without one costs one test per eight
+bytes), the spelled-out decoder only starts from a NATO word or a rare digit word found by one
+automaton, and the compressed decoder only from a base64 run whose bytes start a known stream.
 
 **Verdict cache (`guard_cache.rs`).** `Guard::check` cuts bodies of 32 KiB and more into segments at
 `X},{Y` (`X` one of `"`, `]`, `}`; `Y` one of `"`, `}`; no `|`, colon and space, or `\u` escape on the line
@@ -163,13 +209,23 @@ before), where no occurrence in any view can cross, keeps the BLAKE3 hash of eac
 it found clean (at most `guard_cache_entries`, 65,536 by default, least recently used out), and
 checks only runs of segments it has not seen. Any finding runs the whole check, which decides. The
 module documentation gives the argument per view; `guard_cache_tests.rs` checks that cached and
-whole checks agree on next turns. A set with a value containing `,{` does not cache.
+whole checks agree on next turns. A set with a value (or indexed form) containing `,{` does not
+cache. With `split-fragments` on, new segments holding a piece of a value too short to count
+alone send the body to the whole check, and a segment holding one is never cached, since a piece
+in an old segment could complete it. The cache belongs to the `Guard`, so a new snapshot starts
+empty, and it holds hashes only, never values or request bytes. `guard_cache_entries` 0 turns it
+off; the data plane only switches it on or off (`redaction.guard-cache`). `check_whole` skips the cache and
+`clear_cache` empties it (benchmarks of a first request).
 
-**Detectors (`detect.rs`).** Pattern rules for AWS access keys, GitHub (classic and fine-grained),
-Anthropic, OpenAI, GitLab, Slack, Stripe, Google API keys, npm tokens, JWTs and private key blocks
-(including JSON-escaped and truncated), found by literal anchors and validated by anchored regexes
-with token boundaries. An entropy detector is available and off by default. Detector placeholders
-use the slug `det-<rule>` and never resolve.
+**Detectors (`detect.rs`).** Fallback pattern rules for secrets no store knows, run only over the
+bytes between exact matches: over 60 named rules (`builtin_rule_names`), among them AWS access
+keys, GitHub (classic and fine-grained), GitLab, Anthropic, OpenAI and other model providers,
+Slack, Stripe, Google, Azure, npm and PyPI tokens, database URL passwords, JWTs and private key
+blocks (including JSON-escaped and truncated). Each is found by literal anchors and validated by
+an anchored regex with token boundaries. `generic-secret-assignment` is off by default
+(`default_off_rule_names`). `DetectorConfig::encoded` also runs the rules over decoded base64,
+hex and percent-encoded runs, and an entropy detector is available; both are off by default.
+Detector placeholders use the slug `det-<rule>` and never resolve.
 
 **Restorer (`restore.rs`).** One `BlockRestorer` per content block. It emits everything that can no
 longer be part of a placeholder at once and holds back at most `MAX_PLACEHOLDER_LEN - 1` bytes.
@@ -185,8 +241,12 @@ explicit primitive for injection at the network edge.
 * JSON nested more deeply than `json_depth` is not unescaped further, and backslashes written just
   before an escaped value pair with its own and count as a level. Set `json_depth` 4 for deeper
   tool chains.
-* The guard folds ASCII case only. Transforms other than the listed encodings (reversal, rot13,
-  spacing, compression) are out of scope here; the leak checker and the bypass matrix cover them.
+* The guard folds ASCII case, and look-alike Unicode only with `confusables` on. It does not
+  decode lower-case base32, spelling in other languages, ciphers beyond rot13 and rot47, or
+  fragments shorter than `min_len`; compressed data and the base85 family only with `compressed`
+  and `base85` switched on. A value split across requests is not found (each request is checked
+  on its own). [docs/limitations.md](../../../docs/limitations.md#redaction) lists what this
+  means for users.
 * `aho-corasick` keeps its own copy of patterns that this crate cannot wipe. Pattern bytes owned by
   this crate and all values are zeroed on drop.
 
@@ -197,7 +257,15 @@ explicit primitive for injection at the network edge.
 or none. `SCRIM_REDACT_GOFIX=<dir>` runs on the Go generator's fixtures instead. The bench also
 prints p50/p99 of redact, guard and `protect` per request (1 MB bodies;
 `SCRIM_REDACT_LATENCY_SIZES=100k,1m,4m` for all sizes) and of restoration per chunk.
-`SCRIM_REDACT_THREADS` overrides `parallel_threads`.
+`SCRIM_REDACT_THREADS` overrides `parallel_threads` and `SCRIM_REDACT_LATENCY_RUNS` the 300 runs
+per cell.
+
+The bench does not clear the guard's verdict cache, and its bodies have segment cuts, so since the
+cache was added its guard and `protect` times after the first run of a body measure the cached
+path. The reference run below predates the cache. For first-sight times, the scrim-llm latency
+report (`cargo bench -p scrim-llm --bench latency_report`) clears the cache before every sample and
+also measures an agent's next turn; [docs/performance.md](../../../docs/performance.md) has its
+numbers.
 
 Reference run: Intel Xeon W-2295 (18 cores, 3.0 GHz), rustc 1.100.0, `json_depth` 3 (87, 7,044 and
 69,963 patterns), on a shared machine with other load (load average about 5 during the runs), so
