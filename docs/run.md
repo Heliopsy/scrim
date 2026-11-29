@@ -41,7 +41,7 @@ name could be read as a flag. `scrim run` flags go before it:
 | Flag | Meaning |
 | --- | --- |
 | `--agent claude\|codex\|opencode\|generic` | Pick the preset instead of deriving it from the command name. |
-| `--print-env` | Print what would be set and exit. Mints no session and writes no files. `-o json` for JSON. |
+| `--print-env` | Print what would be set and exit. Mints no session and writes no session files; when no scrim is running it starts one for the command, as a run would. `-o json` for JSON. |
 | `--name NAME` | Session name shown in `scrim api whoami` and audit (default: the command name). |
 | `--ttl 2h` | Session token lifetime (default `session.ttl`). The session ends earlier when the agent exits. |
 | `--run-mcp=false` | Do not register `scrim mcp` with the agent (setting `run.mcp`). |
@@ -64,7 +64,7 @@ name could be read as a flag. `scrim run` flags go before it:
 | `ANTHROPIC_BASE_URL` | `http://127.0.0.1:<port>/anthropic` | Anthropic SDKs and Claude Code send Messages requests to scrim's LLM proxy. |
 | `OPENAI_BASE_URL` | `http://127.0.0.1:<port>/openai/v1` | OpenAI SDKs send requests to scrim's LLM proxy. Codex ignores it (see below). |
 | `GOOGLE_GEMINI_BASE_URL` | `http://127.0.0.1:<port>/gemini` | Gemini CLI and the Google Gen AI SDKs send Gemini API requests to scrim's LLM proxy. Their own `x-goog-api-key` (or `key=`) is forwarded untouched. |
-| `HTTPS_PROXY`, `https_proxy`, `HTTP_PROXY`, `http_proxy` | `http://<session id>:<token>@127.0.0.1:<port>`, scrim's forward proxy | Tool traffic (curl, git, SDKs) goes through scrim for credential injection and response redaction. The user info identifies the session: clients send it as `Proxy-Authorization`, which ends at the proxy, so policy and grants apply to this agent. `--print-env` shows `<session-token>` in its place. |
+| `HTTPS_PROXY`, `https_proxy`, `HTTP_PROXY`, `http_proxy` | `http://<session id>:<token>@127.0.0.1:<port>`, scrim's forward proxy | Tool traffic (curl, git, SDKs) goes through scrim for credential injection and response redaction. The user info identifies the session: clients send it as `Proxy-Authorization`, which ends at the proxy, so policy and grants apply to this agent. `--print-env` mints no session, so it shows the plain forward-proxy URL and leaves out the variables that need one (`GIT_HTTP_PROXY_AUTHMETHOD`, `SSH_AUTH_SOCK`, `SCRIM_SESSION_ID`). |
 | `GIT_HTTP_PROXY_AUTHMETHOD` | `basic` | git otherwise sends proxy credentials only after a `407` challenge, which scrim's forward proxy never sends, so its tunnels would carry no session and injection toward bound hosts would be refused. Set only when the proxy URL carries the session. |
 | `NO_PROXY`, `no_proxy` | `localhost,127.0.0.1,::1` plus chained local upstreams | Loopback, including the LLM base URL, is reached directly. |
 | `NODE_EXTRA_CA_CERTS` | `<session>/scrim-ca.pem` | Node.js adds scrim's CA to its bundled roots. |
@@ -96,7 +96,7 @@ scrim's upstream proxy ([Corporate proxies](#corporate-proxies)).
 | Addition | Why |
 | --- | --- |
 | `--mcp-config=<session>/mcp.json` inserted after `claude` | Registers `scrim mcp` for this session. The `=` form keeps the option from taking the prompt as a second value. Claude Code starts MCP servers with its own environment, so the session token reaches them. |
-| `ANTHROPIC_CUSTOM_HEADERS` gets `x-scrim-session: <token>` | Claude Code adds these headers to every API request, so the base-URL listener can identify the session. The listener strips the header before the provider. Headers you set there yourself are kept (an inherited `x-scrim-session` line is dropped); `--print-env` shows them as `<inherited headers>`. |
+| `ANTHROPIC_CUSTOM_HEADERS` gets `x-scrim-session: <token>` | Claude Code adds these headers to every API request, so the base-URL listener can identify the session. The listener strips the header before the provider. Headers you set there yourself are kept (an inherited `x-scrim-session` line is dropped). `--print-env` has no session, so it does not list this variable. |
 
 Claude Code's cloud provider modes (`CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_MANTLE`,
 `CLAUDE_CODE_USE_ANTHROPIC_AWS`, `CLAUDE_CODE_USE_FOUNDRY`, `CLAUDE_CODE_USE_VERTEX`) are kept: when
@@ -257,7 +257,8 @@ The view also hides [scrim's own files](#scrims-own-files).
 
 Spec: `specs/credential-injection` ("Session filesystem view for fixed paths", "Filesystem view
 integrity", "Filesystem view selection", "Filesystem view fallback without namespaces", "Session home
-mirror", "Session filesystem view hides scrim's own files"). Code: `internal/fsview`.
+mirror"), and "Session filesystem view hides scrim's own files" in the unarchived change
+`openspec/changes/hide-own-files`. Code: `internal/fsview`.
 
 | `run.fs-view` | What the agent gets |
 | --- | --- |
@@ -403,7 +404,7 @@ environment or dials a provider's address itself goes straight out. `run.network
 the agent and every process it starts run in a network namespace of their own in which scrim's
 listeners are the only reachable addresses.
 
-Spec: `specs/interception` ("Proxy-only agent network"). Code: `internal/run/network.go`,
+Spec: "Proxy-only agent network" in the unarchived change `openspec/changes/run-proxy-only-network`. Code: `internal/run/network.go`,
 `internal/fsview/helper_linux.go`.
 
 | `run.network` | What the agent gets |
@@ -687,8 +688,10 @@ set
 ## Which scrim serves the run
 
 With neither `admin.url` nor `api.socket` set, `scrim run` looks for this user's daemon (its admin
-socket, `$XDG_RUNTIME_DIR/scrim/admin.sock`), then for the system service's agent API at
-`/run/scrim/api.sock` ([service.md](service.md#how-agents-find-the-service)). With either setting
+socket, `admin.sock` in the [runtime directory](running.md#runtime-directory), which is
+`$XDG_RUNTIME_DIR/scrim`, or `$TMPDIR/scrim-<uid>` without `$XDG_RUNTIME_DIR`), then for the
+system service's agent API at `/run/scrim/api.sock`
+([service.md](service.md#how-agents-find-the-service)). With either setting
 given it skips the system service and asks only the daemon behind `admin.url` (by default this
 user's admin socket). When one runs, the agent uses it and it keeps running after the
 agent exits; a system service that does not answer or is not ready is an error. When none runs,

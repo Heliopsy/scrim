@@ -33,7 +33,7 @@ var Databases = config.RegisterCollection(config.CollectionSpec{
 	Description: "Databases the auth proxies and the read-only database tool reach, by name: `kind` (postgres or mysql), " +
 		"`address` (host:port of the server), `user` and `password` (a reference) scrim logs in with, optional `database` " +
 		"(the only database the agent gets; default the one its client asks for), `listen` (unix:/path or host:port; default a " +
-		"Unix socket under $XDG_RUNTIME_DIR/scrim/db/<name>), `listen-permissions` (octal, default 0600), `tls` (verify-full, " +
+		"Unix socket under $XDG_RUNTIME_DIR/scrim/db/<name>, or $TMPDIR/scrim-<uid>/db/<name> when $XDG_RUNTIME_DIR is unset), `listen-permissions` (octal, default 0600), `tls` (verify-full, " +
 		"the default, or insecure-plaintext, which weakens the protection of the session and the server's identity), `tls-ca` " +
 		"(PEM file; default the system roots), `tls-server-name`, `connect-timeout`, `tool` (false turns the read-only " +
 		"database tool off for this database), `query-timeout` (default 10s) and `query-max-rows` (default 1000).",
