@@ -288,9 +288,9 @@ Use a named volume rather than a host directory: rootless podman maps the contai
 a subordinate UID that cannot write a directory owned by your user.
 
 `scrim` starts its data plane from memory (`memfd_create`). Where the kernel forbids executing
-memfds (`vm.memfd_noexec=2`), it falls back to a hash-checked file under `$XDG_RUNTIME_DIR/scrim` (the user cache directory
-without `$XDG_RUNTIME_DIR`); give it
-a tmpfs owned by the container user then, for example
+memfds (`vm.memfd_noexec=2`), it falls back to a hash-checked file under `$XDG_RUNTIME_DIR/scrim`,
+or `~/.cache/scrim` without `$XDG_RUNTIME_DIR` (on the state volume in the image). To keep it on a
+tmpfs, give it one owned by the container user and point `XDG_RUNTIME_DIR` at it, for example
 `--tmpfs /run/scrim:rw,exec,mode=0700,U -e XDG_RUNTIME_DIR=/run/scrim` (`U` chowns it to the
 container user; podman 4.9 rejects `uid=`).
 

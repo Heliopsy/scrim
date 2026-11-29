@@ -2,7 +2,8 @@
 
 User documentation for scrim. The [project README](../README.md) explains what scrim does and how
 to start. The behaviour contract, with every requirement and scenario, is the OpenSpec specs in
-[`openspec/specs`](../openspec/specs/).
+[`openspec/specs`](../openspec/specs/), plus the changes in [`openspec/changes`](../openspec/changes/)
+that are implemented but not archived yet.
 
 ## Design
 

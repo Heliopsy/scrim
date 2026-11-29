@@ -105,9 +105,10 @@ directory that belongs to another user, is writable by group or others, or is a 
 refused, never used, and the error names it ([running.md](running.md#runtime-directory)).
 
 A system service that does not answer or is not ready is an error, not a reason to start a private
-daemon. A user outside `scrim-agents` cannot read `/etc/scrim/config.yaml`, so every `scrim`
-command refuses with "permission denied" on that file. With a configuration of its own
-(`--config`), it is refused by the socket instead, and the error names the group. Group membership
+daemon. A user outside `scrim-agents` cannot read `/etc/scrim/config.yaml`, so without a
+configuration file of its own every `scrim` command refuses with "permission denied" on that file.
+With one (`--config`, `SCRIM_CONFIG` or `~/.config/scrim/config.yaml`), it is refused by the socket
+instead, and the error names the group. Group membership
 takes effect at the next login.
 
 Each agent user must also be mapped in `identity.peers`; an unmapped user cannot mint a session.
