@@ -39,7 +39,7 @@ and all of them hand provider requests to the same codecs in `scrim-llm`, which 
 forward. The methods add the plumbing that puts traffic on one of those listeners and, for the
 enforcing ones, keep it from going anywhere else.
 
-These settings come up throughout. Each has a config key, a `SCRIM_*` variable and a flag; see
+These settings come up throughout. Each has a config key and a `SCRIM_*` variable, and the listener settings a flag; see
 [configuration.md](configuration.md).
 
 | Setting | Default | What it is |
@@ -795,10 +795,10 @@ helm --kube-context <ctx> install scrim deploy/helm/scrim -n scrim \
 ```
 
 Then label agent pods `scrim.dev/inject: central`. Without Kyverno, reference the
-`<release>-scrim-agent-env` ConfigMap with `envFrom` and mount the `scrim-ca` ConfigMap. The chart
-creates the NetworkPolicies in each listed agent namespace before any pod starts. A NetworkPolicy
-only works when the cluster's CNI enforces it. Values, sidecar mode, identity and troubleshooting are
-in [kubernetes.md](kubernetes.md).
+`<fullname>-agent-env` ConfigMap (`scrim-agent-env` for a release named `scrim`) with `envFrom`
+and mount the `scrim-ca` ConfigMap. The chart creates the NetworkPolicies in each listed agent
+namespace before any pod starts. A NetworkPolicy only works when the cluster's CNI enforces it.
+Values, sidecar mode, identity and troubleshooting are in [kubernetes.md](kubernetes.md).
 
 ### What it protects against
 

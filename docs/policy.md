@@ -31,7 +31,7 @@ rules:
       ttl: 30m             # grant created on approval
       max_ttl: 2h          # an approver cannot ask for more
       uses: 20             # 0 means unlimited within the ttl
-      scope: host          # request (default), host or secret
+      scope: host          # request (default), host, secret or once
 ```
 
 Check a file before deploying it:
@@ -102,7 +102,9 @@ and `tool.command` the kind (`postgres`, `mysql`). A placeholder the tool binds 
 
 Agent attributes come from the transport (socket peer, session token, service account token,
 certificate), never from request content. Identity sources put what they know into `agent.labels`
-under these keys: `namespace`, `service_account`, `pod`, `user`, `uid`, `spiffe_id`, `profile`.
+under these keys: `uid` and `session_name` (local callers), `namespace`, `service_account`, `pod`
+and `pod_uid` (Kubernetes), `spiffe_id`, `cert_cn`, `cert_issuer_cn` and `cert_sha256` (client
+certificates), plus the labels of a session's `label:` selectors.
 
 Fields that do not apply are empty strings, and an empty `secret.ref` means the request touches no
 secret.

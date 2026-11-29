@@ -155,7 +155,7 @@ These settings are written to a second file, `chart.yaml`, read after yours, so 
 | `identity.client-certificates.*`, `proxy.tls-listen`, `proxy.forward-tls-listen`, `tool-proxy.tls-listen` | from `identity.clientCertificates` ([Client certificates](#client-certificates)) | not set |
 | `network.upstream-proxy.*` | from `upstreamProxy` ([Upstream proxy](#upstream-proxy)) | the same, the password Secret under the same name in the agent namespace |
 | `api.socket`, `admin.url` | `/run/scrim/api.sock`, `unix:/run/scrim/admin.sock` (or TCP with `admin.tcp`) | the same, Unix only |
-| `state.backend`, `events.backend` | `postgres` and `postgres` with `postgres.enabled` (the DSN from the Secret slot `postgres`), else `memory` and `local` | `memory`, `local` |
+| `state.backend`, `events.backend` | `postgres` and the `events.backend` value (default `postgres`; `valkey` or `nats`) with `postgres.enabled` (the DSN from the Secret slot `postgres`), else `memory` and `local` | `memory`, `local` |
 | `deployment.replicas` | `central.replicaCount`, or `central.autoscaling.maxReplicas` with the HPA | `1` |
 | `tool-proxy.ca.cert-file`, `tool-proxy.ca.key` | the CA Secret | its copy in the agent namespace |
 | `redaction.placeholder-keys` | the key Secret | its copy |
@@ -692,10 +692,10 @@ at all with [store login](#store-identity).
 
 One replica with in-memory state is the default: approvals and grants live in the pod and are lost
 on restart (pending requests are denied, never allowed). For several replicas or the HPA, use
-PostgreSQL. `postgres.enabled` sets both `state.backend: postgres` and `events.backend: postgres`
-(LISTEN/NOTIFY on the same database, so an approval decided on one replica reaches the request
-waiting on another), and the chart sets `deployment.replicas`, which makes scrim itself refuse to
-start with more than one replica on anything else:
+PostgreSQL. `postgres.enabled` sets `state.backend: postgres` and `events.backend` from the
+`events.backend` value, by default `postgres` (LISTEN/NOTIFY on the same database, so an approval
+decided on one replica reaches the request waiting on another), and the chart sets `deployment.replicas`, which makes
+scrim itself refuse to start with more than one replica on anything else:
 
 ```yaml
 postgres:
@@ -704,7 +704,7 @@ secrets:
   existing:
     postgres: scrim-pg            # key dsn: postgres://user:pass@host/db?sslmode=verify-full
 central:
-  pdb: {minAvailable: 1}
+  pdb: {minAvailable: 1, maxUnavailable: null}
   autoscaling:
     enabled: true
     minReplicas: 2

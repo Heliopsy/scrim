@@ -191,7 +191,8 @@ The proof is good for one ask only and reveals neither the token nor the hash.
 
 A refused session is never retried as the peer's mapping, and agent fields in the request itself
 are ignored. Each decision's audit entry records how the caller was identified in the `caller`
-attribute (`session`, `peer`, `kubernetes`, `certificate`, `unmapped`, `refused`, `none`).
+attribute (`session`, `peer`, `kubernetes`, `certificate`, `unmapped`, `refused`, `none`, or `error` when the
+caller could not be resolved).
 
 A session id alone is public (it appears in audit entries and status), so it proves nothing. Over
 TCP the control plane checks possession of the token but cannot see the client's process, so a
@@ -511,7 +512,7 @@ token exchange work for these agents; Kubernetes passthrough does not.
   Requests go from the control plane, through `network.upstream-proxy` when one is set. A response
   counts only when it is signed by the issuer or by a responder certificate the issuer issued for OCSP
   signing, names the certificate's serial number and is current; it is kept until its next update (an
-  hour after it was produced when it has none), in a cache of `ocsp.cache-size` answers (10000).
+  hour after its `thisUpdate` time when it has none), in a cache of `ocsp.cache-size` answers (10000).
   Stapled responses are not used.
 - **Revocation scope.** `identity.client-certificates.revocation-scope: end-entity` (the default)
   checks the client certificate only. `chain` checks every certificate below the trust anchor as
@@ -615,7 +616,7 @@ bao write auth/jwt/role/claude-laptop role_type=jwt user_claim=sub bound_audienc
 Every token scrim mints is added to the redaction set until it expires, redaction only (store
 `scrim-issuer`), so one that turned up in a store's error message or a log an agent reads reaches a
 provider as `⟦scrim:scrim-issuer-credential:...⟧`. A token for the same claims and audience is
-reused while two thirds of its life remain; tokens held for a session are dropped when it ends.
+reused until two thirds of its life has passed; tokens held for a session are dropped when it ends.
 
 ### Signing keys
 
