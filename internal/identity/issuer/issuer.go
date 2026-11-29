@@ -465,8 +465,8 @@ func Subject(id identity.Identity) string {
 
 // Mint returns a token for id toward audience and its expiry; the caller
 // owns and wipes the copy. A token minted for the same claims is reused
-// while two thirds of its lifetime remain, so a burst of store operations
-// does not grow the redaction set. A session's token never outlives the
+// until two thirds of its lifetime have passed (while at least a third
+// remains), so a burst of store operations does not grow the redaction set. A session's token never outlives the
 // session.
 func (i *Issuer) Mint(id identity.Identity, audience string) (secret.Value, time.Time, error) {
 	c, err := i.ClaimsFor(id, audience)

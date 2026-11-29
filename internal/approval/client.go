@@ -29,6 +29,8 @@ var AdminURL = config.Register(config.Spec[string]{
 	Default:     "",
 	Description: "Address of the scrim admin API for operator commands: unix:/path/to/socket or http(s)://host:port. Empty means unix:$XDG_RUNTIME_DIR/scrim/admin.sock, or unix:$TMPDIR/scrim-<uid>/admin.sock when $XDG_RUNTIME_DIR is unset (%TEMP%\\scrim\\admin.sock on Windows).",
 	Flag:        true,
+	// The daemon binds the admin listener once, at start.
+	RestartRequired: true,
 })
 
 // DefaultAdminSocket is the admin socket path when admin.url is empty: in

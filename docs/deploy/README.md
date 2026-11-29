@@ -80,7 +80,7 @@ sha256 in [`scripts/deploy-examples/tools.env`](../../scripts/deploy-examples/to
 | `ansible-playbook --syntax-check`, `ansible-lint` (production profile) | the playbook and role |
 | `podman-compose config` | the compose file |
 | shellcheck, JSON parse | the scripts, the Renovate config |
-| copy comparison | cloud-init's embedded files, the Ansible role's unit and default config, the kube play ConfigMap, the kustomize base, Flux's Helm values, Flux's chart OCIRepository against the chart's `examples/flux`; every SOPS example is encrypted; every version marked `x-release-please-version` under `deploy/examples/` and `scripts/deploy-examples/` is the current release (the docs pages are not checked) |
+| copy comparison | cloud-init's embedded files, the Ansible role's unit and default config, the kube play ConfigMap, the kustomize base, Flux's Helm values, Flux's chart OCIRepository against the chart's `examples/flux`; every SOPS example is encrypted; every version marked `x-release-please-version` under `deploy/examples/` and `scripts/deploy-examples/` is the current release (the docs pages are checked by `just docs-lint`: every pin of the current release sits on a marked line of a file in the release-please extra-files) |
 
 `just deploy-examples-smoke` then runs the container examples for real under rootless podman, with
 the image built from the same commit in place of the release tag: `run.sh`, the kube play Pod, the

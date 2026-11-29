@@ -113,4 +113,7 @@ func TestSessionTokenRedacted(t *testing.T) {
 	if st := (Info{}).StatusDataPlane(); st.Running || st.Healthy {
 		t.Fatalf("empty info claims a running data plane: %+v", st)
 	}
+	if st := (Info{Ready: true, DataPlane: &DataPlaneInfo{ShortValues: 3}}).StatusDataPlane(); st.ShortValues != 3 {
+		t.Fatalf("short values not passed to status: %+v", st)
+	}
 }

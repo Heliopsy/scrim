@@ -64,8 +64,8 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   together cover the value are caught wherever they sit (`split-fragments`).
 - **Short values.** Values shorter than the minimum length (8 bytes by default) are matched only
   whole and in their encoded forms, never as fragments (`redaction.min-value-length`). scrim does
-  not name them: the admin API's `GET /v1/daemon` reports only how many there are
-  (`data_plane.short_values`).
+  not name them: `scrim status` and the admin API's `GET /v1/daemon` report only how many there
+  are (`data_plane.short_values`).
 - **Text in image pixels is not read.** Under the default `redaction.binary: scan`, scrim decodes
   images, PDFs and other attachments and scans their bytes, metadata and document text, and refuses
   a request whose attachment holds a secret. It does not recognise text rendered into pixels (no

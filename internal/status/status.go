@@ -84,6 +84,10 @@ type DataPlane struct {
 	UptimeSeconds int64  `json:"uptime_seconds,omitempty"`
 	Healthy       bool   `json:"healthy"`
 	Detail        string `json:"detail,omitempty"`
+	// ShortValues counts the known values shorter than
+	// redaction.min-value-length, which are matched only whole and in their
+	// encoded forms. Reported by a running daemon; zero otherwise.
+	ShortValues uint32 `json:"short_values,omitempty"`
 }
 
 // Weakened is one weakening setting in effect.

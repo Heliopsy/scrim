@@ -24,7 +24,12 @@ install --user` adds `MemoryDenyWriteExecute`, `RestrictAddressFamilies` and `Sy
 
 ## Prerequisites
 
-- Linux with systemd 250 or later, amd64 or arm64.
+- Linux on amd64 or arm64 with systemd 245 or later, 247 or later for the OpenBao drop-in. The
+  newest directives the units use are `ProtectClock=` (systemd 245) and `LoadCredential=` (systemd
+  247, which the drop-in's `cred:` references need), per "Added in version" in
+  [systemd.exec(5)](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html).
+  An older systemd skips directives it does not know, with a warning, and runs the unit with less
+  hardening.
 - For the system service: root, and a place for secrets. The examples read them from files under
   `/etc/scrim/secrets/agents/`, one token per file; [config-openbao.yaml](../../deploy/examples/systemd/system/config-openbao.yaml)
   reads them from OpenBao with an AppRole instead.

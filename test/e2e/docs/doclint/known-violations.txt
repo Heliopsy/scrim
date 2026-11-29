@@ -9,7 +9,6 @@
 # docs audit that covers the problem.
 
 # Commands and flags.
-command | .github/ISSUE_TEMPLATE/bug_report.md | scrim share | audit top 10 item 9: no such command
 
 # Setting keys and variables.
 
