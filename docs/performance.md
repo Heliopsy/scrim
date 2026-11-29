@@ -63,8 +63,9 @@ allocator, which the data plane uses, with two counters) counts the heap allocat
 requested during the same run.
 
 These counts depend on the code and the bytes, not on the machine's load or clock. Repeated runs of
-the same build agree within 0.06% on a hosted runner and within 0.22% on a laptop (the streamed
-chunk row, whose restorer uses hash maps with random seeds; every other row within 0.01%), and
+the same build agree within 0.08% on a hosted runner and within 0.22% on a shared workstation (the
+streamed chunk row, whose restorer uses hash maps with random seeds; every other row within
+0.03%), and
 allocations and bytes do not change at all. The thresholds in
 `dataplane/crates/scrim-llm/benches/compare.json` sit just above that:
 

@@ -5,10 +5,8 @@
 The latency scrim adds to a request (redaction and guard, excluding the upstream) SHALL be measured
 at every release on the reference machine and reported against a configured p99 target, initially
 5 ms for an agent's next turn of 1 MB with 1,000 secrets and 10 ms with 10,000 secrets. The target
-tightens as the matcher improves and never loosens without a recorded reason. A missed target SHALL
-be reported in the release's published results; it SHALL NOT fail a pull request or a release,
-because a single measurement on a shared machine cannot tell a slower build from a busy machine.
-Changes in the code are held by the regression gate instead.
+never loosens without a recorded reason. A missed target SHALL be reported and SHALL NOT fail a
+pull request or a release; changes in the code are held by the regression gate.
 
 #### Scenario: Budget met
 
@@ -47,19 +45,10 @@ every release, against a configured minimum.
 
 ### Requirement: Regression gate
 
-A pull request that changes the data plane SHALL be compared with its base (the commit it merges
-into), both built and measured in the same job on the same machine, with no stored baseline. Both
-builds SHALL run the same workload, the pull request's. For every hot-path operation (first-sight
-1 MB request with 10, 1,000 and 10,000 secrets with and without hits, an agent's next turn,
-protect, streamed chunks, a WebSocket message) the comparison SHALL count the instructions
-executed, the heap allocations and the bytes allocated, and SHALL fail when any grows by more than
-its configured threshold. It SHALL also time both builds in alternating rounds and fail when an
-operation's median is slower than the base's by more than a configured margin with a configured
-confidence. Every operation SHALL be reported with both values. Thresholds SHALL be configuration,
-set from the measured run-to-run spread, not code. A maintainer-applied label SHALL let a pull
-request with an explained regression pass while still reporting it. When the base cannot be
-resolved or built, the comparison SHALL report why and pass. Each release SHALL report its latency
-and its operations' instruction counts against the previous release's, without failing on them.
+A pull request that changes the data plane SHALL be compared with its base, both built and
+measured in one job with the pull request's workload and no stored baseline, and SHALL fail on a
+regression beyond a configured threshold. Every operation SHALL be reported. When the base cannot
+be resolved or built, the comparison SHALL report why and pass.
 
 #### Scenario: More work blocks the pull request
 
@@ -111,3 +100,38 @@ machine-readable JSON) and its trend against the previous release.
 
 - **WHEN** a later release builds its trend
 - **THEN** it reads the previous release's latency JSON after verifying it against that release's signed checksums
+
+## ADDED Requirements
+
+### Requirement: Work per operation compared
+
+For every hot-path operation (first-sight 1 MB request with 10, 1,000 and 10,000 secrets with and
+without hits, an agent's next turn, protect, streamed chunks, a WebSocket message) the regression
+gate SHALL count the instructions executed, the heap allocations and the bytes allocated by one run
+at the base and at the head, and SHALL fail when any grows by more than its threshold.
+
+#### Scenario: Extra pass over the body
+
+- **WHEN** a pull request adds a parse of the whole body to the request path
+- **THEN** the first-sight and next-turn rows report more instructions and bytes and the comparison fails
+
+### Requirement: Interleaved timing compared
+
+The regression gate SHALL time the base and the head in alternating rounds on the same machine and
+SHALL fail an operation only when its median is slower than the base's by more than a configured
+margin with a configured confidence. Tail latency SHALL be reported, not gated.
+
+#### Scenario: Busy machine
+
+- **WHEN** the machine slows down between rounds while identical code is compared
+- **THEN** each round's base and head share the slowdown and no operation fails
+
+### Requirement: Accepted performance regression
+
+A pull request that needs more work, and says why, SHALL be able to pass the regression gate by a
+maintainer-applied label; the report SHALL still name every regressed operation.
+
+#### Scenario: Labelled pull request
+
+- **WHEN** a pull request whose comparison regressed carries the acceptance label
+- **THEN** the comparison passes and its report names the accepted regression
