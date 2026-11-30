@@ -33,7 +33,7 @@ whose chart refuses to upgrade while a ClusterPolicy remains.
 | --- | --- | --- |
 | Deployment, Service, PodDisruptionBudget `<fullname>`, ServiceAccount `<fullname>-proxy` | `central.enabled` (default) | `scrim proxy` with the LLM base URL (9790), forward proxy (9791) and health/metrics (9792) |
 | HorizontalPodAutoscaler | `central.autoscaling.enabled` | CPU and, with a metrics adapter, open data plane connections per replica |
-| ConfigMap `<fullname>-config` | central | `config.yaml` from `config`, `chart.yaml` with the settings the chart owns, `policy.yaml` from `policyRules` |
+| ConfigMap `<fullname>-config` | central | `config.yaml` from `config`, `chart.yaml` with the settings the chart owns, `chart-defaults.yaml` with the approvals signing key reference (read first, so `config.yaml` wins), `policy.yaml` from `policyRules` |
 | Secret `<fullname>-ca` | `ca.create` (default) | the interception CA, generated once and kept |
 | Secret `<fullname>-placeholder-keys` | `placeholderKeys.create` (default) | the placeholder key every replica shares |
 | ConfigMap `scrim-ca` | release namespace and every `agents.namespaces` entry | the CA certificate for agents: `scrim-ca.pem`, `ca-bundle.pem`, and the `scrim-exec` launcher with `identity.kubernetes.enabled` |
@@ -45,6 +45,7 @@ whose chart refuses to upgrade while a ClusterPolicy remains.
 | ClusterRole and ClusterRoleBinding `<fullname>-<namespace>-tokenreview` | `identity.kubernetes.enabled` (default) | create TokenReviews only, for scrim's service account and, in sidecar mode, the service accounts of the agent namespaces |
 | Service `<fullname>-issuer`, PersistentVolumeClaim `<fullname>-issuer-keys` | `identity.issuer.enabled`; the claim with `identity.issuer.keyStore.type: pvc` and no `existingClaim` | the issuer's discovery document and JWKS (public keys only) on `identity.issuer.port`, for an Ingress or Gateway to publish; the generated signing keys |
 | Secret `<fullname>-metrics` | `metrics.enabled`, no `secrets.existing.metrics` | the generated metrics bearer token, kept |
+| Secret `<fullname>-approvals` | central, no `config.approvals.signing-key` and no `secrets.existing.approvals` | the generated key every replica signs approval decision links with (`approvals.signing-key`), kept |
 | ExternalSecrets `<fullname>-<slot>` | `secrets.externalSecrets` | the Secret slots from your secret store |
 | ConfigMaps `<fullname>-<key>`, `extraObjects` | `extraConfigMaps`, `extraObjects` | your own objects, rendered through tpl |
 | Pods `<fullname>-test-*` | `tests.enabled` (default), on `helm test` | the LLM listener and forward proxy answer through the Service; `/readyz` with metrics on |
@@ -80,10 +81,12 @@ config:
       redact: ["bao://kv/agents/*"]
 ```
 
-The PostgreSQL DSN, the admin token and the metrics token are Secret slots (`postgres`, `admin`,
-`metrics`): `secrets.existing.<slot>` names a Secret you manage, `secrets.externalSecrets.data.<slot>`
-renders an ExternalSecret, and the metrics token alone is generated when neither is set. The chart
-mounts the slot and writes the `file:` reference itself.
+The PostgreSQL DSN, the admin token, the metrics token and the approvals signing key are Secret
+slots (`postgres`, `admin`, `metrics`, `approvals`): `secrets.existing.<slot>` names a Secret you
+manage, `secrets.externalSecrets.data.<slot>` renders an ExternalSecret, and the metrics token and
+the approvals signing key are generated when neither is set. The chart mounts the slot and writes
+the `file:` reference itself. A `config.approvals.signing-key` of your own replaces the approvals
+slot, and the chart refuses both at once.
 
 ## Store login with scrim's service account
 

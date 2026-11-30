@@ -1,0 +1,7 @@
+# config sets approvals.signing-key itself: the chart generates, mounts and sets no key.
+config:
+  approvals:
+    signing-key: file:/run/secrets/scrim/approvals-key/key
+secretMounts:
+  - name: approvals-key
+    secretName: my-approvals-key

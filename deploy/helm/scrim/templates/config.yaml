@@ -13,6 +13,15 @@ data:
     {{- toYaml (omit . "apiVersion" "kind") | nindent 4 }}
     {{- end }}
   {{- end }}
+  {{- if include "scrim.approvalsKeyFromChart" . }}
+  chart-defaults.yaml: |
+    # Defaults the chart supplies. This file comes first, so config.yaml wins over it.
+    apiVersion: scrim.dev/v1
+    kind: Config
+    approvals:
+      # One key for every replica, so a decision link works on any of them.
+      signing-key: file:/run/secrets/scrim/approvals/{{ include "chart.secretKey" (list . "approvals" "signing-key") }}
+  {{- end }}
   chart.yaml: |
     # Settings the chart owns. This file comes last, so they win over config.yaml.
     apiVersion: scrim.dev/v1

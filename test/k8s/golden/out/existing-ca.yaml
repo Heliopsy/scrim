@@ -114,6 +114,13 @@ metadata:
     app.kubernetes.io/name: scrim-proxy
     app.kubernetes.io/component: proxy
 data:
+  chart-defaults.yaml: |
+    # Defaults the chart supplies. This file comes first, so config.yaml wins over it.
+    apiVersion: scrim.dev/v1
+    kind: Config
+    approvals:
+      # One key for every replica, so a decision link works on any of them.
+      signing-key: file:/run/secrets/scrim/approvals/approvals-signing-key
   chart.yaml: |
     # Settings the chart owns. This file comes last, so they win over config.yaml.
     apiVersion: scrim.dev/v1
@@ -266,7 +273,7 @@ spec:
         app.kubernetes.io/name: scrim-proxy
         app.kubernetes.io/component: proxy
       annotations:
-        checksum/config: 5685afc1989d32aa2489da11987e4e3383e9d9782b89839442d83554fec9b400
+        checksum/config: ba9e0812fef2352acfd5acecc8917d5123ad0e008451637e5294d0a2bfbfc21d
     spec:
       serviceAccountName: scrim-proxy
       automountServiceAccountToken: true
@@ -284,7 +291,7 @@ spec:
           - proxy
           env:
           - name: SCRIM_CONFIG
-            value: /etc/scrim/user/config.yaml:/etc/scrim/config/chart.yaml
+            value: /etc/scrim/config/chart-defaults.yaml:/etc/scrim/user/config.yaml:/etc/scrim/config/chart.yaml
           - name: XDG_RUNTIME_DIR
             value: /run/scrim
           image: ghcr.io/heliopsy/scrim:1.2.3@sha256:0000000000000000000000000000000000000000000000000000000000000000
@@ -355,6 +362,9 @@ spec:
           - mountPath: /etc/scrim/upstream-ca
             name: upstream-ca
             readOnly: true
+          - mountPath: /run/secrets/scrim/approvals
+            name: approvals-secret
+            readOnly: true
       volumes:
         - configMap:
             name: scrim-config
@@ -390,6 +400,13 @@ spec:
         - configMap:
             name: corp-roots
           name: upstream-ca
+        - name: approvals-secret
+          secret:
+            defaultMode: 288
+            items:
+            - key: approvals-signing-key
+              path: approvals-signing-key
+            secretName: scrim-keys
 ---
 # Source: scrim/templates/tests/tests.yaml
 apiVersion: v1
