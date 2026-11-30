@@ -269,9 +269,11 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   backup of it) and the placeholder key can open them until they expire. Someone who can write the
   database can delete the rows, and a token is then redacted only by the replica that minted or
   verified it.
-- **Decision links need a shared key.** Without `approvals.signing-key`, each process signs with a
-  random key, and links stop working on restart and on other replicas
-  ([approvals.md](approvals.md)).
+- **Decision links need a shared key outside the Helm chart.** Without `approvals.signing-key`,
+  each process signs with a random key, and links stop working on restart and on other replicas
+  ([approvals.md](approvals.md)). The chart generates and keeps one, except when it is rendered
+  with `helm template` (Argo CD): there it needs `secrets.existing.approvals`
+  ([kubernetes.md](kubernetes.md#approvals-signing-key)).
 
 ## What the tests do not cover
 

@@ -60,7 +60,7 @@ tests:
     set:
       secrets.externalSecrets: {enabled: true, secretStoreRef: {name: s}, data: {upstream-proxy: {password: corp/proxy}}}
     asserts:
-      - containsDocument: {kind: ExternalSecret, apiVersion: external-secrets.io/v1, name: rel-scrim-upstream-proxy}
+      - containsDocument: {kind: ExternalSecret, apiVersion: external-secrets.io/v1, name: rel-scrim-upstream-proxy, any: true}
   - it: gives the sidecar the same proxy
     template: agents.yaml
     documentSelector: {path: metadata.name, value: rel-scrim-sidecar-config}

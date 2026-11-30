@@ -58,8 +58,8 @@ from it, with the values in a ConfigMap generated from
 [`helm/values.yaml`](../../deploy/examples/flux/helm/values.yaml) (the central-mode values from
 [helm.md](helm.md): OpenBao with scrim's service account, Kyverno, NetworkPolicy). Upgrades that
 fail roll back on their own (`remediation.strategy: rollback`), and drift detection puts back
-anything changed by hand. helm-controller renders with cluster access, so the CA and placeholder
-key the chart generates are read back on every upgrade.
+anything changed by hand. helm-controller renders with cluster access, so the CA, placeholder
+key and approvals signing key the chart generates are read back on every upgrade.
 
 To read the chart from git instead, use
 [`sources/scrim-chart-git.yaml`](../../deploy/examples/flux/sources/scrim-chart-git.yaml), a

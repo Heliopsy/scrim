@@ -371,11 +371,14 @@ for d in docs:
 print(env["SCRIM_CONFIG"])
 EOF
   ); then
-    mkdir -p "$hc-secrets/bao" "$hc-secrets/postgres" "$hc-secrets/admin" "$hc-secrets/metrics"
+    mkdir -p "$hc-secrets/bao" "$hc-secrets/postgres" "$hc-secrets/admin" "$hc-secrets/metrics" "$hc-secrets/approvals"
     cp "$stubs/agents/github-token" "$hc-secrets/bao/token"
     cp "$stubs/pg/dsn" "$hc-secrets/postgres/dsn"
     openssl rand -hex 16 >"$hc-secrets/admin/token"
     openssl rand -hex 32 >"$hc-secrets/metrics/token"
+    # The approvals slot, under its default key and the one values-gitops.yaml maps it to.
+    cp "$stubs/keys/approvals-signing-key" "$hc-secrets/approvals/signing-key"
+    cp "$stubs/keys/approvals-signing-key" "$hc-secrets/approvals/approvals-signing-key"
     chmod -R a+rX "$hc" "$hc-secrets"
     echo "-- scrim config validate: $(basename "$v")"
     podman run --rm --read-only --network=none --name "scrim-examples-validate-$$" \

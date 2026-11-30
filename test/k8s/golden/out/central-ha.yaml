@@ -206,6 +206,27 @@ type: Opaque
 data:
   k1: <generated>
 ---
+# Source: scrim/templates/secrets.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: scrim-approvals
+  namespace: scrim
+  labels:
+    helm.sh/chart: scrim-1.2.3
+    app.kubernetes.io/part-of: scrim
+    app.kubernetes.io/instance: scrim
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "1.2.3"
+    scrim.dev/secret-slot: approvals
+  annotations:
+    # Generated values must survive an uninstall/reinstall (a data store
+    # keeps the old password).
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  signing-key: <generated>
+---
 # Source: scrim/templates/agents.yaml
 apiVersion: v1
 kind: ConfigMap
@@ -390,6 +411,13 @@ data:
         - bao://kv/agents/*
         role-id: file:/run/secrets/scrim/bao/role-id
         secret-id: file:/run/secrets/scrim/bao/secret-id
+  chart-defaults.yaml: |
+    # Defaults the chart supplies. This file comes first, so config.yaml wins over it.
+    apiVersion: scrim.dev/v1
+    kind: Config
+    approvals:
+      # One key for every replica, so a decision link works on any of them.
+      signing-key: file:/run/secrets/scrim/approvals/signing-key
   chart.yaml: |
     # Settings the chart owns. This file comes last, so they win over config.yaml.
     apiVersion: scrim.dev/v1
@@ -553,7 +581,7 @@ spec:
         app.kubernetes.io/name: scrim-proxy
         app.kubernetes.io/component: proxy
       annotations:
-        checksum/config: fc18c848d5b805baf6fa0124a08dd45f067363299eac529220c3baf3a47118d1
+        checksum/config: ffe31881564750b1fea13bd4d4e2a57bb3bfddd44941a8662495a06a1a9f4a81
     spec:
       serviceAccountName: scrim-proxy
       automountServiceAccountToken: true
@@ -571,7 +599,7 @@ spec:
           - proxy
           env:
           - name: SCRIM_CONFIG
-            value: /etc/scrim/config/config.yaml:/etc/scrim/config/chart.yaml
+            value: /etc/scrim/config/chart-defaults.yaml:/etc/scrim/config/config.yaml:/etc/scrim/config/chart.yaml
           - name: XDG_RUNTIME_DIR
             value: /run/scrim
           image: ghcr.io/heliopsy/scrim:1.2.3
@@ -645,6 +673,9 @@ spec:
           - mountPath: /run/secrets/scrim/admin
             name: admin-secret
             readOnly: true
+          - mountPath: /run/secrets/scrim/approvals
+            name: approvals-secret
+            readOnly: true
           - mountPath: /run/secrets/scrim/metrics
             name: metrics-secret
             readOnly: true
@@ -691,6 +722,13 @@ spec:
             - key: token
               path: token
             secretName: scrim-admin
+        - name: approvals-secret
+          secret:
+            defaultMode: 288
+            items:
+            - key: signing-key
+              path: signing-key
+            secretName: scrim-approvals
         - name: metrics-secret
           secret:
             defaultMode: 288

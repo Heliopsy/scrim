@@ -81,4 +81,4 @@ tests:
       secrets.externalSecrets: {enabled: true, secretStoreRef: {name: vault}, data: {kafka: {password: kv/scrim/kafka}}}
       auditSinks.kafka: {enabled: true, brokers: ["k:9093"], tls: true, saslMechanism: plain, username: scrim}
     asserts:
-      - containsDocument: {kind: ExternalSecret, apiVersion: external-secrets.io/v1, name: rel-scrim-kafka}
+      - containsDocument: {kind: ExternalSecret, apiVersion: external-secrets.io/v1, name: rel-scrim-kafka, any: true}
