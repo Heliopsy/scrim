@@ -9,11 +9,12 @@
 //! operation with the production engine on the reference workload (`workload/mod.rs`):
 //!
 //! - `request/<secrets>/1MB/<clean|hits>`: `outgoing::prepare` on a 1 MB body seen for the
-//!   first time (the guard's verdict cache is cleared first);
+//!   first time (every cache is emptied first: guard verdicts, redactor segments, codec plans);
 //! - `turn/<secrets>/1MB`: `outgoing::prepare` on an agent's next turn, right after the turn
-//!   before it;
+//!   before it, which is sent with every cache empty;
 //! - `protect/<secrets>/1MB/<clean|hits>`: `Snapshot::protect` on a first-sight 1 MB body;
-//! - `redact/<secrets>/1MB`: single-thread `Redactor::redact` over a 1 MB body with hits;
+//! - `redact/<secrets>/1MB`: single-thread `Redactor::redact` over a first-sight 1 MB body with
+//!   hits;
 //! - `overhead/passthrough/1MB`: the proxy's own work (codec plan, segmenting, copying) with a
 //!   pass-through engine;
 //! - `stream/1000/2000-events`: restoring a 2,000-event Anthropic stream, chunk by chunk;
@@ -150,6 +151,36 @@ fn client_request(request: u64) {
 fn client_request(_request: u64) {}
 
 // ---------------------------------------------------------------------------------------------
+// First sight.
+
+/// `Redactor::clear_cache` for a base built before the redactor had a segment cache: the base
+/// builds this file too, and there it has nothing to forget. Where the redactor has its own
+/// `clear_cache`, that inherent method is the one called.
+#[allow(
+    dead_code,
+    reason = "only a base without Redactor::clear_cache calls it"
+)]
+trait NoRedactorCache {
+    fn clear_cache(&self) {}
+}
+
+impl NoRedactorCache for rc::Redactor {}
+
+/// Empties the redaction core's caches (guard verdicts, redactor segments), so its next body is
+/// seen for the first time.
+fn forget(core: &rc::Snapshot) {
+    core.guard().clear_cache();
+    core.redactor().clear_cache();
+}
+
+/// A new engine over `core`, with `core`'s caches emptied: what the proxy has right after a
+/// snapshot push. The engine's own caches (the codec plan) start empty with it.
+fn first_sight(core: &Arc<rc::Snapshot>, n: usize) -> Snapshot {
+    forget(core);
+    engine(core, n)
+}
+
+// ---------------------------------------------------------------------------------------------
 // Rows.
 
 const SIZE: usize = 1 << 20;
@@ -240,29 +271,33 @@ fn case(row: Row, sets: &Sets) -> Case {
     match row {
         Row::Request { n, hits } => {
             let (set, c) = sets.get(n);
-            let snap = engine(&c, n);
             let body = redact_bench_body(SIZE, n, &set, hits);
-            let c2 = c.clone();
+            // First sight: no cache holds anything of this body.
+            let snap = Rc::new(RefCell::new(first_sight(&c, n)));
+            let s2 = snap.clone();
             Case {
-                // First sight: the guard's verdict cache holds nothing of this body.
-                prep: Box::new(move || c2.guard().clear_cache()),
+                prep: Box::new(move || *s2.borrow_mut() = first_sight(&c, n)),
                 run: Box::new(move || {
-                    black_box(outgoing::prepare(&snap, Api::AnthropicMessages, &body).unwrap());
+                    let s = snap.borrow();
+                    black_box(outgoing::prepare(&s, Api::AnthropicMessages, &body).unwrap());
                 }),
             }
         }
         Row::Turn { n } => {
             let (set, c) = sets.get(n);
-            let snap = Arc::new(engine(&c, n));
             let (prev, next) = next_turn(n, &set, SIZE);
+            // Turn N is sent with every cache empty, so turn N+1 finds exactly turn N in them.
+            let snap = Rc::new(RefCell::new(first_sight(&c, n)));
             let s2 = snap.clone();
             Case {
                 prep: Box::new(move || {
-                    c.guard().clear_cache();
-                    black_box(outgoing::prepare(&s2, Api::AnthropicMessages, &prev).unwrap());
+                    let s = first_sight(&c, n);
+                    black_box(outgoing::prepare(&s, Api::AnthropicMessages, &prev).unwrap());
+                    *s2.borrow_mut() = s;
                 }),
                 run: Box::new(move || {
-                    black_box(outgoing::prepare(&snap, Api::AnthropicMessages, &next).unwrap());
+                    let s = snap.borrow();
+                    black_box(outgoing::prepare(&s, Api::AnthropicMessages, &next).unwrap());
                 }),
             }
         }
@@ -272,7 +307,7 @@ fn case(row: Row, sets: &Sets) -> Case {
             let mut ws = rc::Workspace::new();
             let c2 = c.clone();
             Case {
-                prep: Box::new(move || c2.guard().clear_cache()),
+                prep: Box::new(move || forget(&c2)),
                 run: Box::new(move || {
                     black_box(c.protect(&body, &mut ws).unwrap().bytes.len());
                 }),
@@ -282,8 +317,9 @@ fn case(row: Row, sets: &Sets) -> Case {
             let (set, c) = sets.get(n);
             let body = redact_bench_body(SIZE, n, &set, true);
             let mut out = Vec::with_capacity(body.len() * 2);
+            let c2 = c.clone();
             Case {
-                prep: nothing(),
+                prep: Box::new(move || forget(&c2)),
                 run: Box::new(move || {
                     out.clear();
                     black_box(c.redactor().redact(&body, &mut out).unwrap());

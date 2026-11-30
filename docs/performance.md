@@ -42,10 +42,10 @@ redactor and guard behind the LLM proxy, default configuration):
 
 | Row | Operation |
 | --- | --- |
-| `request/<secrets>/1MB/<clean\|hits>` | `outgoing::prepare` on a 1 MB body seen for the first time (the guard's verdict cache cleared first), 10, 1,000 and 10,000 secrets |
-| `turn/<secrets>/1MB` | `outgoing::prepare` on an agent's next turn right after the turn before it (the guard's cache warm, `cache_control` moved, one exchange added) |
-| `protect/<secrets>/1MB/<clean\|hits>` | `Snapshot::protect` on a first-sight 1 MB body (redaction and guard, split over threads) |
-| `redact/<secrets>/1MB` | Single-thread `Redactor::redact` over a 1 MB body with hits |
+| `request/<secrets>/1MB/<clean\|hits>` | `outgoing::prepare` on a 1 MB body seen for the first time (every cache emptied first: guard verdicts, redactor segments, codec plans), 10, 1,000 and 10,000 secrets |
+| `turn/<secrets>/1MB` | `outgoing::prepare` on an agent's next turn right after the turn before it, which was sent with every cache empty (the caches hold that turn, `cache_control` moved, one exchange added) |
+| `protect/<secrets>/1MB/<clean\|hits>` | `Snapshot::protect` on a first-sight 1 MB body (redaction and guard, split over threads, their caches emptied first) |
+| `redact/<secrets>/1MB` | Single-thread `Redactor::redact` over a first-sight 1 MB body with hits |
 | `overhead/passthrough/1MB` | The proxy's own work (codec plan, segmenting, copying) with a pass-through engine |
 | `stream/1000/2000-events` | Restoring a 2,000-event Anthropic stream chunk by chunk |
 | `websocket/1000/4KB` | One 4 KB Realtime client message through `websocket::prepare_message` |
