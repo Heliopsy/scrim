@@ -157,7 +157,9 @@ func TestFSViewNamespaceWithNetwork(t *testing.T) {
 }
 
 // TestRunNetworkMasksResolversAndDisplays: under proxy-only the agent
-// cannot reach a Wayland display in its runtime directory, nor the host's
+// cannot reach a Wayland display, a podman API or gpg-agent in its runtime
+// directory, an ssh-agent, docker API or session bus its environment
+// points at, nor the host's
 // name resolvers and displays over Unix sockets (system bus, resolved's
 // varlink socket, nscd, avahi, X11) where this host has them; a name
 // lookup through the C library fails quickly instead of reaching a
@@ -170,22 +172,33 @@ func TestRunNetworkMasksResolversAndDisplays(t *testing.T) {
 	if err := os.MkdirAll(rt, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	wayland := filepath.Join(rt, "wayland-0")
-	ln, err := net.Listen("unix", wayland)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = ln.Close() })
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			_ = c.Close()
+	// A display, a rootless podman API, gpg-agent in the runtime
+	// directory, and an ssh-agent, a docker API and a session bus that the
+	// environment points at.
+	elsewhere := t.TempDir()
+	dial := []string{filepath.Join(rt, "wayland-0"), filepath.Join(rt, "podman", "podman.sock"),
+		filepath.Join(rt, "gnupg", "S.gpg-agent"), filepath.Join(elsewhere, "agent.sock"),
+		filepath.Join(elsewhere, "docker.sock"), filepath.Join(elsewhere, "bus")}
+	for _, p := range dial {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
 		}
-	}()
-	dial := []string{wayland}
+		ln, err := net.Listen("unix", p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				_ = c.Close()
+			}
+		}()
+	}
+	env = append(env, "SSH_AUTH_SOCK="+dial[3], "DOCKER_HOST=unix://"+dial[4], "DBUS_SESSION_BUS_ADDRESS=unix:path="+dial[5])
 	x11, _ := filepath.Glob("/tmp/.X11-unix/X*")
 	for _, p := range append([]string{"/run/dbus/system_bus_socket", "/run/systemd/resolve/io.systemd.Resolve",
 		"/run/nscd/socket", "/run/avahi-daemon/socket"}, x11...) {
@@ -235,28 +248,101 @@ func TestRunNetworkMasksResolversAndDisplays(t *testing.T) {
 	}
 }
 
-// TestLauncherSocketsList: the resolvers, buses and displays are in the
-// mask list, with the Wayland sockets found at plan time, and systemd's user
-// database is not.
+// TestLauncherSocketsList: the resolvers, buses, displays, container
+// engines, terminal multiplexers, editor servers and the ssh and gpg
+// agents are in the mask list, with the sockets found at plan time, and
+// systemd's user database is not.
 func TestLauncherSocketsList(t *testing.T) {
-	rt := t.TempDir()
-	for _, f := range []string{"wayland-1", "wayland-1.lock"} {
+	rt, home, other := t.TempDir(), t.TempDir(), t.TempDir()
+	for _, f := range []string{"wayland-1", "wayland-1.lock", "vscode-ipc-1.sock", "nvim.42.0"} {
 		if err := os.WriteFile(filepath.Join(rt, f), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	got := launcherSockets(map[string]string{"XDG_RUNTIME_DIR": rt}, 1000)
-	for _, want := range []string{"/run/dbus/system_bus_socket", "/var/run/dbus/system_bus_socket", "/run/systemd/resolve",
-		"/run/nscd", "/var/run/nscd", "/run/avahi-daemon", "/tmp/.X11-unix", filepath.Join(rt, "wayland-1"),
-		filepath.Join(rt, "wayland-1.lock"), filepath.Join(rt, "bus"), "/run/user/1000/bus", "/tmp/tmux-1000"} {
+	// ssh ControlMaster sockets in ~/.ssh and a directory below it are
+	// found; a plain file next to them is not.
+	cm, cmSub := filepath.Join(home, ".ssh", "cm-git@example.com:22"), filepath.Join(home, ".ssh", "sockets", "s1")
+	for _, p := range []string{cm, cmSub} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		ln, err := net.Listen("unix", p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+	}
+	if err := os.WriteFile(filepath.Join(home, ".ssh", "config"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{
+		"XDG_RUNTIME_DIR": rt, "HOME": home,
+		"DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-abc,guid=1;unix:abstract=/tmp/dbus-def",
+		"DBUS_SYSTEM_BUS_ADDRESS":  "unix:path=/srv/system%20bus",
+		"DOCKER_HOST":              "unix:///srv/docker.sock", "CONTAINER_HOST": "unix:///srv/podman.sock",
+		"CONTAINERD_ADDRESS": "/srv/containerd.sock", "SSH_AUTH_SOCK": filepath.Join(other, "agent.1"),
+		"NVIM": "/srv/nvim.sock", "VSCODE_IPC_HOOK_CLI": "/srv/vscode.sock",
+	}
+	got := launcherSockets(env, 1000, nil)
+	t.Logf("masked: %v", got)
+	for _, want := range []string{
+		// name resolvers
+		"/run/dbus/system_bus_socket", "/var/run/dbus/system_bus_socket", "/run/systemd/resolve",
+		"/run/nscd", "/var/run/nscd", "/run/avahi-daemon", "/srv/system bus",
+		// displays and the accessibility bus
+		"/tmp/.X11-unix", filepath.Join(rt, "wayland-1"), filepath.Join(rt, "wayland-1.lock"), filepath.Join(rt, "at-spi"),
+		// buses and the user manager
+		filepath.Join(rt, "bus"), "/run/user/1000/bus", filepath.Join(rt, "systemd", "private"), "/tmp/dbus-abc",
+		// container engines
+		filepath.Join(rt, "podman"), filepath.Join(rt, "docker.sock"), filepath.Join(rt, "containerd-rootless"),
+		"/run/docker.sock", "/var/run/docker.sock", "/run/podman", "/run/containerd", "/var/run/containerd",
+		"/run/crio", "/run/buildkit", "/run/libvirt", "/var/snap/lxd/common/lxd/unix.socket",
+		"/srv/docker.sock", "/srv/podman.sock", "/srv/containerd.sock",
+		// terminal multiplexers and editor servers
+		"/tmp/tmux-1000", "/run/screen", filepath.Join(home, ".screen"), filepath.Join(rt, "vscode-ipc-1.sock"),
+		filepath.Join(rt, "nvim.42.0"), filepath.Join(rt, "emacs"), "/srv/nvim.sock", "/srv/vscode.sock",
+		// ssh and gpg
+		filepath.Join(other, "agent.1"), filepath.Join(rt, "openssh_agent"), filepath.Join(rt, "ssh-agent.socket"),
+		filepath.Join(rt, "keyring"), filepath.Join(rt, "gcr"), cm, cmSub,
+		filepath.Join(rt, "gnupg"), filepath.Join(home, ".gnupg", "S.gpg-agent"), filepath.Join(home, ".gnupg", "S.dirmngr"),
+	} {
 		if !slices.Contains(got, want) {
 			t.Errorf("%s is not masked", want)
 		}
 	}
 	for _, p := range got {
-		if strings.Contains(p, "userdb") {
-			t.Errorf("%s masked: user lookups would break", p)
+		if strings.Contains(p, "userdb") || strings.Contains(p, "abstract") || p == filepath.Join(home, ".ssh", "config") {
+			t.Errorf("%s masked", p)
 		}
+	}
+}
+
+// TestLauncherSocketsKeep: scrim's own paths stay reachable. A candidate
+// that is one of them, lies inside one, or holds one is not masked; here
+// the inherited SSH_AUTH_SOCK is scrim's ssh-agent and the session's
+// runtime directory is the one tmux would use.
+func TestLauncherSocketsKeep(t *testing.T) {
+	rt := t.TempDir()
+	own := filepath.Join(rt, "scrim")
+	sock := filepath.Join(own, "run", "s-1", "ssh-agent.sock")
+	env := map[string]string{"XDG_RUNTIME_DIR": rt, "SSH_AUTH_SOCK": sock, "TMUX_TMPDIR": filepath.Join(own, "run")}
+	got := launcherSockets(env, 1000, []string{own, filepath.Join(rt, "gnupg", "scrim-session")})
+	for _, p := range []string{sock, filepath.Join(own, "run", "tmux-1000"), filepath.Join(rt, "gnupg")} {
+		if slices.Contains(got, p) {
+			t.Errorf("%s masked: it is, or holds, one of scrim's own paths", p)
+		}
+	}
+	if !slices.Contains(got, filepath.Join(rt, "bus")) {
+		t.Error("the session bus is no longer masked")
+	}
+}
+
+// TestDBusPaths: only path= entries of unix addresses are sockets in the
+// filesystem.
+func TestDBusPaths(t *testing.T) {
+	got := dbusPaths("unix:path=/run/user/1000/bus;unix:abstract=/tmp/x;tcp:host=h,port=1;unix:guid=g,path=/a%2Cb")
+	if want := []string{"/run/user/1000/bus", "/a,b"}; !slices.Equal(got, want) {
+		t.Errorf("dbusPaths = %v, want %v", got, want)
 	}
 }
 

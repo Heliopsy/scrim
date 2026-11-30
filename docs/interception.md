@@ -275,10 +275,11 @@ flowchart LR
 ```
 
 It does not stop a process that asks a program outside the session to act for it over a Unix
-socket in the filesystem. `scrim run` hides from the agent the sockets of the session and system
-buses, the systemd user manager, the host's name resolvers (resolved, nscd, avahi), X11 and Wayland,
-rootless podman and docker, the docker daemon and tmux; others (screen, editor servers, ssh
-`ControlMaster` sockets) stay reachable. ssh and git over ssh fail; use HTTPS
+socket in the filesystem. `scrim run` hides from the agent a list of well-known sockets: the
+session, system and accessibility buses, the systemd user manager, the host's name resolvers
+(resolved, nscd, avahi), X11 and Wayland, container engines (podman, docker, containerd and
+others), tmux and screen, editor servers, the ssh and gpg agents and ssh `ControlMaster` sockets
+under `~/.ssh`; a socket at another path stays reachable. ssh and git over ssh fail; use HTTPS
 remotes. It needs unprivileged user namespaces, so on Ubuntu 24.04
 `kernel.apparmor_restrict_unprivileged_userns=0` or an AppArmor profile for scrim; macOS is not
 supported. `scrim run` refuses to start the agent when the namespace cannot be set up. Details,
