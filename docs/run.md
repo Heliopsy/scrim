@@ -429,12 +429,29 @@ destinations are scrim's own listeners. Nothing new has to be installed.
 The local agent API, `scrim mcp` and scrim's ssh-agent use Unix sockets in the filesystem, which a
 network namespace does not separate, so they keep working. The same is true of other programs'
 Unix sockets, and some of those would act outside the namespace for the agent. `scrim run` covers
-these for the agent:
+these for the agent (the list is `launcherSockets` in `internal/run/network.go`; `$XDG_RUNTIME_DIR`
+stands for both the agent's runtime directory and `/run/user/<uid>`, and `/run` for `/var/run` too):
 
-- sockets that run commands: the D-Bus session bus and the systemd user manager
-  (`$XDG_RUNTIME_DIR/bus`, `$XDG_RUNTIME_DIR/systemd/private`, also under `/run/user/<uid>`),
-  rootless podman and docker (`$XDG_RUNTIME_DIR/podman`, `$XDG_RUNTIME_DIR/docker.sock`), the
-  docker daemon (`/run/docker.sock`) and tmux (`/tmp/tmux-<uid>`);
+- sockets that run commands or open connections: the D-Bus session bus and the systemd user
+  manager (`$XDG_RUNTIME_DIR/bus`, `$XDG_RUNTIME_DIR/systemd/private`, and the `path=` of
+  `DBUS_SESSION_BUS_ADDRESS`); container engines: rootless podman, docker, containerd and BuildKit
+  (`$XDG_RUNTIME_DIR/podman`, `docker.sock`, `dockerd-rootless`, `containerd-rootless`,
+  `buildkit`), rootful podman, docker, containerd, CRI-O, BuildKit and libvirt (`/run/podman`,
+  `/run/docker.sock`, `/run/containerd`, `/run/crio`, `/run/buildkit`, `/run/libvirt`, also
+  `$XDG_RUNTIME_DIR/libvirt`), LXD and Incus (`/var/snap/lxd/common/lxd/unix.socket`,
+  `/var/lib/incus/unix.socket`, `/run/incus`), and the Unix socket named by `DOCKER_HOST`,
+  `CONTAINER_HOST`, `CONTAINERD_ADDRESS` or `BUILDKIT_HOST`; terminal multiplexers: tmux
+  (`/tmp/tmux-<uid>`, or under `TMUX_TMPDIR`) and screen (`/run/screen`, `/tmp/screens`,
+  `~/.screen`, `$XDG_RUNTIME_DIR/screen`, `SCREENDIR`); editor servers: VS Code
+  (`$XDG_RUNTIME_DIR/vscode-ipc-*.sock`, `VSCODE_IPC_HOOK_CLI`), Neovim
+  (`$XDG_RUNTIME_DIR/nvim.*`, `NVIM`) and the Emacs server (`$XDG_RUNTIME_DIR/emacs`); gvfs, which
+  mounts remote shares (`$XDG_RUNTIME_DIR/gvfsd`);
+- agents that hold your keys or a connection already open: the ssh-agent `SSH_AUTH_SOCK` points at
+  when the session starts (unless it is scrim's), the OpenSSH, GNOME Keyring and gcr agents
+  (`$XDG_RUNTIME_DIR/openssh_agent`, `ssh-agent.socket`, `keyring`, `gcr`), your own
+  `/tmp/ssh-*` agent directories, every ssh `ControlMaster` socket in `~/.ssh` and the directories
+  directly below it, and gpg-agent and dirmngr (`$XDG_RUNTIME_DIR/gnupg`, and the `S.gpg-agent*`,
+  `S.dirmngr` and `S.keyboxd` sockets in `GNUPGHOME` or `~/.gnupg`);
 - name resolvers, since a looked-up name carries data out in its labels: the system bus
   (`/run/dbus/system_bus_socket`, through which systemd-resolved and NetworkManager answer),
   systemd-resolved's directory (`/run/systemd/resolve`, its varlink sockets and the stub
@@ -442,8 +459,14 @@ these for the agent:
   library then fails at once instead of reaching a resolver. systemd's user database
   (`/run/systemd/userdb`) is left alone, so user lookups keep working;
 - display servers, through which a process could type into a terminal outside: X11
-  (`/tmp/.X11-unix`) and every `$XDG_RUNTIME_DIR/wayland-*` present when the session starts.
-  `DISPLAY` and `WAYLAND_DISPLAY` are removed from the agent's environment.
+  (`/tmp/.X11-unix`), every `$XDG_RUNTIME_DIR/wayland-*` present when the session starts and the
+  accessibility bus (`$XDG_RUNTIME_DIR/at-spi`). `DISPLAY` and `WAYLAND_DISPLAY` are removed from
+  the agent's environment.
+
+scrim's own paths are never masked: its runtime directory (`$XDG_RUNTIME_DIR/scrim`, holding the
+agent API), the session directory and the ssh-agent socket the session's `SSH_AUTH_SOCK` points
+at. A listed path that is one of those, lies inside one or holds one is left alone. The masked
+paths are listed by `scrim run --print-env` and logged at debug level when the session starts.
 
 A socket is covered by `/dev/null`, a directory by an empty read-only tmpfs, in the agent's mount
 namespace only, after the [filesystem view](#filesystem-view) is mounted; a path inside a
@@ -462,8 +485,11 @@ What fails under `proxy-only`, by design:
 - scrim's database proxies and chained local upstreams such as caveman are not reachable from the
   session. A chained upstream is scrim's upstream, not the agent's.
 - Anything that needs a display or a bus: GUI programs, the clipboard, desktop notifications, the
-  Secret Service keyring, NetworkManager's CLI (`nmcli`), `resolvectl`, and tmux, podman or docker
-  commands, inside the session.
+  Secret Service keyring, NetworkManager's CLI (`nmcli`), `resolvectl`, and tmux, screen, podman,
+  docker or nerdctl commands, inside the session.
+- Signing with your own keys: ssh with your ssh-agent, `git commit -S` with gpg or with an ssh key
+  in your agent, and `gpg` itself. With `run.ssh-agent`, ssh signs with scrim's agent instead.
+- Editor CLIs that talk to a running editor (`code`, `nvr`, `emacsclient`).
 - Rootless podman inside the session, for the reasons in [Namespace view](#namespace-view-linux).
 
 `scrim run` refuses to start the agent (status 125) in `proxy-only` mode when:
@@ -481,9 +507,9 @@ What fails under `proxy-only`, by design:
 Not covered by `proxy-only`:
 
 - Unix sockets of other programs running outside the session that accept commands or connections
-  (screen, an IDE or editor server, an ssh `ControlMaster` socket, a container engine at a path
-  not listed above). Hide such paths with [`run.fs-view-hide`](#filesystem-view) or run the agent
-  as its own user.
+  at paths not listed above (a daemon with a socket in a directory of its own choosing, an ssh
+  `ControlMaster` socket outside `~/.ssh`), and any socket created after the session starts. Hide
+  such paths with [`run.fs-view-hide`](#filesystem-view) or run the agent as its own user.
 - What the forward proxy itself allows: a tunnel to a host scrim does not intercept still leaves
   through scrim, and tool policy decides what it may carry.
 
@@ -620,10 +646,14 @@ set
   the forward proxy work and reach the provider redacted, while dialling the tool server's address
   itself and fetching with the proxy switched off, by address or by name, fail. The same agent with
   `open` reaches them, so the failures come from the namespace. `TestRunNetworkRefusals` covers the
-  refusals, and `TestRunNetworkMasksResolversAndDisplays` dials a Wayland socket planted in the
-  runtime directory and the host's system bus, resolved, nscd, avahi and X11 sockets where they
-  exist (they answer with `open` and fail with `proxy-only`), checks that a `getent hosts` lookup
-  fails at once and that `DISPLAY` and `WAYLAND_DISPLAY` are removed. `internal/fsview`
+  refusals, and `TestRunNetworkMasksResolversAndDisplays` dials Wayland, podman and gpg-agent
+  sockets planted in the runtime directory, an ssh-agent, docker API and session bus that
+  `SSH_AUTH_SOCK`, `DOCKER_HOST` and `DBUS_SESSION_BUS_ADDRESS` point at, and the host's system
+  bus, resolved, nscd, avahi and X11 sockets where they exist (they answer with `open` and fail
+  with `proxy-only`), checks that a `getent hosts` lookup fails at once and that `DISPLAY` and
+  `WAYLAND_DISPLAY` are removed. `TestLauncherSocketsList` and `TestLauncherSocketsKeep` check the
+  mask list, the ssh `ControlMaster` sockets it finds under `~/.ssh` and that scrim's own paths are
+  left out. `internal/fsview`
   (`TestNetworkNamespace`) covers the helper: the handed-over listener
   answers inside the namespace, another loopback listener of the host and the masked sockets do
   not. `SCRIM_TEST_RUN_NETWORK=proxy-only` runs `TestClaudeCodeThroughScrimRun` and

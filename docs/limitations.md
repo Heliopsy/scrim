@@ -101,15 +101,15 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   mode, Kubernetes injection with a NetworkPolicy and managed agent settings enforce; DNS override
   is bypassed by connecting to an address; hooks see tool results and prompts, never the model
   traffic. [interception.md](interception.md) has the table.
-- **`run.network: proxy-only` is off by default, Linux only, and leaves Unix sockets open.** The
+- **`run.network: proxy-only` is off by default, Linux only, and masks Unix sockets by list.** The
   default `open` keeps the gap above. `proxy-only` needs unprivileged user namespaces and is not
-  available on macOS or Windows. Inside it, a process can still ask a program running outside the
-  session to act for it over a Unix socket in the filesystem: the session and system buses, the
-  systemd user manager, the host's name resolvers (systemd-resolved, nscd, avahi), X11 and Wayland,
-  podman, docker and tmux sockets are covered, others (screen, editor servers, ssh `ControlMaster`
-  sockets) are not. Because the system and session buses are masked, tools that talk over them
-  (`nmcli`, `resolvectl`, `timedatectl`, desktop notifications, the Secret Service keyring) do not
-  work inside the session, nor do GUI programs or the clipboard. ssh and git over ssh cannot
+  available on macOS or Windows. Inside it, the well-known sockets of programs that would act
+  outside the session are masked (buses, name resolvers, displays, container engines, tmux and
+  screen, editor servers, ssh and gpg agents, ssh `ControlMaster` sockets under `~/.ssh`), but a
+  socket at a path not on the list, or one created after the session starts, is still reachable.
+  Because of the masks, tools that talk over the buses (`nmcli`, `resolvectl`, `timedatectl`,
+  desktop notifications, the Secret Service keyring), GUI programs, the clipboard, and signing
+  with your own ssh or gpg keys do not work inside the session. ssh and git over ssh cannot
   connect, and scrim's database proxies and chained upstreams are not reachable from the session
   ([run.md](run.md#agent-network)).
 - **MCP-only use intercepts nothing.** The agent's model requests go straight to the provider.
