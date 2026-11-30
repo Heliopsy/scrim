@@ -30,7 +30,9 @@ var (
 	RefuseUncheckedWrites = config.Register(config.Spec[[]string]{
 		Key: "identity.refuse-unchecked-writes",
 		Description: "Stores with per-agent identity that cannot tell whether an agent's identity may write without writing (awssm, ssm, azkv, infisical, doppler, onepassword), " +
-			"by instance name, that refuse agents' writes instead of making them with scrim's own identity once scrim's rules allow them. `*` names every such store. Empty by default.",
+			"by instance name, that refuse agents' writes instead of making them with scrim's own identity once scrim's rules allow them. `*` (the default) names every such store; " +
+			"`[]` writes to all of them with scrim's own identity.",
+		Default:         []string{"*"},
 		RestartRequired: true,
 	})
 )
@@ -51,7 +53,8 @@ const (
 
 // ErrUncheckedWrite is a write refused because its store cannot check the
 // agent's identity and identity.refuse-unchecked-writes names it.
-var ErrUncheckedWrite = errors.New("the store cannot check whether the agent's own identity may write, and identity.refuse-unchecked-writes refuses agents' writes to it")
+var ErrUncheckedWrite = errors.New("the store cannot check whether the agent's own identity may write, and identity.refuse-unchecked-writes " +
+	"(every such store by default) refuses agents' writes to it; remove the store from that list to write with scrim's own identity")
 
 // WriteResult says which store identity a write was checked with and how.
 type WriteResult struct {

@@ -220,7 +220,7 @@ identity:
   kubernetes:
     enabled: true            # on in the k8s profile
     audience: scrim          # tokens for any other audience are refused
-    agents:                  # optional; unmapped accounts are <namespace>/<name>
+    agents:                  # accounts no rule maps are unknown callers
       reviewer: "sa:agents/reviewer label:team=platform"
       ci: "sa:ci/* scope:secrets:list"
 ```
@@ -268,7 +268,7 @@ What the rules see:
 
 | Field | Value |
 | --- | --- |
-| `agent.id` | the `identity.kubernetes.agents` name, else `<namespace>/<service account>` |
+| `agent.id` | the `identity.kubernetes.agents` name (`<namespace>/<service account>` with `unmapped: derive`) |
 | `agent.kind` | `k8s` |
 | `agent.labels.namespace`, `agent.labels.service_account` | from the token |
 | `agent.labels.pod`, `agent.labels.pod_uid` | the pod the token is bound to |
@@ -277,7 +277,10 @@ What the rules see:
 Grants and approvals belong to the agent (principal `k8s:<agent>`), so pods of one Deployment
 share them. A token the cluster does not accept for scrim's audience, including the pod's default
 API token, is an unknown caller audited with `caller=refused` and the reason, never its Unix peer.
-`identity.kubernetes.unmapped: unknown` makes every account no rule names unknown too.
+A verified account that no rule names is an unknown caller too, and scrim logs a warning naming its
+namespace and service account the first time it sees it. `identity.kubernetes.unmapped: derive`
+names such an account `<namespace>/<service account>` instead, which makes every pod that can mint a
+token for scrim's audience an agent; use it only when that audience is limited to your agent pods.
 
 A verified token is cached by its hash for `identity.kubernetes.cache-ttl` (one minute by
 default), and never past the token's expiry, so a deleted pod or service account is refused within
@@ -742,12 +745,17 @@ human is asked, so a refused write costs nothing.
 | Store kinds | Agents' writes |
 | --- | --- |
 | `openbao`, `vault`, `gcpsm`, `bws`, `vaultwarden` | checked with the agent's own identity; refused when it may not write |
-| `awssm`, `ssm`, `azkv`, `infisical`, `doppler`, `onepassword` | not checkable: written with scrim's own identity once scrim's rules allow them, or refused when `identity.refuse-unchecked-writes` names the store |
+| `awssm`, `ssm`, `azkv`, `infisical`, `doppler`, `onepassword` | not checkable: refused, unless `identity.refuse-unchecked-writes` leaves the store out, which writes them with scrim's own identity once scrim's rules allow them |
 | stores in neither identity setting | scrim's own identity, as before |
+
+A refused write logs a warning that names `identity.refuse-unchecked-writes`, and the agent gets
+`denied` with the store's name. To let agents write to some of these stores with scrim's own
+identity, list only the stores that should still refuse:
 
 ```yaml
 identity:
-  # Refuse agents' writes to governed stores that cannot check them (or "*" for all of them).
+  # Refuse agents' writes to these governed stores that cannot check them; the default "*" names
+  # all of them, [] none.
   refuse-unchecked-writes: [aws, dop]
   # Weakening: write without asking the agent's identity on stores that could check.
   # skip-agent-write-checks: true
@@ -790,6 +798,33 @@ never a value or the agent's credential.
 `static`, `shared`, or `none` for refused), fails a token exchange login while the issuer is off,
 and says per governed store whether agents' writes are checked with the agent's identity, warning
 where they are not.
+
+## Upgrading from 1.x
+
+2.0 changed two defaults to refuse what 1.x allowed. Both apply only where the feature is in use.
+
+| Setting | 1.x | 2.0 | Who notices |
+| --- | --- | --- | --- |
+| `identity.kubernetes.unmapped` | `derive` | `unknown` | Kubernetes agents whose service account no `identity.kubernetes.agents` rule maps: they are unknown callers and get no injection, tools or grants |
+| `identity.refuse-unchecked-writes` | `[]` | `["*"]` | agents with their own store identity writing to `awssm`, `ssm`, `azkv`, `infisical`, `doppler` or `onepassword`: the write is refused |
+
+scrim logs a warning naming the setting for every refused write and once for each unmapped service
+account. The fix is to map the service accounts in
+`identity.kubernetes.agents` and to decide per store whether agents may write to it with scrim's
+identity. To get the 1.x behaviour back, set the old values:
+
+```yaml
+identity:
+  kubernetes:
+    unmapped: derive
+  refuse-unchecked-writes: []
+```
+
+As environment variables, `SCRIM_IDENTITY_KUBERNETES_UNMAPPED=derive` and
+`SCRIM_IDENTITY_REFUSE_UNCHECKED_WRITES='[]'`. The Helm chart's `identity.kubernetes.unmapped`
+changed to `unknown` as well; set it to `derive`, or map agents in `identity.kubernetes.agents`
+([kubernetes.md](kubernetes.md#upgrades)). `scrim doctor` warns about every store whose agent writes
+are not checked.
 
 ## What this does not protect against
 

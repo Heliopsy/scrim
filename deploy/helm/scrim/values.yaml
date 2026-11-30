@@ -374,8 +374,10 @@ identity:
     # -- Agents by service account (identity.kubernetes.agents): agent name to selectors
     # `sa:NAMESPACE/NAME` (globs allowed), `scope:`, `label:K=V`.
     agents: {}
-    # -- What a service account no rule maps becomes: derive (NAMESPACE/NAME) or unknown.
-    unmapped: derive
+    # -- What a service account no rule maps becomes: unknown (no injection, unknown to policy)
+    # or derive (the agent NAMESPACE/NAME, the default before 2.0). Map agent service accounts in
+    # `agents`, or set derive to name every agent pod by its service account.
+    unmapped: unknown
   # scrim as an OpenID Connect issuer for agents (identity.issuer.*, docs/identity.md "scrim as an
   # identity provider"), central scrim only: it signs short-lived JWTs for the agents it has
   # identified and presents them to stores for token exchange (`config.identity.store-login`

@@ -438,7 +438,7 @@ data:
       kubernetes:
         enabled: true
         audience: scrim
-        unmapped: derive
+        unmapped: unknown
       issuer:
         url: "https://scrim.example.com/idp"
         listen: 0.0.0.0:9795
@@ -591,7 +591,7 @@ spec:
         app.kubernetes.io/name: scrim-proxy
         app.kubernetes.io/component: proxy
       annotations:
-        checksum/config: 4b7c5f337e519259cfbbdcde653baff74ac725f97e4f8fd03fdc0dc2341d3c2c
+        checksum/config: e29abe8f91b1ab6976e3ed335958c6b757b0b7385e2ecdf376bb3c5b307ea649
     spec:
       serviceAccountName: scrim-proxy
       automountServiceAccountToken: true

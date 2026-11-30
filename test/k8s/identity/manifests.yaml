@@ -124,6 +124,9 @@ data:
     identity:
       kubernetes:
         enabled: true
+        # agent-a and agent-b are mapped by no rule; the test checks them as
+        # the derived agents agents/agent-a and agents/agent-b.
+        unmapped: derive
       store-login:
         bao: "kubernetes role:{namespace}-{service_account}"
     policy:

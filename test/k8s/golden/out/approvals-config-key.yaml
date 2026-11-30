@@ -182,7 +182,7 @@ data:
       kubernetes:
         enabled: true
         audience: scrim
-        unmapped: derive
+        unmapped: unknown
     admin:
       url: unix:/run/scrim/admin.sock
     redaction:
@@ -303,7 +303,7 @@ spec:
         app.kubernetes.io/name: scrim-proxy
         app.kubernetes.io/component: proxy
       annotations:
-        checksum/config: a118ad38022cd09da29ea7cdebe3b61e593bf987d1fc8ce7fba69945456e18df
+        checksum/config: 90dd8e262b1e76bafa8af7a1b5ad64db086b3655cb9b81ebab20a259956f480d
     spec:
       serviceAccountName: scrim-proxy
       automountServiceAccountToken: true

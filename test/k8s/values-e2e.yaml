@@ -37,6 +37,12 @@ config:
 # No policy rules: the built-in inject-bound rule injects for identified agents,
 # and an agent process started without scrim-exec is unknown and gets nothing.
 
+# The agent pods are mapped by no rule: derive names each by its service
+# account, so the built-in rule injects for them.
+identity:
+  kubernetes:
+    unmapped: derive
+
 storeAuth:
   serviceAccountToken:
     enabled: true

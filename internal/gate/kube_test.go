@@ -72,7 +72,8 @@ func TestAnswerKubernetesCaller(t *testing.T) {
 			tokA: {Namespace: "agents", ServiceAccount: "agent-a", Pod: "pod-a"},
 			tokB: {Namespace: "agents", ServiceAccount: "agent-b", Pod: "pod-b"},
 		},
-		Rules: rules,
+		Rules:    rules,
+		Unmapped: identity.UnmappedDerive,
 	}}
 	sa := &storeAccess{deny: map[string]bool{"agents/agent-b": true}}
 	r.g.StoreAccess = sa

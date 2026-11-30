@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -352,7 +353,11 @@ type Writes struct {
 	mu           sync.Mutex
 	RefusePrefix string
 	FailPrefix   string
-	Calls        []agenttools.Operation
+	// SettingPrefix refuses writes under it as Setting would
+	// (identity.refuse-unchecked-writes), not the store.
+	SettingPrefix string
+	Setting       string
+	Calls         []agenttools.Operation
 }
 
 // CheckWrite implements agenttools.WriteAccess.
@@ -364,6 +369,9 @@ func (w *Writes) CheckWrite(_ context.Context, _ identity.Identity, op agenttool
 	case w.RefusePrefix != "" && strings.HasPrefix(op.Ref, w.RefusePrefix):
 		return agenttools.WriteCheck{Identity: "static", Check: "checked"},
 			&agenttools.WriteRefusedError{Reason: "store bao: write " + op.Ref + ": the agent's own identity may not write this path"}
+	case w.SettingPrefix != "" && strings.HasPrefix(op.Ref, w.SettingPrefix):
+		return agenttools.WriteCheck{Identity: "static", Check: "unchecked"},
+			&agenttools.WriteRefusedError{Reason: "store aws: the store cannot check the write", Setting: w.Setting}
 	case w.FailPrefix != "" && strings.HasPrefix(op.Ref, w.FailPrefix):
 		return agenttools.WriteCheck{Identity: "static"}, errors.New("store unreachable")
 	}
@@ -379,6 +387,8 @@ type Env struct {
 	Store     *Store
 	Audit     *Audit
 	Notifier  *Notifier
+	// Logs holds what the Service logged, as text.
+	Logs *bytes.Buffer
 }
 
 // NewEnv returns a Service over fresh fakes. Policy allows everything under
@@ -394,9 +404,10 @@ func NewEnv(t testing.TB) *Env {
 		Audit:     &Audit{},
 		Notifier:  &Notifier{},
 		Writes:    &Writes{},
+		Logs:      &bytes.Buffer{},
 	}
 	svc, err := agenttools.New(agenttools.Deps{Policy: e.Policy, Approvals: ap, Catalog: e.Store, Store: e.Store, Writes: e.Writes,
-		Auditor: e.Audit, Notifier: e.Notifier, Links: Links{Base: "http://127.0.0.1:1"}})
+		Auditor: e.Audit, Notifier: e.Notifier, Links: Links{Base: "http://127.0.0.1:1"}, Logger: slog.New(slog.NewTextHandler(e.Logs, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}

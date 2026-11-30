@@ -84,8 +84,10 @@ spec:
 
 Kyverno adds the base URLs, `HTTPS_PROXY`, `NO_PROXY`, the CA bundle and a projected service
 account token when the pod is created. `scrim-exec` hands that token to scrim with every request,
-scrim checks it with a TokenReview and names the agent `<namespace>/<service account>`, and the
+scrim checks it with a TokenReview and names the agent after the `identity.kubernetes.agents` rule
+that maps its service account (`coder` for every account in `agents` in the example values), and the
 built-in rule injects the GitHub token toward `api.github.com` for it. No policy rule is needed. A
+pod whose service account no rule maps is an unknown caller, and scrim logs a warning naming it. A
 process started without `scrim-exec` is an unknown caller: its provider requests are redacted, and
 nothing is injected for it. [kubernetes.md](../kubernetes.md#identity) has the details, including
 agents that run longer than the token's hour.

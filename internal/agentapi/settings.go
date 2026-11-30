@@ -176,14 +176,15 @@ var (
 	KubeAgents = config.Register(config.Spec[map[string]string]{
 		Key: "identity.kubernetes.agents",
 		Description: "Agents by service account: agent name to space-separated selectors sa:NAMESPACE/NAME (globs allowed), scope:SCOPE, label:K=V. " +
-			"A service account no rule maps is the agent NAMESPACE/NAME, or unknown with identity.kubernetes.unmapped: unknown.",
+			"A service account no rule maps is an unknown caller, or the agent NAMESPACE/NAME with identity.kubernetes.unmapped: derive.",
 		RestartRequired: true,
 	})
 	KubeUnmapped = config.Register(config.Spec[string]{
-		Key:             "identity.kubernetes.unmapped",
-		Default:         identity.UnmappedDerive,
-		Enum:            []string{identity.UnmappedDerive, identity.UnmappedUnknown},
-		Description:     "What a verified service account no identity.kubernetes.agents rule maps becomes: derive names the agent NAMESPACE/NAME, unknown treats it as an unknown caller.",
+		Key:     "identity.kubernetes.unmapped",
+		Default: identity.UnmappedUnknown,
+		Enum:    []string{identity.UnmappedUnknown, identity.UnmappedDerive},
+		Description: "What a verified service account no identity.kubernetes.agents rule maps becomes: unknown (the default) treats it as an unknown caller, " +
+			"derive names the agent NAMESPACE/NAME, so any pod that can mint a token for scrim's audience is an agent.",
 		RestartRequired: true,
 	})
 )

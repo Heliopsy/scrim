@@ -130,6 +130,7 @@ rules:
 	cfg = []byte(strings.Replace(string(cfg), "hosts: [api.acme.test]", "hosts: ["+bound.host()+"]", 1) + `identity:
   kubernetes:
     enabled: true
+    unmapped: derive
     api-server: ` + kapi.srv.URL + `
     ca-file: ` + caFile + `
     token-file: ` + tokFile + `

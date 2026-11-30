@@ -7,10 +7,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/heliopsy/scrim/internal/identity/kube"
@@ -58,8 +60,13 @@ type KubeRule struct {
 type KubeResolver struct {
 	Reviewer TokenReviewer
 	Rules    []KubeRule
-	// Unmapped is UnmappedDerive (the default) or UnmappedUnknown.
+	// Unmapped is UnmappedUnknown (the default, also when empty) or
+	// UnmappedDerive.
 	Unmapped string
+	// Log, when set, gets one warning per verified service account that no
+	// rule maps and that is therefore an unknown caller, naming the
+	// settings that change that. It holds no token.
+	Log *slog.Logger
 	// OnVerified, when set, receives every token the cluster accepted for
 	// scrim's audience, with its expiry (zero when it has none), on every
 	// verification including cached ones. The daemon adds it to the
@@ -67,6 +74,10 @@ type KubeResolver struct {
 	// its own token file, and the token must not reach a provider. tok
 	// belongs to the caller; OnVerified copies what it keeps.
 	OnVerified func(tok []byte, expires time.Time)
+
+	// unmappedSeen holds the namespace/name of every unmapped service
+	// account already warned about.
+	unmappedSeen sync.Map
 }
 
 // KubeRulesFromMap turns identity.kubernetes.agents into rules. Each key is an
@@ -192,7 +203,8 @@ func (k *KubeResolver) identityOf(a kube.Account) Identity {
 		}
 	}
 	if agent == "" {
-		if k.Unmapped == UnmappedUnknown {
+		if k.Unmapped != UnmappedDerive {
+			k.warnUnmapped(a)
 			return Unknown(Peer{})
 		}
 		agent = a.Namespace + "/" + a.ServiceAccount
@@ -207,6 +219,22 @@ func (k *KubeResolver) identityOf(a kube.Account) Identity {
 	}
 	return Identity{Agent: agent, Source: SourceKubernetes, ExpiresAt: a.ExpiresAt,
 		Scopes: slices.Clone(scopes), Labels: labels}
+}
+
+// warnUnmapped logs, once per service account, that a verified account no
+// rule maps is an unknown caller.
+func (k *KubeResolver) warnUnmapped(a kube.Account) {
+	if k.Log == nil {
+		return
+	}
+	name := a.Namespace + "/" + a.ServiceAccount
+	if _, seen := k.unmappedSeen.LoadOrStore(name, struct{}{}); seen {
+		return
+	}
+	k.Log.Warn("verified service account is not mapped to an agent; treating it as an unknown caller "+
+		"(identity.kubernetes.unmapped: unknown). Map it in identity.kubernetes.agents, "+
+		"or set identity.kubernetes.unmapped: derive to name it NAMESPACE/NAME (the default before 2.0)",
+		"namespace", a.Namespace, "service_account", a.ServiceAccount)
 }
 
 // RefusedKubeDisabled is a Kubernetes token sent to a scrim that does not

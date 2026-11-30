@@ -43,6 +43,13 @@ central:
     enabled: true
     minReplicas: 3
     maxReplicas: 10
+identity:
+  kubernetes:
+    # Pods whose service account no rule maps are unknown callers and get no
+    # credentials injected (identity.kubernetes.unmapped: unknown).
+    agents:
+      coder: "sa:agents/*"
+      ci: "sa:ci/*"
 agents:
   namespaces: [agents, ci]
 kyverno:

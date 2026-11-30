@@ -1208,7 +1208,7 @@
                 "type": "string"
               },
               "default": {},
-              "description": "Agents by service account: agent name to space-separated selectors sa:NAMESPACE/NAME (globs allowed), scope:SCOPE, label:K=V. A service account no rule maps is the agent NAMESPACE/NAME, or unknown with identity.kubernetes.unmapped: unknown.",
+              "description": "Agents by service account: agent name to space-separated selectors sa:NAMESPACE/NAME (globs allowed), scope:SCOPE, label:K=V. A service account no rule maps is an unknown caller, or the agent NAMESPACE/NAME with identity.kubernetes.unmapped: derive.",
               "type": "object",
               "x-scrim-env": "SCRIM_IDENTITY_KUBERNETES_AGENTS",
               "x-scrim-restart-required": true,
@@ -1264,11 +1264,11 @@
               "x-scrim-weakening": false
             },
             "unmapped": {
-              "default": "derive",
-              "description": "What a verified service account no identity.kubernetes.agents rule maps becomes: derive names the agent NAMESPACE/NAME, unknown treats it as an unknown caller.",
+              "default": "unknown",
+              "description": "What a verified service account no identity.kubernetes.agents rule maps becomes: unknown (the default) treats it as an unknown caller, derive names the agent NAMESPACE/NAME, so any pod that can mint a token for scrim's audience is an agent.",
               "enum": [
-                "derive",
-                "unknown"
+                "unknown",
+                "derive"
               ],
               "type": "string",
               "x-scrim-env": "SCRIM_IDENTITY_KUBERNETES_UNMAPPED",
@@ -1290,8 +1290,10 @@
           "x-scrim-weakening": false
         },
         "refuse-unchecked-writes": {
-          "default": [],
-          "description": "Stores with per-agent identity that cannot tell whether an agent's identity may write without writing (awssm, ssm, azkv, infisical, doppler, onepassword), by instance name, that refuse agents' writes instead of making them with scrim's own identity once scrim's rules allow them. `*` names every such store. Empty by default.",
+          "default": [
+            "*"
+          ],
+          "description": "Stores with per-agent identity that cannot tell whether an agent's identity may write without writing (awssm, ssm, azkv, infisical, doppler, onepassword), by instance name, that refuse agents' writes instead of making them with scrim's own identity once scrim's rules allow them. `*` (the default) names every such store; `[]` writes to all of them with scrim's own identity.",
           "items": {
             "type": "string"
           },

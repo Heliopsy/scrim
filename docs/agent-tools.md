@@ -182,8 +182,9 @@ there and refuses the write when it may not, or when the agent has no identity f
 ```
 
 Stores that cannot check a write without writing (`awssm`, `ssm`, `azkv`, `infisical`, `doppler`,
-`onepassword`) take it with scrim's own identity once the rules allow it, unless
-`identity.refuse-unchecked-writes` names the store instance (`*` for all of them). Stores without
+`onepassword`) refuse it, and scrim logs a warning naming `identity.refuse-unchecked-writes`. That
+setting is `*` by default; a list of store instances refuses only for those, and `[]` writes to all of
+them with scrim's own identity once the rules allow it. Stores without
 per-agent identity are written with scrim's own identity, as before.
 `identity.skip-agent-write-checks` (weakening) turns the check off.
 

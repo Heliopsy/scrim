@@ -868,7 +868,7 @@
             },
             "unmapped": {
               "type": "string",
-              "description": "What a service account no rule maps becomes: derive (NAMESPACE/NAME) or unknown.",
+              "description": "What a service account no rule maps becomes: unknown (no injection, unknown to policy) or derive (the agent NAMESPACE/NAME, the default before 2.0). Map agent service accounts in `agents`, or set derive to name every agent pod by its service account.",
               "enum": [
                 "derive",
                 "unknown"

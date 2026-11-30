@@ -192,7 +192,7 @@ data:
       kubernetes:
         enabled: true
         audience: scrim
-        unmapped: derive
+        unmapped: unknown
         token-file: /var/run/secrets/scrim/kube-api/token
         ca-file: /var/run/secrets/scrim/kube-api/ca.crt
     admin:

@@ -32,8 +32,9 @@ scrim exec ─▶ SCRIM_API_SOCKET ─┘   no secrets     └──▶ agent AP
   identity however long it runs. A forwarder can present a client certificate instead, when the
   central scrim has `identity.client-certificates` on ([The channel](#the-channel)).
 - The central scrim verifies the token with TokenReview through the same resolver as the proxy's
-  Kubernetes callers ([kubernetes.md](kubernetes.md#identity)). The agent is `<namespace>/<service
-  account>` or what `identity.kubernetes.agents` maps it to; policy, approvals, grants and audit see
+  Kubernetes callers ([kubernetes.md](kubernetes.md#identity)). The agent is what
+  `identity.kubernetes.agents` maps it to (`<namespace>/<service account>` with
+  `identity.kubernetes.unmapped: derive`); policy, approvals, grants and audit see
   it exactly as they see that pod's proxy traffic.
 - Then the connection carries the tool's own protocol: the ssh-agent protocol to scrim's keyring,
   the PostgreSQL or MySQL protocol to the database auth proxy, HTTP to the agent API.

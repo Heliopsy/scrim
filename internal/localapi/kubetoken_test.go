@@ -39,7 +39,7 @@ func TestKubernetesTokenReachesTheWriteCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{Tools: svc, Resolver: identity.Resolver{Kubernetes: &identity.KubeResolver{Reviewer: acceptReviewer{}}}}
+	s := &Server{Tools: svc, Resolver: identity.Resolver{Kubernetes: &identity.KubeResolver{Reviewer: acceptReviewer{}, Unmapped: identity.UnmappedDerive}}}
 	const tok = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln"
 	req := httptest.NewRequest(http.MethodPost, "/v1/secrets/generate", strings.NewReader(`{"ref":"bao://kv/agents/new"}`))
 	req.Header.Set("Authorization", "Bearer "+tok)
