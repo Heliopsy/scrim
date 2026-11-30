@@ -11,6 +11,9 @@ name: Fuzz
 # - Nightly: 1 hour on every target, one job each, then the corpus job pushes
 #   the minimised corpus to the fuzz-corpus branch.
 # - Dispatch: every target for the given time; the corpus is not pushed.
+# - Release (release.yaml, results-fuzz): 45 minutes on every target, one job
+#   each, on the commit released, from the same corpus; it reports a corpus
+#   the nightly runs have not updated for 48 hours instead of failing.
 #
 # Every run starts from the persistent corpus on the fuzz-corpus branch, then
 # the seeds committed per target (fuzz/seeds/<target> for cargo-fuzz, f.Add

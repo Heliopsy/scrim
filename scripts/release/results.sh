@@ -291,7 +291,12 @@ EOF
     (map(.corpus.commit // "none") | unique
       | if . == ["none"] then "No corpus could be fetched: every target started from its seeds and findings."
         else "Corpus commit: \(map(select(. != "none") | "`\(.)`") | join(", "))."
-          + (if index("none") then " Some targets started without it." else "" end) end)
+          + (if index("none") then " Some targets started without it." else "" end) end),
+    (map(select(.corpus.stale == true)) | select(length > 0)
+      | (map(.corpus.age_hours) | if min == max then "\(min)" else "\(min) to \(max)" end) as $age
+      | "", "Stale corpus: no nightly run had updated the corpus of \(length) target(s) for \($age) hours "
+        + "before this release fuzzed them (\(map("`\(.crate // .package)/\(.target)`") | join(", "))). "
+        + "They carry less nightly fuzzing than the nightly schedule gives; Before (h) is what they had.")
   ' "$res/fuzz.json"
 
   echo

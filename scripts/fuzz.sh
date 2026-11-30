@@ -22,12 +22,16 @@
 #       The persistent corpus (branch FUZZ_CORPUS_BRANCH, default fuzz-corpus,
 #       of FUZZ_CORPUS_REMOTE, default this GitHub repository) checked out in
 #       DIR. When it cannot be fetched DIR is left empty and the runs start
-#       from the committed seeds and regressions alone, with a warning.
+#       from the committed seeds and regressions alone, with a warning. A
+#       corpus no nightly run has updated for FUZZ_CORPUS_STALE_HOURS (default
+#       48) is used, with a warning.
 #   scripts/fuzz.sh run KIND UNIT TARGET SECONDS [RESULT_JSON]
 #       Fuzz one target for SECONDS. With FUZZ_CORPUS set to a corpus-fetch
 #       directory, start from its inputs for the target, then the committed
 #       seeds and regressions. With RESULT_JSON, also write the target's
-#       result there, pass or fail, for the release's published results.
+#       result there, pass or fail, for the release's published results,
+#       with when a nightly run last updated the target's corpus, its age in
+#       hours, and whether it is stale (older than FUZZ_CORPUS_STALE_HOURS).
 #   scripts/fuzz.sh corpus-export KIND UNIT TARGET OUT_DIR
 #       After a run: minimise the target's corpus (cargo fuzz cmin; Go keeps
 #       only inputs that widened coverage and has no minimiser) and copy it to
@@ -54,6 +58,9 @@ CARGO_FUZZ_SHA256=b5b704018b63e0f151c17a057ac53b5111e1db545d1b9f72fee79f08a54593
 # Limits on what corpus-push accepts from the fuzzing jobs.
 MAX_INPUT_BYTES=$((1024 * 1024))
 MAX_CORPUS_BYTES=$((256 * 1024 * 1024))
+# The nightly run updates the corpus every day; a corpus older than this means
+# it has not run (or not passed) since, and runs starting from it say so.
+STALE_HOURS=${FUZZ_CORPUS_STALE_HOURS:-48}
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 nightly="+nightly-${RUST_NIGHTLY_DATE}"
@@ -199,6 +206,11 @@ cmd_corpus_fetch() {
   if git -C "$dir" fetch -q --depth=1 "$corpus_remote" "refs/heads/$corpus_branch" 2>/dev/null &&
     git -C "$dir" checkout -q FETCH_HEAD; then
     echo "corpus: $corpus_branch at $(git -C "$dir" rev-parse HEAD), $(find "$dir" -path "$dir/.git" -prune -o -type f -print | wc -l) files" >&2
+    local age
+    age=$(( ($(date -u +%s) - $(git -C "$dir" log -1 --format=%ct HEAD)) / 3600 ))
+    if [ "$age" -ge "$STALE_HOURS" ]; then
+      warn "the corpus on $corpus_branch is $age hours old: the nightly fuzzing has not updated it since"
+    fi
   else
     warn "no corpus branch $corpus_branch at $corpus_remote: starting from the committed seeds and regressions"
   fi
@@ -227,12 +239,22 @@ cmd_run() {
   [ $# -ge 4 ] && [ $# -le 5 ] || die "usage: $0 run KIND UNIT TARGET SECONDS [RESULT_JSON]"
   local kind=$1 unit=$2 target=$3 seconds=$4 result=${5:-} path log status=0
   local corpus=${FUZZ_CORPUS:-} commit=none prior=0 start=0 end=0 seeds=0 regressions=0
+  local updated="" age=null stale=false
   local runs="" secs="" line="" verdict dir cache
   path=$(target_path "$kind" "$unit" "$target")
   if [ -n "$corpus" ] && git -C "$corpus" rev-parse -q --verify HEAD >/dev/null 2>&1; then
     commit=$(git -C "$corpus" rev-parse HEAD)
     if [ -f "$corpus/stats.json" ]; then
       prior=$(jq -r --arg p "$path" '.[$p].seconds // 0' "$corpus/stats.json")
+      updated=$(jq -r --arg p "$path" '.[$p].updated // ""' "$corpus/stats.json")
+    fi
+    # When a nightly run last passed for this target (stats.json), else when
+    # the corpus was last pushed.
+    [ -n "$updated" ] || updated=$(date -u -d "@$(git -C "$corpus" log -1 --format=%ct HEAD)" +%Y-%m-%dT%H:%M:%SZ)
+    age=$(( ($(date -u +%s) - $(date -u -d "$updated" +%s)) / 3600 ))
+    if [ "$age" -ge "$STALE_HOURS" ]; then
+      stale=true
+      warn "$path: the corpus was last updated by a nightly run $age hours ago ($updated)"
     fi
   fi
   log=$(mktemp)
@@ -308,11 +330,14 @@ cmd_run() {
     jq -n --arg kind "$kind" --arg unit "$unit" --arg target "$target" --arg path "$path" \
       --argjson runs "${runs:-0}" --argjson seconds "${secs:-0}" --arg result "$verdict" \
       --arg commit "$commit" --argjson prior "${prior:-0}" --argjson start "$start" --argjson end "$end" \
-      --argjson seeds "$seeds" --argjson regressions "$regressions" '
+      --argjson seeds "$seeds" --argjson regressions "$regressions" \
+      --arg updated "$updated" --argjson age "$age" --argjson stale "$stale" '
       (if $kind == "rust" then {crate: $unit} else {package: $unit} end)
       + {kind: $kind, target: $target, path: $path, seconds: $seconds, runs: $runs, result: $result,
          corpus: {commit: $commit, prior_seconds: $prior, files_at_start: $start, files_at_end: $end,
-                  seeds: $seeds, regressions: $regressions}}' | tee "$result"
+                  seeds: $seeds, regressions: $regressions,
+                  updated: (if $updated == "" then null else $updated end), age_hours: $age,
+                  stale: $stale}}' | tee "$result"
   fi
   return "$status"
 }
