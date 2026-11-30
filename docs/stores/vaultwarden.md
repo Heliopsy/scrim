@@ -302,3 +302,9 @@ Argon2id, password login, an organisation, items with per-item keys). The contai
 Without podman, or with `-short` or `SCRIM_TEST_PODMAN=0`, the run is skipped with a reason;
 `SCRIM_TEST_PODMAN=1` makes a failed image pull an error. `SCRIM_TEST_BW_CLI=1` also checks that
 the official Bitwarden CLI (`bw`) decrypts items scrim wrote.
+
+The end-to-end matrix runs against Vaultwarden too (CI job `E2E matrix (vaultwarden)`,
+`test/e2e/matrix/run.sh vaultwarden`): it registers an account with a personal API key on a
+throwaway server, writes each cell's seeds and cloud credentials into personal folders through the
+adapter, and sends the leak suite through the real proxy and data plane with scrim logged in with
+that key and unlocked with the master password ([leak-assurance.md](../leak-assurance.md#end-to-end-matrix)).

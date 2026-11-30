@@ -159,6 +159,7 @@
         "/^internal/stores/vault/testdata/pod\\.yaml$/",
         "/^internal/stores/vaultwarden/vwtest/vwtest\\.go$/",
         "/^internal/stores/infisical/testdata/pod\\.yaml$/",
+        "/^test/e2e/matrix/selfhosted\\.go$/",
         "/^bench/redact-bench/harness/(env\\.sh|proxybench\\.py)$/",
         "/^justfile$/"
       ],

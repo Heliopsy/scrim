@@ -275,11 +275,12 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
 
 ## What the tests do not cover
 
-- **Stores without an emulator are not in the end-to-end matrix**: Google Secret Manager, Azure Key
-  Vault, Infisical, 1Password, Doppler, Bitwarden Secrets Manager and Vaultwarden. SSM, Kubernetes,
-  SOPS, the keyring, `env` and plugins are not in it either. Their adapters pass the store
-  conformance suite against fakes or containers, and they feed the same redaction set as the stores
-  in the matrix.
+- **Hosted stores without an emulator are not in the end-to-end matrix**: Google Secret Manager,
+  Azure Key Vault, 1Password, Doppler and Bitwarden Secrets Manager. SSM, Kubernetes, SOPS, the
+  keyring, `env` and plugins are not in it either. Their adapters pass the store conformance suite
+  against fakes or containers, and they feed the same redaction set as the stores in the matrix.
+  The matrix covers the file store, OpenBao, Vault, AWS Secrets Manager (LocalStack), Vaultwarden
+  and self-hosted Infisical.
 - **Google and Azure token exchange are tested against in-process fakes only**, as is an agent's
   own Vault JWT login (`TestAgentCanJWT`). An agent's OpenBao JWT login, and the Vault store's own
   JWT login, are tested against real servers.

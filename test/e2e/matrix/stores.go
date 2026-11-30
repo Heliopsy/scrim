@@ -27,8 +27,10 @@ import (
 
 	// The adapters the matrix writes seeds through.
 	_ "github.com/heliopsy/scrim/internal/stores/aws"
+	_ "github.com/heliopsy/scrim/internal/stores/infisical"
 	_ "github.com/heliopsy/scrim/internal/stores/openbao"
 	_ "github.com/heliopsy/scrim/internal/stores/vault"
+	_ "github.com/heliopsy/scrim/internal/stores/vaultwarden"
 )
 
 // Container images of the store servers, the same versions the store
@@ -59,10 +61,18 @@ type storeServer struct {
 	Kind   Store  `json:"kind"`
 	Socket string `json:"socket,omitempty"` // relay socket, empty for the file store
 	Token  string `json:"token,omitempty"`  // OpenBao and Vault root token
+	// The account or machine identity scrim logs in with, created per run:
+	// Vaultwarden's personal API key and master password, Infisical's
+	// Universal Auth client and the project it is a member of.
+	ClientID     string `json:"client_id,omitempty"`
+	ClientSecret string `json:"client_secret,omitempty"`
+	Unlock       string `json:"unlock,omitempty"`
+	Project      string `json:"project,omitempty"`
 }
 
 // startStore starts the server of a store kind in rootless podman (nothing
-// for the file store) and returns it with a stop function.
+// for the file store), creates the identity scrim logs in with where the
+// store has accounts, and returns it with a stop function.
 func startStore(t testing.TB, kind Store, dir string) (storeServer, func(), error) {
 	srv := storeServer{Kind: kind}
 	var svc *podtest.Service
@@ -99,17 +109,33 @@ func startStore(t testing.TB, kind Store, dir string) (storeServer, func(), erro
 		svc = &podtest.Service{Name: "localstack", Image: LocalStackImage, ImageEnv: "SCRIM_TEST_LOCALSTACK_IMAGE", Port: "4566/tcp",
 			Memory: "1g", RunArgs: []string{"-e", "SERVICES=secretsmanager", "-e", "LOCALSTACK_TELEMETRY=0", "-e", "DISABLE_EVENTS=1"},
 			Ready: ready("/_localstack/health"), ReadyTimeout: 3 * time.Minute}
+	case StoreVaultwarden:
+		svc = vaultwardenService(ready)
+	case StoreInfisical:
+		addr, stop, err := startInfisical(t, &srv)
+		if err != nil {
+			return srv, nil, err
+		}
+		return relayed(srv, dir, addr, stop)
 	default:
 		return srv, nil, fmt.Errorf("unknown store %q", kind)
 	}
 	addr := svc.Addr(t) // fails the test without podman when SCRIM_TEST_PODMAN=1
-	srv.Socket = filepath.Join(dir, string(kind)+".sock")
+	if kind == StoreVaultwarden {
+		bootstrapVaultwarden(t, &srv, svc, addr)
+	}
+	return relayed(srv, dir, addr, svc.Stop)
+}
+
+// relayed serves the relay socket of a store server at addr.
+func relayed(srv storeServer, dir, addr string, stop func()) (storeServer, func(), error) {
+	srv.Socket = filepath.Join(dir, string(srv.Kind)+".sock")
 	stopRelay, err := relayUnixToTCP(srv.Socket, addr)
 	if err != nil {
-		svc.Stop()
+		stop()
 		return srv, nil, err
 	}
-	return srv, func() { stopRelay(); svc.Stop() }, nil
+	return srv, func() { stopRelay(); stop() }, nil
 }
 
 // relayUnixToTCP serves socket, carrying every connection to addr.
@@ -183,6 +209,10 @@ func newCellStore(srv storeServer, addr, dir, prefix string) *cellStore {
 		s.env = []string{"SCRIM_MATRIX_STORE_TOKEN=" + srv.Token}
 	case StoreAWSSM:
 		s.env = []string{"SCRIM_MATRIX_AWS_KEY_ID=" + awsTestKeyID, "SCRIM_MATRIX_AWS_SECRET=" + awsTestSecret}
+	case StoreVaultwarden:
+		s.env = []string{"SCRIM_MATRIX_STORE_SECRET=" + srv.ClientSecret, "SCRIM_MATRIX_STORE_UNLOCK=" + srv.Unlock}
+	case StoreInfisical:
+		s.env = []string{"SCRIM_MATRIX_STORE_SECRET=" + srv.ClientSecret}
 	}
 	return s
 }
@@ -192,6 +222,8 @@ func (s *cellStore) path(name string) string {
 	switch s.server.Kind {
 	case StoreOpenBao, StoreVault:
 		return "secret/" + s.prefix + "/" + name
+	case StoreInfisical:
+		return s.server.Project + "/dev/" + s.prefix + "/" + name
 	}
 	return s.prefix + "/" + name
 }
@@ -225,6 +257,16 @@ func (s *cellStore) Config() string {
 		return fmt.Sprintf("  %s:\n    kind: awssm\n    endpoint: http://%s\n    region: us-east-1\n"+
 			"    access-key-id: env:SCRIM_MATRIX_AWS_KEY_ID\n    secret-access-key: env:SCRIM_MATRIX_AWS_SECRET\n%s",
 			StoreName, s.addr, redact)
+	case StoreVaultwarden:
+		return fmt.Sprintf("  %s:\n    kind: vaultwarden\n    url: http://%s\n    client-id: %s\n"+
+			"    client-secret: env:SCRIM_MATRIX_STORE_SECRET\n    unlock: env:SCRIM_MATRIX_STORE_UNLOCK\n%s",
+			StoreName, s.addr, s.server.ClientID, redact)
+	case StoreInfisical:
+		// expand-references off: a seed holding ${...} is stored, and so
+		// redacted, as written.
+		return fmt.Sprintf("  %s:\n    kind: infisical\n    address: http://%s\n    client-id: %s\n"+
+			"    client-secret: env:SCRIM_MATRIX_STORE_SECRET\n    expand-references: false\n%s",
+			StoreName, s.addr, s.server.ClientID, redact)
 	}
 	return ""
 }
@@ -242,6 +284,12 @@ func (s *cellStore) adapter(ctx context.Context) (stores.Adapter, error) {
 		opts["endpoint"], opts["region"] = "http://"+s.addr, "us-east-1"
 		opts["access-key-id"], opts["secret-access-key"] = "test:id", "test:key"
 		creds["test:id"], creds["test:key"] = awsTestKeyID, awsTestSecret
+	case StoreVaultwarden:
+		opts["url"], opts["client-id"], opts["client-secret"], opts["unlock"] = "http://"+s.addr, s.server.ClientID, "test:secret", "test:unlock"
+		creds["test:secret"], creds["test:unlock"] = s.server.ClientSecret, s.server.Unlock
+	case StoreInfisical:
+		opts["address"], opts["client-id"], opts["client-secret"], opts["expand-references"] = "http://"+s.addr, "test:id", "test:secret", false
+		creds["test:id"], creds["test:secret"] = s.server.ClientID, s.server.ClientSecret
 	default:
 		return nil, fmt.Errorf("no adapter for store %s", s.server.Kind)
 	}
