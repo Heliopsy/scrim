@@ -164,10 +164,10 @@ upstreamCA:
 
 # -- scrim's own outbound connections through an HTTP proxy (network.upstream-proxy.*,
 # docs/configuration.md "Upstream proxy"), in central and sidecar mode: providers, chained
-# upstreams, tool hosts, stores, notifiers, audit sinks and identity endpoints, as CONNECT tunnels
-# with TLS to the destination inside them. The Kubernetes API (TokenReview) is always reached
-# directly. A proxy that re-signs TLS needs its CA in upstreamCA. NetworkPolicies must let scrim
-# reach the proxy (networkPolicy.scrimEgress and sidecarEgress).
+# upstreams, tool hosts, stores, notifiers, audit sinks, identity endpoints, the Kubernetes API
+# (TokenReview), databases, Valkey and NATS, as CONNECT tunnels with TLS to the destination inside
+# them, except what noProxy names. A proxy that re-signs TLS needs its CA in upstreamCA.
+# NetworkPolicies must let scrim reach the proxy (networkPolicy.scrimEgress and sidecarEgress).
 # @default -- See the keys below.
 upstreamProxy:
   # -- http://host:port or https://host:port. Empty: the chart sets nothing (scrim uses
@@ -177,7 +177,9 @@ upstreamProxy:
   # addresses and CIDR ranges, each with an optional `:port`, or `*`.
   noProxy: []
   # -- Also reach in-cluster Services directly: adds `.svc` and `.<global.clusterDomain>` to
-  # noProxy. Add Service and pod CIDRs to noProxy for destinations given by address.
+  # noProxy, and with identity.kubernetes calls the API server as https://kubernetes.default.svc
+  # so TokenReview is direct too. Add Service and pod CIDRs to noProxy for destinations given by
+  # address.
   inClusterDirect: true
   # -- User name for the proxy (Basic Proxy-Authorization), with the password in the Secret
   # slot `upstream-proxy` (key `password`): secrets.existing.upstream-proxy or an ExternalSecret.

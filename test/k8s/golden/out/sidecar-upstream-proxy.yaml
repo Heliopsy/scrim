@@ -147,6 +147,7 @@ data:
     identity:
       kubernetes:
         enabled: true
+        api-server: https://kubernetes.default.svc
         audience: scrim
         unmapped: derive
         token-file: /var/run/secrets/scrim/kube-api/token

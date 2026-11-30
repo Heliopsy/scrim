@@ -139,8 +139,8 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   upstream proxy it was configured with for every session, and `scrim run` only warns when yours
   differs ([run.md](run.md#corporate-proxies)). Runtimes with their own trust store (Java, for one)
   do not trust scrim's CA inside the session ([run.md](run.md#limitations)).
-- **Not every outbound connection uses the upstream proxy.** PostgreSQL, Valkey and NATS
-  connections, plugins and Kubernetes TokenReview connect directly
+- **Plugins do not use the upstream proxy.** A plugin's own outbound connections follow the
+  environment its `env` map gives it; set `HTTPS_PROXY` there for a plugin that needs the proxy
   ([configuration.md](configuration.md#upstream-proxy)). Connections already open when the proxy
   changes keep their route until they close.
 

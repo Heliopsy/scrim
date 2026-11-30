@@ -29,6 +29,22 @@ tests:
       global.clusterDomain: k8s.example
     asserts:
       - matchRegex: {path: 'data["chart.yaml"]', pattern: "no-proxy:\n      - .svc\n      - .k8s.example\n      - 10.0.0.0/8\nadmin:"}
+  - it: calls the API server by its Service name, which .svc covers, for a direct TokenReview
+    template: config.yaml
+    asserts:
+      - matchRegex: {path: 'data["chart.yaml"]', pattern: "kubernetes:\n    enabled: true\n    api-server: https://kubernetes.default.svc\n"}
+  - it: leaves the API server to scrim without inClusterDirect
+    template: config.yaml
+    set:
+      upstreamProxy.inClusterDirect: false
+    asserts:
+      - notMatchRegex: {path: 'data["chart.yaml"]', pattern: "api-server"}
+  - it: leaves the API server to scrim with url direct
+    template: config.yaml
+    set:
+      upstreamProxy.url: direct
+    asserts:
+      - notMatchRegex: {path: 'data["chart.yaml"]', pattern: "api-server"}
   - it: inClusterDirect off leaves noProxy as given
     template: config.yaml
     set:

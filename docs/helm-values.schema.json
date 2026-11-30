@@ -423,7 +423,7 @@
     },
     "upstreamProxy": {
       "type": "object",
-      "description": "scrim's own outbound connections through an HTTP proxy (network.upstream-proxy.*, docs/configuration.md \"Upstream proxy\"), in central and sidecar mode: providers, chained upstreams, tool hosts, stores, notifiers, audit sinks and identity endpoints, as CONNECT tunnels with TLS to the destination inside them. The Kubernetes API (TokenReview) is always reached directly. A proxy that re-signs TLS needs its CA in upstreamCA. NetworkPolicies must let scrim reach the proxy (networkPolicy.scrimEgress and sidecarEgress).",
+      "description": "scrim's own outbound connections through an HTTP proxy (network.upstream-proxy.*, docs/configuration.md \"Upstream proxy\"), in central and sidecar mode: providers, chained upstreams, tool hosts, stores, notifiers, audit sinks, identity endpoints, the Kubernetes API (TokenReview), databases, Valkey and NATS, as CONNECT tunnels with TLS to the destination inside them, except what noProxy names. A proxy that re-signs TLS needs its CA in upstreamCA. NetworkPolicies must let scrim reach the proxy (networkPolicy.scrimEgress and sidecarEgress).",
       "properties": {
         "url": {
           "type": "string",
@@ -435,7 +435,7 @@
         },
         "inClusterDirect": {
           "type": "boolean",
-          "description": "Also reach in-cluster Services directly: adds `.svc` and `.<global.clusterDomain>` to noProxy. Add Service and pod CIDRs to noProxy for destinations given by address."
+          "description": "Also reach in-cluster Services directly: adds `.svc` and `.<global.clusterDomain>` to noProxy, and with identity.kubernetes calls the API server as https://kubernetes.default.svc so TokenReview is direct too. Add Service and pod CIDRs to noProxy for destinations given by address."
         },
         "username": {
           "type": "string",

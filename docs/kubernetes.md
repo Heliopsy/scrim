@@ -286,8 +286,9 @@ namespace.
 On a cluster that reaches the internet only through an HTTP proxy, set `upstreamProxy.url`. The
 chart writes `network.upstream-proxy` ([configuration.md](configuration.md#upstream-proxy)) for
 central scrim and the sidecars, so scrim's own connections to providers, tool hosts, stores,
-notifiers and audit sinks go through it as `CONNECT` tunnels, after redaction, with TLS to the
-destination inside the tunnel:
+notifiers, audit sinks, databases, Valkey, NATS and the Kubernetes API go through it as `CONNECT`
+tunnels, after redaction, with TLS to the destination inside the tunnel, unless `noProxy` names
+them:
 
 ```yaml
 upstreamProxy:
@@ -302,8 +303,9 @@ upstreamCA:
 ```
 
 - `inClusterDirect` (on) adds `.svc` and `.<global.clusterDomain>` to `noProxy`, so in-cluster
-  stores and sinks are reached directly. Add Service or pod CIDRs to `noProxy` for destinations
-  given by address. The Kubernetes API (TokenReview) is always reached directly.
+  stores, sinks, databases, Valkey and NATS are reached directly, and has TokenReview call the API
+  server as `https://kubernetes.default.svc` (rather than the `KUBERNETES_SERVICE_HOST` address),
+  which `.svc` covers. Add Service or pod CIDRs to `noProxy` for destinations given by address.
 - The password comes from the Secret slot `upstream-proxy` (key `password`), never from values. In
   sidecar mode the slot must be `secrets.existing.upstream-proxy`, a Secret that exists under that
   name in every agent namespace; the Kyverno policy mounts it into the scrim container only.

@@ -435,6 +435,11 @@ identity:
   kubernetes:
     enabled: {{ $k.enabled }}
 {{- if $k.enabled }}
+{{- $up := .root.Values.upstreamProxy }}
+{{- if and $up.url (ne $up.url "direct") $up.inClusterDirect }}
+    {{- /* By name, which the .svc no-proxy entry covers: the KUBERNETES_SERVICE_HOST address is not known when rendering. */}}
+    api-server: https://kubernetes.default.svc
+{{- end }}
     audience: {{ $k.audience }}
     unmapped: {{ $k.unmapped }}
 {{- with .tokenFile }}

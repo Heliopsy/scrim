@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/url"
 	"time"
 
@@ -30,6 +31,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/heliopsy/scrim/internal/config"
+	"github.com/heliopsy/scrim/internal/netproxy"
 	"github.com/heliopsy/scrim/internal/secret"
 	"github.com/heliopsy/scrim/internal/state"
 	"github.com/heliopsy/scrim/internal/state/migrate"
@@ -202,6 +204,13 @@ func open(ctx context.Context, dsn secret.Value, o Options, readOnly bool) (*Sto
 	pc.MaxConnIdleTime = 5 * time.Minute
 	pc.MaxConnLifetime = 30 * time.Minute
 	pc.ConnConfig.RuntimeParams["application_name"] = "scrim"
+	// Through the upstream proxy unless no-proxy names the server, with
+	// TLS to the server inside the tunnel. The host is handed to the
+	// dialler unresolved, so the proxy and the no-proxy entries see the
+	// name; a direct dial resolves it and tries each address.
+	pd := &netproxy.Dialer{Direct: net.Dialer{Timeout: pc.ConnConfig.ConnectTimeout}}
+	pc.ConnConfig.DialFunc = pd.DialContext
+	pc.ConnConfig.LookupFunc = func(_ context.Context, host string) ([]string, error) { return []string{host}, nil }
 	if readOnly {
 		pc.MaxConns = min(pc.MaxConns, 2)
 		pc.ConnConfig.RuntimeParams["application_name"] = StatusApplicationName
