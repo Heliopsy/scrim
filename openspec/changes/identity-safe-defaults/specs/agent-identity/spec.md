@@ -1,22 +1,12 @@
-## MODIFIED Requirements
+## ADDED Requirements
 
-### Requirement: Kubernetes service account identity
+### Requirement: Unmapped service accounts are unknown by default
 
-The system SHALL identify in-cluster callers by projected service account tokens with a scrim-specific
-audience, verified through the cluster (TokenReview), and SHALL derive the identity from namespace,
-service account and pod: the agent name of the `identity.kubernetes.agents` rule that maps the
-service account, kind `k8s`, with those as labels. A verified service account no rule maps SHALL be
-an unknown caller unless `identity.kubernetes.unmapped` is `derive`, which names it
-`<namespace>/<service account>`; `unknown` SHALL be the default, and the first time an account is
-treated as unknown the system SHALL log a warning naming the namespace, the service account and the
-settings that change it, never the token. Tokens with another audience SHALL be refused, and the
-caller SHALL be unknown.
-
-#### Scenario: Pod with a projected token
-
-- **WHEN** `identity.kubernetes.unmapped` is `derive` and a pod in namespace `agents` with service
-  account `agent-a` calls scrim with its projected token
-- **THEN** it is identified as `agents/agent-a` with its pod name attached
+A verified service account no `identity.kubernetes.agents` rule maps SHALL be an unknown caller
+unless `identity.kubernetes.unmapped` is `derive`, which names it `<namespace>/<service account>`.
+`unknown` SHALL be the default. The first time an account is treated as unknown, the system SHALL
+log a warning naming the namespace, the service account and the settings that change it, never the
+token.
 
 #### Scenario: Unmapped service account by default
 
@@ -24,6 +14,22 @@ caller SHALL be unknown.
   setting is left at its default, and a pod running as it calls scrim twice
 - **THEN** both calls are from an unknown caller, nothing is injected for them, and one warning names
   `agents`, `agent-a`, `identity.kubernetes.agents` and `identity.kubernetes.unmapped: derive`
+
+## MODIFIED Requirements
+
+### Requirement: Kubernetes service account identity
+
+The system SHALL identify in-cluster callers by projected service account tokens with a scrim-specific
+audience, verified through the cluster (TokenReview), and SHALL derive the identity from namespace,
+service account and pod: the agent name of the `identity.kubernetes.agents` rule that maps the
+service account, kind `k8s`, with those as labels. Tokens with another audience SHALL be refused, and
+the caller SHALL be unknown.
+
+#### Scenario: Pod with a projected token
+
+- **WHEN** `identity.kubernetes.unmapped` is `derive` and a pod in namespace `agents` with service
+  account `agent-a` calls scrim with its projected token
+- **THEN** it is identified as `agents/agent-a` with its pod name attached
 
 #### Scenario: Token with the wrong audience
 
