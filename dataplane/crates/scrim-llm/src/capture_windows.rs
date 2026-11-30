@@ -46,9 +46,6 @@ use crate::capture::CaptureError;
 /// Administrators) can reach it.
 pub(crate) fn check_dir(dir: &Path) -> Result<(), CaptureError> {
     std::fs::create_dir_all(dir)?;
-    if dir.exists() {
-        return Ok(()); // TEMPORARY: the old behaviour, to watch the tests fail
-    }
     // The handle is the directory entry itself, never what a link points to, so the owner and
     // DACL read below belong to the entry that was checked for a reparse point.
     let f = OpenOptions::new()
