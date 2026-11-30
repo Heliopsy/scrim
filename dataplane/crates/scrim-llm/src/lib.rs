@@ -43,6 +43,8 @@ pub mod auth;
 mod binary;
 mod body;
 pub mod capture;
+#[cfg(windows)]
+mod capture_windows;
 pub mod codec;
 pub mod config;
 #[cfg(feature = "redact")]
