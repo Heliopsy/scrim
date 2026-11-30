@@ -40,7 +40,7 @@ func TestOpenThroughUpstreamProxy(t *testing.T) {
 	if err := os.WriteFile(caFile, ca.PEM, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	dsn := "host=pg.proxy.test port=5432 user=scrim dbname=scrim sslmode=verify-full sslrootcert=" + caFile
+	dsn := "host=pg.proxy.test port=5432 user=scrim dbname=scrim sslmode=verify-full sslrootcert=" + filepath.ToSlash(caFile) // a backslash escapes in a DSN
 	if s, err := postgres.Open(t.Context(), secret.FromString(dsn), postgres.Options{ConnectTimeout: 3 * time.Second}); err == nil {
 		_ = s.Close()
 		t.Fatal("the stand-in server speaks no PostgreSQL")
