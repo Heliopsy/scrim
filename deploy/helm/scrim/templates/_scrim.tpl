@@ -401,6 +401,16 @@ client-certificates:
 {{- if or (index (default dict $root.Values.secrets.existing) $slot) (and $es.enabled (index (default dict $es.data) $slot)) -}}true{{- end -}}
 {{- end -}}
 
+{{/*
+"true" when the chart supplies approvals.signing-key from the Secret slot approvals: central
+scrim, and `config` sets no key of its own. The slot is a Secret you manage, an ExternalSecret,
+or a key generated on first install and read back with lookup, so every replica signs decision
+links with the same key.
+*/}}
+{{- define "scrim.approvalsKeyFromChart" -}}
+{{- if and .Values.central.enabled (not (dig "approvals" "signing-key" "" (default dict .Values.config))) -}}true{{- end -}}
+{{- end -}}
+
 {{/* metrics.*: the listener always serves /livez and /readyz for the probes. */}}
 {{- define "scrim.metricsSettings" -}}
 {{- $m := .root.Values.metrics -}}

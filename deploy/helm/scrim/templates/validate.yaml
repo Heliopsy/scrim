@@ -97,7 +97,10 @@ monitor with nothing to scrape.
 {{- fail "secrets.externalSecrets.enabled needs secrets.externalSecrets.secretStoreRef.name" -}}
 {{- end -}}
 {{- range $slot, $_ := .Values.secrets.existing -}}
-{{- if not (has $slot (list "admin" "metrics" "postgres" "valkey" "nats" "otlp" "loki" "kafka" "upstream-proxy")) -}}
-{{- fail (printf "secrets.existing.%s: no such slot (admin, metrics, postgres, valkey, nats, otlp, loki, kafka, upstream-proxy)" $slot) -}}
+{{- if not (has $slot (list "admin" "approvals" "metrics" "postgres" "valkey" "nats" "otlp" "loki" "kafka" "upstream-proxy")) -}}
+{{- fail (printf "secrets.existing.%s: no such slot (admin, approvals, metrics, postgres, valkey, nats, otlp, loki, kafka, upstream-proxy)" $slot) -}}
 {{- end -}}
+{{- end -}}
+{{- if and (dig "approvals" "signing-key" "" (default dict .Values.config)) (include "scrim.slotSupplied" (list . "approvals")) -}}
+{{- fail "config.approvals.signing-key and the Secret slot approvals both supply the decision link key; keep one" -}}
 {{- end -}}

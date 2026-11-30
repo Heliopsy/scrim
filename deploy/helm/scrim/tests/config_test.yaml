@@ -58,3 +58,13 @@ tests:
       secrets.existing.admin: adm
     asserts:
       - matchRegex: {path: 'data["chart.yaml"]', pattern: "url: http://0\\.0\\.0\\.0:9793\n  token: file:/run/secrets/scrim/admin/token"}
+  - it: supplies approvals.signing-key from the approvals slot in chart-defaults.yaml, not chart.yaml
+    asserts:
+      - matchRegex: {path: 'data["chart-defaults.yaml"]', pattern: "approvals:\n.*\n  signing-key: file:/run/secrets/scrim/approvals/signing-key"}
+      - notMatchRegex: {path: 'data["chart.yaml"]', pattern: signing-key}
+  - it: renders no defaults file when config sets approvals.signing-key
+    set:
+      config.approvals.signing-key: file:/run/secrets/scrim/mine/key
+    asserts:
+      - notExists: {path: 'data["chart-defaults.yaml"]'}
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "signing-key: file:/run/secrets/scrim/mine/key"}

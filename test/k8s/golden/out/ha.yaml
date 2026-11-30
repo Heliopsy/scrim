@@ -75,6 +75,27 @@ type: Opaque
 data:
   k1: <generated>
 ---
+# Source: scrim/templates/secrets.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: scrim-approvals
+  namespace: scrim
+  labels:
+    helm.sh/chart: scrim-1.2.3
+    app.kubernetes.io/part-of: scrim
+    app.kubernetes.io/instance: scrim
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "1.2.3"
+    scrim.dev/secret-slot: approvals
+  annotations:
+    # Generated values must survive an uninstall/reinstall (a data store
+    # keeps the old password).
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  signing-key: <generated>
+---
 # Source: scrim/templates/ca.yaml
 apiVersion: v1
 kind: ConfigMap
@@ -154,6 +175,13 @@ data:
   config.yaml: |
     apiVersion: scrim.dev/v1
     kind: Config
+  chart-defaults.yaml: |
+    # Defaults the chart supplies. This file comes first, so config.yaml wins over it.
+    apiVersion: scrim.dev/v1
+    kind: Config
+    approvals:
+      # One key for every replica, so a decision link works on any of them.
+      signing-key: file:/run/secrets/scrim/approvals/signing-key
   chart.yaml: |
     # Settings the chart owns. This file comes last, so they win over config.yaml.
     apiVersion: scrim.dev/v1
@@ -304,7 +332,7 @@ spec:
         app.kubernetes.io/name: scrim-proxy
         app.kubernetes.io/component: proxy
       annotations:
-        checksum/config: 8bddbf7277bd4233f43836711e2cdd7ed9a3d2687ce13c9fa0a1854523e9a098
+        checksum/config: da53cf4150c14095a74e516baf1ed1da885c7de69f3d837c71cf4c9fc7f38e52
     spec:
       serviceAccountName: scrim-proxy
       automountServiceAccountToken: true
@@ -340,7 +368,7 @@ spec:
           - proxy
           env:
           - name: SCRIM_CONFIG
-            value: /etc/scrim/config/config.yaml:/etc/scrim/config/chart.yaml
+            value: /etc/scrim/config/chart-defaults.yaml:/etc/scrim/config/config.yaml:/etc/scrim/config/chart.yaml
           - name: XDG_RUNTIME_DIR
             value: /run/scrim
           image: ghcr.io/heliopsy/scrim:1.2.3
@@ -408,6 +436,9 @@ spec:
           - mountPath: /run/secrets/scrim/postgres
             name: postgres-secret
             readOnly: true
+          - mountPath: /run/secrets/scrim/approvals
+            name: approvals-secret
+            readOnly: true
       volumes:
         - configMap:
             name: scrim-config
@@ -441,6 +472,13 @@ spec:
             - key: dsn
               path: dsn
             secretName: scrim-pg
+        - name: approvals-secret
+          secret:
+            defaultMode: 288
+            items:
+            - key: signing-key
+              path: signing-key
+            secretName: scrim-approvals
 ---
 # Source: scrim/templates/tests/tests.yaml
 apiVersion: v1

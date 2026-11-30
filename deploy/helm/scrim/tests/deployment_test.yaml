@@ -27,7 +27,7 @@ tests:
       - equal: {path: 'spec.template.spec.containers[0].image', value: ghcr.io/heliopsy/scrim:1.2.3}
       - contains:
           path: 'spec.template.spec.containers[0].env'
-          content: {name: SCRIM_CONFIG, value: /etc/scrim/config/config.yaml:/etc/scrim/config/chart.yaml}
+          content: {name: SCRIM_CONFIG, value: /etc/scrim/config/chart-defaults.yaml:/etc/scrim/config/config.yaml:/etc/scrim/config/chart.yaml}
       - equal: {path: 'spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem', value: true}
       - equal: {path: 'spec.template.spec.containers[0].securityContext.capabilities.drop', value: [ALL]}
       - equal: {path: spec.template.spec.securityContext.runAsUser, value: 65532}
@@ -36,6 +36,28 @@ tests:
       - equal: {path: spec.template.spec.enableServiceLinks, value: false}
       - exists: {path: 'spec.template.metadata.annotations["checksum/config"]'}
       - equal: {path: spec.selector.matchLabels, value: {app.kubernetes.io/name: rel-scrim-proxy, app.kubernetes.io/instance: rel}}
+  - it: mounts the approvals signing key every replica shares, under the user's configuration
+    template: deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains: {path: 'spec.template.spec.containers[0].volumeMounts', content: {name: approvals-secret, mountPath: /run/secrets/scrim/approvals, readOnly: true}}
+      - contains: {path: spec.template.spec.volumes, content: {name: approvals-secret, secret: {secretName: rel-scrim-approvals, defaultMode: 288, items: [{key: signing-key, path: signing-key}]}}}
+  - it: mounts an existing approvals Secret under its own key name
+    template: deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      secrets.existing.approvals: scrim-keys
+      secrets.keys.approvals.signing-key: approvals-signing-key
+    asserts:
+      - contains: {path: spec.template.spec.volumes, content: {name: approvals-secret, secret: {secretName: scrim-keys, defaultMode: 288, items: [{key: approvals-signing-key, path: approvals-signing-key}]}}}
+  - it: leaves the approvals key to config when it sets one
+    template: deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      config.approvals.signing-key: file:/run/secrets/scrim/mine/key
+    asserts:
+      - notContains: {path: spec.template.spec.volumes, content: {name: approvals-secret}, any: true}
+      - contains: {path: 'spec.template.spec.containers[0].env', content: {name: SCRIM_CONFIG, value: /etc/scrim/config/config.yaml:/etc/scrim/config/chart.yaml}}
   - it: mounts the API token for TokenReview while identity is on
     template: deployment.yaml
     asserts:
@@ -93,7 +115,7 @@ tests:
       - contains: {path: spec.template.spec.volumes, content: {name: store-token, projected: {defaultMode: 288, sources: [{serviceAccountToken: {audience: vault, expirationSeconds: 3600, path: store-token}}]}}}
       - contains: {path: spec.template.spec.volumes, content: {name: upstream-ca, configMap: {name: roots}}}
       - contains: {path: spec.template.spec.volumes, content: {name: secret-bao, secret: {secretName: bao-approle, defaultMode: 288}}}
-      - contains: {path: 'spec.template.spec.containers[0].env', content: {name: SCRIM_CONFIG, value: /etc/scrim/user/config.yaml:/etc/scrim/config/chart.yaml}}
+      - contains: {path: 'spec.template.spec.containers[0].env', content: {name: SCRIM_CONFIG, value: /etc/scrim/config/chart-defaults.yaml:/etc/scrim/user/config.yaml:/etc/scrim/config/chart.yaml}}
   - it: renders the HPA with the connections metric and no replicas field
     template: deployment.yaml
     set:

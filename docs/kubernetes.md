@@ -159,6 +159,7 @@ These settings are written to a second file, `chart.yaml`, read after yours, so 
 | `deployment.replicas` | `central.replicaCount`, or `central.autoscaling.maxReplicas` with the HPA | `1` |
 | `tool-proxy.ca.cert-file`, `tool-proxy.ca.key` | the CA Secret | its copy in the agent namespace |
 | `redaction.placeholder-keys` | the key Secret | its copy |
+| `approvals.signing-key` | the Secret slot `approvals`, in `chart-defaults.yaml` so a key in your configuration wins ([Approvals signing key](#approvals-signing-key)) | not set |
 | `dataplane.upstream-ca-file` | from `upstreamCA` | the same ConfigMap name in the agent namespace |
 | `policy.rules-file` | from `policyRules` | the same |
 | `log.level`, `log.format` | from `log` | the same |
@@ -245,6 +246,31 @@ conversation started on one replica stops matching on another. The chart generat
 into `<fullname>-placeholder-keys` the same way as the CA, or takes `placeholderKeys.existingSecret`
 with the key versions listed in `placeholderKeys.keys` (highest is current; keep older versions
 while conversations made with them may continue).
+
+### Approvals signing key
+
+Decision links are signed with `approvals.signing-key`, and a link works only on a replica with
+the same key ([approvals.md](approvals.md#decision-links)). Unless `config.approvals.signing-key`
+is set, the chart supplies the key from the Secret slot `approvals` (key `signing-key`, at least 32
+bytes):
+
+- By default the chart generates 64 hex characters into the Secret `<fullname>-approvals` on the
+  first install, marked `helm.sh/resource-policy: keep`, and reads it back with `lookup` on every
+  upgrade, like the CA.
+- `secrets.existing.approvals` names a Secret you manage (`secrets.keys.approvals.signing-key`
+  renames the key), and `secrets.externalSecrets.data.approvals` renders an ExternalSecret.
+
+The chart mounts the slot at `/run/secrets/scrim/approvals` and writes the reference in
+`chart-defaults.yaml`, a file scrim reads before your configuration, so a key set in an
+`existingConfigMap` still wins. Setting `config.approvals.signing-key` and the slot together is
+refused. Sidecars keep a random key per pod: each is its own single replica.
+
+`helm template` has no `lookup`, so Argo CD, kustomize's `helmCharts` and other tools that render
+with it get a new key at every render. Each sync then rewrites the Secret, the Secret shows as
+changed on every comparison, and a replica that starts after a sync signs with a different key
+from one that started before it, so links fail across replicas again. Use
+`secrets.existing.approvals` or an ExternalSecret with those tools
+([deploy/argocd.md](deploy/argocd.md)).
 
 ### Upstream trust
 
@@ -716,8 +742,8 @@ preferred anti-affinity on the node and a zone spread (ScheduleAnyway, so a sing
 still schedules). It needs `postgres.enabled` like any other replica count above one. The chart
 refuses more than one replica, the HPA or `global.ha` without `postgres.enabled`, and an HPA with
 `minReplicas` below 2. Replicas share the
-CA and the placeholder keys through their Secrets, so any replica produces and resolves the same
-placeholders.
+CA, the placeholder keys and the approvals signing key through their Secrets, so any replica
+produces and resolves the same placeholders and accepts the same decision links.
 
 ### Large deployments
 
@@ -810,10 +836,11 @@ port. In sidecar mode the token Secret must exist in every agent namespace, so t
 
 ## Upgrades
 
-- The CA and placeholder key Secrets are kept across upgrades and uninstalls
-  (`helm.sh/resource-policy: keep`). Delete the CA Secret only to rotate the CA
-  ([CA expiry and rotation](#ca-expiry-and-rotation)), and the placeholder key Secret only when
-  every placeholder may change.
+- The CA, placeholder key and approvals signing key Secrets are kept across upgrades and
+  uninstalls (`helm.sh/resource-policy: keep`). Delete the CA Secret only to rotate the CA
+  ([CA expiry and rotation](#ca-expiry-and-rotation)), the placeholder key Secret only when every
+  placeholder may change, and the approvals Secret only when no approval is pending: links already
+  sent stop working once the replicas restart with the new key.
 - Config changes roll the Deployment (a checksum of the ConfigMap is a pod annotation). scrim also
   reloads file changes itself while `config.watch` is on, but the chart's mount is a ConfigMap
   volume, which kubelet updates with a delay; the roll is what makes it immediate.
