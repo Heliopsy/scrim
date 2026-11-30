@@ -77,9 +77,15 @@ The default sockets, the daemon info file (`daemon.json`), the database proxy so
 On Unix, scrim creates it with mode 0700 and refuses to use one that already exists but belongs to
 another user, is writable by group or others, or is a symbolic link: the daemon will not listen there
 and `scrim status`, `scrim approve` and `scrim run` will not connect to a socket in it. The error names
-the directory; remove it, or set `XDG_RUNTIME_DIR` to a directory only you can write. Paths set
-explicitly (`api.socket`, `admin.url`, `databases.<name>.listen`) keep their own permissions, so the
-system service's `/run/scrim` (mode 0755) is unaffected.
+the directory; remove it, or set `XDG_RUNTIME_DIR` to a directory only you can write. The check
+depends on where a socket is, not on how it was set: an explicit `api.socket`, `admin.url` or
+`databases.<name>.listen` inside the runtime directory is checked the same way. A socket outside it
+is not checked: its directory is created with mode 0700 when missing and used as it is when it
+exists. The system service sets `XDG_RUNTIME_DIR=/run`, so its `/run/scrim` is checked and passes:
+systemd creates it owned by the service user, mode 0755 (0750 in the plain unit under
+`deploy/examples/systemd/`), writable by nobody else. The socket file itself always gets its own
+mode: `api.permissions`, 0600 for the admin socket, `databases.<name>.listen-permissions` (default
+0600) for a database proxy.
 
 ### Admin API authentication
 

@@ -30,6 +30,7 @@ Audit sinks
 
 Data plane
   running, pid 4242, version 0.1.0, up 3h2m0s, healthy
+  2 short values (below redaction.min-value-length): matched only whole and in their encoded forms
 
 Degraded
   none

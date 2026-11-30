@@ -58,7 +58,7 @@ func RegisterBuiltins(r *Registry) (profile Key[string], strict, watch Key[bool]
 		Key:     "config.watch",
 		Default: true,
 		Description: "Reload the configuration when a config file or an included file changes. " +
-			"SIGHUP always triggers a reload.",
+			"SIGHUP also triggers a reload on Unix; Windows has no SIGHUP, so a change the watch misses there applies after a restart.",
 	})
 	return profile, strict, watch
 }

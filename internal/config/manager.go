@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -491,13 +492,22 @@ func (m *Manager) syncWatches(w *fsnotify.Watcher, watched map[string]bool) watc
 			continue
 		}
 		if err := w.Add(d); err != nil {
-			m.log.Warn("cannot watch config directory; use SIGHUP to reload", "dir", d, "error", err)
+			m.log.Warn("cannot watch config directory; "+reloadHint, "dir", d, "error", err)
 			continue
 		}
 		watched[d] = true
 	}
 	return t
 }
+
+// reloadHint says how to apply a change the watcher cannot see. Windows has
+// no SIGHUP: there only a restart applies it.
+var reloadHint = func() string {
+	if runtime.GOOS == "windows" {
+		return "restart scrim to apply changes in it (Windows has no SIGHUP)"
+	}
+	return "use SIGHUP to reload"
+}()
 
 // watchEnabled reports `config.watch` for c, true when the registry lacks it.
 func watchEnabled(c *Config) bool {

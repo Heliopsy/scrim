@@ -202,6 +202,10 @@ func WriteHuman(w io.Writer, r Report) error {
 	if dp.Detail != "" {
 		p.line("  %s", dp.Detail)
 	}
+	if dp.ShortValues > 0 {
+		p.line("  %d short values (below redaction.min-value-length): matched only whole and in their encoded forms",
+			dp.ShortValues)
+	}
 
 	p.section("Degraded")
 	if len(r.Degraded) == 0 {

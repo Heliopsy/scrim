@@ -12,7 +12,7 @@
           "description": "Reference to the bearer token operators present on a TCP admin listener (admin.url http://host:port). Required for TCP; the Unix socket uses peer credentials instead. scrim approve and friends send it.",
           "type": "string",
           "x-scrim-env": "SCRIM_ADMIN_TOKEN",
-          "x-scrim-restart-required": false,
+          "x-scrim-restart-required": true,
           "x-scrim-secret-ref": true,
           "x-scrim-weakening": false
         },
@@ -22,7 +22,7 @@
           "type": "string",
           "x-scrim-env": "SCRIM_ADMIN_URL",
           "x-scrim-flag": "--admin-url",
-          "x-scrim-restart-required": false,
+          "x-scrim-restart-required": true,
           "x-scrim-weakening": false
         }
       },
@@ -523,7 +523,7 @@
         },
         "watch": {
           "default": true,
-          "description": "Reload the configuration when a config file or an included file changes. SIGHUP always triggers a reload.",
+          "description": "Reload the configuration when a config file or an included file changes. SIGHUP also triggers a reload on Unix; Windows has no SIGHUP, so a change the watch misses there applies after a restart.",
           "type": "boolean",
           "x-scrim-env": "SCRIM_CONFIG_WATCH",
           "x-scrim-restart-required": false,

@@ -61,7 +61,8 @@
     "pid": 4242,
     "version": "0.1.0",
     "uptime_seconds": 10920,
-    "healthy": true
+    "healthy": true,
+    "short_values": 2
   },
   "degraded": [],
   "weakened_protections": [],

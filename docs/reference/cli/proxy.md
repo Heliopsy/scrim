@@ -17,8 +17,8 @@ Unix socket, forward proxy and tool proxy listeners, the agent API socket (api.s
 
 --metrics turns on metrics.enabled for this run on the default 127.0.0.1:9792; --metrics=ADDR also sets metrics.listen.
 
-Traffic is refused until the data plane holds its first snapshot. The configuration reloads on SIGHUP and on file
-changes; listener addresses need a restart.
+Traffic is refused until the data plane holds its first snapshot. The configuration reloads on SIGHUP (not on Windows)
+and on file changes; listener addresses need a restart.
 
 --capture=DIR turns on capture mode: every provider request exactly as it left, and the response as received, is written
 to DIR (mode 0700; --capture alone uses $XDG_STATE_HOME/scrim/capture) so you can check what the provider saw. The value

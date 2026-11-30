@@ -105,7 +105,7 @@ func fixtures() map[string]Sources {
 			Config: fakeConfig{Version: 3, Profile: "laptop", Files: []string{"/home/u/.config/scrim/config.yaml"},
 				LoadedAt: refreshed, Weakened: []config.WeakenedSetting{},
 				LastReload: &config.ReloadResult{At: refreshed, Trigger: "file", Applied: true, Version: 3}},
-			DataPlane: fakeDP{Running: true, PID: 4242, Version: "0.1.0", Uptime: 3*time.Hour + 2*time.Minute, Healthy: true},
+			DataPlane: fakeDP{Running: true, PID: 4242, Version: "0.1.0", Uptime: 3*time.Hour + 2*time.Minute, Healthy: true, ShortValues: 2},
 			State:     fakeState{Backend: "sqlite", Location: "/home/u/.local/state/scrim/state.db", SchemaVersion: 1, Healthy: true},
 			Audit:     fakeAudit{{Name: "db", Policy: "block"}},
 		},

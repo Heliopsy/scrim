@@ -344,8 +344,8 @@ is out of date.
 
 | Key | Type | Default | Reload |
 |---|---|---|---|
-| [`admin.token`](#admintoken) | secret-ref | empty | hot |
-| [`admin.url`](#adminurl) | string | `""` | hot |
+| [`admin.token`](#admintoken) | secret-ref | empty | restart required |
+| [`admin.url`](#adminurl) | string | `""` | restart required |
 | [`api.group`](#apigroup) | string | `""` | restart required |
 | [`api.permissions`](#apipermissions) | string | `0600` | restart required |
 | [`api.socket`](#apisocket) | string | `""` | restart required |
@@ -724,7 +724,7 @@ Reference to the bearer token operators present on a TCP admin listener (admin.u
 | Default | empty |
 | Environment | `SCRIM_ADMIN_TOKEN` |
 | Flag | none |
-| Reload | hot |
+| Reload | restart required |
 
 #### `admin.url`
 
@@ -736,7 +736,7 @@ Address of the scrim admin API for operator commands: unix:/path/to/socket or ht
 | Default | `""` |
 | Environment | `SCRIM_ADMIN_URL` |
 | Flag | `--admin-url` |
-| Reload | hot |
+| Reload | restart required |
 
 ### api
 
@@ -1294,7 +1294,7 @@ Reject config files containing keys scrim does not know. When false, unknown key
 
 #### `config.watch`
 
-Reload the configuration when a config file or an included file changes. SIGHUP always triggers a reload.
+Reload the configuration when a config file or an included file changes. SIGHUP also triggers a reload on Unix; Windows has no SIGHUP, so a change the watch misses there applies after a restart.
 
 | | |
 |---|---|

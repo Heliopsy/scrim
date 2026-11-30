@@ -25,6 +25,7 @@ If a spec requirement covers this, name it (capability and requirement title).
 - Secret stores involved (vaultwarden / infisical / openbao / ...):
 - OS, kernel and architecture:
 
-Never paste real secret values. Use `scrim share` to replace them first.
+Never paste real secret values. Replace each one with a placeholder such as `<redacted>` before posting
+logs, configs or captures.
 
 ## Additional context

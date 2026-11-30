@@ -265,6 +265,8 @@ var (
 	AdminToken = config.Register(config.Spec[config.SecretRef]{
 		Key:         "admin.token",
 		Description: "Reference to the bearer token operators present on a TCP admin listener (admin.url http://host:port). Required for TCP; the Unix socket uses peer credentials instead. scrim approve and friends send it.",
+		// The admin listener takes the token when it is bound, at start.
+		RestartRequired: true,
 	})
 	// DecisionListen serves the decision links approvers open.
 	DecisionListen = config.Register(config.Spec[string]{
