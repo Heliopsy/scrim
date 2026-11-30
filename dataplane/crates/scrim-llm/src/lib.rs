@@ -35,7 +35,9 @@
 //! Realtime API and the Responses API WebSocket mode with restore, any other path with every
 //! client message redacted whole.
 
-#![forbid(unsafe_code)]
+// Forbidden outright except on Windows, where `capture_windows` reads the capture directory's owner
+// and DACL through the Win32 API; the workspace lint still denies it in every other module there.
+#![cfg_attr(not(windows), forbid(unsafe_code))]
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 pub mod audit;
