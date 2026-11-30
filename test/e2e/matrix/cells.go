@@ -65,11 +65,16 @@ const (
 	StoreOpenBao Store = "openbao"
 	StoreVault   Store = "vault"
 	StoreAWSSM   Store = "awssm"
+	// Self-hosted servers rather than emulators: Vaultwarden, and Infisical
+	// with its PostgreSQL and Redis.
+	StoreVaultwarden Store = "vaultwarden"
+	StoreInfisical   Store = "infisical"
 )
 
 // Stores in plan order. Each has a real server or emulator in rootless podman
-// except the file store.
-var Stores = []Store{StoreFile, StoreOpenBao, StoreVault, StoreAWSSM}
+// except the file store. New stores go at the end, so the cells of the others
+// keep their modes.
+var Stores = []Store{StoreFile, StoreOpenBao, StoreVault, StoreAWSSM, StoreVaultwarden, StoreInfisical}
 
 // Provider is a provider route: a native API of scrim's built-in routes or a
 // cloud provider route (docs/providers).
@@ -112,10 +117,10 @@ func (c Cell) String() string {
 // Plan returns the cells of one store. Over all stores the traffic cells form
 // a covering array of strength two: provider p runs with store s in mode
 // Modes[(p+s) mod 3], so every store meets every provider once, and since a
-// store meets ten providers and a provider meets four stores, every store and
+// store meets ten providers and a provider meets six stores, every store and
 // every provider meet every mode. One MCP-only cell per store adds that mode,
-// which carries no model traffic and so has no provider. 4 x 10 + 4 = 44
-// cells instead of the 4 x 4 x 10 = 160 of the full product.
+// which carries no model traffic and so has no provider. 6 x 10 + 6 = 66
+// cells instead of the 4 x 6 x 10 = 240 of the full product.
 func Plan(s Store) []Cell {
 	si := -1
 	for i, x := range Stores {
