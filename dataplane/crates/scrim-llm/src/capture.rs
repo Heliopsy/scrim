@@ -13,7 +13,9 @@
 //! Only post-redaction bytes are ever written. Header values are recorded only for a short list
 //! of non-sensitive headers; every other value (including `authorization`, `x-api-key`, cookies)
 //! is written as `[masked]`. Files are created with mode 0600 and the directory must not be
-//! accessible to group or others. A capture that cannot record a request refuses that request.
+//! accessible to group or others; on Windows it must not be a reparse point, and its owner and
+//! DACL must leave it to this account, SYSTEM and Administrators (`capture_windows`). A capture
+//! that cannot record a request refuses that request.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -49,6 +51,16 @@ pub enum CaptureError {
     /// The directory is readable or writable by others.
     #[error("capture directory {0} is accessible to group or others (mode {1:o}); use mode 0700")]
     Permissive(PathBuf, u32),
+    /// Windows: the owner or the DACL lets another account reach the directory.
+    #[error(
+        "capture directory {0} is accessible to other accounts ({1}); grant only your account, SYSTEM and Administrators, or keep it under your profile"
+    )]
+    Loose(PathBuf, String),
+    /// Windows: the directory is a symbolic link, junction or other reparse point.
+    #[error(
+        "capture directory {0} is a symbolic link, junction or other reparse point; use a plain directory"
+    )]
+    ReparsePoint(PathBuf),
 }
 
 /// The capture sink.
@@ -89,11 +101,8 @@ fn check_dir(dir: &Path) -> Result<(), CaptureError> {
     Ok(())
 }
 
-#[cfg(not(unix))]
-fn check_dir(dir: &Path) -> Result<(), CaptureError> {
-    std::fs::create_dir_all(dir)?;
-    Ok(())
-}
+#[cfg(windows)]
+use crate::capture_windows::check_dir;
 
 async fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut o = tokio::fs::OpenOptions::new();

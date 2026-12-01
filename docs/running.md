@@ -164,7 +164,9 @@ changed key collection is picked up on reload. Key material is never logged.
 `$XDG_STATE_HOME/scrim/capture`; the value is optional, so it needs the `=` form) writes every
 provider request exactly as it left, and the response as received, to `DIR`, so you can check what
 the provider saw. The directory
-is created with mode 0700 and the daemon refuses to start if group or others can access it. The
+is created with mode 0700 and the daemon refuses to start if group or others can access it; on
+Windows the same check reads the owner and the DACL, and the data plane checks again before it
+writes, refusing a symbolic link or junction as well. The
 agent's own `authorization`, `x-api-key` and `x-goog-api-key` headers, and the Gemini `key` query
 parameter, are masked in captures; bodies are byte for byte
 what the provider received. Files older than `proxy.capture.retention` (7 days) are deleted.

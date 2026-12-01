@@ -353,9 +353,11 @@ These pages list their own limits in more detail:
   disk (BitLocker).
 - **Windows binaries are not Authenticode-signed**, so SmartScreen may warn about a browser
   download. Verify them with the signed checksums and provenance.
-- **The capture directory is not checked by the data plane on Windows.** The control plane refuses
-  a `proxy.capture.dir` that other accounts can reach, but the data plane creates the files without
-  checking again. Keep it under your profile.
+- **On Windows the capture directory's check skips ACEs that apply only to what is created
+  inside it.** Both planes refuse a `proxy.capture.dir` owned by another account or whose DACL
+  grants another account access, and the data plane refuses a symbolic link or junction, but an
+  inherit-only ACE is not read and the capture files inherit it. Let scrim create the directory,
+  or keep it under your profile.
 - **Windows has no race detector run in CI.** The Go tests run there without `-race` (it needs cgo);
   Linux CI runs every package with it. Packages and tests that cannot run on Windows are listed with
   their reason in `scripts/test-windows.sh` and in `//go:build unix` constraints.
