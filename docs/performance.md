@@ -167,10 +167,11 @@ the search for its cuts, and the codec plan's hashes, against a guard that hashe
 body about once instead of segment by segment. On the gate's Cachegrind counts that is 2.4 to 5.1%
 more instructions on the `request` rows than without these caches (about 6 M per MB on a clean
 body, 8 M with hits; the plan cache and the guard about cancel out); in time the same rows run 0.97
-to 1.03 times as long, within the gate's noise. The next turn takes 0.56 to 0.60 times as long
-and 32% fewer instructions. Without the redactor's cache the `request` rows would be within 0.5%,
-and the next turn would take 0.72 to 0.75 times as long: a byte skipped on the next turn has to be
-hashed when it is first seen, and only the guard's pass was there before.
+to 1.03 times as long on the workstation and 1.03 to 1.08 on the gate's runner, inside its 1.10.
+The next turn takes 0.56 to 0.69 times as long and 32% fewer instructions. Without the redactor's
+cache the `request` rows would be within 0.5%, and the next turn would take 0.72 to 0.75 times as
+long on the workstation: a byte skipped on the next turn has to be hashed when it is first seen,
+and only the guard's pass was there before.
 [limitations.md](limitations.md#implementation) lists this.
 
 ### Trend against the previous release
