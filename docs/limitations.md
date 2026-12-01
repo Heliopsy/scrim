@@ -301,10 +301,12 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   ([leak-assurance.md](leak-assurance.md#agent-drivers)). OpenCode on OpenAI or Gemini, other
   agents, and other releases are covered by the built-in synthetic agent and the bypass matrix,
   not by the real CLIs.
-- **Fuzzing for a release is 10 minutes per target.** It starts from the corpus the nightly runs
-  (1 hour per target) keep on the `fuzz-corpus` branch, so its coverage depends on those runs having
-  happened; the release results give the hours behind the corpus. Each target fuzzes in one
-  process on a 4-core GitHub-hosted runner (Go fuzzing uses every core, libFuzzer one). The Go
+- **Fuzzing for a release is 45 minutes per target.** The targets run in parallel, so this adds
+  about 25 minutes to a release. It starts from the corpus the nightly runs (1 hour per target)
+  keep on the `fuzz-corpus` branch, so its coverage depends on those runs having happened; the
+  release results give the hours behind the corpus and name any target whose corpus no nightly
+  run had updated for 48 hours, without failing the release. Each target fuzzes in one process on
+  a 4-core GitHub-hosted runner (Go fuzzing uses every core, libFuzzer one). The Go
   corpora are not minimised, Go having no minimiser, so they only grow. The scrim-llm stream
   parsers and codecs have no fuzz target of their own; their recorded streams seed the redaction
   targets ([leak-assurance.md](leak-assurance.md#fuzzing)).

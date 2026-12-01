@@ -116,6 +116,7 @@ jobs:
       publish: ${{ steps.plan.outputs.publish }}
       mac-runner: ${{ steps.plan.outputs.mac-runner }}
       fuzz-targets: ${{ steps.plan.outputs.fuzz-targets }}
+      fuzz-seconds: ${{ steps.plan.outputs.fuzz-seconds }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -136,6 +137,9 @@ jobs:
           if [ "$EVENT" = pull_request ]; then
             tag="" version="0.0.0-pr.$PR" prerelease=true publish=false
             mac_runner='"macos-15"'
+            # A pull request checks the pipeline, not the code: fuzz.yaml
+            # fuzzes the code it changes.
+            fuzz_seconds=300
           else
             # The signing jobs get an OIDC token, so a dispatch must come from
             # the default branch; a tag push is the other way in.
@@ -155,6 +159,7 @@ jobs:
             version=${tag#v}
             prerelease=$([[ "$version" == *-* ]] && echo true || echo false)
             publish=true
+            fuzz_seconds=2700
           fi
           {
             echo "tag=$tag"
@@ -165,6 +170,7 @@ jobs:
             echo "publish=$publish"
             echo "mac-runner=$mac_runner"
             echo "fuzz-targets=$(scripts/fuzz.sh targets)"
+            echo "fuzz-seconds=$fuzz_seconds"
           } | tee -a "$GITHUB_OUTPUT"
 
   dataplane:
@@ -716,20 +722,26 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Every fuzz target (cargo-fuzz and Go) for 10 minutes, as fuzz.yaml runs
-  # them, starting from the persistent corpus the nightly runs keep on the
-  # fuzz-corpus branch, with each target's time, runs, outcome, corpus size and
-  # the corpus commit kept for the published results. The corpus is fuzzing
-  # input for this job only: no build job reads it, so the release binaries
-  # still come from the lockfiles and pinned tools alone. When it cannot be
-  # fetched the targets start from their committed seeds and the results say
-  # so (corpus commit "none").
+  # Every fuzz target (cargo-fuzz and Go) for 45 minutes (5 on a pull request),
+  # one job each and all at once, as fuzz.yaml runs them, starting from the
+  # persistent corpus the nightly runs keep on the fuzz-corpus branch, with
+  # each target's time, runs, outcome, corpus size, the corpus commit and the
+  # corpus age kept for the published results. The jobs need only the plan,
+  # so they run beside the builds and end about 47 minutes after it, some 25
+  # minutes after the builds and the other results: the results job, and so
+  # the release, waits for them (about an hour from tag to release). The corpus is fuzzing input for
+  # this job only: no build job reads it, so the release binaries still come
+  # from the lockfiles and pinned tools alone. When it cannot be fetched the
+  # targets start from their committed seeds and the results say so (corpus
+  # commit "none"); when no nightly run has updated a target's corpus for 48
+  # hours the results say that too, and the release goes on.
   results-fuzz:
     name: Results (fuzz ${{ matrix.target }})
     needs: plan
     if: inputs.chart-only != true
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    # The fuzzing time plus the build and the uploads.
+    timeout-minutes: 70
     permissions:
       contents: read
     strategy:
@@ -766,10 +778,11 @@ jobs:
         run: |
           scripts/fuzz.sh corpus-fetch "$RUNNER_TEMP/fuzz-corpus"
           echo "FUZZ_CORPUS=$RUNNER_TEMP/fuzz-corpus" >> "$GITHUB_ENV"
-      - name: Fuzz for 10 minutes
+      - name: Fuzz
         env:
           ID: ${{ matrix.id }}
-        run: scripts/fuzz.sh run "$KIND" "$UNIT" "$TARGET" 600 "dist/results/$ID.json"
+          SECONDS_PER_TARGET: ${{ needs.plan.outputs.fuzz-seconds }}
+        run: scripts/fuzz.sh run "$KIND" "$UNIT" "$TARGET" "$SECONDS_PER_TARGET" "dist/results/$ID.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: results-fuzz-${{ matrix.id }}
