@@ -299,3 +299,9 @@ tests:
       identity.issuer: {enabled: true, url: https://scrim.example.com, port: 9792}
     asserts:
       - failedTemplate: {errorPattern: "identity.issuer.port 9792 is taken"}
+  - it: refuses an approvals key from both config and the approvals slot
+    set:
+      config.approvals.signing-key: file:/run/secrets/scrim/mine/key
+      secrets.existing.approvals: scrim-keys
+    asserts:
+      - failedTemplate: {errorPattern: "config.approvals.signing-key and the Secret slot approvals both supply"}

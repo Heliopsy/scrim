@@ -221,7 +221,7 @@ placeholderKeys:
       version: 1
       key: k1
 
-# -- Secret slots (templates/_helpers.tpl, "Secrets"): each credential the chart mounts is a slot whose Secret is a Secret you manage (existing), an ExternalSecret the chart renders (externalSecrets.data), or a Secret the chart generates (only the metrics token). Slots: admin (key token, for admin.tcp), metrics (key token, generated), postgres (key dsn), valkey (key password), nats (key token or password), otlp (key token), loki (key password), kafka (key password). There is no way to put a credential value into values.
+# -- Secret slots (templates/_helpers.tpl, "Secrets"): each credential the chart mounts is a slot whose Secret is a Secret you manage (existing), an ExternalSecret the chart renders (externalSecrets.data), or a Secret the chart generates (the metrics token and the approvals signing key). Slots: admin (key token, for admin.tcp), approvals (key signing-key, generated: the key every replica signs approval decision links with, approvals.signing-key, at least 32 bytes; not used when config sets approvals.signing-key), metrics (key token, generated), postgres (key dsn), valkey (key password), nats (key token or password), otlp (key token), loki (key password), kafka (key password). There is no way to put a credential value into values.
 # @default -- See the keys below.
 secrets:
   # -- Existing Secrets by slot (slot -> Secret name, tpl). Nothing is rendered for those slots.

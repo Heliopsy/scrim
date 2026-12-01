@@ -416,3 +416,10 @@ It skips when podman is not installed; `SCRIM_TEST_PODMAN=1` turns the skip into
 `SCRIM_TEST_INFISICAL_VERSION` picks another image tag. To run it against an existing server
 instead, set `SCRIM_TEST_INFISICAL_ADDR`, `SCRIM_TEST_INFISICAL_TOKEN` (an organisation admin
 identity token) and `SCRIM_TEST_INFISICAL_ORG` (the organisation ID); the outage case is skipped then.
+
+The end-to-end matrix runs against self-hosted Infisical too (CI job `E2E matrix (infisical)`,
+`test/e2e/matrix/run.sh infisical`): it starts Infisical, PostgreSQL and Redis in rootless podman,
+waits for each to report healthy, bootstraps a project and a Universal Auth machine identity that
+is a Developer of that project, writes each cell's seeds and cloud credentials into the project's
+`dev` environment, and sends the leak suite through the real proxy and data plane with scrim logged
+in as that identity ([leak-assurance.md](../leak-assurance.md#end-to-end-matrix)).

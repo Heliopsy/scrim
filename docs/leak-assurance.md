@@ -415,7 +415,7 @@ seed appears in scrim's own log.
 | Axis | Values |
 | --- | --- |
 | Interception mode | `run-base-url`: the agent runs under `scrim run` and uses the base URLs it sets. `run-forward-proxy`: under `scrim run`, the agent sends to the provider's own host through `HTTPS_PROXY`, trusting the CA bundle scrim run hands it. `transparent`: the agent has no configuration and connects to the provider's host on port 443; an nftables redirect in the test's network namespace sends it to the transparent listener, as `scrim install --system --transparent` does. `mcp-only`: the agent uses `scrim mcp` and sends its model requests to the provider itself. |
-| Store | `file`; `openbao` and `vault` (dev servers); `awssm` (AWS Secrets Manager on LocalStack). All but the file store run in rootless podman. |
+| Store | `file`; `openbao` and `vault` (dev servers); `awssm` (AWS Secrets Manager on LocalStack); `vaultwarden` (Vaultwarden, with an account and personal API key registered per run); `infisical` (self-hosted Infisical with PostgreSQL and Redis, with a project and a Universal Auth machine identity, a Developer of that project, created per run). All but the file store run in rootless podman. |
 | Provider | `anthropic`, `openai-chat`, `openai-responses`, `gemini` (built-in routes); `bedrock` (SigV4 with a session token), `bedrock-mantle` (Bedrock API key), `anthropic-aws` (SigV4), `foundry` (API key), `foundry-entra` (Entra ID client credentials), `vertex` (service account) as cloud routes. |
 
 A cloud cell sends the Anthropic Messages rows in that provider's wire format (Bedrock InvokeModel,
@@ -426,24 +426,24 @@ one from a command's output and requests a grant, then sends every tool result t
 tool result and nothing the provider received may hold a seeded, generated or captured value. On the
 read-only file store generation and capture must be refused.
 
-The full product is 4 modes x 4 stores x 10 providers. The matrix runs a covering design instead:
+The full product is 4 modes x 6 stores x 10 providers. The matrix runs a covering design instead:
 provider `p` runs with store `s` in mode `(p + s) mod 3` of the three traffic modes, so every pair
 of values from two axes runs together at least once (`TestPlanCoversEveryPair` checks it), plus one
-MCP-only cell per store: 44 cells, one CI job of 11 per store.
+MCP-only cell per store: 66 cells, one CI job of 11 per store.
 
-| Provider | `file` | `openbao` | `vault` | `awssm` |
-| --- | --- | --- | --- | --- |
-| `anthropic` | base URL | forward proxy | transparent | base URL |
-| `openai-chat` | forward proxy | transparent | base URL | forward proxy |
-| `openai-responses` | transparent | base URL | forward proxy | transparent |
-| `gemini` | base URL | forward proxy | transparent | base URL |
-| `bedrock` | forward proxy | transparent | base URL | forward proxy |
-| `bedrock-mantle` | transparent | base URL | forward proxy | transparent |
-| `anthropic-aws` | base URL | forward proxy | transparent | base URL |
-| `foundry` | forward proxy | transparent | base URL | forward proxy |
-| `foundry-entra` | transparent | base URL | forward proxy | transparent |
-| `vertex` | base URL | forward proxy | transparent | base URL |
-| (none) | MCP only | MCP only | MCP only | MCP only |
+| Provider | `file` | `openbao` | `vault` | `awssm` | `vaultwarden` | `infisical` |
+| --- | --- | --- | --- | --- | --- | --- |
+| `anthropic` | base URL | forward proxy | transparent | base URL | forward proxy | transparent |
+| `openai-chat` | forward proxy | transparent | base URL | forward proxy | transparent | base URL |
+| `openai-responses` | transparent | base URL | forward proxy | transparent | base URL | forward proxy |
+| `gemini` | base URL | forward proxy | transparent | base URL | forward proxy | transparent |
+| `bedrock` | forward proxy | transparent | base URL | forward proxy | transparent | base URL |
+| `bedrock-mantle` | transparent | base URL | forward proxy | transparent | base URL | forward proxy |
+| `anthropic-aws` | base URL | forward proxy | transparent | base URL | forward proxy | transparent |
+| `foundry` | forward proxy | transparent | base URL | forward proxy | transparent | base URL |
+| `foundry-entra` | transparent | base URL | forward proxy | transparent | base URL | forward proxy |
+| `vertex` | base URL | forward proxy | transparent | base URL | forward proxy | transparent |
+| (none) | MCP only | MCP only | MCP only | MCP only | MCP only | MCP only |
 
 In Kubernetes, `test/k8s/e2e.sh` (CI job `e2e-matrix-kubernetes`) runs the matrix through the
 chart's central scrim (Anthropic Messages) and an agent pod's sidecar (OpenAI Chat Completions) on
@@ -458,11 +458,11 @@ SCRIM_MATRIX_CELLS="transparent/vault/bedrock mcp-only/vault" test/e2e/matrix/ru
 Not in the matrix: the eBPF connect hooks land on the same transparent listener, and
 `just ebpf-install-vm-test` runs scrim behind them in a VM; DNS override mode is covered by
 `just service-transparent-test`. The other stores are not in the matrix: Google Secret Manager,
-Azure Key Vault, Infisical, Vaultwarden, 1Password, Doppler and Bitwarden Secrets Manager have no
-emulator here, and SSM, Kubernetes, SOPS, the keyring, `env` and plugins were left out to keep the
-matrix to one CI job per store. Their adapters run the conformance suite against fakes or
-containers in the store jobs (Kubernetes in kind), and they reach the data plane through the same
-redaction set as the stores above.
+Azure Key Vault, 1Password, Doppler and Bitwarden Secrets Manager need an account with the hosted
+service (1Password Connect included) and have no emulator here, and SSM, Kubernetes, SOPS, the
+keyring, `env` and plugins were left out to keep the matrix to one CI job per store. Their adapters
+run the conformance suite against fakes or containers in the store jobs (Kubernetes in kind), and
+they reach the data plane through the same redaction set as the stores above.
 
 ## Fuzzing
 

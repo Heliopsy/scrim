@@ -77,10 +77,11 @@ registers the repository with `enableOCI`. Argo CD does not check the chart's co
 check it when you move `targetRevision` ([kubernetes.md](../kubernetes.md#install)). The Kyverno
 policy of wave -2 checks every scrim image at admission.
 
-Argo CD renders charts with `helm template`, which has no `lookup`, so the CA and placeholder key
-the chart generates would be new at every sync.
-[`values-gitops.yaml`](../../deploy/examples/kubernetes/helm/values-gitops.yaml) takes both from
-the Secrets `scrim-ca` and `scrim-keys` that wave -1 creates, with the CA's public PEM pasted in.
+Argo CD renders charts with `helm template`, which has no `lookup`, so the CA, placeholder key
+and approvals signing key the chart generates would be new at every sync.
+[`values-gitops.yaml`](../../deploy/examples/kubernetes/helm/values-gitops.yaml) takes all three
+from the Secrets `scrim-ca` and `scrim-keys` that wave -1 creates, with the CA's public PEM pasted
+in.
 With `metrics.enabled`, also name a metrics token Secret in `secrets.existing.metrics`.
 
 The Application turns on the server-side diff (`argocd.argoproj.io/compare-options:

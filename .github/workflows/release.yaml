@@ -585,7 +585,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        store: [file, openbao, vault, awssm]
+        store: [file, openbao, vault, awssm, vaultwarden, infisical]
     env:
       SCRIM_VERSION: ${{ needs.plan.outputs.version }}
       SCRIM_COMMIT: ${{ needs.plan.outputs.commit }}

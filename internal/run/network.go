@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/netip"
 	"net/url"
@@ -15,9 +16,12 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/heliopsy/scrim/internal/fsperm"
 	"github.com/heliopsy/scrim/internal/fsview"
+	"github.com/heliopsy/scrim/internal/runtimedir"
 )
 
 // NetworkOptions configure the agent's network (run.network).
@@ -65,10 +69,11 @@ var (
 		"a command that ignores HTTPS_PROXY and the base URLs, or dials a provider's address itself, reaches it directly and unredacted; run.network: proxy-only stops that on Linux",
 	}
 	gapsNetworkProxyOnly = []string{
-		"Unix sockets of programs running outside the session, other than the masked ones (screen, an IDE or editor server, an ssh ControlMaster socket), can still run commands or open connections outside the namespace",
+		"Unix sockets at paths not on the mask list (a daemon in a directory of its own choosing, an ssh ControlMaster socket outside ~/.ssh, any socket created after the session starts) can still run commands or open connections outside the namespace",
 		"ssh and git over ssh cannot connect (no route, no DNS): use HTTPS remotes, which go through scrim's forward proxy",
 		"scrim's database proxies and chained local upstreams are not reachable from the session",
 		"the system and session buses, X11 and Wayland are masked: GUI programs, the clipboard, notifications, the Secret Service keyring and NetworkManager's CLI do not work in the session",
+		"your ssh-agent and gpg-agent are masked: signing with your own keys (ssh, git commit -S) does not work in the session; run.ssh-agent gives ssh scrim's agent instead",
 	}
 )
 
@@ -128,7 +133,10 @@ func (p *Prepared) buildNetwork(ctx context.Context, ep Endpoints) error {
 	} else if err := add(ep.ForwardProxy, "forward proxy"); err != nil {
 		return err
 	}
-	n.Masked = launcherSockets(envMap(o.environ()), os.Getuid())
+	n.Masked = launcherSockets(envMap(o.environ()), os.Getuid(), p.keepSockets())
+	if o.Log != nil {
+		o.Log.Debug("run.network is proxy-only: paths masked for the agent", "masked", n.Masked)
+	}
 	// The display sockets are masked; clients that find no display fail
 	// at once instead of trying a TCP display.
 	for _, v := range displayVars {
@@ -160,59 +168,187 @@ func loopbackHost(host string) bool {
 // launcherSockets are the Unix sockets, and directories of them, through
 // which a process in the session could get something done outside it:
 //
-//   - run a command: the D-Bus session bus, the systemd user manager,
-//     rootless podman and docker, the docker daemon, tmux;
+//   - run a command or open a connection: the D-Bus session bus (also at a
+//     path DBUS_SESSION_BUS_ADDRESS names), the systemd user manager,
+//     container engines (rootless and rootful podman and docker,
+//     containerd, rootless containerd, CRI-O, BuildKit, libvirt, LXD,
+//     Incus, and a Unix socket DOCKER_HOST, CONTAINER_HOST,
+//     CONTAINERD_ADDRESS or BUILDKIT_HOST names), terminal multiplexers
+//     (tmux, screen), editor servers (VS Code's IPC sockets, Neovim, the
+//     Emacs server) and gvfs, which mounts remote shares;
+//   - use the user's keys or a connection already open: the ssh-agent
+//     (SSH_AUTH_SOCK when it is not scrim's, the OpenSSH, GNOME Keyring and
+//     gcr agents, /tmp/ssh-*), ssh ControlMaster sockets under ~/.ssh, and
+//     gpg-agent and dirmngr (which fetches keys from keyservers);
 //   - resolve a name, which carries data out in its labels: the system bus
-//     (systemd-resolved, NetworkManager), resolved's varlink sockets, nscd
-//     and avahi (mdns);
-//   - type into a terminal outside: X11 and Wayland displays.
+//     (systemd-resolved, NetworkManager; also at DBUS_SYSTEM_BUS_ADDRESS),
+//     resolved's varlink sockets, nscd and avahi (mdns);
+//   - type into a terminal outside: X11 and Wayland displays and the
+//     accessibility bus.
 //
 // Both the agent's XDG_RUNTIME_DIR and the standard /run/user/<uid> are
 // covered. systemd's user database (/run/systemd/userdb) stays, so user
-// lookups keep working.
-func launcherSockets(env map[string]string, uid int) []string {
+// lookups keep working. A path that is, holds or lies inside one of keep
+// (scrim's own runtime and session directories, its ssh-agent socket) is
+// left alone.
+func launcherSockets(env map[string]string, uid int, keep []string) []string {
 	var out []string
 	add := func(p string) {
 		if !filepath.IsAbs(p) {
 			return
 		}
 		p = filepath.Clean(p)
-		for _, q := range out {
-			if q == p {
-				return
-			}
+		if slices.Contains(out, p) {
+			return
 		}
 		out = append(out, p)
 	}
-	for _, rt := range []string{env["XDG_RUNTIME_DIR"], "/run/user/" + strconv.Itoa(uid)} {
-		if rt == "" {
-			continue
-		}
-		add(filepath.Join(rt, "bus"))
-		add(filepath.Join(rt, "systemd", "private"))
-		add(filepath.Join(rt, "podman"))
-		add(filepath.Join(rt, "docker.sock"))
-		if m, err := filepath.Glob(filepath.Join(rt, "wayland-*")); err == nil {
-			for _, w := range m {
-				add(w)
+	glob := func(pattern string) {
+		if m, err := filepath.Glob(pattern); err == nil {
+			for _, p := range m {
+				add(p)
 			}
 		}
 	}
-	add("/run/docker.sock")
-	add("/var/run/docker.sock")
-	for _, run := range []string{"/run", "/var/run"} {
-		add(filepath.Join(run, "dbus", "system_bus_socket"))
-		add(filepath.Join(run, "systemd", "resolve"))
-		add(filepath.Join(run, "nscd"))
-		add(filepath.Join(run, "avahi-daemon"))
+	u := strconv.Itoa(uid)
+	for _, rt := range []string{env["XDG_RUNTIME_DIR"], "/run/user/" + u} {
+		if rt == "" {
+			continue
+		}
+		for _, p := range []string{
+			"bus", "systemd/private", "at-spi", "gvfsd",
+			"podman", "docker.sock", "dockerd-rootless", "containerd-rootless", "buildkit", "libvirt",
+			"ssh-agent.socket", "openssh_agent", "keyring", "gcr", "gnupg",
+			"emacs", "screen",
+		} {
+			add(filepath.Join(rt, p))
+		}
+		glob(filepath.Join(rt, "wayland-*"))
+		glob(filepath.Join(rt, "vscode-ipc-*.sock"))
+		glob(filepath.Join(rt, "nvim.*"))
 	}
+	for _, run := range []string{"/run", "/var/run"} {
+		for _, p := range []string{
+			"dbus/system_bus_socket", "systemd/resolve", "nscd", "avahi-daemon",
+			"docker.sock", "podman", "containerd", "crio", "buildkit", "libvirt", "incus", "screen",
+		} {
+			add(filepath.Join(run, p))
+		}
+	}
+	add("/var/snap/lxd/common/lxd/unix.socket")
+	add("/var/lib/incus/unix.socket")
 	add("/tmp/.X11-unix")
+	add("/tmp/screens")
 	tmux := env["TMUX_TMPDIR"]
 	if tmux == "" {
 		tmux = "/tmp"
 	}
-	add(filepath.Join(tmux, "tmux-"+strconv.Itoa(uid)))
+	add(filepath.Join(tmux, "tmux-"+u))
+	for _, v := range []string{"DBUS_SESSION_BUS_ADDRESS", "DBUS_SYSTEM_BUS_ADDRESS"} {
+		for _, p := range dbusPaths(env[v]) {
+			add(p)
+		}
+	}
+	for _, v := range []string{"DOCKER_HOST", "CONTAINER_HOST", "BUILDKIT_HOST"} {
+		add(strings.TrimPrefix(env[v], "unix://"))
+	}
+	add(env["CONTAINERD_ADDRESS"])
+	add(env["SCREENDIR"])
+	add(env["NVIM"])
+	add(env["VSCODE_IPC_HOOK_CLI"])
+	add(env["SSH_AUTH_SOCK"])
+	if m, err := filepath.Glob("/tmp/ssh-*"); err == nil {
+		for _, d := range m {
+			// Another user's agent directory is no way out for this one.
+			if fi, err := os.Lstat(d); err == nil && fi.IsDir() && fsperm.Owned(d, fi) == nil {
+				add(d)
+			}
+		}
+	}
+	if home := env["HOME"]; home != "" {
+		add(filepath.Join(home, ".screen"))
+		for _, p := range sockets(filepath.Join(home, ".ssh"), 2) {
+			add(p)
+		}
+	}
+	gnupg := env["GNUPGHOME"]
+	if gnupg == "" && env["HOME"] != "" {
+		gnupg = filepath.Join(env["HOME"], ".gnupg")
+	}
+	if gnupg != "" {
+		for _, s := range []string{"S.gpg-agent", "S.gpg-agent.ssh", "S.gpg-agent.extra", "S.gpg-agent.browser", "S.dirmngr", "S.keyboxd"} {
+			add(filepath.Join(gnupg, s))
+		}
+	}
+	return slices.DeleteFunc(out, func(p string) bool {
+		return slices.ContainsFunc(keep, func(k string) bool {
+			return k != "" && (within(k, p) || within(p, k))
+		})
+	})
+}
+
+// dbusPaths are the socket paths of a D-Bus address list
+// ("unix:path=/run/user/1000/bus;..."). Abstract sockets belong to the
+// network namespace and are unreachable already.
+func dbusPaths(addr string) []string {
+	var out []string
+	for _, a := range strings.Split(addr, ";") {
+		rest, ok := strings.CutPrefix(a, "unix:")
+		if !ok {
+			continue
+		}
+		for _, kv := range strings.Split(rest, ",") {
+			if v, ok := strings.CutPrefix(kv, "path="); ok {
+				if p, err := url.PathUnescape(v); err == nil {
+					out = append(out, p)
+				}
+			}
+		}
+	}
 	return out
+}
+
+// sockets are the Unix sockets in dir and its subdirectories down to depth
+// levels, such as ssh ControlMaster sockets in ~/.ssh.
+func sockets(dir string, depth int) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil || depth < 1 {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		p := filepath.Join(dir, e.Name())
+		switch {
+		case e.Type()&fs.ModeSocket != 0:
+			out = append(out, p)
+		case e.IsDir():
+			out = append(out, sockets(p, depth-1)...)
+		}
+	}
+	return out
+}
+
+// within reports whether p is dir or inside it.
+func within(dir, p string) bool {
+	rel, err := filepath.Rel(dir, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// keepSockets are scrim's own paths the session needs: its runtime
+// directory (the agent API, scrim mcp), the session directory and the
+// ssh-agent socket the plan points SSH_AUTH_SOCK at.
+func (p *Prepared) keepSockets() []string {
+	env := envMap(p.opts.environ())
+	keep := []string{runtimedir.UserTemp(), p.Dir}
+	if xdg := env["XDG_RUNTIME_DIR"]; xdg != "" {
+		keep = append(keep, filepath.Join(xdg, "scrim"))
+	}
+	for _, v := range p.Plan.Set {
+		if v.Name == "SSH_AUTH_SOCK" {
+			keep = append(keep, v.Value)
+		}
+	}
+	return keep
 }
 
 // fsNetwork is what the namespace helper needs: each bridge's addresses

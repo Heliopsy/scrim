@@ -101,15 +101,15 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   mode, Kubernetes injection with a NetworkPolicy and managed agent settings enforce; DNS override
   is bypassed by connecting to an address; hooks see tool results and prompts, never the model
   traffic. [interception.md](interception.md) has the table.
-- **`run.network: proxy-only` is off by default, Linux only, and leaves Unix sockets open.** The
+- **`run.network: proxy-only` is off by default, Linux only, and masks Unix sockets by list.** The
   default `open` keeps the gap above. `proxy-only` needs unprivileged user namespaces and is not
-  available on macOS or Windows. Inside it, a process can still ask a program running outside the
-  session to act for it over a Unix socket in the filesystem: the session and system buses, the
-  systemd user manager, the host's name resolvers (systemd-resolved, nscd, avahi), X11 and Wayland,
-  podman, docker and tmux sockets are covered, others (screen, editor servers, ssh `ControlMaster`
-  sockets) are not. Because the system and session buses are masked, tools that talk over them
-  (`nmcli`, `resolvectl`, `timedatectl`, desktop notifications, the Secret Service keyring) do not
-  work inside the session, nor do GUI programs or the clipboard. ssh and git over ssh cannot
+  available on macOS or Windows. Inside it, the well-known sockets of programs that would act
+  outside the session are masked (buses, name resolvers, displays, container engines, tmux and
+  screen, editor servers, ssh and gpg agents, ssh `ControlMaster` sockets under `~/.ssh`), but a
+  socket at a path not on the list, or one created after the session starts, is still reachable.
+  Because of the masks, tools that talk over the buses (`nmcli`, `resolvectl`, `timedatectl`,
+  desktop notifications, the Secret Service keyring), GUI programs, the clipboard, and signing
+  with your own ssh or gpg keys do not work inside the session. ssh and git over ssh cannot
   connect, and scrim's database proxies and chained upstreams are not reachable from the session
   ([run.md](run.md#agent-network)).
 - **MCP-only use intercepts nothing.** The agent's model requests go straight to the provider.
@@ -269,17 +269,20 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   backup of it) and the placeholder key can open them until they expire. Someone who can write the
   database can delete the rows, and a token is then redacted only by the replica that minted or
   verified it.
-- **Decision links need a shared key.** Without `approvals.signing-key`, each process signs with a
-  random key, and links stop working on restart and on other replicas
-  ([approvals.md](approvals.md)).
+- **Decision links need a shared key outside the Helm chart.** Without `approvals.signing-key`,
+  each process signs with a random key, and links stop working on restart and on other replicas
+  ([approvals.md](approvals.md)). The chart generates and keeps one, except when it is rendered
+  with `helm template` (Argo CD): there it needs `secrets.existing.approvals`
+  ([kubernetes.md](kubernetes.md#approvals-signing-key)).
 
 ## What the tests do not cover
 
-- **Stores without an emulator are not in the end-to-end matrix**: Google Secret Manager, Azure Key
-  Vault, Infisical, 1Password, Doppler, Bitwarden Secrets Manager and Vaultwarden. SSM, Kubernetes,
-  SOPS, the keyring, `env` and plugins are not in it either. Their adapters pass the store
-  conformance suite against fakes or containers, and they feed the same redaction set as the stores
-  in the matrix.
+- **Hosted stores without an emulator are not in the end-to-end matrix**: Google Secret Manager,
+  Azure Key Vault, 1Password, Doppler and Bitwarden Secrets Manager. SSM, Kubernetes, SOPS, the
+  keyring, `env` and plugins are not in it either. Their adapters pass the store conformance suite
+  against fakes or containers, and they feed the same redaction set as the stores in the matrix.
+  The matrix covers the file store, OpenBao, Vault, AWS Secrets Manager (LocalStack), Vaultwarden
+  and self-hosted Infisical.
 - **Google and Azure token exchange are tested against in-process fakes only**, as is an agent's
   own Vault JWT login (`TestAgentCanJWT`). An agent's OpenBao JWT login, and the Vault store's own
   JWT login, are tested against real servers.
@@ -352,9 +355,11 @@ These pages list their own limits in more detail:
   disk (BitLocker).
 - **Windows binaries are not Authenticode-signed**, so SmartScreen may warn about a browser
   download. Verify them with the signed checksums and provenance.
-- **The capture directory is not checked by the data plane on Windows.** The control plane refuses
-  a `proxy.capture.dir` that other accounts can reach, but the data plane creates the files without
-  checking again. Keep it under your profile.
+- **On Windows the capture directory's check skips ACEs that apply only to what is created
+  inside it.** Both planes refuse a `proxy.capture.dir` owned by another account or whose DACL
+  grants another account access, and the data plane refuses a symbolic link or junction, but an
+  inherit-only ACE is not read and the capture files inherit it. Let scrim create the directory,
+  or keep it under your profile.
 - **Windows has no race detector run in CI.** The Go tests run there without `-race` (it needs cgo);
   Linux CI runs every package with it. Packages and tests that cannot run on Windows are listed with
   their reason in `scripts/test-windows.sh` and in `//go:build unix` constraints.
