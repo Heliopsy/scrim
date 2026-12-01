@@ -186,6 +186,27 @@ type: Opaque
 data:
   k1: <generated>
 ---
+# Source: scrim/templates/secrets.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: scrim-approvals
+  namespace: scrim
+  labels:
+    helm.sh/chart: scrim-1.2.3
+    app.kubernetes.io/part-of: scrim
+    app.kubernetes.io/instance: scrim
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "1.2.3"
+    scrim.dev/secret-slot: approvals
+  annotations:
+    # Generated values must survive an uninstall/reinstall (a data store
+    # keeps the old password).
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  signing-key: <generated>
+---
 # Source: scrim/templates/agents.yaml
 apiVersion: v1
 kind: ConfigMap
@@ -285,6 +306,13 @@ data:
   config.yaml: |
     apiVersion: scrim.dev/v1
     kind: Config
+  chart-defaults.yaml: |
+    # Defaults the chart supplies. This file comes first, so config.yaml wins over it.
+    apiVersion: scrim.dev/v1
+    kind: Config
+    approvals:
+      # One key for every replica, so a decision link works on any of them.
+      signing-key: file:/run/secrets/scrim/approvals/signing-key
   chart.yaml: |
     # Settings the chart owns. This file comes last, so they win over config.yaml.
     apiVersion: scrim.dev/v1
@@ -392,7 +420,7 @@ spec:
         app.kubernetes.io/name: scrim-proxy
         app.kubernetes.io/component: proxy
       annotations:
-        checksum/config: 2bbceb356aeb766c04af43bb653fcdd5ba696503b666b4dfc60014e5863b40bc
+        checksum/config: 0ea857cbfbee861c52eba353be11dd68a302c6386fb2c506870a5986977a598f
     spec:
       serviceAccountName: scrim-proxy
       automountServiceAccountToken: false
@@ -410,7 +438,7 @@ spec:
           - proxy
           env:
           - name: SCRIM_CONFIG
-            value: /etc/scrim/config/config.yaml:/etc/scrim/config/chart.yaml
+            value: /etc/scrim/config/chart-defaults.yaml:/etc/scrim/config/config.yaml:/etc/scrim/config/chart.yaml
           - name: XDG_RUNTIME_DIR
             value: /run/scrim
           image: ghcr.io/heliopsy/scrim:1.2.3
@@ -475,6 +503,9 @@ spec:
             name: run
           - mountPath: /tmp
             name: tmp
+          - mountPath: /run/secrets/scrim/approvals
+            name: approvals-secret
+            readOnly: true
       volumes:
         - configMap:
             name: scrim-config
@@ -501,6 +532,13 @@ spec:
         - emptyDir:
             sizeLimit: 64Mi
           name: tmp
+        - name: approvals-secret
+          secret:
+            defaultMode: 288
+            items:
+            - key: signing-key
+              path: signing-key
+            secretName: scrim-approvals
 ---
 # Source: scrim/templates/kyverno.yaml
 apiVersion: policies.kyverno.io/v1

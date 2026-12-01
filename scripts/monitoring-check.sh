@@ -96,7 +96,7 @@ promtool_from_release() {
     local tmp
     tmp="$(mktemp -d)"
     echo "downloading $url" >&2
-    curl -fsSL --retry 3 -o "$tmp/$tarball" "$url"
+    curl -fsSL --retry 3 --retry-all-errors --retry-delay 3 -o "$tmp/$tarball" "$url"
     echo "$sum  $tmp/$tarball" | sha256sum -c --quiet - >&2
     mkdir -p "$tools"
     tar -xzf "$tmp/$tarball" -C "$tmp" "prometheus-${PROMETHEUS_VERSION}.${arch}/promtool"

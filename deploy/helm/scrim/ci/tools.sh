@@ -61,7 +61,8 @@ HELM_UNITTEST_SHA256=48e86ecc1467b009630e5954375e5d8494139f73b466df5fe8c04fa45b6
 fetch() { # URL SHA256 FILE
   local f="$dir/dl/$3"
   [ -f "$f" ] && echo "$2  $f" | sha256sum -c --quiet - 2>/dev/null && return 0
-  curl -fsSL --retry 5 -o "$f" "$1"
+  curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -o "$f" "$1" \
+    || { echo "ci/tools.sh: download failed: $1" >&2; exit 1; }
   echo "$2  $f" | sha256sum -c --quiet - || { echo "ci/tools.sh: checksum mismatch for $1" >&2; rm -f "$f"; exit 1; }
 }
 

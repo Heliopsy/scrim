@@ -1,0 +1,3 @@
+# expect: config.approvals.signing-key and the Secret slot approvals both supply the decision link key
+config: {approvals: {signing-key: "file:/run/secrets/scrim/mine/key"}}
+secrets: {existing: {approvals: scrim-keys}}

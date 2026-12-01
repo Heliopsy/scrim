@@ -54,6 +54,7 @@ http://<fullname>.<namespace>.svc); the ServiceAccount is "<fullname>-proxy".
 {{- $slots := list -}}
 {{- if .Values.postgres.enabled }}{{ $slots = append $slots (list "postgres" "dsn") }}{{ end -}}
 {{- if .Values.admin.tcp.enabled }}{{ $slots = append $slots (list "admin" "token") }}{{ end -}}
+{{- if include "scrim.approvalsKeyFromChart" . }}{{ $slots = append $slots (list "approvals" "signing-key") }}{{ end -}}
 {{- if and $m.enabled (not $m.allowUnauthenticatedRemote) }}{{ $slots = append $slots (list "metrics" "token") }}{{ end -}}
 {{- range (include "scrim.scaleSlots" . | fromJsonArray) }}{{ $slots = append $slots . }}{{ end -}}
 {{- if and .Values.upstreamProxy.url (include "scrim.slotSupplied" (list . "upstream-proxy")) }}{{ $slots = append $slots (list "upstream-proxy" "password") }}{{ end -}}
@@ -125,6 +126,10 @@ http://<fullname>.<namespace>.svc); the ServiceAccount is "<fullname>-proxy".
   {{- $svcPorts = append $svcPorts (dict "name" "admin" "port" (int .Values.admin.tcp.port) "targetPort" "admin" "protocol" "TCP" "appProtocol" "http") -}}
 {{- end -}}
 {{- $cfg := ternary "/etc/scrim/user/config.yaml" "/etc/scrim/config/config.yaml" (not (empty .Values.existingConfigMap)) -}}
+{{- /* chart-defaults.yaml comes first: a key in the user's configuration (existingConfigMap included) wins over it. */ -}}
+{{- if include "scrim.approvalsKeyFromChart" . -}}
+{{- $cfg = printf "/etc/scrim/config/chart-defaults.yaml:%s" $cfg -}}
+{{- end -}}
 {{- $env := list
       (dict "name" "SCRIM_CONFIG" "value" (printf "%s:/etc/scrim/config/chart.yaml" $cfg))
       (dict "name" "XDG_RUNTIME_DIR" "value" "/run/scrim") -}}

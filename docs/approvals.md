@@ -55,6 +55,11 @@ There is one signing key. Changing it invalidates the links already sent (`token
 change it when no approval is pending; an approval whose link stopped working can still be decided
 with `scrim approve`.
 
+The Helm chart sets `approvals.signing-key` for central scrim unless your `config` does: it
+generates a key into the Secret `<fullname>-approvals` on the first install and reads it back on
+every upgrade, or takes it from `secrets.existing.approvals`
+([kubernetes.md](kubernetes.md#approvals-signing-key)).
+
 ## Notifiers
 
 ### ntfy
