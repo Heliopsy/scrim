@@ -226,8 +226,9 @@ reload call in the admin API.
 
 On a network where traffic leaves only through a proxy, scrim's own connections go through it:
 the data plane's connections to providers, chained upstreams and tool hosts, transparent
-pass-through, and the control plane's connections to stores, notifiers, audit sinks and identity
-and token endpoints. Spec: `openspec/specs/interception` ("Outbound connections through an upstream
+pass-through, and the control plane's connections to stores, notifiers, audit sinks, identity and
+token endpoints, the Kubernetes API (TokenReview), the PostgreSQL state backend, Valkey, NATS and
+the servers behind the database proxies. Spec: `openspec/specs/interception` ("Outbound connections through an upstream
 proxy").
 
 By default scrim uses the proxy it was started with: `HTTPS_PROXY`, then `https_proxy`,
@@ -260,9 +261,13 @@ network:
   without the proxy (listed in `no-proxy`).
 
 Every proxied connection is an HTTP `CONNECT` tunnel to the destination, opened after the request
-was redacted and checked by the guard. TLS to the provider or tool host runs inside the tunnel and
-is verified against the destination's name, so the proxy relays ciphertext and cannot read or
-change requests. A proxy that inspects TLS by re-signing tunnels needs its CA in
+was redacted and checked by the guard. TLS to the provider, tool host, API server or database runs
+inside the tunnel and is verified against the destination's name, so the proxy relays ciphertext
+and cannot read or change requests. PostgreSQL, Valkey and NATS servers are tunnelled by name:
+scrim does not resolve them itself, so `no-proxy` entries match the name in the configuration and
+the proxy resolves it. A database proxy with `tls: insecure-plaintext`, Valkey without
+`valkey.tls` and NATS without TLS are plaintext inside the tunnel, which the proxy
+can read. A proxy that inspects TLS by re-signing tunnels needs its CA in
 `dataplane.upstream-ca-file` (data plane) and in the system trust store (control plane);
 otherwise those connections fail. A proxy that refuses a connection, or that scrim cannot use (a
 SOCKS proxy, for one), fails it: scrim never falls back to connecting directly.
@@ -271,8 +276,10 @@ The settings follow a reload: new connections use the new proxy or password, con
 open keep their route until they close. `scrim status` shows the proxy in use under
 "Interception" (`outbound: ...`), without credentials.
 
-Not proxied: PostgreSQL, Valkey and NATS connections (they are not HTTP), plugins on Unix sockets,
-and Kubernetes TokenReview, which talks to the in-cluster API server directly.
+Not proxied: plugins, which talk to scrim over a socket pair and make their own connections with
+the environment their `env` map gives them ([plugins.md](plugins.md)). In a cluster, list the API
+server and in-cluster databases in `no-proxy` when the proxy cannot reach them; the Helm chart
+does this for Services ([kubernetes.md](kubernetes.md#upstream-proxy)).
 
 ## Fallback detectors
 
@@ -2416,7 +2423,7 @@ Reference to the upstream proxy password (env:, file:, cred: or a store referenc
 
 #### `network.upstream-proxy.url`
 
-HTTP proxy scrim's own outbound connections go through (providers, chained upstreams, tool hosts, stores, notifiers, audit sinks, identity endpoints): http://host:port or https://host:port, as an HTTP CONNECT tunnel with TLS to the destination inside it. Empty takes HTTPS_PROXY (then https_proxy, HTTP_PROXY, http_proxy) from scrim's own environment, with its NO_PROXY; `direct` connects directly whatever the environment says. Credentials go in username and password, never in the URL.
+HTTP proxy scrim's own outbound connections go through (providers, chained upstreams, tool hosts, stores, notifiers, audit sinks, identity endpoints, the Kubernetes API, PostgreSQL, Valkey, NATS, database proxy servers): http://host:port or https://host:port, as an HTTP CONNECT tunnel with TLS to the destination inside it. Empty takes HTTPS_PROXY (then https_proxy, HTTP_PROXY, http_proxy) from scrim's own environment, with its NO_PROXY; `direct` connects directly whatever the environment says. Credentials go in username and password, never in the URL.
 
 | | |
 |---|---|

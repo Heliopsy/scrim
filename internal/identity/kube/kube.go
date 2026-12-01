@@ -167,13 +167,12 @@ func NewReviewer(o Options) (*Reviewer, error) {
 		if !pool.AppendCertsFromPEM(pem) {
 			return nil, fmt.Errorf("kube: identity.kubernetes.ca-file %s holds no certificate", caFile)
 		}
-		r.client = &http.Client{Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
-			// Direct, not netproxy.Func: the in-cluster API server is
-			// reached with the kubelet's CA (docs/configuration.md,
-			// "Upstream proxy").
-			Proxy: nil,
-		}}
+		// Cloned from the default transport, so the API server is reached
+		// through the upstream proxy unless no-proxy names it, with TLS to
+		// the API server inside the tunnel (internal/netproxy).
+		tr := http.DefaultTransport.(*http.Transport).Clone()
+		tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+		r.client = &http.Client{Transport: tr}
 	}
 	return r, nil
 }

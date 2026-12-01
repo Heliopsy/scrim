@@ -21,6 +21,7 @@ import (
 	"github.com/valkey-io/valkey-go"
 
 	"github.com/heliopsy/scrim/internal/config"
+	"github.com/heliopsy/scrim/internal/netproxy"
 	"github.com/heliopsy/scrim/internal/secret"
 )
 
@@ -89,8 +90,8 @@ type Options struct {
 	Timeout   time.Duration
 	// ClientName names the connections in CLIENT LIST.
 	ClientName string
-	// Dial, if set, replaces the network dialer (tests cut connections
-	// with it).
+	// Dial, if set, replaces the network dialer, which goes through the
+	// upstream proxy (tests cut connections with it).
 	Dial func(ctx context.Context, addr string, d *net.Dialer, t *tls.Config) (net.Conn, error)
 }
 
@@ -144,6 +145,7 @@ func New(o Options) (valkey.Client, error) {
 		// Hints and counters are tiny; client-side caching is not used.
 		DisableCache: true,
 	}
+	co.DialCtxFn = dial
 	if o.Dial != nil {
 		co.DialCtxFn = o.Dial
 	}
@@ -157,6 +159,32 @@ func New(o Options) (valkey.Client, error) {
 		return nil, fmt.Errorf("valkey %v: %w", o.Addresses, scrub(err, o.Password))
 	}
 	return c, nil
+}
+
+// dial connects to addr through the upstream proxy unless no-proxy names
+// it, then runs TLS to the server inside the connection when tc is set,
+// verified against the host addr names (as the client's own dialler does).
+func dial(ctx context.Context, addr string, d *net.Dialer, tc *tls.Config) (net.Conn, error) {
+	if d.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, d.Timeout)
+		defer cancel()
+	}
+	pd := netproxy.Dialer{Direct: *d}
+	c, err := pd.DialContext(ctx, "tcp", addr)
+	if err != nil || tc == nil {
+		return c, err
+	}
+	if tc.ServerName == "" {
+		tc = tc.Clone()
+		tc.ServerName, _, _ = net.SplitHostPort(addr)
+	}
+	t := tls.Client(c, tc)
+	if err := t.HandshakeContext(ctx); err != nil {
+		_ = c.Close()
+		return nil, err
+	}
+	return t, nil
 }
 
 // Ping checks the server answers within the client's timeout.

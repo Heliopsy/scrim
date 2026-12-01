@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"net"
 	"os"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"github.com/heliopsy/scrim/internal/config"
+	"github.com/heliopsy/scrim/internal/netproxy"
 	"github.com/heliopsy/scrim/internal/secret"
 )
 
@@ -82,8 +84,8 @@ type Options struct {
 	Timeout  time.Duration
 	// Name is the client name the server shows.
 	Name string
-	// Dialer, if set, replaces the network dialer (tests cut connections
-	// with it).
+	// Dialer, if set, replaces the network dialer, which goes through the
+	// upstream proxy (tests cut connections with it).
 	Dialer nats.CustomDialer
 	// ReconnectWait is the base wait between reconnect attempts.
 	ReconnectWait time.Duration
@@ -170,9 +172,15 @@ func (o Options) NATSOptions() []nats.Option {
 	if o.TLS != nil {
 		opts = append(opts, nats.Secure(o.TLS))
 	}
+	// Connections go through the upstream proxy unless no-proxy names the
+	// server; the client runs TLS inside them, verified against the
+	// server's name. Names are not resolved here, so the proxy and the
+	// no-proxy entries see the name, not an address.
+	var dialer nats.CustomDialer = &netproxy.Dialer{Direct: net.Dialer{Timeout: o.Timeout}}
 	if o.Dialer != nil {
-		opts = append(opts, nats.SetCustomDialer(o.Dialer))
+		dialer = o.Dialer
 	}
+	opts = append(opts, nats.SetCustomDialer(dialer), nats.SkipHostLookup())
 	return opts
 }
 

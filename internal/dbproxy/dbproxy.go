@@ -38,6 +38,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/heliopsy/scrim/internal/netproxy"
 	"github.com/heliopsy/scrim/internal/secret"
 )
 
@@ -369,8 +370,10 @@ func deadline(ctx context.Context, c net.Conn, d time.Duration) func() {
 	}
 }
 
+// dial connects to the database server through the upstream proxy unless
+// no-proxy names it. TLS to the server runs inside the connection.
 func dial(ctx context.Context, db *Database) (net.Conn, error) {
-	d := net.Dialer{Timeout: db.timeout(), KeepAlive: 30 * time.Second}
+	d := netproxy.Dialer{Direct: net.Dialer{Timeout: db.timeout(), KeepAlive: 30 * time.Second}}
 	c, err := d.DialContext(ctx, "tcp", db.Address)
 	if err != nil {
 		return nil, fmt.Errorf("connecting to %s: %w", db.Address, err)

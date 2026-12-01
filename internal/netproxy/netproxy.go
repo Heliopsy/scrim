@@ -10,7 +10,9 @@
 // client) use [Func], which this package installs as the Proxy of
 // http.DefaultTransport at init, so every transport cloned from it and every
 // client that uses it follows the proxy the daemon installed with [Install].
-// The data plane receives the same proxy in its snapshot ([Proxy.Proto]) and
+// TCP clients that are not HTTP (PostgreSQL, Valkey, NATS, the database
+// proxies) dial through [Dialer], which opens a CONNECT tunnel to the same
+// proxy. The data plane receives the same proxy in its snapshot ([Proxy.Proto]) and
 // tunnels provider, chain, tool-host and pass-through connections through
 // it. TLS to the destination runs inside the CONNECT tunnel on both planes.
 //
@@ -71,7 +73,8 @@ var Loopback = []string{"localhost", "127.0.0.0/8", "::1"}
 var (
 	URL = config.Register(config.Spec[string]{
 		Key: "network.upstream-proxy.url",
-		Description: "HTTP proxy scrim's own outbound connections go through (providers, chained upstreams, tool hosts, stores, notifiers, audit sinks, identity endpoints): " +
+		Description: "HTTP proxy scrim's own outbound connections go through (providers, chained upstreams, tool hosts, stores, notifiers, audit sinks, identity endpoints, " +
+			"the Kubernetes API, PostgreSQL, Valkey, NATS, database proxy servers): " +
 			"http://host:port or https://host:port, as an HTTP CONNECT tunnel with TLS to the destination inside it. Empty takes HTTPS_PROXY (then https_proxy, HTTP_PROXY, http_proxy) " +
 			"from scrim's own environment, with its NO_PROXY; `direct` connects directly whatever the environment says. Credentials go in username and password, never in the URL.",
 		Validate: validURL,
