@@ -481,7 +481,7 @@ release workflow:
 | --- | --- | --- |
 | Pull request | Those whose code the pull request changes: a crate the fuzz crate builds, a package the Go test imports (all of them when the fuzzing workflow or script changes) | 5 minutes |
 | Nightly | All, one GitHub-hosted job each | 1 hour |
-| Release | All, on the commit released | 10 minutes |
+| Release | All, on the commit released, one GitHub-hosted job each, beside the builds | 45 minutes (about 25 minutes added to a release) |
 
 Each run starts from three sets of inputs:
 
@@ -493,7 +493,9 @@ Each run starts from three sets of inputs:
    files, size limits) and replaces the branch with one new commit, unless the branch moved since it
    was fetched. Pull requests and the release read it anonymously and never write it. When it
    cannot be fetched, the run starts from the next two sets with a warning, and a release's results
-   say so.
+   say so. When no nightly run has updated a target's corpus for 48 hours (the nightly run failed,
+   or did not run), the run uses it with a warning, and a release's results name the target and
+   the corpus age; the release goes on.
 2. Seeds committed per target, built from the repository's fixtures: the recorded provider requests
    and streams and the leak suite's scenarios with generated test values in place of secrets
    (`fuzz/seeds/<target>`, rewritten with `SCRIM_FUZZ_SEEDS=update cargo test -p scrim-redact --test
@@ -504,7 +506,8 @@ Each run starts from three sets of inputs:
 
 A release reports, per target, the seconds and runs of its own fuzzing, the corpus size it started
 and ended with, its seeds and findings, and the hours of nightly fuzzing behind the corpus, with the
-corpus commit (`scrim_<version>_results_fuzz.json` and the summary). The corpus is input to the
+corpus commit and when a nightly run last updated the target's corpus (`corpus.updated`,
+`corpus.age_hours`, `corpus.stale`; `scrim_<version>_results_fuzz.json` and the summary). The corpus is input to the
 fuzzing jobs only; no build job reads it.
 
 ### When a fuzz target finds something
