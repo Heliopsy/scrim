@@ -460,11 +460,11 @@ per streamed chunk. A pull request that changes the data plane is compared with 
 same job: it fails when a hot path executes more instructions or allocates more than the base, or
 runs slower than the base with high confidence in interleaved timing rounds. Each release measures
 the absolute latencies against the targets and publishes them; they do not gate. An agent's
-next request resends the whole conversation, and the guard keeps hashes of the parts it found
-clean, so it checks only what is new: the request targets apply to that next-turn measurement. On
-the reference runner it takes 4.7 to 12 ms at p99 across runs, so the 5 ms target is not met
-reliably; most of it is the codec's JSON plan and the redactor. A 1 MB body seen for the first
-time takes 10 to 27 ms
+next request resends the whole conversation, so the guard, the redactor and the codec plan keep
+hashes of what they already went through (never bytes or values) and only the new parts are
+parsed, redacted and checked: the request targets apply to that next-turn measurement. On a loaded
+reference runner it takes about 7 ms at p99 with 1,000 secrets, so the 5 ms target is not met
+reliably there. A 1 MB body seen for the first time takes 10 to 27 ms
 ([docs/performance.md](docs/performance.md), [docs/limitations.md](docs/limitations.md#implementation)).
 
 Each release attaches the numbers measured for it: `scrim_<version>_results_latency-report.md` and

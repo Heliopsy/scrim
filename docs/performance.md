@@ -42,10 +42,10 @@ redactor and guard behind the LLM proxy, default configuration):
 
 | Row | Operation |
 | --- | --- |
-| `request/<secrets>/1MB/<clean\|hits>` | `outgoing::prepare` on a 1 MB body seen for the first time (the guard's verdict cache cleared first), 10, 1,000 and 10,000 secrets |
-| `turn/<secrets>/1MB` | `outgoing::prepare` on an agent's next turn right after the turn before it (the guard's cache warm, `cache_control` moved, one exchange added) |
-| `protect/<secrets>/1MB/<clean\|hits>` | `Snapshot::protect` on a first-sight 1 MB body (redaction and guard, split over threads) |
-| `redact/<secrets>/1MB` | Single-thread `Redactor::redact` over a 1 MB body with hits |
+| `request/<secrets>/1MB/<clean\|hits>` | `outgoing::prepare` on a 1 MB body seen for the first time (every cache emptied first: guard verdicts, redactor segments, codec plans), 10, 1,000 and 10,000 secrets |
+| `turn/<secrets>/1MB` | `outgoing::prepare` on an agent's next turn right after the turn before it, which was sent with every cache empty (the caches hold that turn, `cache_control` moved, one exchange added) |
+| `protect/<secrets>/1MB/<clean\|hits>` | `Snapshot::protect` on a first-sight 1 MB body (redaction and guard, split over threads, their caches emptied first) |
+| `redact/<secrets>/1MB` | Single-thread `Redactor::redact` over a first-sight 1 MB body with hits |
 | `overhead/passthrough/1MB` | The proxy's own work (codec plan, segmenting, copying) with a pass-through engine |
 | `stream/1000/2000-events` | Restoring a 2,000-event Anthropic stream chunk by chunk |
 | `websocket/1000/4KB` | One 4 KB Realtime client message through `websocket::prepare_message` |
@@ -133,7 +133,7 @@ the pull request gate is for.
 | --- | --- | --- |
 | Proxy overhead, pass-through engine | `proxy_overhead/passthrough/<size>` | What the LLM proxy adds on its own for Anthropic Messages bodies of about 100 KB, 1 MB and 4 MB |
 | Proxy overhead, production engine | `proxy_overhead/engine/<size>` | The same with the production engine wired in (1,000 secrets, hits), less the time spent inside its redactor and guard |
-| Added request latency, first sight | `request/<secrets>/<size>/<hits\|clean>` | `outgoing::prepare` with the production engine on the redaction benchmark's bodies, guard verdict cache cleared before every sample |
+| Added request latency, first sight | `request/<secrets>/<size>/<hits\|clean>` | `outgoing::prepare` with the production engine on the redaction benchmark's bodies, the caches (guard verdicts, redactor segments, codec plans) cleared before every sample |
 | Added request latency, next turn | `turn/<secrets>/1MB` | `outgoing::prepare` on an agent's next request right after the previous one |
 | Redaction core | `core/protect/<secrets>/1MB/<hits\|clean>`, `core/redact_throughput/<secrets>/1MB`, `core/restore_chunk` | `scrim-redact` on its own: `Snapshot::protect`, single-thread redaction throughput, `BlockRestorer` per chunk |
 | Streamed chunks | `chunk/engine` | Time added per chunk while the proxy restores a 20,000-event stream |
@@ -148,15 +148,30 @@ dropped keeps them all and is reported as busy, so a saturated machine shows as 
 high numbers.
 
 The spec's added latency targets (5 ms for 1 MB with 1,000 secrets, 10 ms with 10,000) apply to
-the next-turn measurement, which is what an agent sends. In #183's runs on ho-z10 it took 3.9,
-4.6 and 5.5 ms at the median and 4.7, 6.8 and 7.8 ms at p99 for 10, 1,000 and 10,000 secrets, so
-the 5 ms target for 1,000 secrets is not met reliably there; about 1 ms of it is the guard, the
-rest the codec's JSON plan and the redactor over the whole body. On a Xeon W-2295 workstation the
-same measurement is 3.7 to 5 ms at the median. A body seen for the first time goes through every
-guard decoder: 7.6 to 21 ms at the median on ho-z10 before #188 (24 to 29 ms before the
-[decoder prefilters](#guard-decoder-prefilters)), against the 40 ms request and 30 ms protect
-targets; with 10,000 secrets the targets are 60 and 45 ms, because the guard transforms #188
-turned on by default cost the most there.
+the next-turn measurement, which is what an agent sends: every request of a conversation repeats
+the ones before it. Three caches keep that request from doing the previous one's work again: the
+guard's verdict cache, the redactor's segment cache and the codec plan cache (below). In #183's
+runs on ho-z10, with the guard's cache only, it took 3.9, 4.6 and 5.5 ms at the median and 4.7,
+6.8 and 7.8 ms at p99 for 10, 1,000 and 10,000 secrets. On a Xeon W-2295 workstation, pinned to
+one core and measured against the same code without the redactor and plan caches, the next turn
+went from 3.3, 3.8 and 4.2 ms to 2.0, 2.2 and 2.6 ms at the median (p99 3.7, 4.2 and 4.8 ms to
+2.1, 2.5 and 3.0 ms). On ho-z10 the first run with the caches measured p99 6.9, 7.0 and 8.4 ms
+while the runner ran 1.45 times slower than its reference, about 4.8 ms at 1,000 secrets once that
+is taken out, so the 5 ms target holds on a quiet runner and not yet with margin on a loaded one.
+A body seen for the first time goes through every guard decoder: 7.6 to 21 ms at the median on
+ho-z10 before #188 (24 to 29 ms before the [decoder prefilters](#guard-decoder-prefilters)),
+against the 40 ms request and 30 ms protect targets; with 10,000 secrets the targets are 60 and
+45 ms, because the guard transforms #188 turned on by default cost the most there. Filling the
+caches is paid by the first request: one BLAKE3 pass over the body for the redactor's keys and
+the search for its cuts, and the codec plan's hashes, against a guard that hashes a first-sight
+body about once instead of segment by segment. On the gate's Cachegrind counts that is 2.4 to 5.1%
+more instructions on the `request` rows than without these caches (about 6 M per MB on a clean
+body, 8 M with hits; the plan cache and the guard about cancel out); in time the same rows run 0.97
+to 1.03 times as long on the workstation and 1.03 to 1.08 on the gate's runner, inside its 1.10.
+The next turn takes 0.56 to 0.69 times as long and 32% fewer instructions. Without the redactor's
+cache the `request` rows would be within 0.5%, and the next turn would take 0.72 to 0.75 times as
+long on the workstation: a byte skipped on the next turn has to be hashed when it is first seen,
+and only the guard's pass was there before.
 [limitations.md](limitations.md#implementation) lists this.
 
 ### Trend against the previous release
@@ -200,9 +215,73 @@ new snapshot push) starts an empty one. A set with a value containing `,{` canno
 occurrences confined to a segment, and its guard does not cache. Bodies under 32 KiB are checked
 whole. `redaction.guard-cache: false` turns it off ([configuration.md](configuration.md#redactionguard-cache)).
 
-On the next-turn measurement the guard takes about 0.7 ms of the 3.7 to 5 ms on the workstation
-(finding the cuts, BLAKE3 over the body, the new segments); the rest is the codec plan and the
-redactor over the whole body.
+Hashing a few kilobytes at a time runs BLAKE3 at a fraction of its speed on tens of kilobytes, so
+the cache hashes runs of about eight segments first. A segment ends a run when its length and last
+16 bytes say so (or the run reaches 64 KiB), so the same segments group the same way wherever the
+body changed before them, and a run's ends are cuts like any other. Only the segments of a run not
+found whole are hashed and looked up one by one, so a new turn still has only its new segments
+checked. A body with no run known (first sight) is held as its runs, and only the segments of its
+last run, which ends where the body does and which the next turn extends, are hashed and held one
+by one: first sight hashes each byte about once, a little less than hashing every segment did. A
+next turn that edits a run other than the last has all of that run's segments checked again. On
+the next-turn measurement the guard takes about 0.55 ms on the workstation (finding the cuts,
+BLAKE3 over the runs, the new segments).
+
+## Redactor segment cache
+
+The LLM proxy redacts request bodies through `Redactor::redact_turn_with`, the only entry point that
+reads or fills this cache; `Redactor::redact`, `redact_with` and `Snapshot::protect` redact whole
+and pay nothing for it. The redactor cuts a body at the same kind of boundary (`X},{Y`, without the guard's dump-column
+rule) and keeps the hash of every segment in which it replaced nothing; a later body copies those
+segments as they are and redacts the rest. A segment with a replacement is never remembered by its
+bytes. Redacting the segments one by one gives the bytes redacting the body whole gives, provided
+no compiled pattern contains `,{` (otherwise the set does not cache) and no detector match can
+cross the cut: a rule whose pattern can match a `,` or a `{` (today the database URL password, found
+by parsing each rule's regular expression at build) rules out cuts within its longest match after
+one of its anchors, and so do an AWS access key id within the window its secret is searched in and
+a private key header within 16 KiB. The entropy detector and the encoded forms read runs without an
+anchor and turn the cache off, as do format-preserving placeholders and values that lie inside
+other values. `redact_cache.rs` gives the argument per rule; property tests check that segments,
+the cold cache, the warm cache and the whole body produce the same bytes and report the same hits
+in the same order (`redact_cache_tests.rs`), including values, tokens, URLs, key blocks and
+placeholders on both sides of a cut.
+
+A segment's 64-bit probe (its length and its first and last 32 bytes, mixed) is looked up before
+it is hashed, so a segment the cache never held (a new one, or one with a replacement) costs no
+BLAKE3 hash. Segments with replacements still save the detectors, which take more than half of the
+redactor's time: their matches are replaced first, and the hash of that output together with where
+its placeholders sit says whether the detectors found nothing over it before. That output holds
+placeholders, not values, like the bytes the guard hashes. The redaction benchmark's bodies hide a
+value in every tool result, so about three quarters of a next turn's bytes are in segments with a
+replacement; there the redactor takes about 1.5 ms per MB instead of 2.
+
+A body none of whose segments the cache knows (the first request of a conversation, or the first
+after a snapshot change) is redacted whole in one pass, with no first-phase buffer. The keys the
+next turn looks up are made afterwards from the hits: the hash of each segment without one, and for
+each segment with only values replaced, the detector key of its first-phase output, which is the
+input with those placeholders. First sight therefore adds finding the cuts and one BLAKE3 pass
+over the body, and the tables are flat, so remembering a segment allocates nothing.
+
+Both sets hold hashes and probes only, at most 65,536 entries each per redaction set, dropped with
+the snapshot. Bodies under 32 KiB are redacted whole. `redaction.redactor-cache: false` turns this
+cache and the plan cache off ([configuration.md](configuration.md#redactionredactor-cache)).
+
+## Codec plan cache
+
+The codec's plan (which spans of a request stay verbatim: signed thinking, redacted thinking, binary
+parts) needs a strict parse of the whole body, about 1 ms per MB. A message's plan depends on its
+bytes only, so the LLM proxy remembers runs of elements of the request's `messages`, `system` and
+`tools` arrays (Anthropic Messages): the BLAKE3 hash of a run's bytes, its length and its verbatim
+spans as offsets into it. A run ends at an element its last bytes pick, at 64 KiB, at an element
+with binary parts or attachment references (never remembered) and at the end of the array. On a
+later body the parser steps over a run it finds at an element start without reading it, and the plan
+adds the remembered spans; the bytes around skipped runs are still checked for valid UTF-8 before
+any JSON error is reported, as a full parse does. Plans and errors are the same with the cache on or
+off (`plan_cache_tests.rs`, with turns edited, reordered and duplicated). The cache holds at most a
+quarter of `redaction.redactor-cache`'s entries, belongs to the snapshot and follows that setting.
+Its tables are flat and start with room for 256 runs, and the per-body buffers are reused, so
+remembering a body allocates nothing per element.
+On the next-turn measurement planning takes about 0.3 ms instead of 1.
 
 ## Guard decoder prefilters
 

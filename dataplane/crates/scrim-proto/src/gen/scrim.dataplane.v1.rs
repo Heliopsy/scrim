@@ -727,6 +727,11 @@ pub struct RedactionSettings {
     /// switched on (redaction.guard.enable).
     #[prost(string, repeated, tag = "12")]
     pub guard_enabled: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// redactor_cache_off turns the redactor's segment cache and the LLM proxy's
+    /// codec plan cache off (redaction.redactor-cache false). The zero value keeps
+    /// them on.
+    #[prost(bool, tag = "13")]
+    pub redactor_cache_off: bool,
 }
 /// EntropySettings tune the entropy detector. Zero fields take the data
 /// plane's defaults.

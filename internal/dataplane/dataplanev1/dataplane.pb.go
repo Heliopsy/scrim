@@ -3226,9 +3226,13 @@ type RedactionSettings struct {
 	GuardDisabled []string `protobuf:"bytes,11,rep,name=guard_disabled,json=guardDisabled,proto3" json:"guard_disabled,omitempty"`
 	// guard_enabled names guard transform decoders that are off by default and
 	// switched on (redaction.guard.enable).
-	GuardEnabled  []string `protobuf:"bytes,12,rep,name=guard_enabled,json=guardEnabled,proto3" json:"guard_enabled,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	GuardEnabled []string `protobuf:"bytes,12,rep,name=guard_enabled,json=guardEnabled,proto3" json:"guard_enabled,omitempty"`
+	// redactor_cache_off turns the redactor's segment cache and the LLM proxy's
+	// codec plan cache off (redaction.redactor-cache false). The zero value keeps
+	// them on.
+	RedactorCacheOff bool `protobuf:"varint,13,opt,name=redactor_cache_off,json=redactorCacheOff,proto3" json:"redactor_cache_off,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *RedactionSettings) Reset() {
@@ -3343,6 +3347,13 @@ func (x *RedactionSettings) GetGuardEnabled() []string {
 		return x.GuardEnabled
 	}
 	return nil
+}
+
+func (x *RedactionSettings) GetRedactorCacheOff() bool {
+	if x != nil {
+		return x.RedactorCacheOff
+	}
+	return false
 }
 
 // EntropySettings tune the entropy detector. Zero fields take the data
@@ -5603,7 +5614,7 @@ const file_scrim_dataplane_v1_dataplane_proto_rawDesc = "" +
 	"\x04kind\x18\x02 \x01(\x0e2 .scrim.dataplane.v1.ListenerKindR\x04kind\x12\x18\n" +
 	"\aaddress\x18\x03 \x01(\tR\aaddress\x12%\n" +
 	"\x0eblock_unrouted\x18\x04 \x01(\bR\rblockUnrouted\x12\x10\n" +
-	"\x03tls\x18\x05 \x01(\bR\x03tls\"\xe6\x04\n" +
+	"\x03tls\x18\x05 \x01(\bR\x03tls\"\x94\x05\n" +
 	"\x11RedactionSettings\x12(\n" +
 	"\x10min_value_length\x18\x01 \x01(\rR\x0eminValueLength\x128\n" +
 	"\x06binary\x18\x02 \x01(\x0e2 .scrim.dataplane.v1.BinaryPolicyR\x06binary\x12#\n" +
@@ -5617,7 +5628,8 @@ const file_scrim_dataplane_v1_dataplane_proto_rawDesc = "" +
 	"\x0fguard_cache_off\x18\n" +
 	" \x01(\bR\rguardCacheOff\x12%\n" +
 	"\x0eguard_disabled\x18\v \x03(\tR\rguardDisabled\x12#\n" +
-	"\rguard_enabled\x18\f \x03(\tR\fguardEnabled\"\xd2\x01\n" +
+	"\rguard_enabled\x18\f \x03(\tR\fguardEnabled\x12,\n" +
+	"\x12redactor_cache_off\x18\r \x01(\bR\x10redactorCacheOff\"\xd2\x01\n" +
 	"\x0fEntropySettings\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12%\n" +
 	"\x0ethreshold_bits\x18\x02 \x01(\x01R\rthresholdBits\x12\x1d\n" +

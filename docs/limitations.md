@@ -195,11 +195,16 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   trust the interception CA for the edge listener.
 - **Added request latency is above the performance spec's 5 ms target on the reference runner.**
   The target (5 ms on a 1 MB body with 1,000 secrets, 10 ms with 10,000) is measured on an agent's
-  next turn, where the guard's verdict cache skips what it checked one request earlier. In #183's
-  runs on ho-z10 that took 4.7 to 7.8 ms at p99 (6.8 ms with 1,000 secrets), mostly the codec's
-  JSON plan and the redactor over the whole body. A 1 MB body seen for the first time, any body
-  with `redaction.guard-cache` off, a body under 32 KiB (always checked whole), and the first
-  request after a snapshot push (which starts an empty cache) go through every decoder: 9.8 to
+  next turn, where the guard's verdict cache, the redactor's segment cache and the codec plan cache
+  skip what one request earlier already went through. On a loaded ho-z10 that took 6.9 to 8.4 ms
+  at p99 in #194's runs (7.0 ms with 1,000 secrets); a Xeon W-2295 takes 2.1 to 3.2 ms. A segment
+  holding a replaced value is redacted again on every turn (only its detector scan is skipped), so
+  a conversation full of values costs more than one without. The plan cache covers Anthropic
+  Messages only; other APIs are parsed whole on every request. The redactor's cache is off for a
+  set with the entropy detector, encoded forms, format-preserving placeholders, nested values or a
+  value containing `,{`. A 1 MB body seen for the first time, any body with `redaction.guard-cache`
+  and `redaction.redactor-cache` off, a body under 32 KiB (always checked whole), and the first
+  request after a snapshot push (which starts empty caches) go through every decoder: 9.8 to
   27 ms at p99 on ho-z10 before #188 turned on the default guard transforms, and 48.9 ms with
   10,000 secrets after (target 60 ms). Each release reports these against the targets; a miss
   does not fail it ([performance.md](performance.md#latency-report)).
