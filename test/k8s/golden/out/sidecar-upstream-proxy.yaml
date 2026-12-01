@@ -149,7 +149,7 @@ data:
         enabled: true
         api-server: https://kubernetes.default.svc
         audience: scrim
-        unmapped: derive
+        unmapped: unknown
         token-file: /var/run/secrets/scrim/kube-api/token
         ca-file: /var/run/secrets/scrim/kube-api/ca.crt
     network:

@@ -52,6 +52,7 @@ rules:
 	h.editConfig(t, "dataplane:\n", `identity:
   kubernetes:
     enabled: true
+    unmapped: derive
     api-server: `+kapi.srv.URL+`
     ca-file: `+caFile+`
     token-file: `+tokFile+`

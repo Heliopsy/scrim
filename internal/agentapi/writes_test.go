@@ -6,9 +6,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -27,9 +29,9 @@ import (
 // fakeWrites is the per-agent store identity checker: it refuses writes
 // under refuse, fails under fail, and records the token it was given.
 type fakeWrites struct {
-	refuse, fail string
-	tokens       []string
-	refs         []stores.Ref
+	refuse, fail, unchecked string
+	tokens                  []string
+	refs                    []stores.Ref
 }
 
 func (f *fakeWrites) Check(context.Context, identity.Identity, []byte, stores.Op, stores.Ref) (string, error) {
@@ -43,6 +45,9 @@ func (f *fakeWrites) CheckWrite(_ context.Context, _ identity.Identity, tok []by
 	switch {
 	case f.refuse != "" && strings.HasPrefix(r.String(), f.refuse):
 		return res, stores.NewError("bao", stores.OpWrite, r, stores.ErrPermission, errors.New("the agent's own identity may not write this path"))
+	case f.unchecked != "" && strings.HasPrefix(r.String(), f.unchecked):
+		return agentstore.WriteResult{Source: agentstore.SourceStatic, Check: agentstore.WriteUnchecked},
+			fmt.Errorf("store aws: %w", agentstore.ErrUncheckedWrite)
 	case f.fail != "" && strings.HasPrefix(r.String(), f.fail):
 		return res, stores.NewError("bao", stores.OpWrite, r, stores.ErrUnavailable, nil)
 	}
@@ -50,7 +55,7 @@ func (f *fakeWrites) CheckWrite(_ context.Context, _ identity.Identity, tok []by
 }
 
 func TestWritesAdapter(t *testing.T) {
-	f := &fakeWrites{refuse: "bao://kv/agents/ro/", fail: "bao://kv/agents/down/"}
+	f := &fakeWrites{refuse: "bao://kv/agents/ro/", fail: "bao://kv/agents/down/", unchecked: "bao://kv/agents/unchecked/"}
 	w := Writes{Checker: f}
 	id := identity.Identity{Agent: "agents/a", Source: identity.SourceKubernetes}
 	kctx := identity.WithKubernetesToken(ctx, []byte("eyJ.pod.token"))
@@ -68,14 +73,46 @@ func TestWritesAdapter(t *testing.T) {
 	}
 	var refused *agenttools.WriteRefusedError
 	_, err = w.CheckWrite(ctx, id, agenttools.Operation{Ref: "bao://kv/agents/ro/x"})
-	if !errors.As(err, &refused) || !strings.Contains(refused.Reason, "bao://kv/agents/ro/x") {
+	if !errors.As(err, &refused) || !strings.Contains(refused.Reason, "bao://kv/agents/ro/x") || refused.Setting != "" {
 		t.Fatalf("refused: %v", err)
+	}
+	// Refused by identity.refuse-unchecked-writes: the refusal names the
+	// setting, for the log.
+	_, err = w.CheckWrite(ctx, id, agenttools.Operation{Ref: "bao://kv/agents/unchecked/x"})
+	if !errors.As(err, &refused) || refused.Setting != agentstore.RefuseUncheckedWrites.Name() ||
+		!strings.Contains(refused.Reason, agentstore.RefuseUncheckedWrites.Name()) {
+		t.Fatalf("unchecked: %v", err)
 	}
 	if _, err := w.CheckWrite(ctx, id, agenttools.Operation{Ref: "bao://kv/agents/down/x"}); err == nil || errors.As(err, &refused) {
 		t.Fatalf("a failed check is not a refusal: %v", err)
 	}
 	if _, err := w.CheckWrite(ctx, id, agenttools.Operation{Ref: "::"}); !errors.As(err, &refused) {
 		t.Fatalf("invalid reference: %v", err)
+	}
+}
+
+// TestSafeIdentityDefaults: unmapped service accounts are unknown and
+// agents' writes to stores that cannot check them are refused unless the
+// operator opts back in (spec scenarios "Unmapped service account by
+// default" and "Unchecked write refused by default").
+func TestSafeIdentityDefaults(t *testing.T) {
+	cfg, err := config.Load(config.Default)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := KubeUnmapped.Get(cfg); got != identity.UnmappedUnknown {
+		t.Errorf("identity.kubernetes.unmapped defaults to %q", got)
+	}
+	if got := agentstore.RefuseUncheckedWrites.Get(cfg); !slices.Equal(got, []string{"*"}) {
+		t.Errorf("identity.refuse-unchecked-writes defaults to %q", got)
+	}
+	cfg, err = config.Load(config.Default, config.EnvLayer([]string{
+		"SCRIM_IDENTITY_KUBERNETES_UNMAPPED=derive", "SCRIM_IDENTITY_REFUSE_UNCHECKED_WRITES=[]"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if KubeUnmapped.Get(cfg) != identity.UnmappedDerive || len(agentstore.RefuseUncheckedWrites.Get(cfg)) != 0 {
+		t.Errorf("the old behaviour cannot be set back: %q %q", KubeUnmapped.Get(cfg), agentstore.RefuseUncheckedWrites.Get(cfg))
 	}
 }
 

@@ -88,6 +88,40 @@ func TestWritesAskTheAgentsStoreIdentity(t *testing.T) {
 	}
 }
 
+// A write refused by a scrim setting rather than by the store is logged
+// with the setting to change; one the store refuses is not (spec scenario
+// "Unchecked write refused by default").
+func TestWriteRefusedBySettingIsLogged(t *testing.T) {
+	e := env(t)
+	e.Writes.RefusePrefix = "bao://kv/agents/ro/"
+	e.Writes.SettingPrefix = "bao://kv/agents/unchecked/"
+	e.Writes.Setting = "identity.refuse-unchecked-writes"
+	dev := agenttoolstest.Agent("dev", 1000)
+
+	if _, err := e.Service.Generate(ctx, dev, at.GenInput{Ref: "bao://kv/agents/ro/x"}); code(t, err) != at.CodeDenied {
+		t.Fatalf("store refusal: %v", err)
+	}
+	if strings.Contains(e.Logs.String(), "level=WARN") {
+		t.Fatalf("a store's own refusal was logged as a setting:\n%s", e.Logs)
+	}
+	ref := "bao://kv/agents/unchecked/x"
+	if _, err := e.Service.Generate(ctx, dev, at.GenInput{Ref: ref}); code(t, err) != at.CodeDenied {
+		t.Fatalf("setting refusal: %v", err)
+	}
+	if _, ok := e.Store.Value(ref); ok {
+		t.Fatal("a write the setting refused was stored")
+	}
+	logs := e.Logs.String()
+	for _, want := range []string{"level=WARN", "setting=identity.refuse-unchecked-writes", "tool=secret_gen", ref} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("log lacks %q:\n%s", want, logs)
+		}
+	}
+	if last := e.Audit.Last(); last.Outcome != at.OutcomeDenied || last.WriteCheck != "unchecked" {
+		t.Fatalf("audit = %+v", last)
+	}
+}
+
 // The capture pre-check reports the store identity's refusal, so the
 // command is not run only to have its output refused.
 func TestCheckAsksTheAgentsStoreIdentity(t *testing.T) {

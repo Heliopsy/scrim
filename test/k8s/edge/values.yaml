@@ -46,6 +46,12 @@ config:
       # The test database has no certificate; scrim still logs in with SCRAM.
       tls: insecure-plaintext
 
+# The agent pod is mapped by no rule: derive makes it the agent
+# agents/default, which the test and the rules below expect.
+identity:
+  kubernetes:
+    unmapped: derive
+
 # The agents namespace may sign for user git on the git server and use the
 # database. Signatures for any other user, like everything else not provider
 # traffic, are denied by default.

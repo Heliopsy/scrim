@@ -27,6 +27,11 @@ spec:
       retries: 3
       strategy: rollback
   values:
+    identity:
+      kubernetes:
+        # Pods whose service account no rule maps are unknown callers.
+        agents:
+          coder: "sa:agents/*"
     agents:
       namespaces: [agents]
     kyverno:

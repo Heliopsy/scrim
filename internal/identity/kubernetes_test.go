@@ -3,7 +3,10 @@
 package identity
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,7 +55,7 @@ func TestKubeResolve(t *testing.T) {
 	k := &KubeResolver{Reviewer: reviewer{
 		"t-rev":   {Namespace: "agents", ServiceAccount: "reviewer", Pod: "rev-0", PodUID: "u0"},
 		"t-other": {Namespace: "agents", ServiceAccount: "agent-a", Pod: "a-0"},
-	}, Rules: rules}
+	}, Rules: rules, Unmapped: UnmappedDerive}
 	ctx := context.Background()
 	id, err := k.Resolve(ctx, []byte("t-rev"))
 	if err != nil || id.Agent != "reviewer" || id.Source != SourceKubernetes || !id.Has(ScopeSecretsList) || id.Has(ScopeSecretsWrite) {
@@ -69,8 +72,8 @@ func TestKubeResolve(t *testing.T) {
 	if id.Principal() != "k8s:reviewer" {
 		t.Fatalf("principal %q", id.Principal())
 	}
-	// Spec scenario "Pod with a projected token": an unmapped account is
-	// <namespace>/<name> with its pod attached.
+	// Spec scenario "Pod with a projected token": with unmapped derive, an
+	// unmapped account is <namespace>/<name> with its pod attached.
 	id, err = k.Resolve(ctx, []byte("t-other"))
 	if err != nil || id.Agent != "agents/agent-a" || id.Labels[LabelPod] != "a-0" || !id.Has(ScopeSecretsWrite) || id.Has(ScopeSessionsMint) {
 		t.Fatalf("%+v %v", id, err)
@@ -86,6 +89,37 @@ func TestKubeResolve(t *testing.T) {
 	}
 }
 
+// TestKubeUnmappedDefaultsToUnknown: spec scenario "Unmapped service account
+// by default". A resolver with no Unmapped setting makes a verified account
+// no rule maps an unknown caller, and warns once per account with the
+// settings that change it, never with the token.
+func TestKubeUnmappedDefaultsToUnknown(t *testing.T) {
+	var logs bytes.Buffer
+	k := &KubeResolver{Reviewer: reviewer{
+		"tokA1": {Namespace: "agents", ServiceAccount: "agent-a"},
+		"tokA2": {Namespace: "agents", ServiceAccount: "agent-a"},
+		"tokB1": {Namespace: "agents", ServiceAccount: "agent-b"},
+	}, Log: slog.New(slog.NewTextHandler(&logs, nil))}
+	ctx := context.Background()
+	for _, tok := range []string{"tokA1", "tokA2", "tokB1", "tokA1"} {
+		if id, err := k.Resolve(ctx, []byte(tok)); err != nil || id.Known() {
+			t.Fatalf("%s: %+v %v", tok, id, err)
+		}
+	}
+	out := logs.String()
+	if n := strings.Count(out, "level=WARN"); n != 2 {
+		t.Fatalf("want one warning per account, got %d:\n%s", n, out)
+	}
+	for _, want := range []string{"service_account=agent-a", "service_account=agent-b", "identity.kubernetes.agents", "identity.kubernetes.unmapped: derive"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("warning lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "tokA") || strings.Contains(out, "tokB") {
+		t.Fatalf("a token reached the log:\n%s", out)
+	}
+}
+
 // TestClaimWithKubernetesToken: a refused token is never retried as the
 // Unix peer, and a session named next to a token wins (the token is not
 // looked at).
@@ -94,7 +128,7 @@ func TestClaimWithKubernetesToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := Resolver{Peers: peers, Kubernetes: &KubeResolver{Reviewer: reviewer{"good": {Namespace: "n", ServiceAccount: "s"}}}}
+	r := Resolver{Peers: peers, Kubernetes: &KubeResolver{Reviewer: reviewer{"good": {Namespace: "n", ServiceAccount: "s"}}, Unmapped: UnmappedDerive}}
 	ctx := context.Background()
 	unix := Peer{UID: 1000, PID: 1}
 	id, err := r.ResolveClaim(ctx, TransportClaim{KubernetesToken: []byte("good"), UnixPeer: true, Peer: unix})
@@ -110,7 +144,7 @@ func TestClaimWithKubernetesToken(t *testing.T) {
 		t.Fatal("token accepted with kubernetes identity off")
 	}
 	// The local API: a bearer JWT is a Kubernetes token, not a session.
-	r.Kubernetes = &KubeResolver{Reviewer: reviewer{"eyJa.b.c": {Namespace: "n", ServiceAccount: "s"}}}
+	r.Kubernetes = &KubeResolver{Reviewer: reviewer{"eyJa.b.c": {Namespace: "n", ServiceAccount: "s"}}, Unmapped: UnmappedDerive}
 	if id, err := r.Resolve(ctx, unix, []byte("eyJa.b.c")); err != nil || id.Agent != "n/s" {
 		t.Fatalf("bearer JWT: %+v %v", id, err)
 	}

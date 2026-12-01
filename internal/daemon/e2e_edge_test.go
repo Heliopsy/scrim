@@ -69,6 +69,7 @@ func startEdgeDaemon(t *testing.T, rules, entries, extraConfig string) *edgeSetu
 	cfg = append(cfg, []byte(`identity:
   kubernetes:
     enabled: true
+    unmapped: derive
     api-server: `+kapi.srv.URL+`
     ca-file: `+caFile+`
     token-file: `+tokFile+`

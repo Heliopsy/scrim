@@ -205,7 +205,9 @@ func (w Writes) CheckWrite(ctx context.Context, id identity.Identity, op agentto
 	switch {
 	case err == nil:
 		return out, nil
-	case errors.Is(err, stores.ErrPermission), errors.Is(err, agentstore.ErrNoIdentity), errors.Is(err, agentstore.ErrUncheckedWrite):
+	case errors.Is(err, agentstore.ErrUncheckedWrite):
+		return out, &agenttools.WriteRefusedError{Reason: err.Error(), Setting: agentstore.RefuseUncheckedWrites.Name()}
+	case errors.Is(err, stores.ErrPermission), errors.Is(err, agentstore.ErrNoIdentity):
 		return out, &agenttools.WriteRefusedError{Reason: err.Error()}
 	default:
 		return out, err

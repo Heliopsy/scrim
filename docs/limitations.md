@@ -224,11 +224,9 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   base URL and forward proxy listeners, which cannot see the client's process, any same-user
   process that holds the token is that session. Any process in a pod that can read the projected
   service account token is that agent ([identity.md](identity.md#what-this-does-not-protect-against)).
-- **`identity.kubernetes.unmapped` defaults to `derive`.** A verified service account that no
-  `identity.kubernetes.agents` rule maps becomes the agent `NAMESPACE/NAME`. Any pod that can mint
-  a token for scrim's audience is therefore an agent, and gets whatever your rules allow an agent
-  of that name. Set `identity.kubernetes.unmapped: unknown` and map service accounts explicitly when
-  more than the intended pods can mint that token.
+- **`identity.kubernetes.unmapped: derive` makes every pod that can mint a token for scrim's
+  audience an agent** named `NAMESPACE/NAME`. It is off by default; with it on, keep that audience
+  to your agent pods ([identity.md](identity.md#kubernetes-service-accounts)).
 - **`redaction.limit-to-agent-identity` is a weakening setting.** With it on, a session's provider
   requests are not redacted for values its store credential cannot read. The data plane checks the
   session token, not the process tree it was minted for, so a process that steals a session token
@@ -249,14 +247,11 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   `keyring`, `kubernetes`, plugins) refuses every use. 1Password takes Connect tokens only, not
   service account tokens. Vaultwarden needs an account per agent (a seat each on bitwarden.com).
   [identity.md](identity.md#stores-without-a-token-exchange)
-- **Agent writes to some stores cannot be checked against the agent's own store identity.** AWS,
-  Azure Key Vault, Infisical, Doppler and 1Password Connect cannot say whether an identity may write
-  without writing, so `secret_gen`, `secret_capture`, `secret_ask_human` and `scrim secret put` into
-  them are written with scrim's own store identity once scrim's rules allow them, and `scrim doctor`
-  warns about it. `identity.refuse-unchecked-writes` refuses agents' writes to such stores instead.
-  Where the check runs (OpenBao, Vault, Google, Bitwarden Secrets Manager, Vaultwarden), the value
-  is still written by scrim's identity after the agent's identity said it may write.
-  [identity.md](identity.md#what-is-checked)
+- **Agents cannot write to some stores as themselves.** AWS, Azure Key Vault, Infisical, Doppler and
+  1Password Connect cannot say whether an identity may write without writing, so agents' writes to
+  them are refused by default; a store left out of `identity.refuse-unchecked-writes` takes them
+  with scrim's own identity, unchecked. Where the check runs, the value is still written by scrim's
+  identity after the agent's said it may. [identity.md](identity.md#what-is-checked)
 - **Some per-agent checks read the value as the agent.** AWS, Azure Key Vault, Infisical and Doppler
   have no call that says whether an identity may read a secret, so the check reads it with the
   agent's credential and wipes it unread.

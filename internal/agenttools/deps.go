@@ -140,8 +140,13 @@ type WriteCheck struct {
 
 // WriteRefusedError is a write the agent's own store identity may not make.
 // Reason names the store, reference and cause, never a value; it is shown to
-// the caller.
-type WriteRefusedError struct{ Reason string }
+// the caller. Setting, when not empty, is the scrim setting that refused the
+// write rather than the store, which the refusal is logged with so the
+// operator knows what to change.
+type WriteRefusedError struct {
+	Reason  string
+	Setting string
+}
 
 func (e *WriteRefusedError) Error() string {
 	return "refused by the agent's store identity: " + e.Reason

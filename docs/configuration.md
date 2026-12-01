@@ -464,9 +464,9 @@ is out of date.
 | [`identity.kubernetes.cache-ttl`](#identitykubernetescache-ttl) | duration | `1m0s` | restart required |
 | [`identity.kubernetes.enabled`](#identitykubernetesenabled) | bool | `false` | restart required |
 | [`identity.kubernetes.token-file`](#identitykubernetestoken-file) | string | `/var/run/secrets/kubernetes.io/serviceaccount/token` | restart required |
-| [`identity.kubernetes.unmapped`](#identitykubernetesunmapped) | string | `derive` | restart required |
+| [`identity.kubernetes.unmapped`](#identitykubernetesunmapped) | string | `unknown` | restart required |
 | [`identity.peers`](#identitypeers) | map | `{}` | restart required |
-| [`identity.refuse-unchecked-writes`](#identityrefuse-unchecked-writes) | list | `[]` | restart required |
+| [`identity.refuse-unchecked-writes`](#identityrefuse-unchecked-writes) | list | `["*"]` | restart required |
 | [`identity.skip-agent-write-checks`](#identityskip-agent-write-checks) | bool | `false` | restart required |
 | [`identity.store-credentials`](#identitystore-credentials) | map | `{}` | restart required |
 | [`identity.store-login`](#identitystore-login) | map | `{}` | restart required |
@@ -2035,7 +2035,7 @@ Issuer URL of the identity tokens scrim signs for agents (the iss claim). Stores
 
 #### `identity.kubernetes.agents`
 
-Agents by service account: agent name to space-separated selectors sa:NAMESPACE/NAME (globs allowed), scope:SCOPE, label:K=V. A service account no rule maps is the agent NAMESPACE/NAME, or unknown with identity.kubernetes.unmapped: unknown.
+Agents by service account: agent name to space-separated selectors sa:NAMESPACE/NAME (globs allowed), scope:SCOPE, label:K=V. A service account no rule maps is an unknown caller, or the agent NAMESPACE/NAME with identity.kubernetes.unmapped: derive.
 
 | | |
 |---|---|
@@ -2120,16 +2120,16 @@ scrim's own service account token, which authorises TokenReview calls (RBAC: cre
 
 #### `identity.kubernetes.unmapped`
 
-What a verified service account no identity.kubernetes.agents rule maps becomes: derive names the agent NAMESPACE/NAME, unknown treats it as an unknown caller.
+What a verified service account no identity.kubernetes.agents rule maps becomes: unknown (the default) treats it as an unknown caller, derive names the agent NAMESPACE/NAME, so any pod that can mint a token for scrim's audience is an agent.
 
 | | |
 |---|---|
 | Type | string |
-| Default | `derive` |
+| Default | `unknown` |
 | Environment | `SCRIM_IDENTITY_KUBERNETES_UNMAPPED` |
 | Flag | none |
 | Reload | restart required |
-| Values | `derive`, `unknown` |
+| Values | `unknown`, `derive` |
 
 #### `identity.peers`
 
@@ -2145,12 +2145,12 @@ Agents by local user or group: agent name to space-separated selectors uid:N, us
 
 #### `identity.refuse-unchecked-writes`
 
-Stores with per-agent identity that cannot tell whether an agent's identity may write without writing (awssm, ssm, azkv, infisical, doppler, onepassword), by instance name, that refuse agents' writes instead of making them with scrim's own identity once scrim's rules allow them. `*` names every such store. Empty by default.
+Stores with per-agent identity that cannot tell whether an agent's identity may write without writing (awssm, ssm, azkv, infisical, doppler, onepassword), by instance name, that refuse agents' writes instead of making them with scrim's own identity once scrim's rules allow them. `*` (the default) names every such store; `[]` writes to all of them with scrim's own identity.
 
 | | |
 |---|---|
 | Type | list of strings (env: JSON array or comma-separated, `\,` for a comma) |
-| Default | `[]` |
+| Default | `["*"]` |
 | Environment | `SCRIM_IDENTITY_REFUSE_UNCHECKED_WRITES` |
 | Flag | none |
 | Reload | restart required |

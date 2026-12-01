@@ -33,6 +33,13 @@ config:
         hosts: [api.github.com]
         placeholder: SCRIM_GITHUB_TOKEN
         inject: ["header:Authorization"]
+identity:
+  kubernetes:
+    # Pods whose service account no rule maps are unknown callers and get no
+    # credentials injected (identity.kubernetes.unmapped: unknown). Map one
+    # agent per service account for separate grants and rules.
+    agents:
+      coder: "sa:agents/*"
 agents:
   namespaces: [agents]
 kyverno:

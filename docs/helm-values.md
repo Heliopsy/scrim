@@ -185,7 +185,7 @@ kubernetes-replicator (`global.replication`).
 | identity.kubernetes.tokenPath | string | `"/var/run/secrets/scrim/token"` | Where the token is mounted in agent containers. |
 | identity.kubernetes.tokenReviewRBAC | bool | `true` | Create a ClusterRole that may only create TokenReviews and bind it to scrim's service account (central) and to the service accounts of agents.namespaces (sidecar). |
 | identity.kubernetes.agents | object | `{}` | Agents by service account (identity.kubernetes.agents): agent name to selectors `sa:NAMESPACE/NAME` (globs allowed), `scope:`, `label:K=V`. |
-| identity.kubernetes.unmapped | string | `"derive"` | What a service account no rule maps becomes: derive (NAMESPACE/NAME) or unknown. |
+| identity.kubernetes.unmapped | string | `"unknown"` | What a service account no rule maps becomes: unknown (no injection, unknown to policy) or derive (the agent NAMESPACE/NAME, the default before 2.0). Map agent service accounts in `agents`, or set derive to name every agent pod by its service account. |
 | identity.issuer.enabled | bool | `false` | Turn the issuer on (central scrim). Needs `url`. More than one replica (replicaCount, the HPA, global.ha) needs `signingKeys.existingSecret`: replicas behind one URL must publish the same keys. |
 | identity.issuer.url | string | `""` | Issuer URL (identity.issuer.url, the `iss` claim), without a trailing slash. https, terminated by an Ingress or Gateway in front of the Service `<fullname>-issuer`; plain http needs insecureHTTP. |
 | identity.issuer.port | int | `9795` | Port of the discovery and JWKS listener (identity.issuer.listen on the pod IP), on the container and on the issuer Service. |

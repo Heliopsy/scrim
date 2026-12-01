@@ -512,8 +512,9 @@ It is POSIX `sh` with no other tools, so it works on a read-only root filesystem
 only, which is where injection happens.
 
 scrim verifies the token with TokenReview, caches it for `identity.kubernetes.cache-ttl`, and names
-the agent `<namespace>/<service account>` unless `identity.kubernetes.agents` maps it
-(`identity.kubernetes.unmapped: unknown` makes unmapped accounts unknown). The built-in rule
+the agent after the `identity.kubernetes.agents` rule that maps its service account. An account no
+rule maps is an unknown caller, and scrim logs a warning for it once;
+`identity.kubernetes.unmapped: derive` names it `<namespace>/<service account>` instead. The built-in rule
 `builtin.inject-bound` then injects credentials toward their bound hosts for that agent, and policy
 rules can match `agent.id`, `agent.labels.namespace`, `agent.labels.service_account` and
 `agent.labels.pod`. A process started without `scrim-exec`, or a pod without the label, is an
@@ -838,6 +839,11 @@ port. In sidecar mode the token Secret must exist in every agent namespace, so t
 
 ## Upgrades
 
+- From 1.x: `identity.kubernetes.unmapped` defaults to `unknown`, in scrim and in the chart, so
+  agent pods whose service account no `identity.kubernetes.agents` rule maps lose injection after
+  the upgrade. Map them (`agents: {coder: "sa:agents/*"}`), or set
+  `identity.kubernetes.unmapped: derive` for the 1.x naming. Agents' writes to stores that cannot
+  check them are refused by default too ([identity.md](identity.md#upgrading-from-1x)).
 - The CA, placeholder key and approvals signing key Secrets are kept across upgrades and
   uninstalls (`helm.sh/resource-policy: keep`). Delete the CA Secret only to rotate the CA
   ([CA expiry and rotation](#ca-expiry-and-rotation)), the placeholder key Secret only when every

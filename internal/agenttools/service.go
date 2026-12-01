@@ -169,6 +169,10 @@ func (c *call) confirmWrite(ctx context.Context) error {
 	case err == nil:
 		return nil
 	case errors.As(err, &refused):
+		if refused.Setting != "" {
+			c.s.d.Logger.Warn("agent write refused by a scrim setting, not by the store; change the setting to allow such writes",
+				"tool", c.entry.Tool, "ref", c.entry.Ref, "setting", refused.Setting, "reason", refused.Reason)
+		}
 		c.entry.Outcome = OutcomeDenied
 		if c.entry.Detail == "" {
 			c.entry.Detail = "store identity refused"

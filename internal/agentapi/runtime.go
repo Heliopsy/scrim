@@ -170,6 +170,7 @@ func New(a *app.App, o Options) (*Runtime, error) {
 	}
 	if kr != nil {
 		kr.OnVerified = o.OnKubeToken
+		kr.Log = obs.WithComponent(a.Log, "kubernetes-identity")
 	}
 	cr, err := CertResolver(cfg, o.CertTrust, obs.WithComponent(a.Log, "client-certificates"))
 	if err != nil {
