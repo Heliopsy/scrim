@@ -277,11 +277,12 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
 
 ## What the tests do not cover
 
-- **Stores without an emulator are not in the end-to-end matrix**: Google Secret Manager, Azure Key
-  Vault, Infisical, 1Password, Doppler, Bitwarden Secrets Manager and Vaultwarden. SSM, Kubernetes,
-  SOPS, the keyring, `env` and plugins are not in it either. Their adapters pass the store
-  conformance suite against fakes or containers, and they feed the same redaction set as the stores
-  in the matrix.
+- **Hosted stores without an emulator are not in the end-to-end matrix**: Google Secret Manager,
+  Azure Key Vault, 1Password, Doppler and Bitwarden Secrets Manager. SSM, Kubernetes, SOPS, the
+  keyring, `env` and plugins are not in it either. Their adapters pass the store conformance suite
+  against fakes or containers, and they feed the same redaction set as the stores in the matrix.
+  The matrix covers the file store, OpenBao, Vault, AWS Secrets Manager (LocalStack), Vaultwarden
+  and self-hosted Infisical.
 - **Google and Azure token exchange are tested against in-process fakes only**, as is an agent's
   own Vault JWT login (`TestAgentCanJWT`). An agent's OpenBao JWT login, and the Vault store's own
   JWT login, are tested against real servers.
@@ -352,9 +353,11 @@ These pages list their own limits in more detail:
   disk (BitLocker).
 - **Windows binaries are not Authenticode-signed**, so SmartScreen may warn about a browser
   download. Verify them with the signed checksums and provenance.
-- **The capture directory is not checked by the data plane on Windows.** The control plane refuses
-  a `proxy.capture.dir` that other accounts can reach, but the data plane creates the files without
-  checking again. Keep it under your profile.
+- **On Windows the capture directory's check skips ACEs that apply only to what is created
+  inside it.** Both planes refuse a `proxy.capture.dir` owned by another account or whose DACL
+  grants another account access, and the data plane refuses a symbolic link or junction, but an
+  inherit-only ACE is not read and the capture files inherit it. Let scrim create the directory,
+  or keep it under your profile.
 - **Windows has no race detector run in CI.** The Go tests run there without `-race` (it needs cgo);
   Linux CI runs every package with it. Packages and tests that cannot run on Windows are listed with
   their reason in `scripts/test-windows.sh` and in `//go:build unix` constraints.

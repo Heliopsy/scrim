@@ -60,6 +60,17 @@ scrim-redact = { path = "../scrim-redact", optional = true }
 aho-corasick = { version = "1.1", optional = true }
 getrandom = { version = "0.4", optional = true }
 
+# The capture directory's owner and DACL (capture_windows.rs).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+] }
+
 [dev-dependencies]
 proptest = "1"
 rcgen = "0.14"
