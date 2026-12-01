@@ -150,6 +150,34 @@ fn second_turn_uses_the_cache() {
     );
 }
 
+/// A body seen for the first time is held as its runs, with the segments of its last run (the
+/// one a next turn extends) one by one; a next turn that edits an earlier run has all of that
+/// run's segments checked again, and agrees with the whole check.
+#[test]
+fn first_sight_holds_runs_and_the_last_runs_segments() {
+    let s = snapshot(&[VALUE.to_vec()], true);
+    let old: Vec<Vec<u8>> = (0..40).map(|i| text(500 + i, 3000)).collect();
+    let b = body(&old);
+    let mut cuts = Vec::new();
+    crate::guard_cache::cuts(&b, &mut cuts);
+    let mut runs = Vec::new();
+    crate::guard_cache::runs(&b, &cuts, &mut runs);
+    assert!(runs.len() >= 3, "{} runs", runs.len());
+    let last = runs[runs.len() - 1];
+    assert_eq!(agree(&s, std::slice::from_ref(&b)), None);
+    assert_eq!(s.guard().cache_len(), runs.len() + (last.1 - last.0));
+    let mut edited = old.clone();
+    edited[1] = text(999, 3000);
+    edited.push(text(998, 2000));
+    assert_eq!(agree(&s, &[body(&edited)]), None);
+    let mut sc = GuardScratch::new();
+    assert!(matches!(
+        s.guard().check(&body(&edited), &mut sc),
+        Verdict::Clean
+    ));
+    assert!(sc_known_all(&sc));
+}
+
 fn guard_cache_len_min() -> usize {
     crate::guard_cache::MIN_BYTES
 }

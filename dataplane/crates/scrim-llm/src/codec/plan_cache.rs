@@ -20,8 +20,11 @@
 //! plans with and without the cache against each other.
 //!
 //! The cache belongs to the engine's redactor ([`crate::engine::Redactor::plan_cache`]), so a
-//! new snapshot starts with an empty one.
+//! new snapshot starts with an empty one. Its tables are flat (inline candidate lists per probe,
+//! one arena for the spans) and the per-body buffers are reused per thread, so remembering a body
+//! allocates nothing per element; the tables start with room for a few megabytes of conversation.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -37,21 +40,64 @@ const PROBE: usize = 256;
 /// Elements with more verbatim spans than this are not remembered.
 const MAX_SPANS: usize = 64;
 
+/// Runs the tables have room for from the start: about 8 MiB of conversation.
+const INITIAL: usize = 256;
+
 /// Candidates kept per probe; the least recently used go first.
 const MAX_PER_PROBE: usize = 8;
 
-/// One remembered element.
+/// One remembered element: its spans are `spans.1` pairs at `spans.0` in [`Map::arena`].
+#[derive(Clone, Copy)]
 struct Known {
+    probe: u64,
     len: u32,
     key: [u8; 32],
-    spans: Box<[(u32, u32)]>,
+    spans: (u32, u32),
     stamp: u64,
 }
 
+/// Up to [`MAX_PER_PROBE`] indices into [`Map::slab`], held inline so a probe allocates nothing.
+#[derive(Clone, Copy, Default)]
+struct Slots {
+    n: u8,
+    idx: [u32; MAX_PER_PROBE],
+}
+
+impl Slots {
+    fn iter(&self) -> impl Iterator<Item = u32> + '_ {
+        self.idx[..usize::from(self.n)].iter().copied()
+    }
+}
+
+/// Flat tables: holding an element allocates nothing of its own, and the tables, once grown,
+/// are reused as elements come and go.
+#[derive(Default)]
 struct Map {
-    by_probe: HashMap<u64, Vec<Known>>,
-    len: usize,
+    by_probe: HashMap<u64, Slots>,
+    slab: Vec<Known>,
+    arena: Vec<(u32, u32)>,
     clock: u64,
+}
+
+impl Map {
+    /// Keeps the elements `keep` says yes to, in a compacted slab and arena.
+    fn retain(&mut self, keep: impl Fn(&Known) -> bool) {
+        let old_arena = std::mem::take(&mut self.arena);
+        let mut arena = Vec::with_capacity(old_arena.len());
+        self.slab.retain(|k| keep(k));
+        self.by_probe.clear();
+        for (i, k) in self.slab.iter_mut().enumerate() {
+            let (at, n) = (k.spans.0 as usize, k.spans.1 as usize);
+            k.spans.0 = u32::try_from(arena.len()).unwrap_or(u32::MAX);
+            arena.extend_from_slice(&old_arena[at..at + n]);
+            let slots = self.by_probe.entry(k.probe).or_default();
+            if usize::from(slots.n) < MAX_PER_PROBE {
+                slots.idx[usize::from(slots.n)] = u32::try_from(i).unwrap_or(u32::MAX);
+                slots.n += 1;
+            }
+        }
+        self.arena = arena;
+    }
 }
 
 /// Plans of elements seen before, by hash: at most `cap` of them, least recently used out.
@@ -86,29 +132,33 @@ fn probe(role: usize, b: &[u8]) -> u64 {
 }
 
 impl PlanCache {
-    /// A cache of at most `cap` elements.
+    /// A cache of at most `cap` elements. Its tables start with room for [`INITIAL`] of them,
+    /// so the first requests after a snapshot change do not grow them.
     pub fn new(cap: usize) -> Self {
+        let room = cap.clamp(1, INITIAL);
         Self {
             cap: cap.max(1),
             map: Mutex::new(Map {
-                by_probe: HashMap::new(),
-                len: 0,
+                by_probe: HashMap::with_capacity(room),
+                slab: Vec::with_capacity(room),
+                arena: Vec::with_capacity(room * 4),
                 clock: 0,
             }),
         }
     }
 
-    /// Forgets every element.
+    /// Forgets every element. The tables keep their room.
     pub fn clear(&self) {
         if let Ok(mut m) = self.map.lock() {
             m.by_probe.clear();
-            m.len = 0;
+            m.slab.clear();
+            m.arena.clear();
         }
     }
 
     /// Elements held.
     pub fn len(&self) -> usize {
-        self.map.lock().map_or(0, |m| m.len)
+        self.map.lock().map_or(0, |m| m.slab.len())
     }
 
     /// Whether no element is held.
@@ -131,73 +181,90 @@ impl PlanCache {
         }
         let pr = probe(role, &rest[..PROBE]);
         let mut cands: [(u32, [u8; 32]); MAX_PER_PROBE] = [(0, [0; 32]); MAX_PER_PROBE];
-        let mut n = 0;
+        let mut found = 0;
         {
-            let m = self.map.lock().ok()?;
-            for k in m.by_probe.get(&pr)? {
-                let len = k.len as usize;
+            let map = self.map.lock().ok()?;
+            for i in map.by_probe.get(&pr)?.iter() {
+                let el = &map.slab[i as usize];
+                let len = el.len as usize;
                 // Cheap checks first: the bytes there end an object and a value.
                 if len <= rest.len()
                     && rest[len - 1] == b'}'
                     && rest
                         .get(len)
                         .is_some_and(|c| matches!(c, b',' | b']' | b' ' | b'\t' | b'\n' | b'\r'))
-                    && n < MAX_PER_PROBE
                 {
-                    cands[n] = (k.len, k.key);
-                    n += 1;
+                    cands[found] = (el.len, el.key);
+                    found += 1;
                 }
             }
         }
-        let (len, want) = cands[..n]
+        let (len, want) = cands[..found]
             .iter()
             .find(|(len, want)| key(role, &rest[..*len as usize]) == *want)?;
-        let mut m = self.map.lock().ok()?;
-        m.clock += 1;
-        let now = m.clock;
-        let k = m
+        let mut map = self.map.lock().ok()?;
+        map.clock += 1;
+        let now = map.clock;
+        let slot = map
             .by_probe
-            .get_mut(&pr)?
-            .iter_mut()
-            .find(|k| k.len == *len && k.key == *want)?;
-        k.stamp = now;
-        spans.extend_from_slice(&k.spans);
+            .get(&pr)?
+            .iter()
+            .find(|&i| map.slab[i as usize].len == *len && map.slab[i as usize].key == *want)?;
+        let el = &mut map.slab[slot as usize];
+        el.stamp = now;
+        let (from, count) = (el.spans.0 as usize, el.spans.1 as usize);
+        spans.extend_from_slice(&map.arena[from..from + count]);
         Some(*len as usize)
     }
 
-    fn insert(&self, items: Vec<(u64, Known)>) {
-        let Ok(mut m) = self.map.lock() else {
+    /// Records the elements of `items`, their spans at `Known::spans` in `spans`.
+    fn insert(&self, items: &[Known], spans: &[(u32, u32)]) {
+        let Ok(mut map) = self.map.lock() else {
             return;
         };
-        m.clock += 1;
-        let now = m.clock;
-        for (pr, mut k) in items {
-            k.stamp = now;
-            let list = m.by_probe.entry(pr).or_default();
-            if list.iter().any(|x| x.len == k.len && x.key == k.key) {
+        map.clock += 1;
+        let now = map.clock;
+        for it in items {
+            let slots = map.by_probe.get(&it.probe).copied().unwrap_or_default();
+            if slots
+                .iter()
+                .any(|i| map.slab[i as usize].len == it.len && map.slab[i as usize].key == it.key)
+            {
                 continue;
             }
-            if list.len() >= MAX_PER_PROBE
-                && let Some(old) = (0..list.len()).min_by_key(|&i| list[i].stamp)
-            {
-                list.swap_remove(old);
-                m.len -= 1;
+            let (from, count) = (it.spans.0 as usize, it.spans.1 as usize);
+            let at = u32::try_from(map.arena.len()).unwrap_or(u32::MAX);
+            map.arena.extend_from_slice(&spans[from..from + count]);
+            let el = Known {
+                spans: (at, it.spans.1),
+                stamp: now,
+                ..*it
+            };
+            if usize::from(slots.n) >= MAX_PER_PROBE {
+                // A full probe: its least recently used element makes room (its spans stay in
+                // the arena until the next compaction).
+                if let Some(old) = slots.iter().min_by_key(|&i| map.slab[i as usize].stamp) {
+                    map.slab[old as usize] = el;
+                }
+                continue;
             }
-            let list = m.by_probe.entry(pr).or_default();
-            list.push(k);
-            m.len += 1;
+            let idx = u32::try_from(map.slab.len()).unwrap_or(u32::MAX);
+            map.slab.push(el);
+            let held = map.by_probe.entry(it.probe).or_default();
+            held.idx[usize::from(held.n)] = idx;
+            held.n += 1;
         }
-        if m.len > self.cap {
+        let live: usize = map.slab.iter().map(|el| el.spans.1 as usize).sum();
+        if map.slab.len() > self.cap {
             // Down to seven eighths, oldest first.
             let keep = self.cap - self.cap / 8;
-            let mut stamps: Vec<u64> = m.by_probe.values().flatten().map(|k| k.stamp).collect();
+            let mut stamps: Vec<u64> = map.slab.iter().map(|el| el.stamp).collect();
             let drop = stamps.len() - keep;
             let (_, &mut cut, _) = stamps.select_nth_unstable(drop - 1);
-            m.by_probe.retain(|_, list| {
-                list.retain(|k| k.stamp > cut);
-                !list.is_empty()
-            });
-            m.len = m.by_probe.values().map(Vec::len).sum();
+            map.retain(|el| el.stamp > cut);
+        } else if map.arena.len() > 2 * live + 4096 {
+            // Spans of replaced elements: compact.
+            map.retain(|_| true);
         }
     }
 }
@@ -221,9 +288,6 @@ const RUN_MASK: u64 = 7;
 /// A run ends at the element that takes it to this many bytes, whatever its bytes.
 const RUN_MAX: usize = 64 << 10;
 
-/// A run being built: array, start, end, spans relative to its start.
-type Run = (usize, usize, usize, Vec<(u32, u32)>);
-
 /// An element of a cached array seen while planning.
 enum Seen {
     /// Stepped over: a run the cache knew.
@@ -242,11 +306,24 @@ enum Seen {
 /// remember in runs once the whole body planned.
 pub(crate) struct Elements<'c> {
     cache: Option<&'c PlanCache>,
+    b: Bufs,
+}
+
+/// The buffers of [`Elements`], reused per thread: positions, lengths and hashes only.
+#[derive(Default)]
+struct Bufs {
     /// Skipped runs: start, and their spans' range in `spans`.
     skipped: Vec<(usize, usize, usize)>,
     spans: Vec<(u32, u32)>,
     /// Per cached array, its elements in order.
     seen: Vec<(usize, Seen)>,
+    /// The runs to remember, their spans in `run_spans`.
+    items: Vec<Known>,
+    run_spans: Vec<(u32, u32)>,
+}
+
+thread_local! {
+    static BUFS: RefCell<Bufs> = RefCell::default();
 }
 
 impl<'c> Elements<'c> {
@@ -254,24 +331,28 @@ impl<'c> Elements<'c> {
     pub(crate) fn none() -> Self {
         Self {
             cache: None,
-            skipped: Vec::new(),
-            spans: Vec::new(),
-            seen: Vec::new(),
+            b: Bufs::default(),
         }
     }
 
     pub(crate) fn with(cache: &'c PlanCache) -> Self {
+        let mut b = BUFS
+            .with(|c| c.try_borrow_mut().map(|mut b| std::mem::take(&mut *b)))
+            .unwrap_or_default();
+        b.skipped.clear();
+        b.spans.clear();
+        b.seen.clear();
         Self {
             cache: Some(cache),
-            ..Self::none()
+            b,
         }
     }
 
     /// For [`crate::json::Skip::skip`]: the length of the known run at `at`, if any.
     pub(crate) fn skip(&mut self, role: usize, src: &[u8], at: usize) -> Option<usize> {
-        let from = self.spans.len();
-        let len = self.cache?.find(role, src, at, &mut self.spans)?;
-        self.skipped.push((at, from, self.spans.len()));
+        let from = self.b.spans.len();
+        let len = self.cache?.find(role, src, at, &mut self.b.spans)?;
+        self.b.skipped.push((at, from, self.b.spans.len()));
         Some(len)
     }
 
@@ -286,37 +367,38 @@ impl<'c> Elements<'c> {
     ) -> Result<(), PlanError> {
         let (start, end) = value.span();
         if value.is_opaque() {
-            let Ok(at) = self.skipped.binary_search_by_key(&start, |s| s.0) else {
+            let Ok(at) = self.b.skipped.binary_search_by_key(&start, |s| s.0) else {
                 return Err(PlanError::Shape("plan cache lost an element"));
             };
-            let (_, from, to) = self.skipped[at];
+            let (_, from, to) = self.b.skipped[at];
             plan.verbatim.extend(
-                self.spans[from..to]
+                self.b.spans[from..to]
                     .iter()
                     .map(|&(s, e)| (start + s as usize, start + e as usize)),
             );
             if self.cache.is_some() {
-                self.seen.push((role, Seen::Skipped));
+                self.b.seen.push((role, Seen::Skipped));
             }
             return Ok(());
         }
         let (nv, nb, nr) = (plan.verbatim.len(), plan.binary.len(), plan.remote.len());
         planner(plan)?;
         if self.cache.is_some() {
-            let from = self.spans.len();
-            self.spans
+            let from = self.b.spans.len();
+            self.b
+                .spans
                 .extend(plan.verbatim[nv..].iter().filter_map(|&(s, e)| {
                     Some((
                         u32::try_from(s - start).ok()?,
                         u32::try_from(e - start).ok()?,
                     ))
                 }));
-            self.seen.push((
+            self.b.seen.push((
                 role,
                 Seen::Planned {
                     start,
                     end,
-                    spans: (from, self.spans.len()),
+                    spans: (from, self.b.spans.len()),
                     binary: plan.binary.len() != nb || plan.remote.len() != nr,
                 },
             ));
@@ -330,12 +412,12 @@ impl<'c> Elements<'c> {
             return;
         }
         if v.is_opaque() {
-            self.seen.push((role, Seen::Skipped));
+            self.b.seen.push((role, Seen::Skipped));
             return;
         }
         let (start, end) = v.span();
-        let n = self.spans.len();
-        self.seen.push((
+        let n = self.b.spans.len();
+        self.b.seen.push((
             role,
             Seen::Planned {
                 start,
@@ -351,57 +433,88 @@ impl<'c> Elements<'c> {
     /// with binary parts or references, and at the end of its array.
     pub(crate) fn remember(self, src: &[u8]) {
         let Some(cache) = self.cache else { return };
-        let mut items: Vec<(u64, Known)> = Vec::new();
-        let mut run: Option<Run> = None;
-        let mut close = |run: &mut Option<Run>| {
-            let Some((role, start, end, spans)) = run.take() else {
+        let Bufs {
+            skipped,
+            spans,
+            seen,
+            mut items,
+            mut run_spans,
+        } = self.b;
+        items.clear();
+        run_spans.clear();
+        // The run being built: array, start, end, and where its spans start in `run_spans`.
+        let mut run: Option<(usize, usize, usize, usize)> = None;
+        let mut close = |run: &mut Option<(usize, usize, usize, usize)>,
+                         run_spans: &mut Vec<(u32, u32)>| {
+            let Some((role, start, end, from)) = run.take() else {
                 return;
             };
             let bytes = &src[start..end];
-            if bytes.len() < MIN_ELEMENT || spans.len() > MAX_SPANS || src[start] != b'{' {
+            let n = run_spans.len() - from;
+            if bytes.len() < MIN_ELEMENT || n > MAX_SPANS || src[start] != b'{' {
+                run_spans.truncate(from);
                 return;
             }
-            if let Ok(len) = u32::try_from(bytes.len()) {
-                items.push((
-                    probe(role, &bytes[..PROBE]),
-                    Known {
-                        len,
-                        key: key(role, bytes),
-                        spans: spans.into(),
-                        stamp: 0,
-                    },
-                ));
+            match (
+                u32::try_from(bytes.len()),
+                u32::try_from(from),
+                u32::try_from(n),
+            ) {
+                (Ok(len), Ok(from), Ok(n)) => items.push(Known {
+                    probe: probe(role, &bytes[..PROBE]),
+                    len,
+                    key: key(role, bytes),
+                    spans: (from, n),
+                    stamp: 0,
+                }),
+                _ => run_spans.truncate(from),
             }
         };
-        for (k, (role, seen)) in self.seen.iter().enumerate() {
+        for (k, (role, el)) in seen.iter().enumerate() {
             if run.as_ref().is_some_and(|r| r.0 != *role) {
-                close(&mut run);
+                close(&mut run, &mut run_spans);
             }
-            match *seen {
-                Seen::Skipped | Seen::Planned { binary: true, .. } => close(&mut run),
+            match *el {
+                Seen::Skipped | Seen::Planned { binary: true, .. } => {
+                    close(&mut run, &mut run_spans);
+                }
                 Seen::Planned {
                     start,
                     end,
                     spans: (a, b),
                     binary: false,
                 } => {
-                    let r = run.get_or_insert_with(|| (*role, start, end, Vec::new()));
+                    let r = run.get_or_insert((*role, start, end, run_spans.len()));
                     let base = r.1;
                     r.2 = end;
-                    r.3.extend(self.spans[a..b].iter().map(|&(s, e)| {
-                        let shift = u32::try_from(start - base).unwrap_or(u32::MAX);
-                        (s.saturating_add(shift), e.saturating_add(shift))
-                    }));
-                    let last_of_array = self.seen.get(k + 1).is_none_or(|n| n.0 != *role);
+                    let shift = u32::try_from(start - base).unwrap_or(u32::MAX);
+                    run_spans.extend(
+                        spans[a..b]
+                            .iter()
+                            .map(|&(s, e)| (s.saturating_add(shift), e.saturating_add(shift))),
+                    );
+                    let last_of_array = seen.get(k + 1).is_none_or(|n| n.0 != *role);
                     if ends_run(&src[start..end]) || end - base >= RUN_MAX || last_of_array {
-                        close(&mut run);
+                        close(&mut run, &mut run_spans);
                     }
                 }
             }
         }
-        close(&mut run);
+        close(&mut run, &mut run_spans);
         if !items.is_empty() {
-            cache.insert(items);
+            cache.insert(&items, &run_spans);
         }
+        // The buffers go back for the next body planned on this thread.
+        let _ = BUFS.with(|c| {
+            c.try_borrow_mut().map(|mut b| {
+                *b = Bufs {
+                    skipped,
+                    spans,
+                    seen,
+                    items,
+                    run_spans,
+                };
+            })
+        });
     }
 }

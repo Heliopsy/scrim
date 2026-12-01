@@ -14,6 +14,8 @@ D13.
 Snapshot::build(Vec<Entry>, Arc<Keyring>, &Config) -> Result<Snapshot, BuildError>
   .protect(&[u8], &mut Workspace) -> Result<Protected, Error>   redact + guard, the outbound check
   .redactor() -> &Redactor    redact / redact_with / find_matches / max_match_len / engine
+                              redact_turn_with (request bodies, with the segment cache)
+                              / caches / clear_cache
   .guard()    -> &Guard       check(&[u8], &mut GuardScratch) -> Verdict   (with the verdict cache)
                               check_whole (no cache) / caches / clear_cache
   .resolver() -> &Resolver    resolve / meta / covering / substitute_into
@@ -209,23 +211,27 @@ before), where no occurrence in any view can cross, keeps the BLAKE3 hash of eac
 it found clean (at most `guard_cache_entries`, 65,536 by default, least recently used out), and
 checks only runs of segments it has not seen. Segments are hashed in runs of about eight (a segment
 ends a run by its length and last bytes, so runs regroup the same way after a change), and only the
-segments of a run not known whole are hashed one by one. Any finding runs the whole check, which
-decides. The module documentation gives the argument per view; `guard_cache_tests.rs` checks that cached and
-whole checks agree on next turns. A set with a value (or indexed form) containing `,{` does not
-cache. With `split-fragments` on, new segments holding a piece of a value too short to count
-alone send the body to the whole check, and a segment holding one is never cached, since a piece
-in an old segment could complete it. The cache belongs to the `Guard`, so a new snapshot starts
-empty, and it holds hashes only, never values or request bytes. `guard_cache_entries` 0 turns it
-off; the data plane only switches it on or off (`redaction.guard-cache`). `check_whole` skips the cache and
-`clear_cache` empties it (benchmarks of a first request).
+segments of a run not known whole are hashed one by one; a body with no run known holds its runs
+and only its last run's segments, so first sight hashes each byte about once. Any finding runs the
+whole check, which decides. The module documentation gives the argument per view;
+`guard_cache_tests.rs` checks that cached and whole checks agree on next turns. A set with a value
+(or indexed form) containing `,{` does not cache. With `split-fragments` on, new segments holding a
+piece of a value too short to count alone send the body to the whole check, and a segment holding
+one is never cached, since a piece in an old segment could complete it. The cache belongs to the
+`Guard`, so a new snapshot starts empty, and it holds hashes only, never values or request bytes.
+`guard_cache_entries` 0 turns it off; the data plane only switches it on or off
+(`redaction.guard-cache`). `check_whole` skips the cache and `clear_cache` empties it (benchmarks of
+a first request).
 
-**Redactor segment cache (`redact_cache.rs`).** `Redactor::redact` cuts bodies of 32 KiB and more at
-`X},{Y`, copies segments it replaced nothing in before (found by a 64-bit probe, confirmed by
+**Redactor segment cache (`redact_cache.rs`).** `Redactor::redact_turn_with`, the entry point for
+request bodies (the other entry points neither read nor fill the cache), cuts bodies of 32 KiB and
+more at `X},{Y`, copies segments it replaced nothing in before (found by a 64-bit probe, confirmed by
 BLAKE3) and redacts runs of the others as one piece each: matches first, then the detectors per
 segment, skipped where the hash of the matched output and its placeholder positions says they found
-nothing before. A cut is not used within a rule's longest match after an anchor of a rule whose
-pattern can match `,` or `{` (found by parsing the patterns), near an AWS key id or within 16 KiB
-after a private key header. Off for sets with a pattern containing `,{`, entropy or encoded forms,
+nothing before. A body none of whose segments is known is redacted whole in one pass, and its
+keys are made from the hits. A cut is not used within a rule's longest match after an anchor of a
+rule whose pattern can match `,` or `{` (found by parsing the patterns), near an AWS key id or
+within 16 KiB after a private key header. Off for sets with a pattern containing `,{`, entropy or encoded forms,
 format-preserving placeholders or nested values, and with `redact_cache_entries` 0.
 `redact_cache_tests.rs` checks segments, cold and warm cache against the whole body.
 

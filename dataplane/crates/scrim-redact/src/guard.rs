@@ -715,6 +715,12 @@ impl Guard {
         }
     }
 
+    /// Hashes held by the verdict cache.
+    #[cfg(test)]
+    pub(crate) fn cache_len(&self) -> usize {
+        self.cache.as_ref().map_or(0, SegmentCache::len)
+    }
+
     /// With the verdict cache: whether `bytes` is clean, checking only the segments not found
     /// clean before, and remembering the new ones when the body is clean. `false` means "not
     /// shown clean": the caller runs the whole check, which decides.
@@ -743,21 +749,31 @@ impl Guard {
                 .map(|&(f, e)| *blake3::hash(&bytes[seg(f).0..seg(e - 1).1]).as_bytes()),
         );
         cache.lookup(&run_keys, &mut run_known);
+        // A body with no run known is seen for the first time: its segments are hashed one by
+        // one only in its last run, the one the next turn extends (it ends where the body does,
+        // not where its bytes say). Every other run comes back whole in a next turn and is
+        // found by its own hash; only a turn that edits one has all of its segments checked.
+        let from = if run_known.contains(&true) {
+            0
+        } else {
+            runs.last().map_or(0, |r| r.0)
+        };
         keys.clear();
         keys.resize(n, [0; 32]);
         known.clear();
         known.resize(n, true);
-        for (&(f, e), _) in runs.iter().zip(&run_known).filter(|(_, k)| !**k) {
-            for i in f..e {
-                keys[i] = *blake3::hash(&bytes[seg(i).0..seg(i).1]).as_bytes();
-            }
-        }
         let mut idx = std::mem::take(&mut s.seg_idx);
         let mut sub = std::mem::take(&mut s.seg_sub);
         let mut sub_known = std::mem::take(&mut s.seg_sub_known);
         idx.clear();
         for (&(f, e), _) in runs.iter().zip(&run_known).filter(|(_, k)| !**k) {
-            idx.extend(f..e);
+            for i in f..e {
+                known[i] = false;
+                if i >= from {
+                    keys[i] = *blake3::hash(&bytes[seg(i).0..seg(i).1]).as_bytes();
+                    idx.push(i);
+                }
+            }
         }
         sub.clear();
         sub.extend(idx.iter().map(|&i| keys[i]));
@@ -765,9 +781,6 @@ impl Guard {
         for (&i, &k) in idx.iter().zip(&sub_known) {
             known[i] = k;
         }
-        s.seg_idx = idx;
-        s.seg_sub = sub;
-        s.seg_sub_known = sub_known;
         let mut clean = true;
         let mut hits = std::mem::take(&mut s.recheck);
         let mut i = 0;
@@ -791,15 +804,16 @@ impl Guard {
         s.recheck = hits;
         if clean && run_known.iter().any(|k| !k) {
             let new_runs = run_keys.iter().zip(&run_known).filter(|(_, k)| !**k);
-            let new_segs = runs
+            let new_segs = idx
                 .iter()
-                .zip(&run_known)
+                .zip(&sub_known)
                 .filter(|(_, k)| !**k)
-                .flat_map(|(&(f, e), _)| f..e)
-                .filter(|&i| !known[i])
-                .map(|i| keys[i]);
+                .map(|(&i, _)| keys[i]);
             cache.insert(new_runs.map(|(k, _)| *k).chain(new_segs));
         }
+        s.seg_idx = idx;
+        s.seg_sub = sub;
+        s.seg_sub_known = sub_known;
         s.seg_cuts = cuts;
         s.seg_keys = keys;
         s.seg_known = known;

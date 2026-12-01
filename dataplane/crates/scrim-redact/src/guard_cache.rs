@@ -50,7 +50,7 @@ pub(crate) type Key = [u8; 32];
 
 /// Hashes are uniform already: the first eight bytes are the table hash.
 #[derive(Default)]
-struct KeyHasher(u64);
+pub(crate) struct KeyHasher(u64);
 
 impl Hasher for KeyHasher {
     fn finish(&self) -> u64 {
@@ -167,6 +167,11 @@ pub(crate) fn cuts(b: &[u8], out: &mut Vec<usize>) {
 /// ends a run when its length and last bytes say so ([`ends_run`]), or when the run reaches
 /// [`RUN_MAX`] bytes; the same segments therefore group the same way wherever the body changed
 /// before them. A run's ends are cuts, so the argument above holds for runs as for segments.
+///
+/// A body with no run known is held as its runs, and only the segments of its last run (which
+/// ends where the body does, and which the next turn extends) are hashed and held one by one, so
+/// first sight hashes each byte about once. A later body hashes the segments of every run it
+/// does not find whole.
 pub(crate) fn runs(b: &[u8], cuts: &[usize], out: &mut Vec<(usize, usize)>) {
     let n = cuts.len() + 1;
     let (mut first, mut start) = (0, 0);

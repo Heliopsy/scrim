@@ -302,6 +302,8 @@ struct SegScratch {
     maybe: Vec<bool>,
     known: Vec<bool>,
     hit: Vec<bool>,
+    /// Hits of a first-sight body: input span and entry index (`u32::MAX` for a detector's).
+    seen: Vec<(usize, usize, u32)>,
 }
 
 /// Values that lie inside longer values (`test` inside `sk-test-...`, ASCII case ignored).
@@ -557,28 +559,36 @@ impl Redactor {
         on_hit: &mut dyn FnMut(Hit<'_>),
     ) -> Result<Stats, Error> {
         out.clear();
-        self.redact_core(input, out, &mut |h| on_hit(h), None)
+        self.redact_whole(input, out, &mut |h| on_hit(h), None)
     }
 
-    /// Like [`Redactor::redact_with`], but appends to `out` instead of clearing it first.
-    pub fn redact_append_with(
+    /// Appends the redaction of `input`, a piece of an agent's request body, to `out`, reporting
+    /// each replacement to `on_hit`, with the segment cache (`redact_cache.rs`): the
+    /// agent's next turn resends the body, and the segments remembered now are not redacted
+    /// again then. The output is the one [`Redactor::redact_with`] gives. The other entry points
+    /// neither read nor fill the cache: only a conversation comes back.
+    pub fn redact_turn_with(
         &self,
         input: &[u8],
         out: &mut Vec<u8>,
         on_hit: &mut dyn FnMut(Hit<'_>),
     ) -> Result<Stats, Error> {
-        self.redact_core(input, out, &mut |h| on_hit(h), None)
-    }
-
-    /// [`Redactor::redact_with`] without the segment cache: the whole input is redacted. The
-    /// output is the same; tests compare the two.
-    pub fn redact_whole_with(
-        &self,
-        input: &[u8],
-        out: &mut Vec<u8>,
-        on_hit: &mut dyn FnMut(Hit<'_>),
-    ) -> Result<Stats, Error> {
-        out.clear();
+        if let Some(cache) = &self.cache
+            && input.len() >= redact_cache::MIN_BYTES
+            && input.len() <= self.max_input
+        {
+            return SEG_SCRATCH.with(|cell| match cell.try_borrow_mut() {
+                Ok(mut s) => self.redact_segments(cache, input, out, &mut |h| on_hit(h), &mut s),
+                // Re-entered on the same thread (never expected): use fresh buffers.
+                Err(_) => self.redact_segments(
+                    cache,
+                    input,
+                    out,
+                    &mut |h| on_hit(h),
+                    &mut SegScratch::default(),
+                ),
+            });
+        }
         self.redact_whole(input, out, &mut |h| on_hit(h), None)
     }
 
@@ -611,6 +621,12 @@ impl Redactor {
         self.cache.as_ref().map_or(0, ProbeCache::len)
     }
 
+    /// Detector keys remembered.
+    #[cfg(test)]
+    pub(crate) fn det_cache_len(&self) -> usize {
+        self.det_cache.as_ref().map_or(0, SegmentCache::len)
+    }
+
     /// [`Redactor::redact`] for [`Snapshot::protect`]: on bodies of at least
     /// `parallel_min_bytes`, the matches are found on several threads first (`ms` holds them).
     fn redact_par(
@@ -620,30 +636,7 @@ impl Redactor {
         ms: &mut MatchScratch,
     ) -> Result<Stats, Error> {
         out.clear();
-        self.redact_core(input, out, &mut |_| {}, Some(ms))
-    }
-
-    /// Appends the redaction of `input` to `out`, with the segment cache when it applies.
-    fn redact_core<'r>(
-        &'r self,
-        input: &[u8],
-        out: &mut Vec<u8>,
-        on_hit: &mut dyn FnMut(Hit<'r>),
-        ms: Option<&mut MatchScratch>,
-    ) -> Result<Stats, Error> {
-        if let Some(cache) = &self.cache
-            && input.len() >= redact_cache::MIN_BYTES
-            && input.len() <= self.max_input
-        {
-            return SEG_SCRATCH.with(|cell| match cell.try_borrow_mut() {
-                Ok(mut s) => self.redact_segments(cache, input, out, on_hit, ms, &mut s),
-                // Re-entered on the same thread (never expected): use fresh buffers.
-                Err(_) => {
-                    self.redact_segments(cache, input, out, on_hit, ms, &mut SegScratch::default())
-                }
-            });
-        }
-        self.redact_whole(input, out, on_hit, ms)
+        self.redact_whole(input, out, &mut |_| {}, Some(ms))
     }
 
     /// The segmented redaction (see [`crate::redact_cache`]): segments known to hold nothing are
@@ -655,7 +648,6 @@ impl Redactor {
         input: &[u8],
         out: &mut Vec<u8>,
         on_hit: &mut dyn FnMut(Hit<'r>),
-        mut ms: Option<&mut MatchScratch>,
         s: &mut SegScratch,
     ) -> Result<Stats, Error> {
         s.cuts.clear();
@@ -681,9 +673,14 @@ impl Redactor {
             }
         }));
         cache.confirm(&s.probes, &s.keys, &s.maybe, &mut s.known);
+        if !s.known.contains(&true) {
+            return self.redact_first_sight(cache, input, out, on_hit, s);
+        }
         s.hit.clear();
         s.hit.resize(n, false);
-        out.reserve(input.len() + input.len() / 16 + MAX_PLACEHOLDER_LEN);
+        if out.is_empty() {
+            out.reserve(input.len() + input.len() / 16 + MAX_PLACEHOLDER_LEN);
+        }
         let det_cache = self.det_cache.as_ref();
         let PhaseScratch {
             orun,
@@ -719,15 +716,7 @@ impl Redactor {
             orun.resize(used, 0);
             orun.clear();
             pieces.clear();
-            st.add(self.redact_pass(
-                run,
-                orun,
-                &mut |_| {},
-                ms.as_deref_mut(),
-                &[],
-                None,
-                Some(pieces),
-            )?);
+            st.add(self.redact_pass(run, orun, &mut |_| {}, None, &[], None, Some(pieces))?);
             // Each segment's pieces and, with replacements, its detector key.
             let mut at = 0;
             spans.clear();
@@ -847,6 +836,114 @@ impl Redactor {
                 };
                 (s.probes[i], key)
             }));
+        }
+        Ok(st)
+    }
+
+    /// [`Self::redact_segments`] for a body none of whose segments the cache knows (the first
+    /// request of a conversation, or the first after a snapshot change): redacted whole in one
+    /// pass, as [`Redactor::redact_with`] does, with no first-phase buffer. The keys the next
+    /// turn looks up are then made from the hits: the hash of each segment without one, and of
+    /// each segment with only known values replaced, the detector key the two-phase redaction
+    /// makes from its first-phase output (here the input with those placeholders, the same
+    /// bytes). Segments the cache was asked about have their hash already.
+    fn redact_first_sight<'r>(
+        &'r self,
+        cache: &ProbeCache,
+        input: &[u8],
+        out: &mut Vec<u8>,
+        on_hit: &mut dyn FnMut(Hit<'r>),
+        s: &mut SegScratch,
+    ) -> Result<Stats, Error> {
+        let SegScratch {
+            phase,
+            cuts,
+            probes,
+            keys,
+            maybe,
+            known,
+            seen,
+            ..
+        } = s;
+        seen.clear();
+        let st = self.redact_whole(
+            input,
+            out,
+            &mut |h| {
+                seen.push(match h {
+                    Hit::Known {
+                        meta, start, end, ..
+                    } => (
+                        start,
+                        end,
+                        self.entries
+                            .binary_search_by_key(&meta.id, |e| e.meta.id)
+                            .map_or(u32::MAX, |i| u32::try_from(i).unwrap_or(u32::MAX)),
+                    ),
+                    Hit::Detected { start, end, .. } => (start, end, u32::MAX),
+                });
+                on_hit(h);
+            },
+            None,
+        )?;
+        let n = cuts.len() + 1;
+        let seg = |i: usize| {
+            let a = if i == 0 { 0 } else { cuts[i - 1] };
+            let b = cuts.get(i).copied().unwrap_or(input.len());
+            (a, b)
+        };
+        // `known` marks the segments to remember as holding nothing; `dlist` holds the
+        // detector keys of the others that can have one.
+        let dlist = &mut phase.dlist;
+        dlist.clear();
+        known.clear();
+        let mut k = 0;
+        for i in 0..n {
+            let (a, b) = seg(i);
+            let mut j = k;
+            while j < seen.len() && seen[j].0 < b {
+                j += 1;
+            }
+            let hits = &seen[k..j];
+            k = j;
+            if hits.is_empty() {
+                if !maybe[i] {
+                    keys[i] = *blake3::hash(&input[a..b]).as_bytes();
+                }
+                known.push(true);
+                continue;
+            }
+            known.push(false);
+            if self.det_cache.is_none() || hits.iter().any(|h| h.2 == u32::MAX) {
+                continue;
+            }
+            // The first-phase output of the segment, then each placeholder's place in it.
+            let mut h = blake3::Hasher::new();
+            let mut at = a;
+            for &(x, y, owner) in hits {
+                h.update(&input[at..x]);
+                h.update(&self.entries[owner as usize].placeholder);
+                at = y;
+            }
+            h.update(&input[at..b]);
+            let mut o = 0;
+            let mut at = a;
+            for &(x, y, owner) in hits {
+                o += x - at;
+                let len = self.entries[owner as usize].placeholder.len();
+                h.update(&u64::try_from(o).unwrap_or(u64::MAX).to_le_bytes());
+                h.update(&u64::try_from(o + len).unwrap_or(u64::MAX).to_le_bytes());
+                o += len;
+                at = y;
+            }
+            dlist.push(*h.finalize().as_bytes());
+        }
+        seen.clear();
+        cache.insert((0..n).filter(|&i| known[i]).map(|i| (probes[i], keys[i])));
+        if let Some(dc) = &self.det_cache
+            && !dlist.is_empty()
+        {
+            dc.insert(dlist.drain(..));
         }
         Ok(st)
     }
@@ -989,7 +1086,11 @@ impl Redactor {
         if input.len() > self.max_input {
             return Err(Error::InputTooLarge);
         }
-        out.reserve(input.len() + input.len() / 16 + MAX_PLACEHOLDER_LEN);
+        // Appending (a request body redacted piece by piece), the caller sized `out` for the
+        // whole body: reserving per piece would grow it again near its end.
+        if out.is_empty() {
+            out.reserve(input.len() + input.len() / 16 + MAX_PLACEHOLDER_LEN);
+        }
         let mut st = Stats::default();
         let mut cur = match ms {
             Some(ms) if self.workers(input.len()) > 1 => {
@@ -1339,7 +1440,7 @@ struct MatchScratch {
     list: Vec<Match>,
 }
 
-/// The match sequence [`Redactor::redact_core`] consumes: an engine cursor, or a precomputed
+/// The match sequence [`Redactor::redact_pass`] consumes: an engine cursor, or a precomputed
 /// list of what a cursor without seeks yields. After a seek past a listed match's start, the
 /// list is still right from its first match at or after the new position, unless the match
 /// before that one ends beyond the position; then the engine runs from the position until it

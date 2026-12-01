@@ -15,12 +15,19 @@ Within the redactor the fallback detectors take more than half the time.
   the matched output and its placeholder positions is known clean. Hashes and 64-bit probes only;
   never kept for a segment's input bytes when it holds a replacement. Off for sets that cannot
   segment (entropy or encoded detectors, format-preserving placeholders, nested values, a pattern
-  with `,{`).
+  with `,{`). Only the request path's entry point (`Redactor::redact_turn_with`) reads or fills it;
+  `Redactor::redact` and `Snapshot::protect` redact whole as before. A body none of whose segments
+  the cache knows is redacted whole in one pass and its keys are made from the hits, so first sight
+  adds the cuts and one BLAKE3 pass, with no first-phase buffer and no per-entry allocation.
 - New: a codec plan cache. The LLM proxy remembers runs of elements of the `messages`, `system` and
   `tools` arrays of Anthropic Messages requests by hash, with their verbatim spans as offsets, and
-  the parser steps over a remembered run. Plans and errors are unchanged.
+  the parser steps over a remembered run. Plans and errors are unchanged. Flat tables with room
+  for 256 runs from the start and per-thread buffers, so remembering a body allocates nothing per
+  element.
 - The guard's verdict cache hashes runs of segments first (content-defined, about eight segments),
-  then the segments of unknown runs, which halves its hashing cost on a next turn.
+  then the segments of unknown runs, which halves its hashing cost on a next turn. A body with no
+  run known holds its runs and only its last run's segments, so first sight hashes each byte about
+  once instead of twice.
 - New setting `redaction.redactor-cache` (default true), `redactor_cache_off` in
   `RedactionSettings`; it turns both new caches off.
 - Measurement: the pull request gate's hot paths (`benches/hot_paths.rs`) and the release's latency

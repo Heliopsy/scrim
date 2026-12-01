@@ -145,7 +145,7 @@ impl Redactor for CoreRedactor {
         let stats = inner
             .snap
             .redactor()
-            .redact_append_with(input, out, &mut |hit| match hit {
+            .redact_turn_with(input, out, &mut |hit| match hit {
                 rc::Hit::Known { meta, .. } => {
                     if !ids.contains(&meta.id) {
                         ids.push(meta.id);
@@ -281,6 +281,77 @@ mod tests {
             Arc::new(snap),
             [(rc::EntryId(3), SecretRef::new("bao://kv/db#password"))],
         )
+    }
+
+    /// An engine over `values` (entry ids 1, 2, ...), as the data plane builds one per snapshot.
+    fn engine_with(values: &[&str]) -> CoreEngine {
+        let keyring = Arc::new(rc::Keyring::new(
+            rc::PlaceholderKey::new(1, &[5u8; 32]).unwrap(),
+        ));
+        let entries = values
+            .iter()
+            .zip(1u64..)
+            .map(|(v, id)| {
+                rc::Entry::new(
+                    id,
+                    rc::RefSlug::new(&format!("v{id}")).unwrap(),
+                    rc::ValueClass::Credential,
+                    rc::SecretValue::from_slice(v.as_bytes()),
+                )
+            })
+            .collect();
+        let snap = rc::Snapshot::build(entries, keyring, &rc::Config::default()).unwrap();
+        CoreEngine::new(
+            Arc::new(snap),
+            (1u64..=values.len() as u64)
+                .map(|id| (rc::EntryId(id), SecretRef::new(format!("bao://kv/v{id}#x")))),
+        )
+    }
+
+    /// A conversation of about 200 KB whose message 17 holds `extra`.
+    fn conversation(extra: &str) -> Vec<u8> {
+        let messages: Vec<serde_json::Value> = (0..60)
+            .map(|i| {
+                let mut text = String::new();
+                for j in 0..400 {
+                    text.push('w');
+                    text.push_str(&((i * 7 + j) % 97).to_string());
+                    text.push(' ');
+                }
+                if i == 17 {
+                    text.push_str(extra);
+                }
+                serde_json::json!({"role": if i % 2 == 0 { "user" } else { "assistant" },
+                    "content": [{"type": "text", "text": text}]})
+            })
+            .collect();
+        serde_json::to_vec(
+            &serde_json::json!({"model": "m", "max_tokens": 10, "messages": messages}),
+        )
+        .unwrap()
+    }
+
+    /// The caches (codec plans, redactor segments, guard verdicts) never outlive the secret set
+    /// that filled them: after a snapshot that adds a value, a body whose every byte the old
+    /// engine had remembered is redacted in full again.
+    #[test]
+    fn a_new_secret_set_starts_with_empty_caches() {
+        const LATER: &str = "value-added-by-the-next-snapshot-7Hq2";
+        let body = conversation(LATER);
+        let old = engine_with(&[VALUE]);
+        let s = old.snapshot(1, Arc::new(KeepAll), BinaryPolicy::Pass);
+        for _ in 0..2 {
+            let o = crate::outgoing::prepare(&s, crate::Api::AnthropicMessages, &body).unwrap();
+            assert_eq!(&o.body[..], &body[..]);
+        }
+        assert!(!old.inner.plan_cache.as_ref().unwrap().is_empty());
+        assert!(old.inner.snap.redactor().caches());
+        let new = engine_with(&[VALUE, LATER]);
+        let s = new.snapshot(2, Arc::new(KeepAll), BinaryPolicy::Pass);
+        let o = crate::outgoing::prepare(&s, crate::Api::AnthropicMessages, &body).unwrap();
+        let text = String::from_utf8(o.body.to_vec()).unwrap();
+        assert!(!text.contains(LATER));
+        assert_eq!(o.report.replacements, 1);
     }
 
     #[test]

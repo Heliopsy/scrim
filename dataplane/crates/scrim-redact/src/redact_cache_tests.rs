@@ -94,11 +94,14 @@ fn run(f: impl FnOnce(&mut Vec<u8>, &mut dyn FnMut(Hit<'_>)) -> Result<Stats, Er
 }
 
 fn cached(s: &Snapshot, b: &[u8]) -> Outcome {
-    run(|out, f| s.redactor().redact_with(b, out, f))
+    run(|out, f| {
+        out.clear();
+        s.redactor().redact_turn_with(b, out, f)
+    })
 }
 
 fn whole(s: &Snapshot, b: &[u8]) -> Outcome {
-    run(|out, f| s.redactor().redact_whole_with(b, out, f))
+    run(|out, f| s.redactor().redact_with(b, out, f))
 }
 
 fn cuts(b: &[u8]) -> Vec<usize> {
@@ -196,6 +199,62 @@ fn next_turn_remembers_segments_without_replacements() {
     assert!(b.1.detected == 1 && b.1.credential == 1);
     // The old last block is a new segment now (a cut follows it); the new block has a token.
     assert_eq!(s.redactor().cache_len(), n);
+}
+
+/// A body seen for the first time is redacted in one pass, and the keys it leaves are the ones
+/// the next turn looks up: the same body again finds every segment with a replacement in the
+/// detector cache (it adds no key) and every other segment in the segment cache.
+#[test]
+fn first_sight_leaves_the_next_turns_keys() {
+    let s = snapshot(&[VALUE.to_vec()]);
+    let mut texts: Vec<String> = (0..40).map(|i| prose(100 + i, 2000)).collect();
+    for i in [3, 7, 20] {
+        texts[i].push_str(std::str::from_utf8(VALUE).unwrap());
+    }
+    let b = blocks(&texts);
+    s.redactor().clear_cache();
+    assert_eq!(cached(&s, &b), whole(&s, &b));
+    let n = cuts(&b).len() + 1;
+    assert_eq!(s.redactor().cache_len(), n - 3);
+    assert_eq!(s.redactor().det_cache_len(), 3);
+    assert_eq!(cached(&s, &b), whole(&s, &b));
+    assert_eq!(s.redactor().cache_len(), n - 3);
+    assert_eq!(s.redactor().det_cache_len(), 3);
+}
+
+/// The caches belong to the snapshot that filled them: a segment remembered as holding nothing
+/// is redacted again under a snapshot whose values include one in it.
+#[test]
+fn a_new_value_is_never_served_from_an_old_snapshots_cache() {
+    let added: &[u8] = b"added-later-value-Kp3Wd8Lq2Zx7";
+    let mut texts: Vec<String> = (0..40).map(|i| prose(200 + i, 2000)).collect();
+    texts[5].push_str(std::str::from_utf8(added).unwrap());
+    let b = blocks(&texts);
+    let before = snapshot(&[VALUE.to_vec()]);
+    let first = cached(&before, &b);
+    assert_eq!(first.1.total(), 0);
+    assert_eq!(before.redactor().cache_len(), cuts(&b).len() + 1);
+    assert_eq!(cached(&before, &b).0, b);
+    let after = snapshot(&[VALUE.to_vec(), added.to_vec()]);
+    let second = cached(&after, &b);
+    assert_eq!(second, whole(&after, &b));
+    assert_eq!(second.1.credential, 1);
+    assert!(!second.0.windows(added.len()).any(|w| w == added));
+}
+
+/// The entry points other than `redact_turn_with` neither read nor fill the cache.
+#[test]
+fn only_the_turn_entry_point_uses_the_cache() {
+    let s = snapshot(&[VALUE.to_vec()]);
+    let texts: Vec<String> = (0..40).map(|i| prose(300 + i, 2000)).collect();
+    let b = blocks(&texts);
+    s.redactor().clear_cache();
+    assert_eq!(whole(&s, &b).0, b);
+    let mut ws = Workspace::new();
+    assert_eq!(s.protect(&b, &mut ws).unwrap().bytes, &b[..]);
+    assert_eq!(s.redactor().cache_len(), 0);
+    assert_eq!(cached(&s, &b).0, b);
+    assert_eq!(s.redactor().cache_len(), cuts(&b).len() + 1);
 }
 
 #[test]

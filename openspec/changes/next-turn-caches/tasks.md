@@ -22,3 +22,11 @@
 - [x] 4.2 Setting `redaction.redactor-cache`, proto field, data plane wiring
 - [x] 4.3 Hot paths and latency report clear every cache on first sight; targets unchanged
 - [x] 4.4 docs/performance.md, docs/limitations.md, README, crate README, configuration docs
+
+## 5. First-sight cost
+
+- [x] 5.1 Redactor cache only on the request path's entry point; `redact` and `protect` redact whole
+- [x] 5.2 First sight redacted in one pass, keys made from the hits; flat probe tables
+- [x] 5.3 Guard holds a first-sight body's runs and only its last run's segments
+- [x] 5.4 Plan cache flat tables, arena for spans, buffers reused per thread
+- [x] 5.5 Tests: first-sight keys found by the next turn, a new secret set never served from an old cache

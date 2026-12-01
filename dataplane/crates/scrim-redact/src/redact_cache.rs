@@ -8,6 +8,13 @@
 //! redacted again on every request. Only hashes are kept, never bytes, values or positions, and
 //! the cache lives in the [`Redactor`](crate::Redactor), so a new snapshot starts empty.
 //!
+//! Only [`Redactor::redact_turn_with`](crate::Redactor::redact_turn_with), which the LLM proxy
+//! calls on request bodies, reads and fills the cache: a conversation is what comes back. The
+//! other entry points redact whole and pay nothing for it. A body none of whose segments the
+//! cache knows (the first request of a conversation, or the first after a snapshot change) is
+//! redacted whole in one pass too; the keys the next turn looks up are then made from its hits,
+//! so what first sight adds is finding the cuts and one BLAKE3 pass over the body.
+//!
 //! # Why the segments of a body redact as the body does
 //!
 //! A cut sits at `p` where the body reads `X},{Y` with `{` at `p`, `X` one of `"`, `]`, `}` and
@@ -31,11 +38,12 @@
 //! that cached and whole redaction agree byte for byte.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::Mutex;
 
 use crate::detect::{Detectors, PEM_BEGIN};
-use crate::guard_cache::Key;
+use crate::guard_cache::{Key, KeyHasher};
 
 /// Bodies shorter than this are redacted whole: hashing and lookups would cost more than they
 /// save.
@@ -78,9 +86,10 @@ pub(crate) fn probe(b: &[u8]) -> u64 {
 }
 
 struct Map {
-    /// Probe to the hashes held under it, each with the clock value of its last use.
-    by_probe: HashMap<u64, Vec<(Key, u64)>, BuildHasherDefault<ProbeHasher>>,
-    len: usize,
+    /// Probe to how many held hashes are under it.
+    probes: HashMap<u64, u32, BuildHasherDefault<ProbeHasher>>,
+    /// Hash to its probe and the clock value of its last use.
+    keys: HashMap<Key, (u64, u64), BuildHasherDefault<KeyHasher>>,
     clock: u64,
 }
 
@@ -103,7 +112,7 @@ impl Hasher for ProbeHasher {
 }
 
 /// Hashes of segments without replacements, found by probe: at most `cap` of them, the least
-/// recently used out.
+/// recently used out. Two flat tables, so holding an entry allocates nothing of its own.
 pub(crate) struct ProbeCache {
     cap: usize,
     map: Mutex<Map>,
@@ -114,8 +123,8 @@ impl ProbeCache {
         Self {
             cap: cap.max(1),
             map: Mutex::new(Map {
-                by_probe: HashMap::default(),
-                len: 0,
+                probes: HashMap::default(),
+                keys: HashMap::default(),
                 clock: 0,
             }),
         }
@@ -128,7 +137,7 @@ impl ProbeCache {
             maybe.resize(probes.len(), false);
             return;
         };
-        maybe.extend(probes.iter().map(|p| m.by_probe.contains_key(p)));
+        maybe.extend(probes.iter().map(|p| m.probes.contains_key(p)));
     }
 
     /// For each `i` with `maybe[i]`, whether `keys[i]` is held under `probes[i]`, into `known`
@@ -148,8 +157,8 @@ impl ProbeCache {
         m.clock += 1;
         let now = m.clock;
         for i in (0..probes.len()).filter(|&i| maybe[i]) {
-            if let Some(list) = m.by_probe.get_mut(&probes[i])
-                && let Some(e) = list.iter_mut().find(|e| e.0 == keys[i])
+            if let Some(e) = m.keys.get_mut(&keys[i])
+                && e.0 == probes[i]
             {
                 e.1 = now;
                 known[i] = true;
@@ -164,41 +173,47 @@ impl ProbeCache {
         };
         m.clock += 1;
         let now = m.clock;
-        let mut added = 0;
+        let Map { probes, keys, .. } = &mut *m;
         for (p, k) in items {
-            let list = m.by_probe.entry(p).or_default();
-            if let Some(e) = list.iter_mut().find(|e| e.0 == k) {
-                e.1 = now;
-            } else {
-                list.push((k, now));
-                added += 1;
+            match keys.entry(k) {
+                Entry::Occupied(mut e) => e.get_mut().1 = now,
+                Entry::Vacant(e) => {
+                    e.insert((p, now));
+                    *probes.entry(p).or_insert(0) += 1;
+                }
             }
         }
-        m.len += added;
-        if m.len > self.cap {
+        if keys.len() > self.cap {
             // Down to seven eighths, so eviction runs once per cap/8 insertions. Entries used
             // together share a stamp: all of the oldest stamps go.
             let keep = self.cap - self.cap / 8;
-            let mut stamps: Vec<u64> = m.by_probe.values().flatten().map(|e| e.1).collect();
+            let mut stamps: Vec<u64> = keys.values().map(|e| e.1).collect();
             let drop = stamps.len() - keep;
             let (_, &mut cut, _) = stamps.select_nth_unstable(drop - 1);
-            m.by_probe.retain(|_, list| {
-                list.retain(|e| e.1 > cut);
-                !list.is_empty()
+            keys.retain(|_, &mut (p, stamp)| {
+                if stamp > cut {
+                    return true;
+                }
+                if let Some(c) = probes.get_mut(&p) {
+                    *c -= 1;
+                    if *c == 0 {
+                        probes.remove(&p);
+                    }
+                }
+                false
             });
-            m.len = m.by_probe.values().map(Vec::len).sum();
         }
     }
 
     pub(crate) fn clear(&self) {
         if let Ok(mut m) = self.map.lock() {
-            m.by_probe.clear();
-            m.len = 0;
+            m.probes.clear();
+            m.keys.clear();
         }
     }
 
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
-        self.map.lock().map_or(0, |m| m.len)
+        self.map.lock().map_or(0, |m| m.keys.len())
     }
 }

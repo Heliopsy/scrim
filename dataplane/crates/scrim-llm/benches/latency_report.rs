@@ -631,7 +631,7 @@ fn main() {
     // ---- The redaction core on its own.
     if want("core") {
         println!(
-            "\n## Redaction core (`scrim-redact`)\n\n`Snapshot::protect` per 1 MB request seen for the first time (redaction and guard, both split over threads for large bodies, as the tool proxy runs them), `Redactor::redact` throughput on one core without its segment cache, and `BlockRestorer` per streamed text chunk.\n\n| measurement | secrets | p50 | p99 | target | dropped |\n|---|---|---|---|---|---|"
+            "\n## Redaction core (`scrim-redact`)\n\n`Snapshot::protect` per 1 MB request seen for the first time (redaction and guard, both split over threads for large bodies, as the tool proxy runs them), `Redactor::redact` throughput on one core, and `BlockRestorer` per streamed text chunk.\n\n| measurement | secrets | p50 | p99 | target | dropped |\n|---|---|---|---|---|---|"
         );
         for (n, set, c) in &cores {
             let size = 1 << 20;
@@ -643,7 +643,6 @@ fn main() {
                 }
                 let r = sampler.run(per_round(size, false), ms, || {
                     c.guard().clear_cache();
-                    c.redactor().clear_cache();
                     let t = Instant::now();
                     let len = c.protect(&body, &mut ws).unwrap().bytes.len();
                     let d = t.elapsed();
@@ -672,9 +671,7 @@ fn main() {
             let mut out = Vec::with_capacity(body.len() * 2);
             let r = sampler.run(per_round(size, true).min(100), 1.0, || {
                 let t = Instant::now();
-                c.redactor()
-                    .redact_whole_with(&body, &mut out, &mut |_| {})
-                    .unwrap();
+                c.redactor().redact(&body, &mut out).unwrap();
                 t.elapsed()
             });
             let mbps: Vec<f64> = r.p50.iter().map(|s| body.len() as f64 / 1e6 / s).collect();

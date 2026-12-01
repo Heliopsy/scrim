@@ -216,7 +216,10 @@ pub(crate) fn plan_counted(
     };
     let mut els = Elements::with(cache);
     let mut skipped = 0;
-    let doc = {
+    // Nothing to step over in an empty cache: the plain parse, sized for a whole body.
+    let doc = if cache.is_empty() {
+        Doc::parse(body)?
+    } else {
         let mut skip = |role: usize, at: usize| {
             let len = els.skip(role, body, at);
             skipped += len.unwrap_or(0);

@@ -21,7 +21,24 @@ when it holds a replacement. Output SHALL be byte for byte the same with the cac
 #### Scenario: Set changes
 
 - **WHEN** a new snapshot changes the redaction set
-- **THEN** no segment is reused from before the change
+- **THEN** no segment and no plan is reused from before the change, and a value the new set adds
+  is redacted in bytes the old caches held
+
+### Requirement: Redactor segment cache cost on first sight
+
+Only the LLM proxy's request path SHALL read or fill the redactor's segment cache. A body none of
+whose segments the cache knows SHALL be redacted in one pass, with the keys the next turn looks up
+made from its hits, and remembering a segment SHALL not allocate memory of its own.
+
+#### Scenario: First sight
+
+- **WHEN** a body arrives none of whose segments the cache knows
+- **THEN** it is redacted whole in one pass, and the next turn finds the segments it held
+
+#### Scenario: Other callers
+
+- **WHEN** `Redactor::redact` or `Snapshot::protect` redacts a body
+- **THEN** the cache is neither read nor filled
 
 ### Requirement: Codec plan cache
 
