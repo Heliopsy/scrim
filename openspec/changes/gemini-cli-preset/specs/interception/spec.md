@@ -2,13 +2,11 @@
 
 ### Requirement: Agent presets
 
-`scrim run` SHALL add what each supported agent needs for the session only: for Claude Code an MCP
-configuration on its command line, for Codex its base URL, MCP server and CA overrides as `-c`
-options, for OpenCode inline configuration with its served providers' base URLs, the session header
-and the MCP server, for Gemini CLI a session home whose settings select the Gemini API key and
-register the MCP server, session variables passed by name or by reference. A preset SHALL refuse a
-setting that would send the agent around scrim, or point the agent's unserved modes at an address
-where scrim refuses them. A preset SHALL NOT change the agent's own configuration files.
+`scrim run` SHALL configure each supported agent (Claude Code, Codex, OpenCode, Gemini CLI) for the
+session only: scrim's base URLs, the session header where the agent can send one, and `scrim mcp`
+with the session variables passed by name or by reference. A preset SHALL refuse a setting that
+would send the agent around scrim, or point an unserved mode at an address where scrim refuses it,
+and SHALL NOT change the agent's own configuration files.
 
 #### Scenario: Codex session
 
