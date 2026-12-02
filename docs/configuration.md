@@ -561,11 +561,13 @@ is out of date.
 | [`run.allow-unredacted-start`](#runallow-unredacted-start) | bool | `false` | hot |
 | [`run.fs-view`](#runfs-view) | string | `auto` | hot |
 | [`run.fs-view-allow-readable-own-files`](#runfs-view-allow-readable-own-files) | bool | `false` | hot |
-| [`run.fs-view-hide`](#runfs-view-hide) | list | `[".ssh/id_*","!.ssh/id_*.pub"]` | hot |
+| [`run.fs-view-hide`](#runfs-view-hide) | list | `[".ssh/id_*","!.ssh/id_*.pub","**/.env","**/.env.*","**/*.env","!**/*.example","!**/*.sample","!**/*.template","!**/*.dist","!**/*.defaults","!**/*.tmpl","!**/*.tpl"]` | hot |
 | [`run.mcp`](#runmcp) | bool | `true` | hot |
 | [`run.network`](#runnetwork) | string | `open` | hot |
 | [`run.placeholder-env`](#runplaceholder-env) | bool | `true` | hot |
 | [`run.profiles`](#runprofiles) | list | `["auto"]` | hot |
+| [`run.project-files`](#runproject-files) | list | `[]` | hot |
+| [`run.project-overlay`](#runproject-overlay) | bool | `true` | hot |
 | [`run.scan-interval`](#runscan-interval) | duration | `10s` | hot |
 | [`run.scan-project`](#runscan-project) | bool | `true` | hot |
 | [`run.ssh-agent`](#runssh-agent) | bool | `true` | hot |
@@ -3352,12 +3354,12 @@ Start scrim run sessions even when the filesystem view cannot hide some of scrim
 
 #### `run.fs-view-hide`
 
-Home-relative paths or glob patterns hidden by the session filesystem view in addition to the fixed paths of the applied tool profiles; a leading ! takes matches out again.
+Home-relative paths or glob patterns hidden by the session filesystem view in addition to the fixed paths of the applied tool profiles; a leading ! takes matches out again. A ** segment matches any number of directories (**/.env hides the .env file of every project under the home directory): such a pattern matches regular files only, found by a walk of the home directory bounded in depth, entries and time that skips dependency and cache directories. See docs/run.md.
 
 | | |
 |---|---|
 | Type | list of strings (env: JSON array or comma-separated, `\,` for a comma) |
-| Default | `[".ssh/id_*","!.ssh/id_*.pub"]` |
+| Default | `[".ssh/id_*","!.ssh/id_*.pub","**/.env","**/.env.*","**/*.env","!**/*.example","!**/*.sample","!**/*.template","!**/*.dist","!**/*.defaults","!**/*.tmpl","!**/*.tpl"]` |
 | Environment | `SCRIM_RUN_FS_VIEW_HIDE` |
 | Flag | none |
 | Reload | hot |
@@ -3409,6 +3411,30 @@ Tool profiles scrim run applies: profile names, `auto` for every profile at leas
 | Default | `["auto"]` |
 | Environment | `SCRIM_RUN_PROFILES` |
 | Flag | `--run-profiles` |
+| Reload | hot |
+
+#### `run.project-files`
+
+More project files run.scan-project reads and run.project-overlay shows with placeholders, on top of the built-in names: project-relative glob patterns where ** matches any number of directories, for example config/*.secrets or **/.env.shared. An entry starting with all-keys: treats every value in matching files as secret whatever its key's name (all-keys:**/.envrc). As an environment variable: a JSON array or a comma-separated list. Read when scrim run starts. See docs/run.md.
+
+| | |
+|---|---|
+| Type | list of strings (env: JSON array or comma-separated, `\,` for a comma) |
+| Default | `[]` |
+| Environment | `SCRIM_RUN_PROJECT_FILES` |
+| Flag | none |
+| Reload | hot |
+
+#### `run.project-overlay`
+
+Show the agent each project file holding secret values (the files run.scan-project reads) as a read-only copy in which every value is replaced by its placeholder, so the agent never reads the real value; programs it starts send the placeholder, and scrim's forward proxy injects the value toward the hosts it is bound to. Needs the namespace filesystem view (Linux); elsewhere the values are only redacted. Off, project values are only redacted, as before. Read when scrim run starts. See docs/run.md.
+
+| | |
+|---|---|
+| Type | bool |
+| Default | `true` |
+| Environment | `SCRIM_RUN_PROJECT_OVERLAY` |
+| Flag | `--run-project-overlay` |
 | Reload | hot |
 
 #### `run.scan-interval`

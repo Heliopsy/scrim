@@ -18,7 +18,6 @@
 package projectscan
 
 import (
-	"bufio"
 	"bytes"
 	"crypto/hmac"
 	"crypto/rand"
@@ -26,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path"
 	"path/filepath"
@@ -37,6 +37,9 @@ import (
 
 	"github.com/heliopsy/scrim/internal/secret"
 )
+
+// placeholderOpen starts a generated placeholder (package placeholder).
+const placeholderOpen = "\u27e6scrim:"
 
 // Limits and defaults.
 const (
@@ -60,6 +63,100 @@ type Options struct {
 	MinLength int
 	// MaxDepth is the directory depth walked; zero is DefaultMaxDepth.
 	MaxDepth int
+	// KeepContent keeps each scanned file's bytes, wiped with the result,
+	// so [Result.Render] can write the overlay copy of exactly what was
+	// scanned.
+	KeepContent bool
+	// Extra are more project files to scan (run.project-files), on top of
+	// the built-in names.
+	Extra []Pattern
+}
+
+// Pattern names project files: a project-relative glob whose segments are
+// path.Match patterns or ** (any number of directories). AllKeys treats
+// every value in matching files as secret, whatever its key's name.
+type Pattern struct {
+	Glob    string
+	AllKeys bool
+}
+
+// AllKeysPrefix marks a run.project-files entry whose every value is
+// secret: "all-keys:**/.envrc".
+const AllKeysPrefix = "all-keys:"
+
+// ParsePattern reads a run.project-files entry.
+func ParsePattern(s string) (Pattern, error) {
+	p := Pattern{Glob: s}
+	if g, ok := strings.CutPrefix(s, AllKeysPrefix); ok {
+		p = Pattern{Glob: g, AllKeys: true}
+	}
+	switch {
+	case p.Glob == "" || strings.Trim(p.Glob, "*/") == "":
+		return p, errors.New("must name files")
+	case strings.HasPrefix(p.Glob, "/") || slices.Contains(strings.Split(p.Glob, "/"), ".."):
+		return p, errors.New("must be relative to the project directory")
+	}
+	for _, seg := range strings.Split(p.Glob, "/") {
+		if strings.Contains(seg, "**") && seg != "**" {
+			return p, errors.New("** must be a whole path segment")
+		}
+		if _, err := path.Match(seg, ""); err != nil {
+			return p, err
+		}
+	}
+	return p, nil
+}
+
+// MatchGlob matches a slash-separated relative path against a pattern whose
+// segments are path.Match patterns or **, which matches any number of
+// segments, none included.
+func MatchGlob(pat, rel string) bool {
+	return matchSegs(strings.Split(pat, "/"), strings.Split(rel, "/"))
+}
+
+func matchSegs(pat, segs []string) bool {
+	for len(pat) > 0 {
+		if pat[0] == "**" {
+			for i := 0; i <= len(segs); i++ {
+				if matchSegs(pat[1:], segs[i:]) {
+					return true
+				}
+			}
+			return false
+		}
+		if len(segs) == 0 {
+			return false
+		}
+		if ok, _ := path.Match(pat[0], segs[0]); !ok {
+			return false
+		}
+		pat, segs = pat[1:], segs[1:]
+	}
+	return len(segs) == 0
+}
+
+// DotenvName reports whether a file name is read as a dotenv file: .env,
+// .env.*, *.env and .envrc, not their examples.
+func DotenvName(base string) bool {
+	lower := strings.ToLower(base)
+	if slices.ContainsFunc(exampleSuffixes, func(s string) bool { return strings.HasSuffix(lower, s) }) {
+		return false
+	}
+	return lower == ".env" || strings.HasPrefix(lower, ".env.") || strings.HasSuffix(lower, ".env") ||
+		lower == ".envrc" || strings.HasSuffix(lower, ".envrc")
+}
+
+// match reports whether the scan reads rel and whether every value in it
+// counts as secret.
+func (o Options) match(rel string) (ok, allKeys bool) {
+	ok = Matches(rel)
+	for _, p := range o.Extra {
+		if MatchGlob(p.Glob, rel) {
+			ok = true
+			allKeys = allKeys || p.AllKeys
+		}
+	}
+	return ok, allKeys
 }
 
 // Finding is one secret value in a project file. It holds no string of the
@@ -70,17 +167,29 @@ type Finding struct {
 	// Line is 1-based.
 	Line int `json:"line"`
 	// Key is the setting's name as written; for a password in a URL it is
-	// the setting's name plus ".password".
+	// the setting's name plus ".password". A key written twice gives two
+	// findings with the same key.
 	Key string `json:"key"`
 	// Value is the secret. Result.Wipe wipes it.
 	Value secret.Value `json:"-"`
 
-	// start and end are the value's byte offsets in the line as written.
+	// start and end are the value's byte offsets in the file as written;
+	// a multi-line value spans lines.
 	start, end int
 	// decoded is set when the value was double-quoted with escapes and
 	// Value is the decoded form; the raw form is a second finding.
 	decoded bool
+	// quote is the quote around the value as written, 0 for none.
+	quote byte
+	// inURL is set for the password of a URL.
+	inURL bool
+	// mask is set for a value too short to register: it is shown as
+	// asterisks and never injected.
+	mask bool
 }
+
+// Masked reports whether f is shown as asterisks rather than a placeholder.
+func (f Finding) Masked() bool { return f.mask }
 
 // Name is the finding's stable name, `<file>#<key>`, used as its reference
 // path and in messages.
@@ -99,8 +208,31 @@ type Result struct {
 	Files []string
 	// Skipped names files that were not read and why.
 	Skipped []string
+	// URLs are the hosts of URL values in the scanned files, by file and
+	// key. Host names are not secret.
+	URLs []URLHost
+	// Unparsed are scanned files the scan could not read confidently (a
+	// value spanning lines it cannot delimit, a line it cannot read in a
+	// dotenv file), relative, each with the reason. A copy of such a file
+	// could still hold a value: they are hidden, never overlaid.
+	Unparsed []Unparsed
 
 	fingerprint []byte
+	// content holds each scanned file's bytes with Options.KeepContent.
+	content map[string]secret.Value
+}
+
+// Unparsed is a project file the scan could not read confidently.
+type Unparsed struct {
+	File   string `json:"file"`
+	Reason string `json:"reason"`
+}
+
+// URLHost is the host of a URL value in a project file.
+type URLHost struct {
+	File string `json:"file"`
+	Key  string `json:"key"`
+	Host string `json:"host"`
 }
 
 // Wipe wipes every value.
@@ -111,6 +243,10 @@ func (r *Result) Wipe() {
 	for _, f := range r.Findings {
 		f.Value.Wipe()
 	}
+	for _, c := range r.content {
+		c.Wipe()
+	}
+	r.content = nil
 }
 
 // Same reports whether two scans found the same values at the same names,
@@ -188,6 +324,9 @@ func Scan(dir string, o Options) (*Result, error) {
 		o.MaxDepth = DefaultMaxDepth
 	}
 	r := &Result{Dir: abs}
+	if o.KeepContent {
+		r.content = map[string]secret.Value{}
+	}
 	entries := 0
 	err = filepath.WalkDir(abs, func(p string, d fs.DirEntry, err error) error {
 		if entries++; entries > MaxEntries {
@@ -208,7 +347,11 @@ func Scan(dir string, o Options) (*Result, error) {
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() || !Matches(rel) {
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		want, allKeys := o.match(rel)
+		if !want {
 			return nil
 		}
 		if len(r.Files) >= MaxFiles {
@@ -224,13 +367,22 @@ func Scan(dir string, o Options) (*Result, error) {
 			r.Skipped = append(r.Skipped, rel+": larger than "+strconv.Itoa(MaxFileSize)+" bytes")
 			return nil
 		}
-		fs, err := scanFile(p, rel, o)
+		sf, err := scanFile(p, rel, o, allKeys)
 		if err != nil {
 			r.Skipped = append(r.Skipped, rel+": "+errText(err))
 			return nil
 		}
 		r.Files = append(r.Files, rel)
-		r.Findings = append(r.Findings, fs...)
+		if sf.unparsed != "" {
+			r.Unparsed = append(r.Unparsed, Unparsed{File: rel, Reason: sf.unparsed})
+		}
+		r.Findings = append(r.Findings, sf.findings...)
+		r.URLs = append(r.URLs, sf.urls...)
+		if r.content != nil {
+			r.content[rel] = sf.content
+		} else {
+			sf.content.Wipe()
+		}
 		return nil
 	})
 	if err != nil {
@@ -242,11 +394,13 @@ func Scan(dir string, o Options) (*Result, error) {
 		if a.File != b.File {
 			return a.File < b.File
 		}
-		return a.Line < b.Line
+		return a.start < b.start
 	})
 	mac := hmac.New(sha256.New, fingerprintKey)
 	for _, f := range r.Findings {
 		mac.Write([]byte(f.Name()))
+		mac.Write([]byte{0})
+		mac.Write([]byte(strconv.Itoa(f.start)))
 		mac.Write([]byte{0})
 		_ = f.Value.Expose(func(b []byte) error { mac.Write(b); return nil })
 		mac.Write([]byte{0})
@@ -275,7 +429,10 @@ var (
 	nonAlnum    = regexp.MustCompile(`[^A-Za-z0-9]+`)
 )
 
-// normKey turns apiKey, api-key and api.key into API_KEY.
+// NormKey turns apiKey, api-key and api.key into API_KEY, the form
+// environment variables and catalog suggestions use.
+func NormKey(k string) string { return normKey(k) }
+
 func normKey(k string) string {
 	k = camel.ReplaceAllString(k, "${1}_${2}")
 	return strings.Trim(strings.ToUpper(nonAlnum.ReplaceAllString(k, "_")), "_")
@@ -294,68 +451,293 @@ func SecretKey(key string) bool {
 	return !notSecret.MatchString(n)
 }
 
-func scanFile(p, rel string, o Options) ([]Finding, error) {
+// scanned is one file's scan: its findings, the hosts of its URL values,
+// its bytes, which the caller keeps or wipes, and why it could not be
+// parsed, if it could not.
+type scanned struct {
+	findings []Finding
+	urls     []URLHost
+	content  secret.Value
+	unparsed string
+}
+
+func scanFile(p, rel string, o Options, allKeys bool) (scanned, error) {
 	data, err := os.ReadFile(p) //nolint:gosec // a project file under the session's working directory
 	if err != nil {
-		return nil, err
+		return scanned{}, err
 	}
-	buf := secret.Adopt(data)
-	defer buf.Wipe()
-	var out []Finding
-	err = buf.Expose(func(b []byte) error {
-		sc := bufio.NewScanner(bytes.NewReader(b))
-		sc.Buffer(make([]byte, 64<<10), MaxFileSize)
-		n := 0
-		for sc.Scan() {
-			n++
-			out = append(out, scanLine(sc.Bytes(), rel, n, o)...)
+	out := scanned{content: secret.Adopt(data)}
+	_ = out.content.Expose(func(b []byte) error {
+		if DotenvName(path.Base(rel)) {
+			out.findings, out.urls, out.unparsed = scanDotenv(b, rel, o, allKeys)
+		} else {
+			out.findings, out.urls, out.unparsed = scanLines(b, rel, o, allKeys)
 		}
-		return sc.Err()
+		return nil
 	})
-	if err != nil {
-		for _, f := range out {
-			f.Value.Wipe()
-		}
-		return nil, err
-	}
 	return out, nil
 }
 
-// scanLine returns the findings of one line. Every value is copied into a
-// new secret.Value; the line itself stays in the caller's wiped buffer.
-func scanLine(l []byte, rel string, n int, o Options) []Finding {
+// scanLines scans a file line by line: `key = value`, `key: value`,
+// `"key": "value",` and the like (YAML, JSON, TOML, INI, properties). A
+// secret key whose value spans lines (a YAML block scalar, an unterminated
+// quote) cannot be replaced confidently, and the file is reported unparsed.
+func scanLines(b []byte, rel string, o Options, allKeys bool) ([]Finding, []URLHost, string) {
+	var out []Finding
+	var urls []URLHost
+	n := 0
+	for ls := 0; ls < len(b); {
+		le := len(b)
+		next := len(b)
+		if i := bytes.IndexByte(b[ls:], '\n'); i >= 0 {
+			le, next = ls+i, ls+i+1
+		}
+		n++
+		fs, u, bad := scanLine(b[ls:le], ls, rel, n, o, allKeys)
+		if bad != "" {
+			for _, f := range append(out, fs...) {
+				f.Value.Wipe()
+			}
+			return nil, nil, bad
+		}
+		out = append(out, fs...)
+		if u != nil {
+			urls = append(urls, *u)
+		}
+		ls = next
+	}
+	return out, urls, ""
+}
+
+// hostOf returns the host of a URL value, or "".
+func hostOf(v []byte) string {
+	i := bytes.Index(v, []byte("://"))
+	if i <= 0 {
+		return ""
+	}
+	rest := v[i+3:]
+	if j := bytes.IndexAny(rest, "/?#"); j >= 0 {
+		rest = rest[:j]
+	}
+	if at := bytes.LastIndexByte(rest, '@'); at >= 0 {
+		rest = rest[at+1:]
+	}
+	host := string(rest)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.ToLower(strings.Trim(host, "[]"))
+	if !validHost(host) {
+		return ""
+	}
+	return host
+}
+
+// validHost accepts a DNS name or an IP address literal.
+func validHost(h string) bool {
+	if h == "" || len(h) > 253 {
+		return false
+	}
+	if net.ParseIP(h) != nil {
+		return true
+	}
+	for _, c := range []byte(h) {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && c != '.' && c != '_' {
+			return false
+		}
+	}
+	return !strings.HasPrefix(h, ".") && !strings.HasPrefix(h, "-")
+}
+
+// scanLine returns the findings of one line starting at offset base in the
+// file, the host of its URL value, and why the file cannot be parsed if this
+// line shows it cannot. Every value is copied into a new secret.Value; the
+// line itself stays in the caller's wiped buffer.
+func scanLine(l []byte, base int, rel string, n int, o Options, allKeys bool) ([]Finding, *URLHost, string) {
 	trimmed := bytes.TrimSpace(l)
 	if len(trimmed) == 0 || trimmed[0] == '#' || trimmed[0] == ';' || bytes.HasPrefix(trimmed, []byte("//")) && !bytes.Contains(trimmed, []byte("_authToken")) {
-		return nil
+		return nil, nil, ""
 	}
 	m := line.FindSubmatchIndex(l)
 	if m == nil || (m[3]-m[2] != m[7]-m[6]) {
-		return nil
+		return nil, nil, ""
 	}
 	key := string(l[m[4]:m[5]])
-	start, end, quote := valueSpan(l, m[1])
+	keySecret := SecretKey(key)
+	start, end, quote, ok := valueSpan(l, m[1])
+	if !ok {
+		if keySecret || allKeys {
+			return nil, nil, "the value of " + key + " spans lines"
+		}
+		return nil, nil, ""
+	}
 	if start >= end {
-		return nil
+		return nil, nil, ""
 	}
 	v := l[start:end]
-	var out []Finding
-	if bytes.Contains(v, []byte("://")) {
-		if f, ok := urlPassword(l, start, end, rel, n, key, o); ok {
-			out = append(out, f)
-		}
-		return out
+	if quote == 0 && (keySecret || allKeys) && blockScalar.Match(v) {
+		return nil, nil, "the value of " + key + " is a multi-line block"
 	}
-	if !SecretKey(key) || !plausible(v, o) {
-		return out
+	var u *URLHost
+	if h := hostOf(v); h != "" {
+		u = &URLHost{File: rel, Key: key, Host: h}
 	}
-	out = append(out, Finding{File: rel, Line: n, Key: key, Value: secret.New(v), start: start, end: end})
-	if quote == '"' && bytes.IndexByte(v, '\\') >= 0 {
-		// The application reads the decoded form; register it as well.
-		if dec := unescape(v); !bytes.Equal(dec, v) {
-			out = append(out, Finding{File: rel, Line: n, Key: key, Value: secret.Adopt(dec), start: start, end: end, decoded: true})
-		} else {
-			secret.WipeBytes(dec)
+	var sc findingSet
+	if bytes.Contains(v, []byte("://")) && !allKeys {
+		sc.urlPassword(v, base+start, rel, n, key, quote, o)
+		return sc.out, u, ""
+	}
+	sc.add(rel, n, key, base+start, base+end, quote, v, classify(v, keySecret, allKeys, o))
+	return sc.out, u, ""
+}
+
+// blockScalar is a YAML block indicator: the value is on the lines below.
+var blockScalar = regexp.MustCompile(`^[|>][-+0-9]*$`)
+
+// verdict is what a value gets.
+type verdict int
+
+const (
+	skipValue verdict = iota
+	// registerValue is registered and replaced by its placeholder.
+	registerValue
+	// maskValue is too short to register for redaction (it would match
+	// unrelated text) and is replaced by asterisks of the same length.
+	maskValue
+)
+
+// classify decides a value's fate. A value of a secret key, or of any key
+// with allKeys, is hidden unless it is empty, a reference or placeholder,
+// a boolean, punctuation or one repeated character; for a secret key also
+// unless it is a sample word or a path. Values of at least MinLength bytes
+// are registered, shorter ones masked.
+func classify(v []byte, keySecret, allKeys bool, o Options) verdict {
+	if len(v) == 0 || !keySecret && !allKeys || reference(v) || boolean(v) {
+		return skipValue
+	}
+	if len(bytes.Trim(v, string(v[:1]))) == 0 { // one repeated character
+		return skipValue
+	}
+	alnum := false
+	for _, c := range v {
+		if c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80 {
+			alnum = true
+			break
 		}
+	}
+	if !alnum {
+		return skipValue
+	}
+	if !allKeys && (sample(v) || pathLike(v)) {
+		return skipValue
+	}
+	if len(v) < o.MinLength {
+		return maskValue
+	}
+	return registerValue
+}
+
+// reference reports a value that names another value: an interpolation, a
+// scrim reference or placeholder, a template.
+func reference(v []byte) bool {
+	if bytes.Contains(v, []byte(placeholderOpen)) {
+		return true // a placeholder scrim generated, copied into the file
+	}
+	lower := bytes.ToLower(v)
+	defer secret.WipeBytes(lower)
+	for _, p := range [][]byte{[]byte("scrim_"), []byte("{{"), []byte("${"), []byte("$("), []byte("<"), []byte("%("),
+		[]byte("#{"), []byte("!ref"), []byte("env("), []byte("process.env"), []byte("os.environ")} {
+		if bytes.HasPrefix(lower, p) {
+			return true
+		}
+	}
+	// $VAR as the whole value.
+	if len(v) > 1 && v[0] == '$' {
+		for _, c := range v[1:] {
+			if c != '_' && (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') && (c < '0' || c > '9') {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+var booleans = []string{"true", "false", "yes", "no", "on", "off", "null", "none", "nil", "undefined"}
+
+func boolean(v []byte) bool {
+	return len(v) <= 9 && slices.ContainsFunc(booleans, func(b string) bool { return bytes.EqualFold(v, []byte(b)) })
+}
+
+func sample(v []byte) bool {
+	return slices.ContainsFunc(sampleWords, func(w []byte) bool { return bytes.EqualFold(v, w) })
+}
+
+func pathLike(v []byte) bool {
+	for _, p := range [][]byte{[]byte("/"), []byte("./"), []byte("~/"), []byte("../")} {
+		if bytes.HasPrefix(v, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// findingSet collects the findings of one value: the value as written and,
+// when the application reads it differently (escapes, line endings), the
+// form it reads.
+type findingSet struct{ out []Finding }
+
+// add records the value at [start, end) of the file, raw as written.
+func (fs *findingSet) add(rel string, n int, key string, start, end int, quote byte, raw []byte, v verdict) {
+	if v == skipValue {
+		return
+	}
+	f := Finding{File: rel, Line: n, Key: key, Value: secret.New(raw), start: start, end: end, quote: quote, mask: v == maskValue}
+	fs.out = append(fs.out, f)
+	if v == maskValue {
+		return
+	}
+	if dec := decode(raw, quote); !bytes.Equal(dec, raw) {
+		f.Value, f.decoded = secret.Adopt(dec), true
+		fs.out = append(fs.out, f)
+	} else {
+		secret.WipeBytes(dec)
+	}
+}
+
+// urlPassword records the password of the URL value v, which starts at
+// offset at in the file.
+func (fs *findingSet) urlPassword(v []byte, at int, rel string, n int, key string, quote byte, o Options) {
+	last := bytes.LastIndexByte(v, '@')
+	scheme := bytes.Index(v, []byte("://"))
+	if last < 0 || scheme < 0 || last < scheme {
+		return
+	}
+	userinfo := v[scheme+3 : last]
+	colon := bytes.IndexByte(userinfo, ':')
+	if colon < 0 {
+		return
+	}
+	pw := userinfo[colon+1:]
+	if len(pw) == 0 {
+		return
+	}
+	ps := at + scheme + 3 + colon + 1
+	before := len(fs.out)
+	fs.add(rel, n, key+".password", ps, ps+len(pw), quote, pw, classify(pw, true, false, o))
+	for i := before; i < len(fs.out); i++ {
+		fs.out[i].inURL = true
+	}
+}
+
+// decode is the value an application reads: CRLF line endings inside it
+// normalised to LF, and in double quotes the escapes decoded.
+func decode(raw []byte, quote byte) []byte {
+	out := bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
+	if quote == '"' && bytes.IndexByte(out, '\\') >= 0 {
+		dec := unescape(out)
+		secret.WipeBytes(out)
+		return dec
 	}
 	return out
 }
@@ -388,13 +770,14 @@ func unescape(v []byte) []byte {
 }
 
 // valueSpan finds the value after offset i: the text inside matching
-// quotes, or up to a trailing comment, comma or end of line.
-func valueSpan(l []byte, i int) (start, end int, quote byte) {
+// quotes, or up to a trailing comment, comma or end of line. ok is false
+// for a quote that does not close on the line.
+func valueSpan(l []byte, i int) (start, end int, quote byte, ok bool) {
 	for i < len(l) && (l[i] == ' ' || l[i] == '\t') {
 		i++
 	}
 	if i >= len(l) {
-		return i, i, 0
+		return i, i, 0, true
 	}
 	if q := l[i]; q == '"' || q == '\'' || q == '`' {
 		for j := i + 1; j < len(l); j++ {
@@ -403,10 +786,10 @@ func valueSpan(l []byte, i int) (start, end int, quote byte) {
 				continue
 			}
 			if l[j] == q {
-				return i + 1, j, q
+				return i + 1, j, q, true
 			}
 		}
-		return i + 1, i + 1, q // unterminated: multi-line values are not read
+		return i + 1, i + 1, q, false
 	}
 	end = len(l)
 	if c := bytes.Index(l[i:], []byte(" #")); c >= 0 {
@@ -415,55 +798,7 @@ func valueSpan(l []byte, i int) (start, end int, quote byte) {
 	for end > i && (l[end-1] == ' ' || l[end-1] == '\t' || l[end-1] == ',' || l[end-1] == '\r') {
 		end--
 	}
-	return i, end, 0
-}
-
-// plausible filters out what is clearly not a secret value: references,
-// placeholders, interpolations, booleans, numbers, paths and short words.
-// It works on the bytes and never copies them into a string.
-func plausible(v []byte, o Options) bool {
-	if len(v) < o.MinLength {
-		return false
-	}
-	lower := bytes.ToLower(v)
-	defer secret.WipeBytes(lower)
-	for _, p := range [][]byte{[]byte("scrim_"), []byte("{{"), []byte("${"), []byte("$("), []byte("<"), []byte("%("),
-		[]byte("#{"), []byte("!ref"), []byte("env("), []byte("process.env"), []byte("os.environ")} {
-		if bytes.HasPrefix(lower, p) {
-			return false
-		}
-	}
-	for _, w := range sampleWords {
-		if bytes.Equal(lower, w) {
-			return false
-		}
-	}
-	for _, p := range [][]byte{[]byte("/"), []byte("./"), []byte("~/"), []byte("../")} {
-		if bytes.HasPrefix(v, p) {
-			return false
-		}
-	}
-	if bytes.ContainsAny(v, " \t") && !bytes.HasPrefix(v, []byte("-----BEGIN")) {
-		return false
-	}
-	if len(bytes.Trim(v, string(v[:1]))) == 0 { // one repeated character
-		return false
-	}
-	digits, letters, other := 0, 0, 0
-	for _, c := range v {
-		switch {
-		case c >= '0' && c <= '9':
-			digits++
-		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= 0x80:
-			letters++
-		case c == '.' || c == '-' || c == '+' || c == 'e':
-			other++
-		}
-	}
-	if letters == 0 && digits > 0 && digits+other == len(v) {
-		return false // a number
-	}
-	return letters+digits > 0
+	return i, end, 0, true
 }
 
 var sampleWords = func() [][]byte {
@@ -474,28 +809,3 @@ var sampleWords = func() [][]byte {
 	}
 	return out
 }()
-
-// urlPassword returns the password of a URL value, located in the line.
-func urlPassword(l []byte, start, end int, rel string, n int, key string, o Options) (Finding, bool) {
-	v := l[start:end]
-	at := bytes.LastIndexByte(v, '@')
-	scheme := bytes.Index(v, []byte("://"))
-	if at < 0 || scheme < 0 || at < scheme {
-		return Finding{}, false
-	}
-	userinfo := v[scheme+3 : at]
-	colon := bytes.IndexByte(userinfo, ':')
-	if colon < 0 {
-		return Finding{}, false
-	}
-	pw := userinfo[colon+1:]
-	if len(pw) == 0 {
-		return Finding{}, false
-	}
-	ps := start + scheme + 3 + colon + 1
-	pe := ps + len(pw)
-	if !plausible(pw, Options{MinLength: min(o.MinLength, 6)}) {
-		return Finding{}, false
-	}
-	return Finding{File: rel, Line: n, Key: key + ".password", Value: secret.New(pw), start: ps, end: pe}, true
-}

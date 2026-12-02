@@ -296,6 +296,16 @@ Every command accepts these.
                                                             entry naming the profile in its tools list), or
                                                             `none`. Profiles a selected one requires are added.
                                                             See docs/cli-tools.md. (default "[\"auto\"]")
+      --run-project-overlay[=true|false]                    Show the agent each project file holding secret values
+                                                            (the files run.scan-project reads) as a read-only copy
+                                                            in which every value is replaced by its placeholder,
+                                                            so the agent never reads the real value; programs it
+                                                            starts send the placeholder, and scrim's forward proxy
+                                                            injects the value toward the hosts it is bound to.
+                                                            Needs the namespace filesystem view (Linux); elsewhere
+                                                            the values are only redacted. Off, project values are
+                                                            only redacted, as before. Read when scrim run starts.
+                                                            See docs/run.md. (default true)
       --run-scan-interval string                            How often scrim run rescans the project files while
                                                             the agent runs and registers changed values; 0 scans
                                                             once at start. (default "10s")

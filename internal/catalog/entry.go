@@ -292,6 +292,13 @@ func parseRef(entry, field, s string) (stores.Ref, error) {
 	return r, nil
 }
 
+// ValidHost reports whether h is a host name a binding may name: a DNS
+// name, optionally with a leading "*." and a port, and nothing that looks
+// like a literal secret.
+func ValidHost(h string) bool {
+	return !looksLiteral(h) && hostPattern.MatchString(strings.ToLower(h))
+}
+
 // validateEntry checks one entry's syntax. It does not resolve references
 // against configured stores.
 func validateEntry(e *Entry) error {
@@ -312,7 +319,7 @@ func validateEntry(e *Entry) error {
 		if looksLiteral(h) {
 			return errLiteral(n, "a host")
 		}
-		if !hostPattern.MatchString(strings.ToLower(h)) {
+		if !ValidHost(h) {
 			return fmt.Errorf("%w: entry %q: host %q is not a host name", ErrInvalid, n, h)
 		}
 	}

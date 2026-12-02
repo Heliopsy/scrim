@@ -302,8 +302,14 @@ func (b *SnapshotBuilder) Build(context.Context) (*pb.Snapshot, error) {
 // injected, and a declared placeholder names only the current value.
 func (b *SnapshotBuilder) values(cat *catalog.Catalog, keys map[string]bool) []*pb.ValueEntry {
 	var out []*pb.ValueEntry
+	var bindings []catalog.Binding // by entry of out
 	declared := map[string]bool{}
 	for _, src := range b.Values {
+		if pv, ok := src.(*projectValues); ok {
+			out = append(out, b.projectEntries(pv, cat, boundFrom(out, bindings), keys, declared)...)
+			bindings = append(bindings, make([]catalog.Binding, len(out)-len(bindings))...)
+			continue
+		}
 		store := src.Store()
 		src.EachValue(func(s refresh.Source, v secret.Value) {
 			e := &pb.ValueEntry{Store: store, Class: pb.ValueClass_VALUE_CLASS_CREDENTIAL}
@@ -321,6 +327,7 @@ func (b *SnapshotBuilder) values(cat *catalog.Catalog, keys map[string]bool) []*
 				e.Ref = "store:" + store
 				e.Slug = placeholder.Slug(store + "-credential")
 				out = append(out, e)
+				bindings = append(bindings, catalog.Binding{})
 				return
 			}
 			e.Ref = s.Ref.String()
@@ -343,6 +350,7 @@ func (b *SnapshotBuilder) values(cat *catalog.Catalog, keys map[string]bool) []*
 				}
 			}
 			out = append(out, e)
+			bindings = append(bindings, bd)
 		})
 	}
 	return uniqueNames(out)

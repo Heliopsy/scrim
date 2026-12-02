@@ -29,7 +29,9 @@ Spec: `openspec/specs/interception` ("Wrapper mode") and
    [ssh-agent](ssh-agent.md) socket.
 4. **Project files are scanned.** Secret values in the working directory's `.env*`, `*.tfvars`,
    application config and similar files are registered with scrim for this session and applied to the
-   data plane before the agent starts, so they are redacted from its first request. See
+   data plane before the agent starts, so they are redacted from its first request. On Linux the
+   agent sees each such file as a read-only copy with placeholders in place of the values, and
+   programs it starts get the values injected toward the hosts they are bound to. See
    [Secrets in project files](#secrets-in-project-files).
 5. **The agent starts as a child** with the environment and arguments below.
 6. **When the agent exits**, `scrim run` ends the session (`DELETE /v1/sessions/self`), removes the
@@ -49,6 +51,7 @@ name could be read as a flag. `scrim run` flags go before it:
 | `--run-placeholder-env=false` | Do not export declared placeholders (setting `run.placeholder-env`). |
 | `--run-scan-project=false` | Do not scan the working directory for secret values (setting `run.scan-project`). |
 | `--run-scan-interval 30s` | How often project files are rescanned while the agent runs; `0` scans once (setting `run.scan-interval`, default 10s). |
+| `--run-project-overlay=false` | Do not show project files with placeholders; their values are only redacted (setting `run.project-overlay`). See [Secrets in project files](#secrets-in-project-files). |
 | `--run-ssh-agent=false` | Do not serve scrim's ssh-agent to the session (setting `run.ssh-agent`). See [ssh-agent.md](ssh-agent.md). |
 | `--run-profiles auto` | Tool profiles to apply: names, `auto` or `none` (setting `run.profiles`). See [Tool profiles](#tool-profiles). |
 | `--run-fs-view auto\|namespace\|home\|off` | Session filesystem view (setting `run.fs-view`). See [Filesystem view](#filesystem-view). |
@@ -275,16 +278,152 @@ Before the agent starts, `scrim run` walks the working directory (four levels de
 usually written into: `.env` and `.env.*` (not `.env.example`, `.sample`, `.template`), `*.env`,
 `*.tfvars` and `*.tfvars.json`, `application*.properties|yml`, `appsettings*.json`, compose files,
 `secrets.*`, `credentials.*`, `.npmrc`, `.pypirc`, `.netrc` and YAML, JSON, TOML or INI files under a
-`config/` or `conf/` directory. In them it takes the value of every key whose name says it holds a
-secret (`TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `DSN`, `AUTH`, ...) and the password of every URL with
-credentials, skipping empty values, references (`{{scrim:...}}`, `SCRIM_*`, `${...}`), booleans,
-numbers, paths and sample words.
+`config/` or `conf/` directory, plus the files `run.project-files` names. In them it takes the value
+of every key whose name says it holds a secret (`TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `DSN`, `AUTH`,
+...) and the password of every URL with credentials, skipping empty values, references
+(`{{scrim:...}}`, `SCRIM_*`, `${...}`, `$VAR`), placeholders, booleans, one repeated character, paths
+and sample words. A value shorter than 8 characters is not registered (it would match unrelated text
+in model traffic); in the overlay it is shown as asterisks of the same length.
+
+`run.project-files` adds files: project-relative patterns in which `**` matches any number of
+directories. An entry starting with `all-keys:` makes every value in matching files secret, whatever
+its key is called, so `STRIPE=...` in a `.envrc` is replaced too. Under `all-keys:` the scan still
+skips empty values, references, placeholders, comments, booleans (`true`, `false`, `yes`, `no`,
+`on`, `off`, `null`) and punctuation; numbers count as values, since a PIN or an account number can be
+the secret. The list is strings in the config file and, as `SCRIM_RUN_PROJECT_FILES`, a JSON array or
+a comma-separated list:
+
+```yaml
+run:
+  project-files:
+    - "config/*.secrets"
+    - "all-keys:**/.envrc"
+```
+
+Files named `.env`, `.env.*`, `*.env` and `.envrc` are read as dotenv files: quoted values that span
+lines (a PEM key), `export`, spaces around `=`, `KEY: value`, CRLF line endings, a byte order mark,
+`#` comments after a value and duplicate keys (every occurrence is replaced). Other files are read
+line by line. A file the scan cannot read with confidence is hidden from the session (mode 0000),
+never shown as a copy that could still hold part of a value: in a dotenv file, a line that is not
+`KEY=VALUE` or a comment, a quote that never closes, text after a closing quote, or `\'` inside
+single quotes (which python-dotenv and Node dotenv read differently); in any file, a secret key whose
+value is a YAML block (`password: |`) or an unclosed quote. `scrim run` names each such file before
+the agent starts. A direnv `.envrc` with commands such as `use nix` is hidden for that reason.
 
 The values are sent to scrim over the local agent API (`PUT /v1/sessions/self/values`, the body is
-the values and nothing else) and added to the redaction set as `project://<file>#<key>`, redacted and
-never injected. The call returns only after the data plane applied them, so the agent's first request
-is already redacted. `scrim run` rescans every `run.scan-interval` and registers the new set when a
-value or file changed. The values leave the redaction set when the session ends.
+the values, their names and the hosts `scrim run` inferred for them; the daemon takes it only from
+the `scrim run` process that started the session, never from the agent or anything it starts, which
+hold the same session token) and added to the redaction set
+as `project://<file>#<key>`, with format-preserving placeholders where the value has a shape (its
+known prefix, length and alphabet, as `placeholder_format: shape` gives a catalog credential). The
+call returns only after the data plane applied them, so the agent's first request is already
+redacted, and it answers with each value's placeholder and the hosts it is injected toward. The
+values leave the redaction set when the session ends.
+
+Spec: `specs/credential-injection` ("Secrets in project files", "Project values in force before the
+first request") and the change `openspec/changes/project-overlay` ("Project file overlay", "Project
+values are injected toward their bound hosts", "Covered paths replaced outside the session"). Code:
+`internal/projectscan`, `internal/run/project.go`, `internal/run/overlay.go`,
+`internal/daemon/projectbind.go`.
+
+### The overlay
+
+With `run.project-overlay` on (the default) and the [namespace view](#namespace-view-linux), the
+agent never sees the real file. Each file in which the scan found a value is replaced, for the
+agent's process tree only, by a copy in the session directory: the same bytes, except that every
+value found is replaced by its placeholder. Comments, quotes, `export`, keys, other lines and line
+endings stay as they are, and in a URL only the password changes:
+
+```text
+# real .env                                       # what the agent reads
+export OPENAI_API_KEY=<the real key>              export OPENAI_API_KEY=<its placeholder>
+DATABASE_URL=postgres://app:<real password>@db/a  DATABASE_URL=postgres://app:<placeholder>@db/a
+PORT=8080                                         PORT=8080
+```
+
+The placeholder of an `sk-proj-` key starts with `sk-proj-` and has the key's length.
+
+The placeholder is the catalog's declared placeholder when a catalog entry binds the value (for
+example `SCRIM_STRIPE_KEY`), otherwise a format-preserving one: the value's known prefix, length and
+alphabet, so a program that checks a key's shape still accepts it. A value too short or too unusual
+for that (under 16 characters, or with spaces or quotes) gets the bracket placeholder
+`⟦scrim:<slug>:<code>⟧`, percent-encoded inside a URL so the URL still parses. Files the scan read
+and found no value in are left as they are.
+
+The copies are mounted read-only. An agent that edits an overlaid file gets "Read-only file system"
+instead of overwriting it, so nothing the agent writes is lost silently and the real file never
+receives placeholders. Edit such a file outside the session, or move its secrets into a store with
+`scrim project move`: a file without values is not overlaid and stays writable.
+
+While the agent runs:
+
+- `scrim run` rescans every `run.scan-interval` (default 10s), and at once when a project file
+  appears in the project directory or a directory that holds one. Changed values are registered
+  again, and every copy whose file changed is rewritten in place, so the agent reads the new
+  content with new placeholders.
+- A file that holds values for the first time, whether you or the agent wrote it, is overlaid from
+  then on, and `scrim run` prints `<file> now holds secret values: the session sees it with
+  placeholders, read-only`. Until the rescan covers it (at most `run.scan-interval`, usually under
+  a second for a new file), a new file is readable as written.
+- An editor that saves by writing a new file and renaming it over the old one, or a delete and
+  create, removes the session's mount from that path (the kernel detaches mounts on a file
+  unlinked in another mount namespace). `scrim run` checks every covered path twice a second, and a
+  keeper process that stays in the session's namespaces mounts the copy again. Between the rename
+  and that check the new file is readable, and the editor's temporary file is never covered. If the
+  keeper is gone (the agent can kill it, as any process of its user) and a covered path changes,
+  `scrim run` stops the agent instead of leaving the file readable.
+
+Without the namespace view (macOS, Windows, Linux hosts without unprivileged user namespaces,
+`run.fs-view: home` or `off`) the overlay cannot be mounted: the real files stay readable, their
+values are only redacted from model traffic, and `scrim run` says so before the agent starts.
+
+### Injection toward bound hosts
+
+A program the agent starts (`npm run dev`, a test suite, `curl`) reads the copy and sends the
+placeholder. scrim's forward proxy replaces it with the real value on requests to the hosts the
+value is bound to, as for any [catalog](catalog.md) credential, and refuses the request toward every
+other host. A value's hosts come from, in this order:
+
+1. a catalog entry whose `ref` names the value's place, `project://<file>#<key>` (for example
+   `project://.env#STRIPE_SECRET_KEY`), or `project://<file>` for every key of the file; its hosts,
+   `inject` locations and declared placeholder apply;
+2. a catalog entry bound to hosts whose current store value is the same value: the project value is
+   that credential;
+3. the hosts `scrim run` infers from the project, as [`scrim catalog suggest`](catalog.md) does: the
+   host of the URL a password is part of, the host of a URL setting with the same prefix in the
+   same file (`ACME_API_KEY` goes with `ACME_API_URL=https://api.acme.test`), or the API host of a
+   known provider named in the key (`OPENAI_API_KEY` goes to `api.openai.com`, `GITHUB_TOKEN` to
+   `api.github.com`);
+4. none: the value is injected nowhere, and a request carrying its placeholder is refused
+   (`credential_unavailable` or `unbound_destination`).
+
+An inferred binding injects into headers (Basic authentication included), as a catalog entry
+without `inject` does. Add a catalog entry for a value that goes in a query string or a body, or to
+another host.
+
+Before the agent starts, `scrim run` prints each overlaid file and key with its hosts, never a
+value:
+
+```text
+scrim run: .env: shown with placeholders, read-only
+scrim run:   OPENAI_API_KEY (line 2): injected toward api.openai.com (from the provider name (.env))
+scrim run:   DATABASE_URL.password (line 3): injected toward db (from the URL it is part of)
+scrim run:   SESSION_SECRET (line 5): unbound, injected nowhere
+```
+
+What injection cannot do, and you should know before relying on the overlay:
+
+- **Values a program uses itself.** A JWT signing secret, an encryption key, a webhook signing
+  secret or a database password is used inside the program or over a protocol scrim's HTTPS proxy
+  does not carry (a Postgres or Redis connection). The program gets the placeholder and signs,
+  encrypts or logs in with it, which fails or produces something the real service rejects. Run
+  such programs outside the session, give the agent a development value that is not secret, or use
+  [`scrim exec`](cli-tools.md) or a [database proxy](databases.md) where they fit.
+- **Hosts scrim does not intercept**, or plain `http://` (injection over HTTP is opt-in per catalog
+  entry).
+- **Values the scan does not find**: a secret under a key whose name does not say so, in a file
+  not listed with `all-keys:`. It stays in the copy as written.
+- **Short values**: a value under 8 characters is shown as asterisks and is never injected.
 
 `scrim project scan` lists what the scan finds (file, line, key; never the value), `scrim doctor`
 lists each finding with the offer to move it, and `scrim project move` writes each value into a store
@@ -293,9 +432,53 @@ reference, asking before each one. Nothing is written or rewritten without a yes
 to all). Add a catalog entry for the reference so its placeholder is injected where the file's value
 was sent.
 
-If the values cannot be registered, `scrim run` refuses to start the agent (exit 125);
-`run.scan-project=false` skips the scan. A working directory that is the home directory or `/` is not
-scanned.
+If the values cannot be registered, or a copy cannot be written, `scrim run` refuses to start the
+agent (exit 125); `run.scan-project=false` skips the scan and `run.project-overlay=false` keeps the
+scan but not the copies. A working directory that is the home directory or `/` is not scanned.
+`run.project-overlay` is read when `scrim run` starts; changing it applies to the next session.
+
+### A workstation, start to finish
+
+One config file, `~/.config/scrim/config.yaml`:
+
+```yaml
+apiVersion: scrim.dev/v1
+kind: Config
+stores:
+  local:
+    kind: file
+    root: ~/.local/share/scrim/secrets
+catalog:
+  entries:
+    stripe:
+      ref: project://.env#STRIPE_SECRET_KEY
+      hosts: [api.stripe.com]
+```
+
+Then:
+
+<!-- docs-test: skip: installs a user service and starts Claude Code -->
+```sh
+scrim install --user
+cd ~/code/shop
+scrim run claude
+```
+
+Before Claude Code starts, `scrim run` prints what it covers:
+
+```text
+scrim run: .env: shown with placeholders, read-only
+scrim run:   STRIPE_SECRET_KEY (line 1): injected toward api.stripe.com (from catalog entry stripe)
+scrim run:   OPENAI_API_KEY (line 2): injected toward api.openai.com (from the provider name (.env))
+scrim run: protections: 1 project files shown with placeholders, read-only
+scrim run: protections: namespace view, 14 paths hidden
+scrim run: protections: network open: commands in the session can still read the real project files through services outside it (container engines, systemd --user, D-Bus); run.network: proxy-only closes this
+```
+
+In the session, `cat .env` shows placeholders, `npm test` reaches Stripe's API with the real key
+through scrim, and `cat ~/code/other-shop/.env` fails with "Permission denied": the default
+`run.fs-view-hide` hides the `.env` files of every project under your home directory. On macOS, or
+on a Linux host without unprivileged user namespaces, the protections lines say what is not active.
 
 ## Filesystem view
 
@@ -305,9 +488,56 @@ Profiles point tools at their generated files through override variables. Some t
 paths show the generated placeholder file or are hidden. Which paths: every `paths` entry of the
 applied tool profiles (`~/.aws/credentials`, `~/.kube/config`, `~/.docker/config.json`, `~/.netrc`,
 `~/.config/gh/hosts.yml`, ...; see [cli-tools.md](cli-tools.md)) and the patterns in
-`run.fs-view-hide` (default `.ssh/id_*` without `.ssh/id_*.pub`: ssh private keys, not their public
-halves). Only paths that exist are covered, and a session with none starts without any of this.
-The view also hides [scrim's own files](#scrims-own-files).
+`run.fs-view-hide`. Only paths that exist are covered, and a session with none starts without any of
+this. The view also hides [scrim's own files](#scrims-own-files) and shows the
+[project files](#the-overlay) of the working directory with placeholders.
+
+`run.fs-view-hide` holds home-relative paths and glob patterns, a leading `!` taking matches out
+again. Its default hides ssh private keys (`.ssh/id_*`, not `.ssh/id_*.pub`) and the `.env` files of
+every project under your home directory, the names the project scan reads, not their examples:
+
+```yaml
+run:
+  fs-view-hide:
+    - .ssh/id_*
+    - "!.ssh/id_*.pub"
+    - "**/.env"
+    - "**/.env.*"
+    - "**/*.env"
+    - "!**/*.example"
+    - "!**/*.sample"
+    - "!**/*.template"
+    - "!**/*.dist"
+    - "!**/*.defaults"
+    - "!**/*.tmpl"
+    - "!**/*.tpl"
+```
+
+A `**` segment matches any number of directories. Such a pattern matches regular files only (a
+Python virtual environment named `.env` is not hidden) and is matched against one walk of the home
+directory when the session starts. The walk does not follow symbolic links, skips the directories the
+project scan skips (`.git`, `node_modules`, `vendor`, build output, virtualenvs, `.cache`) and
+`~/.local/share/containers`, `~/.local/share/Trash`, `~/.npm`, `~/.rustup`, `~/.cargo/registry`,
+`~/go/pkg`, `~/snap`, `~/.m2` and `~/.var`, and stops at 8 directory levels, 200,000 entries, 2,000
+matching files or 3 seconds. When it stops early, `scrim run` says so: files beyond the bound are not
+hidden. Project files the scan read in the working directory are not hidden by these patterns: a file
+with values is overlaid, one without stays readable. Setting `run.fs-view-hide` replaces the whole
+list, so keep the default entries you want.
+
+The working directory and every directory above it, up to `/`, are checked directly before the walk,
+whatever its bounds: every dotenv file in them (`.env`, `.env.*`, `*.env`, `.envrc`, not their
+examples) and every file matching a pattern is hidden. A `.env` in a parent directory, which many
+tools read, is never readable because the walk stopped early.
+
+Patterns may also be absolute, `/srv/app/.env` or `/opt/**/.env`. A `**` pattern is walked from the
+directories before its first wildcard, with the same bounds as the home walk, and needs at least one
+such directory: `/**/.env` and `/*/**/.env` are refused, since they would walk the whole filesystem.
+A negation applies to absolute matches when it is absolute itself or starts with `**/`. Like the other
+entries, absolute patterns are read when `scrim run` starts.
+
+The namespace view hides a file at any path. The home mirror only changes what `HOME` leads to: it
+covers the files under `$HOME` (for tools that go through `HOME`), and `scrim run` lists the ones
+outside it (a `.env` above the home directory, an absolute pattern under `/srv`) as not covered.
 
 What replaces a hidden ssh key: scrim's ssh-agent. Each private key the view hides under `~/.ssh` is
 served to the session through `SSH_AUTH_SOCK`, signed by `scrim run` outside the view after a policy
@@ -339,9 +569,16 @@ maps only your uid and gid, so the agent keeps your identity and file ownership.
 mount tree private (nothing propagates to the host), then for each covered path that exists, in
 `$HOME` and in the password-database home:
 
-- bind-mounts the profile's generated file from the session directory over it, or
+- bind-mounts the profile's generated file from the session directory over it,
+- bind-mounts the copy of a [project file](#the-overlay) over it, read-only, or
 - bind-mounts an empty file or directory with mode 0000, read-only, over it, so `cat` fails with
   "Permission denied".
+
+Before it executes the agent, the helper starts the keeper: a process that stays in the session's
+namespaces, detached from the agent, and mounts a covered path's cover again when `scrim run` sees
+the path replaced outside the session (see [The overlay](#the-overlay)). This applies to every
+covered path, not only project files: `aws configure` rewriting `~/.aws/credentials` outside the
+session no longer exposes the new file.
 
 It then drops every capability, sets `no_new_privs` and executes the agent in place (same process ID,
 so the session stays bound to it). The agent cannot unmount the view, and the kernel locks the mounts
@@ -364,7 +601,11 @@ Not covered by the namespace view:
   namespace. Use `run.fs-view: home` for sessions that need them.
 - Services outside the session (`systemd --user`, D-Bus, ssh to localhost, a container engine's
   daemon) run outside the view and can read the real files on the agent's behalf.
-- A covered path created after the session started is not covered.
+  `run.network: proxy-only` masks their sockets; see [Agent network](#agent-network).
+- A path that matches `run.fs-view-hide` but is created after the session started is not covered.
+  A project file is, at the next rescan.
+- A covered path replaced outside the session is readable for up to half a second, until the keeper
+  covers it again.
 
 The session directory, with the generated profile files, the credential helper links in
 `<session-dir>/bin` and their target (the scrim executable), stays reachable in both views: it lives
@@ -564,6 +805,9 @@ What fails under `proxy-only`, by design:
   ([ssh-agent.md](ssh-agent.md#your-own-keys)).
 - Editor CLIs that talk to a running editor (`code`, `nvr`, `emacsclient`).
 - Rootless podman inside the session, for the reasons in [Namespace view](#namespace-view-linux).
+- Reaching a server the agent starts from outside the session: `npm run dev` listens on the
+  namespace's own loopback, which your browser cannot reach, and a local database or container on
+  the host is not reachable from the session. Set `run.network: open` for such sessions.
 
 `scrim run` refuses to start the agent (status 125) in `proxy-only` mode when:
 
@@ -603,7 +847,11 @@ Ubuntu 23.10 and later it needs the scrim binary's AppArmor profile too
 `scrim status` shows it under "Agent network (scrim run)", and `scrim doctor` checks it
 (`run-network`): a failure when `run.network` is `proxy-only` and the host cannot create the
 namespace, and a passing note when it is `open` that says whether `proxy-only` would work here. The
-default is `open` for compatibility; it may change to `proxy-only` in a later release.
+default is `open`; `proxy-only` changes what works in a session (below), so it is opt-in.
+
+With the [overlay](#the-overlay) active and the network `open`, `scrim run` says so before the agent
+starts: a command in the session can still have a service outside it (a container engine, `systemd
+--user`, D-Bus) read the real project files for it, and `run.network: proxy-only` closes that.
 
 ## Failing closed
 

@@ -122,6 +122,12 @@ type Plan struct {
 	// Project names the secret values found in project files and
 	// registered for redaction (`<file>:<line> <key>`, never a value).
 	Project []string `json:"project,omitempty"`
+	// Overlay lists the project files shown to the agent with placeholders
+	// and, for each key, where its value is injected (names only).
+	Overlay []OverlayFile `json:"overlay,omitempty"`
+	// Protections says which protections the session has and which it does
+	// not, one line each, printed before the agent starts.
+	Protections []string `json:"protections,omitempty"`
 	// Warnings are shown before the agent starts.
 	Warnings []string `json:"warnings,omitempty"`
 	// FSView is the session filesystem view (package fsview).

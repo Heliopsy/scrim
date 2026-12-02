@@ -3,7 +3,6 @@
 package projectscan
 
 import (
-	"bytes"
 	"crypto/subtle"
 	"errors"
 	"fmt"
@@ -27,7 +26,7 @@ func (f Finding) Decoded() bool { return f.decoded }
 func (r *Result) Movable() []Finding {
 	var out []Finding
 	for _, f := range r.Findings {
-		if !f.decoded {
+		if !f.decoded && !f.mask {
 			out = append(out, f)
 		}
 	}
@@ -59,11 +58,10 @@ func Replace(dir string, f Finding, text string) error {
 	defer buf.Wipe()
 	var out []byte
 	err = buf.Expose(func(b []byte) error {
-		ls, le, ok := lineBounds(b, f.Line)
-		if !ok || ls+f.end > le {
+		if f.end > len(b) || f.start > f.end {
 			return ErrChanged
 		}
-		at := b[ls+f.start : ls+f.end]
+		at := b[f.start:f.end]
 		same := false
 		_ = f.Value.Expose(func(v []byte) error {
 			same = subtle.ConstantTimeCompare(at, v) == 1
@@ -73,9 +71,9 @@ func Replace(dir string, f Finding, text string) error {
 			return ErrChanged
 		}
 		out = make([]byte, 0, len(b)-len(at)+len(text))
-		out = append(out, b[:ls+f.start]...)
+		out = append(out, b[:f.start]...)
 		out = append(out, text...)
-		out = append(out, b[ls+f.end:]...)
+		out = append(out, b[f.end:]...)
 		return nil
 	})
 	defer secret.WipeBytes(out)
@@ -99,23 +97,4 @@ func Replace(dir string, f Finding, text string) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), p)
-}
-
-// lineBounds returns the byte range of line n (1-based) without its newline.
-func lineBounds(b []byte, n int) (start, end int, ok bool) {
-	for i := 1; i < n; i++ {
-		j := bytes.IndexByte(b[start:], '\n')
-		if j < 0 {
-			return 0, 0, false
-		}
-		start += j + 1
-	}
-	if start > len(b) {
-		return 0, 0, false
-	}
-	end = len(b)
-	if j := bytes.IndexByte(b[start:], '\n'); j >= 0 {
-		end = start + j
-	}
-	return start, end, true
 }

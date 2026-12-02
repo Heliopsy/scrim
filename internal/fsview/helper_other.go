@@ -15,6 +15,7 @@ import (
 const (
 	HelperName = "scrim-fsview"
 	ProbeName  = "scrim-fsview-probe"
+	KeeperName = "scrim-fsview-keeper"
 )
 
 // Main does nothing: there is no namespace helper on this platform.
@@ -43,6 +44,9 @@ func (*Launch) Listeners() []Listener { return nil }
 
 // Started is never reached.
 func (*Launch) Started() error { return nil }
+
+// Ensure is never reached.
+func (*Launch) Ensure([]Entry) error { return errors.New("the namespace filesystem view needs Linux") }
 
 // Close does nothing.
 func (*Launch) Close() {}

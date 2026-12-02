@@ -580,3 +580,30 @@ func TestRulesFromMap(t *testing.T) {
 		t.Fatalf("default: %+v %v", def, err)
 	}
 }
+
+// TestSessionRootIsTheMinterOnly: the scrim run that minted a session is its
+// root; the agent and what it starts are not, and neither is a new process
+// that reused the root's PID.
+func TestSessionRootIsTheMinterOnly(t *testing.T) {
+	procs := machine()
+	mgr, _ := newManager(t, procs)
+	ctx := context.Background()
+	m, err := mgr.Mint(ctx, peerID("dev", 1000, 200), MintRequest{Name: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := expose(t, m.Token)
+	for pid, want := range map[int32]bool{200: true, 201: false, 202: false} {
+		id, err := mgr.Verify(ctx, Peer{UID: 1000, PID: pid}, tok)
+		if err != nil {
+			t.Fatalf("pid %d: %v", pid, err)
+		}
+		if id.SessionRoot != want {
+			t.Errorf("pid %d: SessionRoot = %v, want %v", pid, id.SessionRoot, want)
+		}
+	}
+	procs.set(Proc{PID: 200, PPID: 100, Start: 99})
+	if id, err := mgr.Verify(ctx, Peer{UID: 1000, PID: 200}, tok); err == nil && id.SessionRoot {
+		t.Error("a process that reused the root's PID counts as the root")
+	}
+}

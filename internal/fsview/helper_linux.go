@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -31,6 +32,9 @@ import (
 const (
 	HelperName = "scrim-fsview"
 	ProbeName  = "scrim-fsview-probe"
+	// KeeperName is the process that stays in the session's namespaces to
+	// cover a path again after it was replaced outside the session.
+	KeeperName = "scrim-fsview-keeper"
 )
 
 // Status bytes on the helper's status pipe: ready is written just before
@@ -48,6 +52,10 @@ const (
 	fdSpec   = 3
 	fdStatus = 4
 	fdNet    = 5
+	// fdKeep, present with a view, is the keeper's end of its channel to
+	// scrim run; the keeper gets it as descriptor 3.
+	fdKeep     = 6
+	fdKeeperIn = 3
 )
 
 // probeNetArg asks the probe to check the network namespace as well.
@@ -62,13 +70,34 @@ type spec struct {
 	Args    []string `json:"args"`
 	Mounts  []mount  `json:"mounts"`
 	Network *Network `json:"network,omitempty"`
+	// KeepDir, set with a view, starts the keeper; it mounts only sources
+	// inside this directory.
+	KeepDir string `json:"keep_dir,omitempty"`
 }
 
+// mount is one bind mount of the namespace view.
 type mount struct {
 	Source string `json:"source"`
 	Target string `json:"target"`
-	// ReadOnly remounts the bind read-only (hidden paths).
+	// ReadOnly remounts the bind read-only (hidden paths, overlays).
 	ReadOnly bool `json:"read_only,omitempty"`
+}
+
+// mounts turns entries into the mounts of the namespace view: the
+// replacement, or the hidden file or directory, over each target.
+func (p *Plan) mounts(entries []Entry) []mount {
+	out := make([]mount, 0, len(entries))
+	for _, e := range entries {
+		m := mount{Source: e.Source, Target: e.Target, ReadOnly: e.ReadOnly}
+		if e.Hidden() {
+			m.Source, m.ReadOnly = filepath.Join(p.dir, hiddenFile), true
+			if e.Dir {
+				m.Source = filepath.Join(p.dir, hiddenDir)
+			}
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 // Main runs the helper when this process was started as one, and never
@@ -79,6 +108,8 @@ func Main() {
 		os.Exit(helper())
 	case ProbeName:
 		os.Exit(probe())
+	case KeeperName:
+		os.Exit(keeper())
 	}
 }
 
@@ -142,26 +173,14 @@ func helper() int {
 		return fail("making the session's mount tree private failed: %v", err)
 	}
 	for _, m := range s.Mounts {
-		if err := unix.Mount(m.Source, m.Target, "", unix.MS_BIND, ""); err != nil {
-			return fail("mounting the session's view over %s failed: %v", m.Target, err)
+		if err := bindMount(m); err != nil {
+			return fail("%v", err)
 		}
-		if m.ReadOnly {
-			// Keep the flags the kernel locked (nosuid, nodev, ...) and
-			// add rdonly.
-			flags := uintptr(0)
-			var st unix.Statfs_t
-			if err := unix.Statfs(m.Target, &st); err == nil {
-				for stf, msf := range map[int64]uintptr{unix.ST_NOSUID: unix.MS_NOSUID, unix.ST_NODEV: unix.MS_NODEV,
-					unix.ST_NOEXEC: unix.MS_NOEXEC, unix.ST_NOATIME: unix.MS_NOATIME, unix.ST_NODIRATIME: unix.MS_NODIRATIME,
-					unix.ST_RELATIME: unix.MS_RELATIME} {
-					if st.Flags&stf != 0 {
-						flags |= msf
-					}
-				}
-			}
-			if err := unix.Mount("", m.Target, "", unix.MS_REMOUNT|unix.MS_BIND|unix.MS_RDONLY|flags, ""); err != nil {
-				return fail("making the hidden %s read-only failed: %v", m.Target, err)
-			}
+	}
+	if s.KeepDir != "" {
+		// startKeeper closes the helper's end: the agent never inherits it.
+		if err := startKeeper(s.KeepDir); err != nil {
+			return fail("starting the filesystem view's keeper failed: %v", err)
 		}
 	}
 	if s.Network != nil {
@@ -184,6 +203,179 @@ func helper() int {
 	err = unix.Exec(s.Path, s.Args, os.Environ())
 	// The ready byte is already written; a second message follows it.
 	return fail("starting %s failed: %v", s.Args[0], err)
+}
+
+// bindMount mounts m.Source over m.Target, read-only when m asks.
+func bindMount(m mount) error {
+	if err := unix.Mount(m.Source, m.Target, "", unix.MS_BIND, ""); err != nil {
+		return fmt.Errorf("mounting the session's view over %s failed: %w", m.Target, err)
+	}
+	if !m.ReadOnly {
+		return nil
+	}
+	// Keep the flags the kernel locked (nosuid, nodev, ...) and add rdonly.
+	flags := uintptr(0)
+	var st unix.Statfs_t
+	if err := unix.Statfs(m.Target, &st); err == nil {
+		for stf, msf := range map[int64]uintptr{unix.ST_NOSUID: unix.MS_NOSUID, unix.ST_NODEV: unix.MS_NODEV,
+			unix.ST_NOEXEC: unix.MS_NOEXEC, unix.ST_NOATIME: unix.MS_NOATIME, unix.ST_NODIRATIME: unix.MS_NODIRATIME,
+			unix.ST_RELATIME: unix.MS_RELATIME} {
+			if st.Flags&stf != 0 {
+				flags |= msf
+			}
+		}
+	}
+	if err := unix.Mount("", m.Target, "", unix.MS_REMOUNT|unix.MS_BIND|unix.MS_RDONLY|flags, ""); err != nil {
+		return fmt.Errorf("making %s read-only in the session's view failed: %w", m.Target, err)
+	}
+	return nil
+}
+
+// The keeper (specs/credential-injection "Covered paths replaced outside the
+// session"). A file renamed over a covered path outside the session, as an
+// editor saves, or deleted and created again, detaches the session's mount
+// on it: the kernel removes mounts on a dentry that is unlinked in another
+// mount namespace, and the session would read the new real file. The keeper
+// stays in the session's user and mount namespaces with CAP_SYS_ADMIN there
+// and mounts the cover again when scrim run asks. It runs detached from the
+// agent (its own session, reparented away from the agent), its standard
+// streams are /dev/null, it is not dumpable, and the agent cannot ptrace it
+// (it holds a capability the agent does not); its channel is held by it and
+// scrim run only. When the channel closes it exits.
+
+// keepRequest asks the keeper to make sure each mount covers its target.
+type keepRequest struct {
+	Mounts []mount `json:"mounts"`
+}
+
+// keepReply says which mounts failed.
+type keepReply struct {
+	Errors []string `json:"errors,omitempty"`
+}
+
+// startKeeper starts the keeper in the helper's namespaces, detached: the
+// first keeper process starts the second and exits, so the agent (which
+// replaces the helper) never has it as a child.
+func startKeeper(dir string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(exe, "detach", dir) //nolint:gosec // scrim's own executable
+	cmd.Args[0] = KeeperName
+	keep := os.NewFile(fdKeep, "keep")
+	if keep == nil {
+		return errors.New("the keeper's channel is missing")
+	}
+	defer func() { _ = keep.Close() }()
+	// The keeper must hold nothing else of the helper's: the status pipe
+	// held open would keep scrim run waiting for the agent's start.
+	closeOnExecExcept(fdKeep)
+	cmd.Env = []string{}
+	cmd.ExtraFiles = []*os.File{keep}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	return cmd.Run()
+}
+
+// closeOnExecExcept marks every descriptor above stderr close-on-exec,
+// except keep.
+func closeOnExecExcept(keep int) {
+	des, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		return
+	}
+	for _, de := range des {
+		fd, err := strconv.Atoi(de.Name())
+		if err != nil || fd <= 2 || fd == keep {
+			continue
+		}
+		unix.CloseOnExec(fd)
+	}
+}
+
+func keeper() int {
+	if len(os.Args) != 3 {
+		return 2
+	}
+	switch os.Args[1] {
+	case "detach":
+		exe, err := os.Executable()
+		if err != nil {
+			return 1
+		}
+		cmd := exec.Command(exe, "serve", os.Args[2]) //nolint:gosec // scrim's own executable
+		cmd.Args[0] = KeeperName
+		cmd.Env = []string{}
+		closeOnExecExcept(fdKeeperIn)
+		cmd.ExtraFiles = []*os.File{os.NewFile(fdKeeperIn, "keep")}
+		if err := cmd.Start(); err != nil {
+			return 1
+		}
+		_ = cmd.Process.Release()
+		return 0
+	case "serve":
+		_ = unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0)
+		_ = unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
+		serveKeeper(fdKeeperIn, os.Args[2])
+		return 0
+	}
+	return 2
+}
+
+func serveKeeper(fd int, dir string) {
+	buf := make([]byte, 1<<20)
+	for {
+		n, err := unix.Read(fd, buf)
+		if err == unix.EINTR {
+			continue
+		}
+		if err != nil || n == 0 {
+			return
+		}
+		var req keepRequest
+		var reply keepReply
+		if err := json.Unmarshal(buf[:n], &req); err != nil {
+			reply.Errors = append(reply.Errors, "malformed request")
+		}
+		for _, m := range req.Mounts {
+			if err := ensure(m, dir); err != nil {
+				reply.Errors = append(reply.Errors, err.Error())
+			}
+		}
+		out, _ := json.Marshal(reply)
+		if _, err := unix.Write(fd, out); err != nil {
+			return
+		}
+	}
+}
+
+// ensure mounts m again unless its target already shows its source. A
+// target that does not exist has nothing to cover.
+func ensure(m mount, dir string) error {
+	src := filepath.Clean(m.Source)
+	if !filepath.IsAbs(src) || !strings.HasPrefix(src, filepath.Clean(dir)+string(filepath.Separator)) {
+		return fmt.Errorf("%s: source outside the view's directory", m.Target)
+	}
+	var ss, ts unix.Stat_t
+	if err := unix.Stat(src, &ss); err != nil {
+		return fmt.Errorf("%s: %w", m.Target, err)
+	}
+	if err := unix.Stat(m.Target, &ts); err != nil {
+		return nil //nolint:nilerr // gone: nothing to cover
+	}
+	if ss.Dev == ts.Dev && ss.Ino == ts.Ino {
+		return nil
+	}
+	if (ss.Mode&unix.S_IFMT == unix.S_IFDIR) != (ts.Mode&unix.S_IFMT == unix.S_IFDIR) {
+		// A directory where a file was, or the other way round: cover it
+		// with the matching hidden kind instead of failing open.
+		hidden := filepath.Join(filepath.Clean(dir), hiddenFile)
+		if ts.Mode&unix.S_IFMT == unix.S_IFDIR {
+			hidden = filepath.Join(filepath.Clean(dir), hiddenDir)
+		}
+		return bindMount(mount{Source: hidden, Target: m.Target, ReadOnly: true})
+	}
+	return bindMount(m)
 }
 
 // network sets up the agent's network namespace: the launcher sockets
@@ -402,6 +594,8 @@ func sysProcAttr(withNet bool) *syscall.SysProcAttr {
 type Launch struct {
 	spec, status *os.File // the parent's ends
 	net          *os.File // the parent's end of fdNet, with a network
+	keep         *os.File // the parent's end of the keeper's channel, with a view
+	plan         *Plan
 	child        []*os.File
 	listeners    []Listener
 }
@@ -419,19 +613,9 @@ func Wrap(cmd *exec.Cmd, exe string, p *Plan, n *Network) (*Launch, error) {
 		p = nil
 	}
 	s := spec{Path: cmd.Path, Args: cmd.Args, Network: n}
-	var entries []Entry
 	if p != nil {
-		entries = p.Entries
-	}
-	for _, e := range entries {
-		m := mount{Source: e.Source, Target: e.Target}
-		if e.Hidden() {
-			m.Source, m.ReadOnly = filepath.Join(p.dir, hiddenFile), true
-			if e.Dir {
-				m.Source = filepath.Join(p.dir, hiddenDir)
-			}
-		}
-		s.Mounts = append(s.Mounts, m)
+		s.Mounts = p.mounts(p.Entries)
+		s.KeepDir = p.dir
 	}
 	data, err := json.Marshal(s)
 	if err != nil {
@@ -460,6 +644,23 @@ func Wrap(cmd *exec.Cmd, exe string, p *Plan, n *Network) (*Launch, error) {
 		}
 		l.net = os.NewFile(uintptr(fds[0]), "net")
 		l.child = append(l.child, os.NewFile(uintptr(fds[1]), "net-child"))
+	}
+	if p != nil {
+		if n == nil {
+			l.child = append(l.child, nil) // no fdNet
+		}
+		fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, 0)
+		if err != nil {
+			l.Close()
+			return nil, fmt.Errorf("creating the keeper's channel failed: %w", err)
+		}
+		if err := unix.SetNonblock(fds[1], false); err != nil {
+			l.Close()
+			return nil, err
+		}
+		l.keep = os.NewFile(uintptr(fds[0]), "keep")
+		l.plan = p
+		l.child = append(l.child, os.NewFile(uintptr(fds[1]), "keep-child"))
 	}
 	go func() {
 		_, _ = specW.Write(data)
@@ -546,9 +747,42 @@ func (l *Launch) receive() error {
 // namespace, valid after Started returned nil. Close closes them.
 func (l *Launch) Listeners() []Listener { return l.listeners }
 
+// Ensure asks the keeper to cover each entry's target again if it no longer
+// shows the view (it was replaced outside the session), and waits for the
+// answer. It fails when the session has no keeper or the keeper is gone.
+func (l *Launch) Ensure(entries []Entry) error {
+	if l.keep == nil || l.plan == nil {
+		return errors.New("the session's view has no keeper")
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	data, err := json.Marshal(keepRequest{Mounts: l.plan.mounts(entries)})
+	if err != nil {
+		return err
+	}
+	_ = l.keep.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := l.keep.Write(data); err != nil {
+		return fmt.Errorf("the filesystem view's keeper is gone: %w", err)
+	}
+	buf := make([]byte, 64*1024)
+	n, err := l.keep.Read(buf)
+	if err != nil {
+		return fmt.Errorf("the filesystem view's keeper did not answer: %w", err)
+	}
+	var reply keepReply
+	if err := json.Unmarshal(buf[:n], &reply); err != nil {
+		return errors.New("the filesystem view's keeper sent a malformed answer")
+	}
+	if len(reply.Errors) > 0 {
+		return errors.New(strings.Join(reply.Errors, "; "))
+	}
+	return nil
+}
+
 // Close releases the descriptors and closes the listeners.
 func (l *Launch) Close() {
-	for _, f := range append(l.child, l.spec, l.status, l.net) {
+	for _, f := range append(l.child, l.spec, l.status, l.net, l.keep) {
 		if f != nil {
 			_ = f.Close()
 		}

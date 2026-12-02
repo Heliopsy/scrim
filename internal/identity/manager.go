@@ -234,8 +234,13 @@ func (m *Manager) Verify(ctx context.Context, peer Peer, token []byte) (Identity
 	if !in {
 		return refuse(RefusedWrongTree)
 	}
+	root := false
+	if peer.PID == s.Root.PID {
+		p, err := m.procs.Lookup(peer.PID)
+		root = err == nil && p.Start == s.Root.Start
+	}
 	return Identity{
-		Agent: s.Agent, Source: SourceSession, Peer: peer,
+		Agent: s.Agent, Source: SourceSession, Peer: peer, SessionRoot: root,
 		SessionID: s.ID, SessionName: s.Name, ExpiresAt: s.ExpiresAt,
 		Scopes: slices.Clone(s.Scopes), Labels: maps.Clone(s.Labels),
 	}, nil

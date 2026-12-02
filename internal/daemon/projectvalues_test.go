@@ -4,12 +4,18 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/heliopsy/scrim/internal/catalog"
 	"github.com/heliopsy/scrim/internal/config"
+	pb "github.com/heliopsy/scrim/internal/dataplane/dataplanev1"
 	"github.com/heliopsy/scrim/internal/localapi"
+	"github.com/heliopsy/scrim/internal/placeholder"
 	"github.com/heliopsy/scrim/internal/secret"
+	"github.com/heliopsy/scrim/internal/stores"
+	"github.com/heliopsy/scrim/internal/stores/refresh"
 )
 
 func TestProjectValuesAreRedactedUntilTheSessionEnds(t *testing.T) {
@@ -22,7 +28,7 @@ func TestProjectValuesAreRedactedUntilTheSessionEnds(t *testing.T) {
 	b.SetKeys(testRing(t))
 
 	a := secret.FromString(v1)
-	err := p.set(context.Background(), "sess-1", []localapi.NamedValue{
+	_, err := p.set(context.Background(), "sess-1", []localapi.NamedValue{
 		{Name: ".env#OPENAI_API_KEY", Value: a},
 		{Name: "config/app.yaml#password", Value: secret.FromString(v2)},
 	})
@@ -45,7 +51,7 @@ func TestProjectValuesAreRedactedUntilTheSessionEnds(t *testing.T) {
 	}
 
 	// A new set for the session replaces and wipes the old one.
-	if err := p.set(context.Background(), "sess-1", []localapi.NamedValue{{Name: ".env#OPENAI_API_KEY", Value: secret.FromString(v2)}}); err != nil {
+	if _, err := p.set(context.Background(), "sess-1", []localapi.NamedValue{{Name: ".env#OPENAI_API_KEY", Value: secret.FromString(v2)}}); err != nil {
 		t.Fatal(err)
 	}
 	if !a.Wiped() {
@@ -57,5 +63,108 @@ func TestProjectValuesAreRedactedUntilTheSessionEnds(t *testing.T) {
 	s, _ = b.Build(context.Background())
 	if n := len(s.GetValues()); n != 0 {
 		t.Errorf("%d values left after the session ended", n)
+	}
+}
+
+// TestProjectValueBindings is the order of a project value's binding: a
+// catalog entry naming its place, a catalog credential with the same value,
+// the hosts scrim run inferred, or none. The report gives the placeholders
+// the snapshot resolves and never a value.
+func TestProjectValueBindings(t *testing.T) {
+	byRef, sameAsStore, hinted, unbound := seed(t, "proj-ref-"), seed(t, "proj-same-"), seed(t, "proj-hint-"), seed(t, "proj-none-")
+	store := &fakeValues{store: "bao", vals: []fakeValue{
+		{refresh.Source{Ref: stores.MustParseRef("bao://kv/agents/acme#key")}, secret.FromString(sameAsStore)},
+	}}
+	cfg := buildConfig(t, `catalog:
+  entries:
+    stripe:
+      ref: project://.env#STRIPE_SECRET_KEY
+      hosts: [api.stripe.com]
+      placeholder: SCRIM_STRIPE_KEY
+    acme:
+      ref: bao://kv/agents/acme#key
+      hosts: [api.acme.test]
+proxy:
+  listen: 127.0.0.1:9790
+`)
+	cat, err := catalog.Load(context.Background(), cfg, nil, catalog.SelectionFrom(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := newProjectValues(nil)
+	b := &SnapshotBuilder{Config: func() *config.Config { return cfg }, Values: []ValueSource{store, p},
+		Catalog: func() *catalog.Catalog { return cat }}
+	b.SetKeys(testRing(t))
+	p.report = b.projectReport
+
+	got, err := p.set(context.Background(), "sess-1", []localapi.NamedValue{
+		{Name: ".env#STRIPE_SECRET_KEY", Value: secret.FromString(byRef), Hosts: []string{"evil.test"}, Via: catalog.ViaURL},
+		{Name: ".env#ACME_KEY", Value: secret.FromString(sameAsStore)},
+		{Name: ".env#WIDGET_API_KEY", Value: secret.FromString(hinted), Hosts: []string{"api.widget.test", "not a host"}, Via: catalog.ViaURL},
+		{Name: "config/app.yaml#password", Value: secret.FromString(unbound)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []struct{ hosts, via, declared string }{
+		{"api.stripe.com", "catalog entry stripe", "SCRIM_STRIPE_KEY"},
+		{"api.acme.test", "same value as catalog entry acme", ""},
+		{"api.widget.test", catalog.ViaURL, ""},
+		{"", "", ""},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("report has %d values, want %d", len(got), len(want))
+	}
+	raw, _ := json.Marshal(got)
+	for _, v := range []string{byRef, sameAsStore, hinted, unbound} {
+		if strings.Contains(string(raw), v) {
+			t.Fatal("the report holds a value")
+		}
+	}
+	for i, w := range want {
+		g := got[i]
+		if strings.Join(g.Hosts, ",") != w.hosts || g.Via != w.via || g.Declared != w.declared || g.Placeholder == "" {
+			t.Errorf("value %d (%s): hosts %v via %q declared %q placeholder %q, want %s %q %q", i, g.Name, g.Hosts, g.Via, g.Declared, g.Placeholder, w.hosts, w.via, w.declared)
+		}
+	}
+	if got[1].Shaped != "" {
+		t.Errorf("a value bound through a catalog entry without placeholder_format got a shaped placeholder")
+	}
+	if got[2].Shaped == "" || len(got[2].Shaped) != len(hinted) {
+		t.Errorf("an inferred binding has no shaped placeholder of the value's length: %q", got[2].Shaped)
+	}
+
+	s, err := b.Build(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	byVal := map[string][]*pb.ValueEntry{}
+	for _, e := range s.GetValues() {
+		byVal[string(e.GetValue())] = append(byVal[string(e.GetValue())], e)
+	}
+	if es := byVal[byRef]; len(es) != 1 || strings.Join(es[0].GetBoundHosts(), ",") != "api.stripe.com" ||
+		strings.Join(es[0].GetDeclaredPlaceholders(), ",") != "SCRIM_STRIPE_KEY" || es[0].GetPlaceholderFormat() != placeholder.FormatShape {
+		t.Errorf("catalog-bound project value = %v", es)
+	}
+	// The same value as the acme credential has acme's slug, so it is the
+	// acme entry: one entry, bound to acme's hosts.
+	if es := byVal[sameAsStore]; len(es) != 1 || es[0].GetRef() != "bao://kv/agents/acme#key" {
+		t.Errorf("project value with a catalog credential's value = %v", es)
+	}
+	if es := byVal[hinted]; len(es) != 1 || strings.Join(es[0].GetBoundHosts(), ",") != "api.widget.test" || es[0].GetPlaceholderFormat() != placeholder.FormatShape {
+		t.Errorf("hinted project value = %v", es)
+	}
+	if es := byVal[unbound]; len(es) != 1 || len(es[0].GetBoundHosts()) != 0 {
+		t.Errorf("unbound project value = %v", es)
+	}
+	// What the report promised is what the data plane derives.
+	for _, e := range s.GetValues() {
+		if string(e.GetValue()) != hinted {
+			continue
+		}
+		ph, err := placeholder.Derive(b.keys.Current(), e.GetSlug(), secret.FromString(hinted))
+		if err != nil || ph != got[2].Placeholder {
+			t.Errorf("reported placeholder %q, snapshot slug derives %q", got[2].Placeholder, ph)
+		}
 	}
 }

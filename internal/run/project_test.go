@@ -4,6 +4,8 @@ package run
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -23,19 +25,30 @@ type registry struct {
 	fail  error
 }
 
-func (r *registry) set(_ context.Context, _ string, values []localapi.NamedValue) error {
+// set records the values and answers as the daemon does: a placeholder
+// per value (a digest of it, as the real one is an HMAC) and the hinted
+// hosts as its binding.
+func (r *registry) set(_ context.Context, _ string, values []localapi.NamedValue) ([]localapi.RegisteredValue, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	m := map[string]string{}
+	var out []localapi.RegisteredValue
 	for _, v := range values {
-		_ = v.Value.Expose(func(b []byte) error { m[v.Name] = string(b); return nil })
+		rv := localapi.RegisteredValue{Name: v.Name, Hosts: v.Hosts, Via: v.Via}
+		_ = v.Value.Expose(func(b []byte) error {
+			m[v.Name] = string(b)
+			sum := sha256.Sum256(b)
+			rv.Placeholder = "\u27e6scrim:project:01" + hex.EncodeToString(sum[:8]) + "\u27e7"
+			return nil
+		})
 		v.Value.Wipe()
+		out = append(out, rv)
 	}
 	if r.fail != nil {
-		return r.fail
+		return nil, r.fail
 	}
 	r.calls = append(r.calls, m)
-	return nil
+	return out, nil
 }
 
 func (r *registry) snapshot() []map[string]string {
@@ -100,5 +113,40 @@ func TestRunRefusesWhenProjectValuesCannotBeRegistered(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); err == nil {
 		t.Error("the agent started although its project values were not registered")
+	}
+}
+
+// TestAgentCannotRegisterValues: the agent holds the session token, but
+// registering project values (and so learning or changing their bindings)
+// is the scrim run process's alone. The agent's call is refused and the
+// daemon never sees its value; scrim run's own registration went through.
+func TestAgentCannotRegisterValues(t *testing.T) {
+	h := newHarness(t, true)
+	reg := &registry{}
+	h.api.API.SessionValues = reg.set
+	work := t.TempDir()
+	key, guess := leak.Generate(leak.KindAPIKey), leak.Generate(leak.KindPassword)
+	if err := os.WriteFile(filepath.Join(work, ".env"), []byte("OPENAI_API_KEY="+key.Value()+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb syncBuf
+	err := Run(context.Background(), Options{
+		Command: []string{selfAgent(t)}, Environ: baseEnv(t, envAgent+"=register", "TEST_GUESS="+guess.Value()),
+		Dir: work, Daemon: h.daemon(), Stdout: &out, Stderr: &errb, RuntimeDir: t.TempDir(), ScanProject: true,
+	})
+	if err != nil {
+		t.Fatalf("run: %v\nstderr: %s", err, errb.String())
+	}
+	if !strings.Contains(out.String(), "register=forbidden") {
+		t.Errorf("the agent's registration was not refused: %q", out.String())
+	}
+	calls := reg.snapshot()
+	if len(calls) != 1 || calls[0][".env#OPENAI_API_KEY"] != key.Value() {
+		t.Fatalf("registrations = %d, want scrim run's one", len(calls))
+	}
+	for _, c := range calls {
+		if _, ok := c[".env#GUESSED_PASSWORD"]; ok {
+			t.Error("the agent's value reached the daemon")
+		}
 	}
 }
