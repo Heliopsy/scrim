@@ -57,6 +57,7 @@ With no rules file and `policy.default: deny`, scrim does this:
 | credential injection (`inject`) | injected for an identified agent, toward a host the credential is bound to | the built-in rule `builtin.inject-bound` |
 | signing with your own ssh keys in a `scrim run` session (`ssh.sign`, `ssh.source == "user"`) | allowed, for any host | the built-in rule `builtin.user-ssh-keys` ([ssh-agent.md](ssh-agent.md#your-own-keys)) |
 | everything else (store writes, generation, grants, agent tools) | denied | `policy.default` |
+| an agent's own tool call, from scrim's PreToolUse hook (`tool.call`) | runs | the default decision never stops a tool call; only a deny rule, or an ask rule that is not approved, refuses it ([approvals.md](approvals.md#tool-call-approvals)) |
 
 ### The built-in injection rule
 
@@ -104,12 +105,12 @@ makes it an ask rule; `off` removes it. Catalog `ssh_key` entries are not covere
 
 | Variable | Type | Fields |
 | --- | --- | --- |
-| `op` | string | `llm.forward`, `inject`, `restore`, `store.read`, `store.write`, `secret.gen`, `grant`, `exec`, `mcp.tool`, `secret.ask`, `ssh.sign`, `database.auth` |
+| `op` | string | `llm.forward`, `inject`, `restore`, `store.read`, `store.write`, `secret.gen`, `grant`, `exec`, `mcp.tool`, `secret.ask`, `ssh.sign`, `database.auth`, `tool.call` |
 | `agent` | object | `id`, `kind` (`peer`, `session`, `k8s`, `mtls`, empty when unknown), `known` (bool), `session`, `labels` (map) |
 | `secret` | object | `ref`, `name` (catalog name), `store`, `class`, `labels` (map, see [Labels from stores](#labels-from-stores)) |
 | `provider` | string | `anthropic`, `openai`, `gemini`, ... |
 | `dest` | object | `host`, `method`, `path` |
-| `tool` | object | `name`, `command` |
+| `tool` | object | `name`, `command`; for `tool.call` also `server` and `input` (`input.command`, `input.path`), see below |
 | `ssh` | object | `kind` (`userauth`, `sshsig`, `list`), `user`, `namespace`, `key`, `host_key` (SHA256 fingerprints), `source` (`catalog` or `user`); set for `ssh.sign` only, see [ssh-agent.md](ssh-agent.md) |
 | `now` | timestamp | request time |
 
@@ -118,6 +119,17 @@ For `database.auth` (the database proxies and the read-only database tool, see
 or `query`, `dest.path` is `/<database name>`, `tool.name` is `database-proxy` or `database_query`
 and `tool.command` the kind (`postgres`, `mysql`). A placeholder the tool binds is decided as
 `inject` toward the database host with `tool.name == "database_query"`.
+
+For `tool.call` (an agent's own tool call, sent by its PreToolUse hook before the tool runs, see
+[approvals.md](approvals.md#tool-call-approvals)), `tool.name` is the tool as the agent names it
+(`Bash`, `Edit`, `apply_patch`, `mcp__github__create_issue`), `tool.server` the MCP server of an
+`mcp__<server>__<tool>` name, `tool.input.command` the command of a shell tool and
+`tool.input.path` the file of a file tool. `tool.command` is empty. The data plane redacts all four
+before the rules see them, so a known value in a command is its placeholder, and a rule cannot test
+for a value. The data plane never decides `tool.call` itself; a rule that reads `tool.server` or
+`tool.input` without testing `op` is sent to the control plane for every operation it could match,
+so start tool rules with `op == "tool.call"`. Try one with
+`scrim policy eval --op tool.call --tool Bash --tool-input-command "git push origin main"`.
 
 Agent attributes come from the transport (socket peer, session token, service account token,
 certificate), never from request content. Identity sources put what they know into `agent.labels`
@@ -220,6 +232,27 @@ grant covers that host ([ssh-agent.md](ssh-agent.md)):
     op == "ssh.sign" && secret.name == "deploy" && ssh.kind == "userauth" &&
     ssh.user == "git" && dest.host == "github.com"
   grant: {ttl: 15m, scope: host}
+```
+
+Agent tool calls: pushes to protected branches ask, recursive deletes are refused, and the
+`billing` MCP server needs a human ([approvals.md](approvals.md#tool-call-approvals) has more):
+
+```yaml
+- name: push-protected
+  decision: ask
+  when: >-
+    op == "tool.call" && tool.name == "Bash" &&
+    tool.input.command.matches("git push( .*)? (origin )?(main|master|release/[^ ]+)( |$)")
+- name: no-rm-rf
+  decision: deny
+  reason: Recursive deletes are not allowed
+  when: op == "tool.call" && tool.input.command.matches("(^|[;&| ])rm -[a-zA-Z]*r[a-zA-Z]*f")
+- name: billing-mcp
+  decision: ask
+  when: op == "tool.call" && tool.server == "billing"
+- name: no-etc-writes
+  decision: deny
+  when: op == "tool.call" && tool.name in ["Write", "Edit", "apply_patch"] && tool.input.path.glob("/etc/**")
 ```
 
 Allow with a duration: the first allowed read leaves a grant behind, visible in `scrim grants list`

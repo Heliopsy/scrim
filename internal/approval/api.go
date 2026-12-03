@@ -53,6 +53,10 @@ type ApprovalView struct { //nolint:revive // the name is part of the API packag
 
 	// SSH is what an ssh-agent signature is for (action ssh.sign).
 	SSH *policy.SSHRequest `json:"ssh,omitempty"`
+	// ToolServer and ToolInput describe an agent's tool call (action
+	// tool.call), redacted.
+	ToolServer string            `json:"tool_server,omitempty"`
+	ToolInput  *policy.ToolInput `json:"tool_input,omitempty"`
 }
 
 // ViewOf converts an approval for the API.
@@ -70,6 +74,11 @@ func ViewOf(a *state.Approval) ApprovalView {
 		ssh := a.Request.SSH
 		v.SSH = &ssh
 	}
+	if a.Request.ToolInput != (policy.ToolInput{}) {
+		in := a.Request.ToolInput
+		v.ToolInput = &in
+	}
+	v.ToolServer = a.Request.ToolServer
 	if a.GrantTTL > 0 {
 		v.GrantTTL = a.GrantTTL.String()
 	}

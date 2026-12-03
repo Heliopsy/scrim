@@ -217,6 +217,121 @@ scrim deny <id> --reason "not during the freeze"
 `--ttl` is capped at the rule's `grant.max_ttl` and `grants.max-ttl`; the output says when it was.
 The operator's name comes from the admin connection and is recorded as the approver.
 
+## Tool-call approvals
+
+Approvals are not only for secrets. With scrim's PreToolUse hook installed, every tool call Claude
+Code or Codex is about to make goes to scrim's policy first, as the operation `tool.call`. A rule can
+deny the call or hold it for an approval, through the same approval flow, notifiers and timeout as a
+secret's use.
+
+```sh
+scrim install --hooks                  # PreToolUse, PostToolUse and UserPromptSubmit hooks
+scrim install --hooks --fail-closed    # the same, but deny tool calls scrim cannot decide
+```
+
+[interception.md](interception.md#6-hooks-only) lists the files and handlers install writes. The
+hook (`scrim hooks run --event PreToolUse`) sends four things to the local API
+(`POST /v1/tool-calls`): the tool name, the MCP server of an `mcp__<server>__<tool>` tool, the
+`command` of a shell tool and the file path of a file tool (`file_path`, `notebook_path`, `path`, or
+the first file of a Codex `apply_patch`). File contents, an edit's old and new text and other
+arguments are not sent.
+
+### Rules
+
+The data plane redacts those fields before anything else happens, so rules, approvals, audit entries
+and notifications see the command with placeholders where it held a known value. Rules match on
+`tool.name`, `tool.server`, `tool.input.command` and `tool.input.path`
+([policy.md](policy.md#what-a-rule-can-see)):
+
+```yaml
+rules:
+  - name: push-protected
+    decision: ask
+    reason: Pushes to protected branches need a human
+    when: >-
+      op == "tool.call" && tool.name == "Bash" &&
+      tool.input.command.matches("git push( .*)? (origin )?(main|master|release/[^ ]+)( |$)")
+    approval: {timeout: 5m}
+
+  - name: no-rm-rf
+    decision: deny
+    reason: Recursive deletes are not allowed
+    when: op == "tool.call" && tool.input.command.matches("(^|[;&| ])rm -[a-zA-Z]*r[a-zA-Z]*f")
+
+  - name: cluster-changes
+    decision: ask
+    reason: Cluster and infrastructure changes need a human
+    when: >-
+      op == "tool.call" &&
+      ["kubectl", "helm", "terraform"].exists(c, tool.input.command.startsWith(c + " ")) &&
+      ["apply", "delete", "install", "upgrade", "uninstall", "destroy"].exists(v, tool.input.command.contains(" " + v))
+
+  - name: billing-mcp
+    decision: ask
+    reason: The billing MCP server moves money
+    when: op == "tool.call" && tool.server == "billing"
+```
+
+These match the command as text. They catch the commands an agent usually writes, not a command
+written to get around them (`sh -c "$(echo cm0gLXJm | base64 -d)"`); for that, deny the tool or
+the server instead.
+
+How a call is decided:
+
+| Rules | Call |
+| --- | --- |
+| no rule matches | runs: the default decision never stops a tool call, so installing the hook without tool rules changes nothing |
+| an allow rule | runs |
+| a deny rule | refused; the agent shows the model the rule and its reason |
+| an ask rule | held until the approval settles: approved runs, denied or timed out is refused with the rule's reason |
+
+A rule without an `op` condition applies to tool calls too: `!agent.known` denying unknown callers
+also denies their tool calls. Start tool rules with `op == "tool.call"`, and other broad rules with
+`op != "tool.call"` where they should not reach tool calls.
+
+Approving a tool call releases that one call. No grant is created, since a tool call names no
+secret, so the next matching call asks again. Break-glass deny-all leaves calls the rules let
+through alone and refuses an ask, because no approval can be raised while it is on.
+
+An allowed call gets no answer from the hook, so the agent's own permission settings still apply:
+scrim's rules take calls away and never grant one the agent would have asked the user about. The
+hook never answers `ask`, which Codex does not support and which would let the terminal user approve
+in scrim's place.
+
+### Who the caller is
+
+Under `scrim run`, the hook inherits `SCRIM_SESSION_TOKEN` and `SCRIM_API_SOCKET` from the session,
+so the call is decided as that session (`agent.kind == "session"`, `agent.session`). Outside a
+session the hook connects as the local user, who is decided as the agent identity the user is
+mapped to (`agent.kind == "peer"`), or as an unknown caller (`agent.known == false`) when the user
+is mapped to none. The tool call is decided either way, so a rule can single out unknown callers.
+A session token scrim refuses (the session ended or was revoked) denies the call.
+
+The hook is the only route: it decides nothing itself and there is no route through the local API
+that settles an approval. Tool-call approvals are decided like every other one, with
+`scrim approve`, the admin API or a decision link, never by the agent whose call is held.
+
+### When scrim cannot decide
+
+| Situation | Default | `--fail-closed` |
+| --- | --- | --- |
+| scrim not running, configuration not loadable, the call cannot be redacted | the call runs; the user sees a "could not check" message | denied with the reason |
+| an ask still pending when the hook's wait ends (10 minutes) | denied | denied |
+| the session token refused | denied | denied |
+| the hook cannot start or the agent's hook timeout passes | the call runs | Claude Code: blocked (`onFailure: "block"`); Codex: runs, Codex has no such setting |
+
+`--fail-closed` goes in the hook command of the agents installed with it, so one machine can have a
+strict agent and a lenient one. An approval timeout above 10 minutes is cut to 10 for tool calls:
+the agents give the hook 11 minutes before they treat it as failed.
+
+### Notifications and audit
+
+A held call is an approval like any other: `scrim approvals list` shows it with the action
+`tool.call`, and the admin API returns `tool_server` and `tool_input` (`command`, `path`). Notifiers
+get the tool, MCP server, command and file, each cut to 512 bytes; the webhook sends it as
+`capability_type: command`. Every decision is audited with the tool, the redacted command and path,
+the agent CLI and how many values were redacted. None of them ever holds a value the redactor knows.
+
 ## Just-in-time grants
 
 Approving an ask creates a grant. So does an allow rule with `grant.ttl` ("allow with a duration").

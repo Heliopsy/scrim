@@ -140,6 +140,9 @@ type Installer struct {
 	ClaudeConfigDir, CodexHome string
 	// HookExecutable is the scrim binary the hooks run.
 	HookExecutable string
+	// HooksFailClosed installs the PreToolUse hook so that a tool call
+	// scrim cannot decide is denied rather than let through with a warning.
+	HooksFailClosed bool
 	// Managed are the endpoints managed settings pin.
 	Managed ManagedOptions
 

@@ -59,7 +59,7 @@ var (
 //	secret   policy.RuleSecret  the secret reference and metadata
 //	provider string             the model provider, if any
 //	dest     policy.RuleDest    host, method, path
-//	tool     policy.RuleTool    tool name and command
+//	tool     policy.RuleTool    tool name, command, MCP server and input
 //	ssh      policy.RuleSSH     ssh-agent signature details
 //	now      timestamp          request time
 //
@@ -77,6 +77,7 @@ func newEnv() (*cel.Env, error) {
 			reflect.TypeFor[RuleSecret](),
 			reflect.TypeFor[RuleDest](),
 			reflect.TypeFor[RuleTool](),
+			reflect.TypeFor[RuleToolInput](),
 			reflect.TypeFor[RuleSSH](),
 			ext.ParseStructTags(true),
 		),

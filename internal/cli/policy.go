@@ -117,6 +117,9 @@ func (Commands) Policy(e *Env) *cobra.Command {
 	f.StringVar(&r.path, "path", "", "request path")
 	f.StringVar(&r.tool, "tool", "", "tool name")
 	f.StringVar(&r.command, "command", "", "command")
+	f.StringVar(&r.server, "tool-server", "", "MCP server of an agent's tool call (op tool.call)")
+	f.StringVar(&r.input.Command, "tool-input-command", "", "shell command of an agent's tool call (op tool.call)")
+	f.StringVar(&r.input.Path, "tool-input-path", "", "file path of an agent's tool call (op tool.call)")
 
 	snapshot := &cobra.Command{
 		Use:   "snapshot [rules-file]",
@@ -137,10 +140,11 @@ func (Commands) Policy(e *Env) *cobra.Command {
 }
 
 type evalFlags struct {
-	op, agent, kind, ref, name, class, provider, host, method, path, tool, command string
-	labels, slabels                                                                map[string]string
-	label                                                                          []string
-	ssh                                                                            policy.SSHRequest
+	op, agent, kind, ref, name, class, provider, host, method, path, tool, command, server string
+	labels, slabels                                                                        map[string]string
+	label                                                                                  []string
+	ssh                                                                                    policy.SSHRequest
+	input                                                                                  policy.ToolInput
 }
 
 // vectorFile is the JSON request format of `policy eval --request`, the same
@@ -168,7 +172,8 @@ func (r *evalFlags) request(file string) (policy.Request, error) {
 		r.op, r.agent, r.kind, r.labels = v.Op, v.Agent.ID, v.Agent.Kind, v.Agent.Labels
 		r.ref, r.name, r.class, r.slabels = v.Secret.Ref, v.Secret.Name, v.Secret.Class, v.Secret.Labels
 		r.provider, r.host, r.method, r.path = v.Provider, v.Dest.Host, v.Dest.Method, v.Dest.Path
-		r.tool, r.command = v.Tool.Name, v.Tool.Command
+		r.tool, r.command, r.server = v.Tool.Name, v.Tool.Command, v.Tool.Server
+		r.input = policy.ToolInput(v.Tool.Input)
 		r.ssh = policy.SSHRequest(v.SSH)
 	}
 	for _, kv := range r.label {
@@ -186,7 +191,7 @@ func (r *evalFlags) request(file string) (policy.Request, error) {
 		Agent:  policy.Agent{ID: r.agent, Kind: policy.IdentityKind(r.kind), Labels: r.labels},
 		Name:   r.name, SecretClass: r.class, SecretLabels: r.slabels,
 		Provider: r.provider, Host: r.host, Method: r.method, Path: r.path, Tool: r.tool, Command: r.command,
-		SSH: r.ssh,
+		ToolServer: r.server, ToolInput: r.input, SSH: r.ssh,
 	}
 	if r.agent == "" {
 		req.Agent.Kind = policy.IdentityUnknown

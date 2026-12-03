@@ -24,7 +24,7 @@ const userSettings = `{
 `
 
 func TestMergeAndRemoveHooksKeepTheUsersSettings(t *testing.T) {
-	merged, err := MergeHooks([]byte(userSettings), "/opt/scrim it's/scrim", AgentClaude)
+	merged, err := MergeHooks([]byte(userSettings), "/opt/scrim it's/scrim", AgentClaude, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,21 +38,21 @@ func TestMergeAndRemoveHooksKeepTheUsersSettings(t *testing.T) {
 	if strings.Index(s, `"theme"`) > strings.Index(s, `"hooks"`) || strings.Index(s, `"hooks"`) > strings.Index(s, `"permissions"`) {
 		t.Fatalf("key order changed:\n%s", s)
 	}
-	if c := HookCommand("/opt/scrim it's/scrim", AgentClaude, "PostToolUse"); c != `'/opt/scrim it'\''s/scrim' hooks run --agent claude --event PostToolUse # scrim-hook` {
+	if c := HookCommand("/opt/scrim it's/scrim", AgentClaude, "PostToolUse", false); c != `'/opt/scrim it'\''s/scrim' hooks run --agent claude --event PostToolUse # scrim-hook` {
 		t.Fatalf("command not quoted for sh: %s", c)
 	}
-	if want, _ := json.Marshal(HookCommand("/opt/scrim it's/scrim", AgentClaude, "PostToolUse")); !strings.Contains(s, string(want)) {
+	if want, _ := json.Marshal(HookCommand("/opt/scrim it's/scrim", AgentClaude, "PostToolUse", false)); !strings.Contains(s, string(want)) {
 		t.Fatalf("hook command missing:\n%s", s)
 	}
 	if !strings.Contains(s, `"onFailure": "block"`) {
 		t.Fatalf("the prompt hook does not block on failure:\n%s", s)
 	}
 	// Merging again replaces scrim's handlers instead of adding more.
-	again, err := MergeHooks(merged, "/usr/local/bin/scrim", AgentClaude)
+	again, err := MergeHooks(merged, "/usr/local/bin/scrim", AgentClaude, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(string(again), HookMarker); n != 2 || strings.Contains(string(again), "/opt/scrim") {
+	if n := strings.Count(string(again), HookMarker); n != len(HookEvents) || strings.Contains(string(again), "/opt/scrim") {
 		t.Fatalf("second merge left %d scrim handlers:\n%s", n, again)
 	}
 
@@ -71,15 +71,63 @@ func TestMergeAndRemoveHooksKeepTheUsersSettings(t *testing.T) {
 		t.Fatalf("remove did not restore the settings:\n%s", back)
 	}
 
-	fresh, err := MergeHooks(nil, "/usr/local/bin/scrim", AgentCodex)
+	fresh, err := MergeHooks(nil, "/usr/local/bin/scrim", AgentCodex, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, _, empty, _ := RemoveHooks(fresh); !empty {
 		t.Fatal("a file holding only scrim's hooks is not reported empty after removal")
 	}
-	if _, err := MergeHooks([]byte(`[1]`), "/s", AgentClaude); err == nil {
+	if _, err := MergeHooks([]byte(`[1]`), "/s", AgentClaude, false); err == nil {
 		t.Fatal("a non-object settings file was accepted")
+	}
+}
+
+// TestPreToolUseHook: the PreToolUse hook matches every tool, gets the long
+// timeout an approval needs, and only with --fail-closed carries the flag
+// (and, for Claude Code, blocks when it cannot run).
+func TestPreToolUseHook(t *testing.T) {
+	type handler struct {
+		Command   string `json:"command"`
+		Timeout   int    `json:"timeout"`
+		OnFailure string `json:"onFailure"`
+	}
+	type group struct {
+		Matcher string    `json:"matcher"`
+		Hooks   []handler `json:"hooks"`
+	}
+	for _, tc := range []struct {
+		agent      string
+		failClosed bool
+		onFailure  string
+	}{
+		{AgentClaude, false, ""}, {AgentClaude, true, "block"}, {AgentCodex, false, ""}, {AgentCodex, true, ""},
+	} {
+		doc, err := MergeHooks(nil, "/usr/local/bin/scrim", tc.agent, tc.failClosed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var f struct {
+			Hooks map[string][]group `json:"hooks"`
+		}
+		if err := json.Unmarshal(doc, &f); err != nil {
+			t.Fatal(err)
+		}
+		g := f.Hooks["PreToolUse"]
+		if len(g) != 1 || g[0].Matcher != "*" || len(g[0].Hooks) != 1 {
+			t.Fatalf("%s: PreToolUse groups %+v", tc.agent, g)
+		}
+		h := g[0].Hooks[0]
+		want := "'/usr/local/bin/scrim' hooks run --agent " + tc.agent + " --event PreToolUse "
+		if tc.failClosed {
+			want += FailClosedFlag + " "
+		}
+		if h.Command != want+HookMarker || h.Timeout != ToolHookTimeout || h.OnFailure != tc.onFailure {
+			t.Errorf("%s fail-closed %v: handler %+v", tc.agent, tc.failClosed, h)
+		}
+		if tc.failClosed && strings.Contains(string(doc), "PostToolUse "+FailClosedFlag) {
+			t.Errorf("%s: --fail-closed reached another event:\n%s", tc.agent, doc)
+		}
 	}
 }
 

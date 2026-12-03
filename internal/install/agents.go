@@ -56,6 +56,12 @@ const (
 	HookMarker = "# scrim-hook"
 	// HookTimeout is the hook timeout in seconds, for both agents.
 	HookTimeout = 30
+	// ToolHookTimeout is the PreToolUse hook timeout in seconds: the hook
+	// may wait for an approval (localapi.MaxToolCallWait) and answers
+	// before this.
+	ToolHookTimeout = 660
+	// FailClosedFlag is added to the PreToolUse command by --fail-closed.
+	FailClosedFlag = "--fail-closed"
 )
 
 // Agents with an agent-side mode.
@@ -65,12 +71,13 @@ const (
 )
 
 // HookEvents are the events scrim's hook runs on.
-var HookEvents = []string{"PostToolUse", "UserPromptSubmit"}
+var HookEvents = []string{"PreToolUse", "PostToolUse", "UserPromptSubmit"}
 
 // What each agent-side mode covers and does not, for `scrim status` and
 // `scrim doctor` (docs/interception.md, methods 6 and the add-on).
 var (
 	HooksCovers = []string{
+		"tool calls are decided by scrim's tool rules before they run (op tool.call: deny, or ask for an approval)",
 		"tool results (Claude Code: replaced by the redacted result; Codex: blocked, the redacted result sent as the hook's reason)",
 		"prompts holding a known value are blocked before they are sent",
 	}
@@ -151,23 +158,34 @@ func tomlString(s string) string {
 }
 
 // HookCommand is the shell command an agent runs for event: the scrim
-// binary, quoted for sh, then HookMarker.
-func HookCommand(scrim, agent, event string) string {
-	return shellQuote(scrim) + " hooks run --agent " + agent + " --event " + event + " " + HookMarker
+// binary, quoted for sh, then HookMarker. failClosed adds FailClosedFlag
+// to the PreToolUse command.
+func HookCommand(scrim, agent, event string, failClosed bool) string {
+	c := shellQuote(scrim) + " hooks run --agent " + agent + " --event " + event + " "
+	if failClosed && event == "PreToolUse" {
+		c += FailClosedFlag + " "
+	}
+	return c + HookMarker
 }
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // hookGroup is the matcher group scrim adds for event.
-func hookGroup(scrim, agent, event string) map[string]any {
-	h := map[string]any{"type": "command", "command": HookCommand(scrim, agent, event), "timeout": HookTimeout}
-	if agent == AgentClaude && event == "UserPromptSubmit" {
-		// A prompt check that cannot run blocks the prompt (Claude Code
-		// v2.1.295 or later; older versions ignore the field).
+func hookGroup(scrim, agent, event string, failClosed bool) map[string]any {
+	timeout := HookTimeout
+	if event == "PreToolUse" {
+		timeout = ToolHookTimeout
+	}
+	h := map[string]any{"type": "command", "command": HookCommand(scrim, agent, event, failClosed), "timeout": timeout}
+	if agent == AgentClaude && (event == "UserPromptSubmit" || (event == "PreToolUse" && failClosed)) {
+		// A prompt check, or a fail-closed tool check, that cannot run
+		// (does not start, times out) blocks (Claude Code v2.1.295 or
+		// later; older versions ignore the field). Codex has no such
+		// setting: a hook that cannot run lets the call through.
 		h["onFailure"] = "block"
 	}
 	g := map[string]any{"hooks": []any{h}}
-	if event == "PostToolUse" {
+	if event == "PostToolUse" || event == "PreToolUse" {
 		g["matcher"] = "*"
 	}
 	return g
@@ -291,7 +309,8 @@ func withoutOurs(groups []any) ([]any, bool) {
 // settings.json or Codex's hooks.json; both keep hooks under a top-level
 // "hooks" object) with scrim's hooks for agent installed: any handler of
 // scrim's already there is replaced, everything else is kept in order.
-func MergeHooks(doc []byte, scrim, agent string) ([]byte, error) {
+// failClosed installs the PreToolUse hook with FailClosedFlag.
+func MergeHooks(doc []byte, scrim, agent string, failClosed bool) ([]byte, error) {
 	o, err := parseObject(doc)
 	if err != nil {
 		return nil, err
@@ -308,7 +327,7 @@ func MergeHooks(doc []byte, scrim, agent string) ([]byte, error) {
 			}
 		}
 		groups, _ = withoutOurs(groups)
-		groups = append(groups, hookGroup(scrim, agent, ev))
+		groups = append(groups, hookGroup(scrim, agent, ev, failClosed))
 		raw, err := json.Marshal(groups)
 		if err != nil {
 			return nil, err
@@ -432,7 +451,7 @@ func (in *Installer) hooksFile(path, agent string) error {
 	if err != nil && !created {
 		return fmt.Errorf("install: %w", err)
 	}
-	next, err := MergeHooks(cur, in.HookExecutable, agent)
+	next, err := MergeHooks(cur, in.HookExecutable, agent, in.HooksFailClosed)
 	if err != nil {
 		return fmt.Errorf("install: %s: %w; fix the file and run install again", path, err)
 	}
@@ -445,9 +464,13 @@ func (in *Installer) hooksFile(path, agent string) error {
 	if bytes.Equal(cur, next) && in.recorded(e) {
 		return nil
 	}
-	desc := fmt.Sprintf("add scrim's %s hooks for %s to %s", strings.Join(HookEvents, " and "), agent, path)
+	events := strings.Join(HookEvents, ", ")
+	if in.HooksFailClosed {
+		events += " (fail closed)"
+	}
+	desc := fmt.Sprintf("add scrim's %s hooks for %s to %s", events, agent, path)
 	if created {
-		desc = fmt.Sprintf("write %s with scrim's %s hooks for %s", path, strings.Join(HookEvents, " and "), agent)
+		desc = fmt.Sprintf("write %s with scrim's %s hooks for %s", path, events, agent)
 	}
 	return in.change(desc, e, func() error {
 		mode := fs.FileMode(0o600)

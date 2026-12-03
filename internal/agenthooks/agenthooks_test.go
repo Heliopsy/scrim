@@ -49,10 +49,17 @@ func postInput(t *testing.T, resp any) []byte {
 	return b
 }
 
+// redactOnly is an API whose tool-call decisions are never asked for.
+type redactOnly struct{ Redactor }
+
+func (redactOnly) ToolCall(context.Context, localapi.ToolCallInput) (localapi.ToolCallOutput, error) {
+	return localapi.ToolCallOutput{}, errors.New("not a tool call test")
+}
+
 func run(t *testing.T, agent, event string, in []byte, r Redactor) (string, error) {
 	t.Helper()
 	var out bytes.Buffer
-	err := Run(context.Background(), agent, event, bytes.NewReader(in), &out, r)
+	err := Run(context.Background(), Call{Agent: agent, Event: event}, bytes.NewReader(in), &out, redactOnly{r})
 	return out.String(), err
 }
 

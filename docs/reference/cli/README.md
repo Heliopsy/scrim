@@ -57,7 +57,7 @@ scrim [flags] [command]
 | [`scrim grants`](grants.md#scrim-grants) | List and revoke just-in-time grants |
 | [`scrim grants list`](grants.md#scrim-grants-list) | List active grants |
 | [`scrim grants revoke`](grants.md#scrim-grants-revoke) | Revoke a grant at once |
-| [`scrim hooks`](hooks.md#scrim-hooks) | Agent hooks that redact tool results and check prompts (installed by scrim install --hooks) |
+| [`scrim hooks`](hooks.md#scrim-hooks) | Agent hooks that decide tool calls, redact tool results and check prompts (installed by scrim install --hooks) |
 | [`scrim hooks run`](hooks.md#scrim-hooks-run) | Handle one hook call: the agent's hook JSON on standard input, the answer on standard output |
 | [`scrim install`](install.md#scrim-install) | Run scrim as a service: a systemd user unit, a hardened system unit, or a podman Quadlet container |
 | [`scrim mcp`](mcp.md#scrim-mcp) | Serve the agent tools over MCP (stdio) |

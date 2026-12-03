@@ -68,6 +68,7 @@ import (
 	"github.com/heliopsy/scrim/internal/stores"
 	"github.com/heliopsy/scrim/internal/stores/refresh"
 	"github.com/heliopsy/scrim/internal/stores/storeconfig"
+	"github.com/heliopsy/scrim/internal/toolcall"
 	"github.com/heliopsy/scrim/internal/version"
 )
 
@@ -521,6 +522,7 @@ func Start(ctx context.Context, o Options) (_ *Daemon, err error) {
 	d.addrs.AgentAPI, d.addrs.EntryPage = d.runtime.Socket, d.runtime.EntryURL
 	d.runtime.SetEndpoints(d.agentEndpoints)
 	d.runtime.SetRedactor(d.redact)
+	d.runtime.SetToolCalls(toolcall.Decider{Gate: pp.Gate, Redact: d.redact}.Decide)
 	if err := d.wireExec(pp.Gate); err != nil {
 		d.runtime.Close()
 		return nil, err

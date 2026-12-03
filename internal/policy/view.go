@@ -49,6 +49,18 @@ type RuleDest struct {
 type RuleTool struct {
 	Name    string `cel:"name" json:"name,omitempty"`
 	Command string `cel:"command" json:"command,omitempty"`
+	// Server is the MCP server of an agent's MCP tool call (op tool.call).
+	Server string `cel:"server" json:"server,omitempty"`
+	// Input summarises an agent's tool call arguments (op tool.call),
+	// redacted.
+	Input RuleToolInput `cel:"input" json:"input,omitzero"`
+}
+
+// RuleToolInput is `tool.input` in a rule: the redacted command of a shell
+// tool and the path of a file tool. Empty for other operations.
+type RuleToolInput struct {
+	Command string `cel:"command" json:"command,omitempty"`
+	Path    string `cel:"path" json:"path,omitempty"`
 }
 
 // RuleSSH is `ssh` in a rule: what scrim's ssh-agent parsed from a
@@ -100,9 +112,10 @@ func newView(r *Request) view {
 		},
 		provider: r.Provider,
 		dest:     RuleDest{Host: r.Host, Method: r.Method, Path: r.Path},
-		tool:     RuleTool{Name: r.Tool, Command: r.Command},
-		ssh:      RuleSSH(r.SSH),
-		now:      r.Time,
+		tool: RuleTool{Name: r.Tool, Command: r.Command, Server: r.ToolServer,
+			Input: RuleToolInput(r.ToolInput)},
+		ssh: RuleSSH(r.SSH),
+		now: r.Time,
 	}
 	if !r.Ref.IsZero() {
 		v.secret.Ref = r.Ref.String()

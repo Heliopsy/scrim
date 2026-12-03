@@ -14,10 +14,20 @@
 // only block in both agents: a prompt holding a known value is refused, with
 // the redacted prompt shown to the user.
 //
-// The hook fails closed where the agent lets it: when scrim cannot redact,
-// a tool result is withheld and a prompt is blocked. Nothing here prints a
-// value: what reaches standard output is the redactor's output or a fixed
-// message.
+// PreToolUse runs before each tool call (specs/policy-approvals "Agent tool
+// calls are decided by tool rules"). The hook sends the tool name, the MCP
+// server, a shell tool's command and a file tool's path to the local API,
+// which redacts them and decides the call with scrim's rules, holding it
+// for an approval when a rule asks. A denied call gets the agent's deny
+// answer with the reason; an allowed one gets no answer, so the agent's own
+// permission settings still apply. When scrim cannot decide, the hook lets
+// the call through with a warning, or denies it when installed with
+// --fail-closed.
+//
+// The redaction hooks fail closed where the agent lets them: when scrim
+// cannot redact, a tool result is withheld and a prompt is blocked. Nothing
+// here prints a value: what reaches standard output is the redactor's
+// output, a decision of scrim's or a fixed message.
 package agenthooks
 
 import (
@@ -38,6 +48,7 @@ const (
 	AgentClaude = "claude"
 	AgentCodex  = "codex"
 
+	EventPreToolUse       = "PreToolUse"
 	EventPostToolUse      = "PostToolUse"
 	EventUserPromptSubmit = "UserPromptSubmit"
 )
@@ -46,7 +57,7 @@ const (
 var Agents = []string{AgentClaude, AgentCodex}
 
 // Events lists the events the hook is installed for.
-var Events = []string{EventPostToolUse, EventUserPromptSubmit}
+var Events = []string{EventPreToolUse, EventPostToolUse, EventUserPromptSubmit}
 
 // Withheld replaces every string in a tool result scrim could not check.
 const Withheld = "[withheld by scrim: the tool result could not be checked for secret values]"
@@ -62,6 +73,28 @@ type Redactor interface {
 	Redact(ctx context.Context, text []byte) (localapi.RedactOutput, error)
 }
 
+// ToolCaller decides tool calls; *localapi.Client implements it.
+type ToolCaller interface {
+	ToolCall(ctx context.Context, in localapi.ToolCallInput) (localapi.ToolCallOutput, error)
+}
+
+// API is what the hooks need of scrim's local API.
+type API interface {
+	Redactor
+	ToolCaller
+}
+
+// Call is one hook invocation.
+type Call struct {
+	// Agent is claude or codex.
+	Agent string
+	// Event is one of Events.
+	Event string
+	// FailClosed denies a tool call scrim cannot decide (PreToolUse);
+	// without it the call goes ahead with a warning.
+	FailClosed bool
+}
+
 // ErrBadInput is returned for hook input that is not the agent's JSON. The
 // caller exits 2, which the agents treat as a hook error.
 var ErrBadInput = errors.New("hook input is not the agent's hook JSON")
@@ -70,14 +103,16 @@ var ErrBadInput = errors.New("hook input is not the agent's hook JSON")
 type input struct {
 	Event        string          `json:"hook_event_name"`
 	ToolName     string          `json:"tool_name"`
+	ToolInput    json.RawMessage `json:"tool_input"`
 	ToolResponse json.RawMessage `json:"tool_response"`
 	Prompt       *string         `json:"prompt"`
 }
 
-// Run reads one hook invocation of agent for event from in and writes the
-// answer, if any, to out. Writing nothing lets the agent go ahead
-// unchanged. in may hold secret values; the buffers read are wiped.
-func Run(ctx context.Context, agent, event string, in io.Reader, out io.Writer, r Redactor) error {
+// Run reads one hook invocation from in and writes the answer, if any, to
+// out. Writing nothing lets the agent go ahead unchanged. in may hold secret
+// values; the buffers read are wiped.
+func Run(ctx context.Context, c Call, in io.Reader, out io.Writer, r API) error {
+	agent, event := c.Agent, c.Event
 	if agent != AgentClaude && agent != AgentCodex {
 		return fmt.Errorf("unknown agent %q (claude, codex)", agent)
 	}
@@ -94,7 +129,13 @@ func Run(ctx context.Context, agent, event string, in io.Reader, out io.Writer, 
 		return fmt.Errorf("%w: the agent sent %s to the %s hook", ErrBadInput, hi.Event, event)
 	}
 	defer secret.WipeBytes(hi.ToolResponse)
+	defer secret.WipeBytes(hi.ToolInput)
 	switch event {
+	case EventPreToolUse:
+		if hi.ToolName == "" {
+			return fmt.Errorf("%w: no tool_name", ErrBadInput)
+		}
+		return preToolUse(ctx, c, hi, out, r)
 	case EventPostToolUse:
 		return postToolUse(ctx, agent, hi, out, r)
 	case EventUserPromptSubmit:

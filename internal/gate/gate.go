@@ -16,6 +16,11 @@
 // too: neither break-glass nor the default decision stops it, only a deny
 // rule or an ask rule that is not approved ([Gate.checkForward]).
 //
+// An agent's own tool call (`tool.call`, from its PreToolUse hook) is the
+// other exception: the default decision lets it through, so a scrim without
+// tool rules changes nothing; a deny rule refuses it and an ask rule holds
+// it for an approval ([Gate.checkToolCall]).
+//
 // Every outcome is audited. Errors always deny.
 package gate
 
@@ -155,8 +160,11 @@ func (g *Gate) withLabels(ctx context.Context, req policy.Request, o Options) (p
 }
 
 func (g *Gate) check(ctx context.Context, req policy.Request, o Options) Verdict {
-	if req.Action == policy.ActionForward {
+	switch req.Action {
+	case policy.ActionForward:
 		return g.checkForward(ctx, req, o)
+	case policy.ActionToolCall:
+		return g.checkToolCall(ctx, req, o)
 	}
 	if g.BreakGlass != nil && g.BreakGlass.Active() {
 		return Verdict{Status: Denied, Rule: "break-glass", Reason: breakglass.ErrActive.Error()}
@@ -211,6 +219,48 @@ func (g *Gate) checkForward(ctx context.Context, req policy.Request, o Options) 
 		}
 		return v
 	case policy.Ask:
+		return g.ask(ctx, req, d, o)
+	default:
+		return Verdict{Status: Denied, Rule: d.Rule, Reason: d.Reason}
+	}
+}
+
+// Reasons for tool calls (specs/policy-approvals "Agent tool calls are
+// decided by tool rules").
+const (
+	ReasonToolCallDefault    = "no tool rule matched; tool calls are not stopped by the default decision"
+	ReasonToolCallBreakGlass = "break-glass deny-all is active, so no approval can be raised for this tool call"
+)
+
+// checkToolCall decides an agent's own tool call (`tool.call`). Only rules
+// stop it: when no rule matches it goes ahead, whatever the default, so
+// installing the PreToolUse hook without tool rules changes nothing. A deny
+// rule denies, an allow rule allows, and an ask rule waits for an approval
+// like any other ask. Break-glass leaves calls no rule stops alone, but an
+// ask is denied, since no approval can be raised while it is engaged. No
+// grant is created: a tool call names no secret, so an approval releases
+// the one call.
+func (g *Gate) checkToolCall(ctx context.Context, req policy.Request, o Options) Verdict {
+	eng, glass := g.Engine, g.BreakGlass != nil && g.BreakGlass.Active()
+	if bg, ok := eng.(policy.BreakGlass); ok {
+		// The rules themselves: break-glass is applied below.
+		eng, glass = bg.Engine, glass || (bg.Active != nil && bg.Active())
+	}
+	d, err := eng.Decide(ctx, req)
+	if err != nil {
+		g.logErr("policy evaluation failed; denying", err)
+		return Verdict{Status: Denied, Rule: d.Rule, Reason: "policy evaluation failed"}
+	}
+	if d.Rule == policy.DefaultRule {
+		return Verdict{Status: Allowed, Rule: d.Rule, Reason: ReasonToolCallDefault}
+	}
+	switch d.Effect {
+	case policy.Allow:
+		return Verdict{Status: Allowed, Rule: d.Rule, Reason: d.Reason}
+	case policy.Ask:
+		if glass {
+			return Verdict{Status: Denied, Rule: d.Rule, Reason: ReasonToolCallBreakGlass}
+		}
 		return g.ask(ctx, req, d, o)
 	default:
 		return Verdict{Status: Denied, Rule: d.Rule, Reason: d.Reason}
