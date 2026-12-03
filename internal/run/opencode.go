@@ -83,9 +83,13 @@ var OpenCodePreset = &Preset{
 					env[name] = "{env:" + name + "}"
 				}
 			}
-			cfg["mcp"] = map[string]any{"scrim": map[string]any{
-				"type": "local", "command": []string{b.in.ScrimPath, "mcp"}, "enabled": true, "environment": env,
-			}}
+			servers := map[string]any{}
+			for _, m := range b.mcpServers() {
+				servers[m.name] = map[string]any{
+					"type": "local", "command": append([]string{b.in.ScrimPath}, m.args...), "enabled": true, "environment": env,
+				}
+			}
+			cfg["mcp"] = servers
 		}
 		ours, err := json.Marshal(cfg)
 		if err != nil {

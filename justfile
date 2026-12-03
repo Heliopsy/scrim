@@ -290,8 +290,9 @@ service-vm-test:
 service-transparent-test:
     test/service/transparent-test.sh
 
-# The exec broker running commands as exec.user, as root in a throwaway rootless podman container
-# (test/exec/separate-user.sh): the agent's user cannot read the command's environment.
+# The exec broker and the MCP server broker running their processes as exec.user, as root in
+# throwaway rootless podman containers (test/exec/separate-user.sh): the agent's user cannot read
+# the process's environment.
 exec-user-test:
     test/exec/separate-user.sh
 

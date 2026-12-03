@@ -130,10 +130,18 @@ var GeminiPreset = &Preset{
 					env[name] = "$" + name
 				}
 			}
-			ours["mcpServers"] = map[string]any{"scrim": map[string]any{
-				"command": b.in.ScrimPath, "args": []string{"mcp"}, "env": env,
-			}}
-			geminiAllowScrim(user)
+			servers := map[string]any{}
+			userServers, _ := user["mcpServers"].(map[string]any)
+			for _, m := range b.mcpServers() {
+				servers[m.name] = map[string]any{"command": b.in.ScrimPath, "args": m.args, "env": env}
+				if m.brokered && userServers != nil {
+					// Replaced, not merged: none of the user's own keys
+					// for a server of that name survive.
+					delete(userServers, m.name)
+				}
+				geminiAllow(user, m.name)
+			}
+			ours["mcpServers"] = servers
 		}
 		data, err := json.MarshalIndent(mergeJSON(user, ours), "", "  ")
 		if err != nil {
@@ -203,18 +211,19 @@ func geminiSelectedType(settings map[string]any) string {
 	return t
 }
 
-// geminiAllowScrim keeps scrim's MCP server usable when the user's settings
-// list the MCP servers allowed (mcp.allowed) or excluded (mcp.excluded).
-func geminiAllowScrim(settings map[string]any) {
+// geminiAllow keeps one of scrim's MCP servers (scrim mcp, or a brokered
+// server's bridge) usable when the user's settings list the MCP servers
+// allowed (mcp.allowed) or excluded (mcp.excluded).
+func geminiAllow(settings map[string]any, name string) {
 	mcp, ok := settings["mcp"].(map[string]any)
 	if !ok {
 		return
 	}
-	if list, ok := mcp["allowed"].([]any); ok && !slices.Contains(list, any("scrim")) {
-		mcp["allowed"] = append(list, "scrim")
+	if list, ok := mcp["allowed"].([]any); ok && !slices.Contains(list, any(name)) {
+		mcp["allowed"] = append(list, name)
 	}
 	if list, ok := mcp["excluded"].([]any); ok {
-		mcp["excluded"] = slices.DeleteFunc(list, func(v any) bool { return v == "scrim" })
+		mcp["excluded"] = slices.DeleteFunc(list, func(v any) bool { return v == name })
 	}
 }
 

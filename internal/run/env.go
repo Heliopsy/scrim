@@ -150,6 +150,9 @@ type Input struct {
 	MCP bool
 	// ScrimPath is the scrim executable the agent starts for MCP.
 	ScrimPath string
+	// Brokered names the brokered MCP servers (mcp.servers) registered
+	// with MCP, each as `scrim mcp bridge <name>`.
+	Brokered []string
 	// Placeholders are the declared catalog placeholders to export.
 	Placeholders []string
 	// Reserved reports names that must not be exported as placeholders

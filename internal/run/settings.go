@@ -23,10 +23,12 @@ var (
 
 	// MCP registers `scrim mcp` with agents that support it.
 	MCP = config.Register(config.Spec[bool]{
-		Key:         "run.mcp",
-		Default:     true,
-		Description: "Register scrim mcp with the agent for this session (Claude Code --mcp-config, Codex -c mcp_servers.scrim, OpenCode OPENCODE_CONFIG_CONTENT, Gemini CLI the session copy of its settings under GEMINI_CLI_HOME). Nothing is written to the agent's own configuration.",
-		Flag:        true,
+		Key:     "run.mcp",
+		Default: true,
+		Description: "Register scrim mcp with the agent for this session (Claude Code --mcp-config, Codex -c mcp_servers.scrim, OpenCode OPENCODE_CONFIG_CONTENT, " +
+			"Gemini CLI the session copy of its settings under GEMINI_CLI_HOME), and `scrim mcp bridge <name>` for each brokered server in mcp.servers. " +
+			"Nothing is written to the agent's own configuration.",
+		Flag: true,
 	})
 
 	// SSHAgent serves scrim's ssh-agent to the session.

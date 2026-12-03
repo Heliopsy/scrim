@@ -61,6 +61,7 @@ scrim [flags] [command]
 | [`scrim hooks run`](hooks.md#scrim-hooks-run) | Handle one hook call: the agent's hook JSON on standard input, the answer on standard output |
 | [`scrim install`](install.md#scrim-install) | Run scrim as a service: a systemd user unit, a hardened system unit, or a podman Quadlet container |
 | [`scrim mcp`](mcp.md#scrim-mcp) | Serve the agent tools over MCP (stdio) |
+| [`scrim mcp bridge`](mcp.md#scrim-mcp-bridge) | Relay stdio to a brokered MCP server scrim runs outside the session |
 | [`scrim policy`](policy.md#scrim-policy) | Check, evaluate and compile policy rules |
 | [`scrim policy check`](policy.md#scrim-policy-check) | Validate a rules file (default: policy.rules-file) |
 | [`scrim policy eval`](policy.md#scrim-policy-eval) | Evaluate one request against the rules and explain the decision |
@@ -273,9 +274,10 @@ Every command accepts these.
       --run-mcp[=true|false]                                Register scrim mcp with the agent for this session
                                                             (Claude Code --mcp-config, Codex -c mcp_servers.scrim,
                                                             OpenCode OPENCODE_CONFIG_CONTENT, Gemini CLI the
-                                                            session copy of its settings under GEMINI_CLI_HOME).
-                                                            Nothing is written to the agent's own configuration.
-                                                            (default true)
+                                                            session copy of its settings under GEMINI_CLI_HOME),
+                                                            and scrim mcp bridge <name> for each brokered server
+                                                            in mcp.servers. Nothing is written to the agent's own
+                                                            configuration. (default true)
       --run-network string                                  The agent's network under scrim run: open (the host's
                                                             network; proxy and base URL settings steer clients
                                                             that honour them through scrim) or proxy-only (Linux:
