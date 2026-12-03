@@ -1,0 +1,8 @@
+[pass] data-plane: ok
+[warn] run-fs-view: scrim run falls back to the home mirror: making the mount tree private: permission denied (AppArmor restricts unprivileged user namespaces (kernel.apparmor_restrict_unprivileged_userns=1), and no AppArmor profile allows them for /home/bob/.local/bin/scrim); tools that bypass HOME still read the real credential files
+       fix: sudo /home/bob/.local/bin/scrim install --apparmor (a profile that allows user namespaces for this binary only); or accept the gaps listed in `scrim status`
+[fail] run-network: run.network is proxy-only, but this host cannot give an agent a network namespace of its own: making the mount tree private: permission denied
+       fix: sudo /home/bob/.local/bin/scrim install --apparmor (a profile that allows user namespaces for this binary only); or set run.network: open
+[pass] state: ok
+
+1 check(s) failed, 1 warning(s)

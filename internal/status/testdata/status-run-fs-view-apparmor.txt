@@ -1,0 +1,38 @@
+scrim 0.1.0
+overall: DEGRADED (1 degraded, 0 weakened)
+
+Interception
+  none active
+
+Filesystem view (scrim run)
+  home (fallback: making the mount tree private: permission denied (AppArmor restricts unprivileged user namespaces (kernel.apparmor_restrict_unprivileged_userns=1), and no AppArmor profile allows them for /home/bob/.local/bin/scrim))
+    to get the namespace view: sudo /home/bob/.local/bin/scrim install --apparmor (a profile that allows user namespaces for this binary only)
+    not covered: tools that find the home directory through the password database instead of HOME (ssh) read the real files
+
+Agent network (scrim run)
+  REFUSED: run.network is proxy-only, but making the mount tree private: permission denied
+    to make proxy-only available: sudo /home/bob/.local/bin/scrim install --apparmor (a profile that allows user namespaces for this binary only)
+
+Protections
+  none
+
+Providers
+  none
+
+Stores
+  none
+
+State
+  memory, schema 0, healthy
+
+Audit sinks
+  none
+
+Data plane
+  running, pid 7, version unknown, up 0s, healthy
+
+Degraded
+  run-network: run.network is proxy-only and this host cannot create the agent's network namespace, so scrim run refuses to start agents: making the mount tree private: permission denied
+
+Weakened protections
+  none

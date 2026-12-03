@@ -164,7 +164,7 @@ var runNetworkProbe = func(ctx context.Context) fsview.Availability {
 func runNetworkStatus(ctx context.Context, cfg *config.Config) *status.RunNetwork {
 	req := agentrun.Network.Get(cfg)
 	a := runNetworkProbe(ctx)
-	return &status.RunNetwork{Requested: req, Available: a.Namespace, Reason: a.Reason, Gaps: agentrun.NetworkGaps(req)}
+	return &status.RunNetwork{Requested: req, Available: a.Namespace, Reason: a.Reason, Fix: a.Fix, Gaps: agentrun.NetworkGaps(req)}
 }
 
 // runViewStatus reports the filesystem view scrim run gives sessions on
@@ -178,10 +178,13 @@ func runViewStatus(ctx context.Context, cfg *config.Config) *status.RunView {
 	}
 	mode, fallback, err := fsview.Resolve(req, avail)
 	if err != nil {
-		v.Mode, v.Fallback = status.RunViewRefused, avail.Reason
+		v.Mode, v.Fallback, v.Fix = status.RunViewRefused, avail.Reason, avail.Fix
 		return v
 	}
 	v.Mode, v.Fallback, v.Gaps = mode, fallback, fsview.Gaps(mode)
+	if fallback != "" {
+		v.Fix = avail.Fix
+	}
 	return v
 }
 

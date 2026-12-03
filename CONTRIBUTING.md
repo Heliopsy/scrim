@@ -16,7 +16,8 @@ CI runs more than that. These jobs only run there, or need a recipe of their own
   audit sinks, ntfy, the end-to-end matrices (`just e2e-matrix <store>`), tool clients, tool
   profiles and agent CLIs, the Helm chart (`just helm-test`) and the chart and edge forwarder on
   kind;
-- the eBPF kernel and install tests in VMs (`just ebpf-vm-test`, `just ebpf-install-vm-test`);
+- the eBPF kernel and install tests and the Ubuntu AppArmor test in VMs (`just ebpf-vm-test`,
+  `just ebpf-install-vm-test`, `just apparmor-vm-test`);
 - the macOS and Windows builds and their tests;
 - pinned checksums (`just pin-sums-check`) and gitleaks;
 - the separate workflows: leak suite (`just leak`), fuzzing, OpenSpec, deploy examples, CodeQL

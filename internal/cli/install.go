@@ -57,6 +57,8 @@ type installFlags struct {
 	// agents and forwardProxy also pins the forward proxy.
 	hooks, managed, forwardProxy bool
 	agentNames                   []string
+	// apparmor writes the AppArmor profile for this binary only.
+	apparmor bool
 }
 
 // Install sets scrim up as a local service (specs/deployment "Local service
@@ -64,7 +66,7 @@ type installFlags struct {
 func (Commands) Install(e *Env) *cobra.Command {
 	var f installFlags
 	c := &cobra.Command{
-		Use:   "install (--user | --system | --quadlet [--system] | --hooks | --managed-settings)",
+		Use:   "install (--user | --system | --quadlet [--system] | --hooks | --managed-settings | --apparmor)",
 		Short: "Run scrim as a service: a systemd user unit, a hardened system unit, or a podman Quadlet container",
 		Long: "Shows every change before making it and records it in a manifest, so `scrim uninstall` reverts exactly " +
 			"those changes. Running it again with a new binary upgrades the service.\n\n" +
@@ -92,7 +94,12 @@ func (Commands) Install(e *Env) *cobra.Command {
 			"(partial protection: tool results and prompts only; see docs/interception.md, method 6).\n" +
 			"--managed-settings (as root): Claude Code's managed settings drop-in and Codex's requirements.toml, pinning " +
 			"each agent to scrim's endpoint so its own settings cannot point it elsewhere.\n\n" +
-			"See docs/service.md and docs/interception.md.",
+			"--apparmor (as root, Linux): where AppArmor restricts unprivileged user namespaces " +
+			"(kernel.apparmor_restrict_unprivileged_userns=1, Ubuntu 23.10 and later), write a profile to /etc/apparmor.d " +
+			"that lets this scrim binary, at its path, create them, and load it, so scrim run gets its namespace " +
+			"filesystem view. Run it with the full path of the binary you use: sudo \"$(command -v scrim)\" install " +
+			"--apparmor. --system writes the same profile for /usr/local/bin/scrim. Reverted by `scrim uninstall --apparmor`.\n\n" +
+			"See docs/service.md, docs/interception.md and docs/install.md.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			in, err := newInstaller(cmd, e, f, true)
@@ -111,6 +118,7 @@ func (Commands) Install(e *Env) *cobra.Command {
 	c.Flags().BoolVar(&f.managed, "managed-settings", false, "write the agents' managed settings so they can only use scrim's endpoint (needs root)")
 	c.Flags().StringSliceVar(&f.agentNames, "agent", nil, "with --hooks or --managed-settings: claude or codex (repeatable; default the agents found on this machine)")
 	c.Flags().BoolVar(&f.forwardProxy, "forward-proxy", false, "with --managed-settings: also pin Claude Code's HTTPS_PROXY to scrim's forward proxy (the CA must be in the system trust store)")
+	c.Flags().BoolVar(&f.apparmor, "apparmor", false, "write and load the AppArmor profile that lets this scrim binary create user namespaces (needs root)")
 	c.Flags().BoolVar(&f.dryRun, "dry-run", false, "show the changes without making them")
 	c.Flags().BoolVar(&f.intercept.Transparent, "transparent", false, "with --system: redirect the covered users' and control groups' provider connections to scrim with nftables and block their direct egress")
 	c.Flags().StringSliceVar(&f.intercept.CoverUsers, "cover-user", nil, "with --transparent: a user whose connections are redirected (repeatable)")
@@ -130,7 +138,7 @@ func (Commands) Install(e *Env) *cobra.Command {
 func (Commands) Uninstall(e *Env) *cobra.Command {
 	var f installFlags
 	c := &cobra.Command{
-		Use:   "uninstall [--user | --system | --hooks | --managed-settings] [--purge]",
+		Use:   "uninstall [--user | --system | --hooks | --managed-settings | --apparmor] [--purge]",
 		Short: "Revert every change `scrim install` recorded",
 		Long: "Reverts each change in the install manifest, newest first: the CA trust, the service, the unit, the " +
 			"configuration file it wrote, the binary, the users and groups it created. A change that cannot be " +
@@ -139,12 +147,13 @@ func (Commands) Uninstall(e *Env) *cobra.Command {
 			"image, are kept unless --purge is given.\n\n" +
 			"Without --user or --system: the system install when run as root, otherwise this user's. Each also reverts " +
 			"the agent-side mode of its scope: managed settings for the system, hooks for a user. --hooks or " +
-			"--managed-settings reverts only that mode.",
+			"--managed-settings reverts only that mode. --apparmor unloads and removes the AppArmor profiles " +
+			"`scrim install --apparmor` wrote.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if f.hooks || f.managed {
-				if f.user || f.system || (f.hooks && f.managed) {
-					return errors.New("--hooks and --managed-settings each stand alone")
+			if f.hooks || f.managed || f.apparmor {
+				if f.user || f.system || (f.hooks && f.managed) || (f.apparmor && (f.hooks || f.managed)) {
+					return errors.New("--hooks, --managed-settings and --apparmor each stand alone")
 				}
 				in, err := newInstaller(cmd, e, f, false)
 				if err != nil {
@@ -182,6 +191,7 @@ func (Commands) Uninstall(e *Env) *cobra.Command {
 	c.Flags().BoolVar(&f.system, "system", false, "uninstall the system service (needs root)")
 	c.Flags().BoolVar(&f.hooks, "hooks", false, "revert only the agent hooks of this user")
 	c.Flags().BoolVar(&f.managed, "managed-settings", false, "revert only the managed agent settings (needs root)")
+	c.Flags().BoolVar(&f.apparmor, "apparmor", false, "unload and remove only the AppArmor profiles of scrim install --apparmor (needs root)")
 	c.Flags().BoolVar(&f.purge, "purge", false, "also remove the state directory, the podman volume and the pulled image")
 	c.Flags().BoolVar(&f.dryRun, "dry-run", false, "show what would be reverted without changing anything")
 	return c
@@ -193,6 +203,9 @@ func newInstaller(cmd *cobra.Command, e *Env, f installFlags, installing bool) (
 	}
 	in := &install.Installer{Root: installRoot, Runner: installRunner, Probe: installProbe, Chown: installChown,
 		Out: cmd.OutOrStdout(), DryRun: f.dryRun, Purge: f.purge, AgentUsers: f.agents, Intercept: f.intercept, EBPF: installEBPF}
+	if f.apparmor {
+		return appArmorInstaller(in, f, installing)
+	}
 	if f.hooks || f.managed {
 		return agentInstaller(in, cmd, e, f, installing)
 	}
@@ -269,6 +282,27 @@ func newInstaller(cmd *cobra.Command, e *Env, f installFlags, installing bool) (
 			return &bundleTrust{e: e, cmd: cmd, dir: quadletDir}
 		}
 		return &dirTrust{e: e, cmd: cmd}
+	}
+	return in, nil
+}
+
+// appArmorInstaller sets up `scrim install --apparmor`: the profile for the
+// running binary.
+func appArmorInstaller(in *install.Installer, f installFlags, installing bool) (*install.Installer, error) {
+	if f.user || f.system || f.quadlet || f.hooks || f.managed {
+		return nil, errors.New("--apparmor stands alone: --system writes the profile for /usr/local/bin/scrim itself")
+	}
+	in.Mode = install.ModeAppArmor
+	if installEUID() != 0 && !f.dryRun && installRoot == "" {
+		exe, _ := installExecutable()
+		return nil, fmt.Errorf("AppArmor profiles live in /etc/apparmor.d and are loaded into the kernel: run it as root, with the full path of this binary: sudo %s install --apparmor (or with --dry-run)", exe)
+	}
+	if installing {
+		exe, err := installExecutable()
+		if err != nil {
+			return nil, err
+		}
+		in.Executable = exe
 	}
 	return in, nil
 }

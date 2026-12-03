@@ -157,8 +157,10 @@ func ReportChecks(r Report) []Check {
 	}
 	if v := r.RunView; v != nil {
 		checks = append(checks, Check{Name: "run-fs-view", Run: func(context.Context) []Finding {
-			fix := "allow unprivileged user namespaces (on Ubuntu: sysctl kernel.apparmor_restrict_unprivileged_userns=0, " +
-				"or an AppArmor profile for scrim that allows userns), or accept the gaps listed in `scrim status`"
+			fix := "allow unprivileged user namespaces on this host, or accept the gaps listed in `scrim status`"
+			if v.Fix != "" {
+				fix = v.Fix + "; or accept the gaps listed in `scrim status`"
+			}
 			switch {
 			case v.Mode == RunViewRefused:
 				return []Finding{{Outcome: Fail, Message: "run.fs-view is namespace, but this host has no unprivileged user namespaces: " + v.Fallback,
@@ -190,7 +192,7 @@ func ReportChecks(r Report) []Check {
 			switch {
 			case n.Refused():
 				return []Finding{{Outcome: Fail, Message: "run.network is proxy-only, but this host cannot give an agent a network namespace of its own: " + n.Reason,
-					Fix: "allow unprivileged user namespaces (on Ubuntu: sysctl kernel.apparmor_restrict_unprivileged_userns=0), or set run.network: open"}}
+					Fix: orDefault(n.Fix, "allow unprivileged user namespaces on this host") + "; or set run.network: open"}}
 			case n.Requested == "proxy-only":
 				return nil
 			case n.Available:

@@ -108,6 +108,9 @@ func WriteHuman(w io.Writer, r Report) error {
 		default:
 			p.line("  %s (run.fs-view %s)", v.Mode, v.Requested)
 		}
+		if v.Fix != "" {
+			p.line("    to get the namespace view: %s", v.Fix)
+		}
 		for _, g := range v.Gaps {
 			p.line("    not covered: %s", g)
 		}
@@ -130,6 +133,9 @@ func WriteHuman(w io.Writer, r Report) error {
 			p.line("  open (run.network: proxy-only is available on this host)")
 		default:
 			p.line("  open (run.network: proxy-only is not available here: %s)", n.Reason)
+		}
+		if n.Fix != "" && !n.Available {
+			p.line("    to make proxy-only available: %s", n.Fix)
 		}
 		for _, g := range n.Gaps {
 			p.line("    not covered: %s", g)
