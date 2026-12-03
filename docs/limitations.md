@@ -24,6 +24,21 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   process of that user, reads them. `scrim doctor` warns about them (`own-files`). Run scrim as its
   own user: `sudo scrim install --system --agent-user $USER` ([service.md](service.md)), or give
   secrets as systemd credentials (`cred:`).
+- **Brokered MCP servers that run as the agent's user.** A server under `mcp.servers` with `as:
+  scrim`, with scrim running as the agent's user, holds its secrets in its environment, which
+  `/proc/<pid>/environ` shows to processes of that user in the same user namespace. The namespace
+  view and `run.network: proxy-only` put the session in a user namespace of its own, where the
+  kernel refuses the read; with the home mirror or `run.fs-view: off` the session can read it, and
+  `scrim run` warns. There is no PID namespace: the session sees the server's process and can signal
+  it. Its arguments are in `/proc/<pid>/cmdline`, which every user can read, so keep secrets in
+  `env`. Set `as: exec-user` with `exec.user` to run servers as another user
+  ([agent-tools.md](agent-tools.md#who-can-read-the-servers-environment)).
+- **What a brokered MCP server does with its secrets.** scrim starts the configured command with the
+  configured arguments only, but the program itself runs with the values: one that sends them where
+  a tool argument points, writes them to a file the agent reads or draws them into a screenshot
+  hands them over. The bridge redacts the values it knows and withholds binary parts that hold the
+  server's own values, but text in pixels is not read. `network: direct` takes the server's traffic
+  out of scrim's view. Placeholders in tool arguments reach the server as they are.
 - **The agent's own disk.** Transcripts, memory and history files hold whatever the agent read, in
   clear: a `cat .env` is in the local transcript even though the provider only saw placeholders.
   scrim protects the wire to the provider, not the agent's files. Keep agent state on an encrypted
@@ -315,8 +330,8 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
 
 These pages list their own limits in more detail:
 
-- [run.md](run.md#limitations): `scrim run` with Codex and OpenCode, custom model providers and
-  trust stores.
+- [run.md](run.md#limitations): `scrim run` with Codex, OpenCode and Gemini CLI (Google account
+  sign-in and Vertex AI are not served), custom model providers and trust stores.
 - [interception.md](interception.md#what-it-does-not-protect): what hooks-only mode leaves uncovered.
 - [ssh-agent.md](ssh-agent.md#limitations): `IdentityAgent` in `~/.ssh/config`, RSA and ECDSA keys
   that cannot be wiped, encrypted and security keys.

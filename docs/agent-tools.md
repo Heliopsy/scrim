@@ -21,6 +21,7 @@ placeholder. Values move around the model instead of through it:
 | `secret_ask_human` | a person types it into a local entry page, which writes it to the store |
 | `scrim secret put --stdin` | read from standard input (echo off on a terminal) and sent to scrim |
 | `secret_exec` | used, not moved: scrim runs an allowed command as another user with the value and returns redacted output |
+| [brokered MCP servers](#brokered-mcp-servers) | used, not moved: scrim starts a configured MCP server outside the session with the value and redacts what it sends |
 
 ## Running the agent API
 
@@ -114,6 +115,32 @@ In `opencode.json`:
 OpenCode substitutes `{env:...}` when it loads the configuration, so the token stays out of the
 file. Its tools appear to the model as `scrim_secrets_list` and so on. `scrim run -- opencode` adds
 the same server for the session through `OPENCODE_CONFIG_CONTENT`; see [run.md](run.md).
+
+### Gemini CLI
+
+In `~/.gemini/settings.json`:
+
+```json
+{
+  "mcpServers": {
+    "scrim": {
+      "command": "scrim",
+      "args": ["mcp"],
+      "env": {
+        "SCRIM_API_SOCKET": "$SCRIM_API_SOCKET",
+        "SCRIM_SESSION_TOKEN": "$SCRIM_SESSION_TOKEN",
+        "SCRIM_SESSION_ID": "$SCRIM_SESSION_ID"
+      }
+    }
+  }
+}
+```
+
+Gemini CLI starts stdio MCP servers with an environment that drops names holding `TOKEN`, so the
+session variables are passed in `env`. It resolves `$...` from its own environment when it loads the
+settings, so the token stays out of the file. It starts stdio servers only in a trusted folder.
+`scrim run -- gemini` adds the same server to the session's copy of the settings; see
+[run.md](run.md#gemini-cli-gemini).
 
 ## Tools
 
@@ -453,6 +480,154 @@ or failed is audited as `tool.redact` with the references found, never the text.
 through the LLM proxy, the route tells the caller whether a string is a known value; it is no
 oracle beyond that.
 
+## Brokered MCP servers
+
+An MCP server the agent starts runs inside its session: the filesystem view, the network and the
+environment of `scrim run`. A server that needs a secret, a display or its own network cannot work
+there. tix needs `TIX_TOKEN`, and the helper that decrypts it needs sops and an age key the view
+hides. camoufox, a stealth Firefox, needs a display, and its own TLS fingerprint, which scrim's
+forward proxy would replace.
+
+scrim can run such servers for the session. A server declared under `mcp.servers` is started by
+scrim outside the session, with the secrets, display and network its configuration gives it, and
+bridged into the agent's MCP configuration as `scrim mcp bridge <name>`:
+
+```yaml
+mcp:
+  servers:
+    tix:
+      command: /home/alice/go/bin/tix
+      args: [mcp, --config, /dev/null, --no-discovery]
+      env:
+        TIX_SERVER_URL: https://tix.example.org
+        TIX_TOKEN: {secret: "bao://kv/agents/tix#token"}
+      network: direct
+      deny-tools: [task_delete]
+    camoufox:
+      command: /home/alice/.local/bin/camoufox-mcp
+      args: [work]
+      display: true
+      network: direct
+```
+
+`scrim run -- claude` then registers both servers next to `scrim mcp` and says so:
+
+```text
+scrim run: MCP server tix runs outside the session as alice (network direct), bridged by scrim mcp bridge tix
+scrim run: MCP server camoufox runs outside the session as alice (network direct, with the display), bridged by scrim mcp bridge camoufox
+```
+
+| Field | Meaning |
+| --- | --- |
+| `command` | absolute path of the server, or a name looked up in `exec.path` (required) |
+| `args` | arguments; each a string or `{secret: <reference>}` |
+| `env` | variables; each value a string or `{secret: <reference>}` |
+| `network` | `scrim` (default): through scrim's forward proxy as the session; `direct`: the host's network, no proxy |
+| `display` | `true` passes `DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY` and `XDG_RUNTIME_DIR` from the session's `scrim run` (default `false`) |
+| `as` | `scrim` (default): scrim's own user; `exec-user`: `exec.user`, as for the [exec broker](exec-broker.md#who-runs-the-command) |
+| `allow-tools` | globs of tool names the agent may call (default `*`) |
+| `deny-tools` | globs of tool names refused and hidden from the agent |
+| `ask-tools` | globs of tool names that wait for a person's approval on every call |
+
+A secret is a reference: a store reference, `env:NAME`, `file:/path` or `cred:NAME`, resolved by
+scrim when the server starts. A value written in place is refused. The name `scrim` is reserved for
+scrim's own server.
+
+### How it runs
+
+- The bridge connects to the local agent API socket with the session's token and names the server.
+  It cannot name a command, arguments or variables: only configured servers start, as configured.
+  `scrim mcp bridge sh` fails with "is not configured", and nothing runs.
+- scrim starts the server when the bridge connects, as scrim's own user or `exec.user`, never as
+  root, outside the agent's process tree, namespaces and filesystem view. Its environment is built
+  from nothing: `PATH` from `exec.path`, `HOME`, `LANG`, the user's name, the display variables when
+  asked for, the proxy variables for `network: scrim`, and its own `env`.
+- Its secret values are in the redaction set before it starts. Each store secret is decided as
+  `op == "exec"` with `tool.name` `mcp:<name>`, like a command the exec broker runs; the server's
+  configuration allows it unless a rule denies or asks. Each start is audited as `mcp.server` with
+  the references.
+- One process runs per session and server. It is killed when the bridge disconnects, when the agent
+  restarts its MCP client (the new bridge replaces it), when the session ends and when scrim exits.
+
+### What the agent sees
+
+- Every message from the server goes through the data plane's redactor and guard, then the exec
+  broker's own check for the values the server was started with. The agent sees `token=⟦scrim:…⟧`
+  where the server printed its token.
+- Images, audio and resource blobs are checked decoded for those values. A part holding one is
+  replaced by a text part saying it was withheld; other parts pass unchanged, and are scanned again
+  under `redaction.binary` when the agent sends them to its model. Text drawn into pixels is not
+  read.
+- A message that cannot be redacted or still holds a value is withheld: the agent gets a JSON-RPC
+  error for that request instead.
+- A call to a tool in `deny-tools` or outside `allow-tools` is answered by scrim with a tool error
+  and never reaches the server; those tools are left out of `tools/list`. Every other call is
+  decided as `op == "mcp.tool"` with `tool.name` `<server>/<tool>` (for example `tix/task_close`),
+  allowed unless a rule denies or asks. A tool in `ask-tools` always waits for an approval.
+- The server's standard error goes to scrim's debug log, redacted, never to the agent.
+
+```yaml
+rules:
+  - name: closing-tasks-needs-a-human
+    decision: ask
+    when: op == "mcp.tool" && tool.name == "tix/task_close"
+```
+
+### Network and display
+
+`network: scrim`, the default, gives the server `HTTPS_PROXY` pointing at scrim's forward proxy with
+the session's credentials, and a CA bundle with scrim's CA. Its traffic is identified as the
+session, injected, checked and audited like the agent's own. Use `network: direct` for a server that
+must keep its own TLS, like camoufox, or that cannot work through a proxy.
+
+For an HTTP API the server does not need the value at all: give it the placeholder and let the
+forward proxy inject the value on the API's host.
+
+```yaml
+catalog:
+  entries:
+    tix:
+      ref: bao://kv/agents/tix#token
+      hosts: [tix.example.org]
+      placeholder: SCRIM_TIX_TOKEN
+mcp:
+  servers:
+    tix:
+      command: /home/alice/go/bin/tix
+      args: [mcp, --config, /dev/null, --no-discovery]
+      env:
+        TIX_SERVER_URL: https://tix.example.org
+        TIX_TOKEN: SCRIM_TIX_TOKEN
+```
+
+`display: true` passes the display variables `scrim run` had when it started the session; the agent
+cannot change them. Under `run.network: proxy-only` the agent has no display, but a brokered server
+with `display: true` does, since it runs outside the agent's network namespace.
+
+### Who can read the server's environment
+
+The server holds its secrets in its environment, which `/proc/<pid>/environ` shows to a process of
+the same user in the same user namespace.
+
+- With the [namespace view](run.md#namespace-view-linux) or `run.network: proxy-only` the session
+  runs in a user namespace of its own, and the kernel refuses that read even for the same user.
+- With the [home mirror](run.md#home-mirror-fallback) or `run.fs-view: off`, and scrim running as
+  the agent's user, the session can read it. `scrim run` warns about each such server.
+- With `as: exec-user` and `exec.user` set, the server runs as another user, and the agent's user
+  cannot read it whatever the view.
+
+Arguments are in `/proc/<pid>/cmdline`, which every user can read: keep secrets in `env`. See
+[limitations.md](limitations.md#limits-of-particular-features).
+
+### Replacing a server of the same name
+
+A brokered server replaces a server of the same name in the agent's own configuration for the
+session: Claude Code's `--mcp-config` takes precedence over its user, local and project scopes,
+Codex's `-c mcp_servers.<name>.*` options override `config.toml` (scrim also clears its `env`),
+OpenCode's `OPENCODE_CONFIG_CONTENT` is merged over its files, and Gemini CLI's session copy of its
+settings gets scrim's entry in place of yours. `scrim run` says when it replaces an
+entry of the project's `.mcp.json`. Nothing is written to the agent's files.
+
 ## Audit
 
 Every tool call writes an audit entry (action `tool.<name>`) with the agent, principal, user and
@@ -464,6 +639,8 @@ call fails.
 
 ## Current limits
 
-- MCP over HTTP is not served yet; only stdio.
+- MCP over HTTP is not served yet; only stdio. Brokered MCP servers speak stdio too.
+- Brokered MCP servers are not relayed by the edge forwarder in Kubernetes, and not available on
+  Windows.
 - Writing one field of a multi-field secret replaces the secret's fields in stores that do not
   merge fields.

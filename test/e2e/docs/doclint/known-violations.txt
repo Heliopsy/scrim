@@ -16,6 +16,7 @@
 
 # Not problems: names the checks cannot tell apart from one. These stay.
 command | docs/ca.md | scrim interception | the CA subject "scrim interception CA ...", not a command
+setting | docs/agent-tools.md | SCRIM_TIX_TOKEN | a placeholder name the example declares
 setting | docs/cli-tools.md | SCRIM_PROD_CLUSTER | a placeholder name the example declares
 setting | docs/stores/local.md | SCRIM_SECRET_NPM_TOKEN | a variable under the example's SCRIM_SECRET_ prefix
 

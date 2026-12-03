@@ -19,19 +19,21 @@ agent exits.
 scrim run refuses to start the agent (exit 125) when scrim cannot serve it; run.allow-unredacted-start weakens that.
 Otherwise it exits with the agent's status.
 
-Presets: claude (Claude Code), codex (Codex CLI), opencode (OpenCode), generic. See docs/run.md.
+Presets: claude (Claude Code), codex (Codex CLI), opencode (OpenCode), gemini (Gemini CLI), generic. See docs/run.md.
 
 Examples:
   scrim run -- claude
   scrim run -- codex exec 'fix the failing test'
   scrim run -- opencode run 'fix the failing test'
+  scrim run -- gemini -p 'fix the failing test'
   scrim run --print-env -- claude
 ```
 
 Flags:
 
 ```text
-      --agent string             agent preset: claude, codex, opencode or generic (default: from the command name)
+      --agent string             agent preset: claude, codex, opencode, gemini or generic (default: from the
+                                 command name)
       --name string              session name shown in audit and whoami (default: the agent's command name)
   -o, --output string            --print-env format: text or json (default "text")
       --print-env[=true|false]   print what would be set for the agent and exit; the session token is never printed

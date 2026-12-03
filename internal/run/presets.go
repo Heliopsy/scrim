@@ -28,7 +28,7 @@ type Preset struct {
 }
 
 // Presets are the built-in agent presets, generic last.
-var Presets = []*Preset{ClaudePreset, CodexPreset, OpenCodePreset, GenericPreset}
+var Presets = []*Preset{ClaudePreset, CodexPreset, OpenCodePreset, GeminiPreset, GenericPreset}
 
 // GenericPreset sets the common environment only.
 var GenericPreset = &Preset{Name: "generic"}
@@ -72,9 +72,14 @@ var ClaudePreset = &Preset{
 		if !b.in.MCP {
 			return nil
 		}
-		cfg, err := json.Marshal(map[string]any{"mcpServers": map[string]any{
-			"scrim": map[string]any{"command": b.in.ScrimPath, "args": []string{"mcp"}},
-		}})
+		servers := map[string]any{}
+		for _, m := range b.mcpServers() {
+			servers[m.name] = map[string]any{"command": b.in.ScrimPath, "args": m.args}
+		}
+		// --mcp-config takes precedence over every other scope (user,
+		// local, project .mcp.json; checked with 2.1.335), so a brokered
+		// server replaces one of the same name for the session.
+		cfg, err := json.Marshal(map[string]any{"mcpServers": servers})
 		if err != nil {
 			return err
 		}
@@ -176,11 +181,20 @@ var CodexPreset = &Preset{
 			// Codex starts MCP servers with a reduced environment; env_vars
 			// passes the socket and token through by name, so the token
 			// never appears on a command line.
-			args = append(args,
-				"-c", "mcp_servers.scrim.command="+tomlString(b.in.ScrimPath),
-				"-c", `mcp_servers.scrim.args=["mcp"]`,
-				"-c", "mcp_servers.scrim.env_vars="+tomlList(localapi.EnvSocket, localapi.EnvToken, EnvSessionID),
-			)
+			for _, m := range b.mcpServers() {
+				key := "mcp_servers." + m.name + "."
+				args = append(args,
+					"-c", key+"command="+tomlString(b.in.ScrimPath),
+					"-c", key+"args="+tomlList(m.args...),
+					"-c", key+"env_vars="+tomlList(localapi.EnvSocket, localapi.EnvToken, EnvSessionID),
+				)
+				if m.brokered {
+					// A same-named server in config.toml keeps its other
+					// keys under -c; its env would reach only the bridge,
+					// but is cleared all the same.
+					args = append(args, "-c", key+"env={}")
+				}
+			}
 		}
 		b.insertArgs(args...)
 		return nil

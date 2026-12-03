@@ -56,6 +56,7 @@ import (
 	"github.com/heliopsy/scrim/internal/identity/issuer"
 	"github.com/heliopsy/scrim/internal/identity/sessionstate"
 	"github.com/heliopsy/scrim/internal/localapi"
+	"github.com/heliopsy/scrim/internal/mcpbroker"
 	"github.com/heliopsy/scrim/internal/netproxy"
 	"github.com/heliopsy/scrim/internal/obs"
 	"github.com/heliopsy/scrim/internal/placeholder"
@@ -233,6 +234,10 @@ type Daemon struct {
 	// project are the values scrim run found in each session's project
 	// files, redacted until the session ends.
 	project *projectValues
+	// mcpValues are the secrets brokered MCP servers run with, redacted
+	// while they run; mcp starts the servers.
+	mcpValues *mcpValues
+	mcp       *mcpbroker.Broker
 	// ownCreds are scrim's own credentials in the redaction set.
 	ownCreds *scrimCredentials
 
@@ -377,6 +382,8 @@ func Start(ctx context.Context, o Options) (_ *Daemon, err error) {
 	}
 	d.project = newProjectValues(d.pushNow)
 	d.cleanup = append(d.cleanup, d.project.close)
+	d.mcpValues = newMCPValues(d.pushNow)
+	d.cleanup = append(d.cleanup, d.mcpValues.close)
 	values := make([]ValueSource, 0, len(a.Refreshers)+6)
 	for _, r := range a.Refreshers {
 		values = append(values, r)
@@ -386,7 +393,7 @@ func Start(ctx context.Context, o Options) (_ *Daemon, err error) {
 	d.cleanup = append(d.cleanup, d.ownCreds.close)
 	// scrim's own credentials come last: a value a store also holds keeps
 	// the store's reference (the lowest entry wins in the data plane).
-	values = append(values, d.tokens, d.kubeTokens, d.issued, d.project, databasePasswords{cfg: a.Config.Current}, d.ownCreds)
+	values = append(values, d.tokens, d.kubeTokens, d.issued, d.project, d.mcpValues, databasePasswords{cfg: a.Config.Current}, d.ownCreds)
 	pp := a.PolicyParts
 	// Per-agent store identity: the gate checks it on every use of a
 	// governed store's secrets, and the snapshot sends those uses to the
@@ -515,6 +522,10 @@ func Start(ctx context.Context, o Options) (_ *Daemon, err error) {
 	d.runtime.SetEndpoints(d.agentEndpoints)
 	d.runtime.SetRedactor(d.redact)
 	if err := d.wireExec(pp.Gate); err != nil {
+		d.runtime.Close()
+		return nil, err
+	}
+	if err := d.wireMCP(pp.Gate); err != nil {
 		d.runtime.Close()
 		return nil, err
 	}
@@ -1028,6 +1039,9 @@ func (d *Daemon) sweepSessions(ctx context.Context) {
 		if a, b, c, e := d.tokens.prune(), d.kubeTokens.prune(), d.issued.prune(), d.project.prune(active); a || b || c || e {
 			d.pusher.Trigger()
 		}
+		if d.mcp != nil {
+			d.mcp.Prune(active)
+		}
 		if d.shared != nil {
 			d.shared.deleteExpired(ctx)
 		}
@@ -1045,6 +1059,12 @@ func (d *Daemon) sweepSessions(ctx context.Context) {
 // sessionEnded drops what scrim holds for a session that ended: identity
 // tokens and store credentials cached for it are never used again.
 func (d *Daemon) sessionEnded(id string) {
+	if d.mcp != nil {
+		d.mcp.SessionEnded(id)
+	}
+	if d.mcpValues != nil && d.mcpValues.end(id) {
+		d.pusher.Trigger()
+	}
 	if d.issuer != nil {
 		d.issuer.Forget(id)
 	}

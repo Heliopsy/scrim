@@ -7,8 +7,8 @@
 // that has the agent read a .env of seeded secrets, cat a config, git diff a
 // file with a key in it, call a bound tool API through HTTPS_PROXY and call
 // scrim's MCP tool. Every request the provider received, and scrim's capture
-// of them, must hold zero seeded values. TestCodexSession does the same with
-// the Codex CLI. Run them with `just e2e-session`; each is skipped when its
+// of them, must hold zero seeded values. TestCodexSession, TestOpenCodeSession
+// and TestGeminiSession do the same with the Codex CLI, OpenCode and Gemini CLI. Run them with `just e2e-session`; each is skipped when its
 // agent is not installed.
 package session
 

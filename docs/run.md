@@ -8,6 +8,7 @@ shell, your agent's configuration or the system changes.
 scrim run -- claude
 scrim run -- codex exec "fix the failing test"
 scrim run -- opencode run "fix the failing test"
+scrim run -- gemini -p "fix the failing test"
 scrim run --print-env -- claude      # show what would be set, start nothing
 ```
 
@@ -40,11 +41,11 @@ name could be read as a flag. `scrim run` flags go before it:
 
 | Flag | Meaning |
 | --- | --- |
-| `--agent claude\|codex\|opencode\|generic` | Pick the preset instead of deriving it from the command name. |
+| `--agent claude\|codex\|opencode\|gemini\|generic` | Pick the preset instead of deriving it from the command name. |
 | `--print-env` | Print what would be set and exit. Mints no session and writes no session files; when no scrim is running it starts one for the command, as a run would. `-o json` for JSON. |
 | `--name NAME` | Session name shown in `scrim api whoami` and audit (default: the command name). |
 | `--ttl 2h` | Session token lifetime (default `session.ttl`). The session ends earlier when the agent exits. |
-| `--run-mcp=false` | Do not register `scrim mcp` with the agent (setting `run.mcp`). |
+| `--run-mcp=false` | Do not register `scrim mcp`, nor the [brokered MCP servers](#brokered-mcp-servers), with the agent (setting `run.mcp`). |
 | `--run-placeholder-env=false` | Do not export declared placeholders (setting `run.placeholder-env`). |
 | `--run-scan-project=false` | Do not scan the working directory for secret values (setting `run.scan-project`). |
 | `--run-scan-interval 30s` | How often project files are rescanned while the agent runs; `0` scans once (setting `run.scan-interval`, default 10s). |
@@ -95,7 +96,7 @@ scrim's upstream proxy ([Corporate proxies](#corporate-proxies)).
 
 | Addition | Why |
 | --- | --- |
-| `--mcp-config=<session>/mcp.json` inserted after `claude` | Registers `scrim mcp` for this session. The `=` form keeps the option from taking the prompt as a second value. Claude Code starts MCP servers with its own environment, so the session token reaches them. |
+| `--mcp-config=<session>/mcp.json` inserted after `claude` | Registers `scrim mcp` for this session, and `scrim mcp bridge <name>` for each [brokered MCP server](#brokered-mcp-servers). The `=` form keeps the option from taking the prompt as a second value. Claude Code starts MCP servers with its own environment, so the session token reaches them. |
 | `ANTHROPIC_CUSTOM_HEADERS` gets `x-scrim-session: <token>` | Claude Code adds these headers to every API request, so the base-URL listener can identify the session. The listener strips the header before the provider. Headers you set there yourself are kept (an inherited `x-scrim-session` line is dropped). `--print-env` has no session, so it does not list this variable. |
 
 Claude Code's cloud provider modes (`CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_MANTLE`,
@@ -115,7 +116,7 @@ through to the provider.
 | Addition | Why |
 | --- | --- |
 | `-c openai_base_url="<llm>/openai/v1"` after `codex` | Current Codex reads the OpenAI base URL from its configuration, not the environment. `-c` sets it for this run only; `~/.codex/config.toml` is untouched. |
-| `-c mcp_servers.scrim.command=...`, `.args=["mcp"]`, `.env_vars=[...]` | Registers `scrim mcp`. Codex starts MCP servers with a reduced environment; `env_vars` passes `SCRIM_API_SOCKET`, `SCRIM_SESSION_TOKEN` and `SCRIM_SESSION_ID` through by name, so the token never appears on a command line. |
+| `-c mcp_servers.scrim.command=...`, `.args=["mcp"]`, `.env_vars=[...]` | Registers `scrim mcp`. Codex starts MCP servers with a reduced environment; `env_vars` passes `SCRIM_API_SOCKET`, `SCRIM_SESSION_TOKEN` and `SCRIM_SESSION_ID` through by name, so the token never appears on a command line. Each [brokered MCP server](#brokered-mcp-servers) gets the same options under its own name, with `.args=["mcp","bridge","<name>"]` and `.env={}`. |
 | `CODEX_CA_CERTIFICATE` | Codex's own CA override, set to the session bundle. |
 
 Codex's base-URL requests are not identified: its built-in `openai` provider takes no extra
@@ -150,7 +151,7 @@ warns before the agent starts: that provider's `base_url` is used, not scrim's. 
 | Addition | Why |
 | --- | --- |
 | `OPENCODE_CONFIG_CONTENT` | OpenCode's inline configuration, which it merges over its global, `OPENCODE_CONFIG` and project files. It sets `provider.anthropic`, `provider.openai` and `provider.google` `options.baseURL` to scrim's routes (`<llm>/anthropic/v1`, `<llm>/openai/v1`, `<llm>/gemini/v1beta`), `enabled_providers` to those three, and `options.headers` with `x-scrim-session: {env:SCRIM_SESSION_TOKEN}` on each. OpenCode substitutes `{env:...}` when it loads the configuration, so the token is never written into it. |
-| `mcp.scrim` in the same configuration | Registers `scrim mcp` as a local MCP server, with `SCRIM_API_SOCKET`, `SCRIM_SESSION_TOKEN` and `SCRIM_SESSION_ID` passed through `environment` by `{env:...}` reference. Not set with `run.mcp: false`. |
+| `scrim` under `mcp` in the same configuration | Registers `scrim mcp` as a local MCP server, with `SCRIM_API_SOCKET`, `SCRIM_SESSION_TOKEN` and `SCRIM_SESSION_ID` passed through `environment` by `{env:...}` reference, and an entry of its own name the same way for each [brokered MCP server](#brokered-mcp-servers). Not set with `run.mcp: false`. |
 
 OpenCode builds its providers on the AI SDK, whose base URLs end in the API version
 (`ANTHROPIC_BASE_URL` without `/v1` would miss scrim's Messages route), so the preset sets them in
@@ -178,6 +179,41 @@ answer a permission prompt of `opencode run`, so allow the tools it may use unat
 `permission` in your configuration or `OPENCODE_PERMISSION`. Tested with OpenCode 1.19.6 on the
 Anthropic, OpenAI (Responses API) and Gemini routes, against a fake model.
 
+### Gemini CLI (`gemini`)
+
+| Addition | Why |
+| --- | --- |
+| `GEMINI_CLI_HOME=<session>/gemini` | Gemini CLI reads its settings, credentials and transcripts from `~/.gemini`, with `~` taken from `GEMINI_CLI_HOME`. It has no option or variable for an MCP server, and it skips system settings files that root does not own, so the session gets a home of its own: `.gemini` there holds a link to every entry of your `~/.gemini` (credentials, `tmp/` with the transcripts, `trustedFolders.json`, extensions), and a `settings.json` that is your settings with scrim's merged over them. Your `~/.env` and `~/.agents` are linked too. Your `settings.json` is not changed. |
+| `security.auth.selectedType` and `enforcedType`: `gemini-api-key` | The Gemini API with a key, the only Gemini CLI auth type scrim serves. The key comes from `GEMINI_API_KEY` or the key Gemini CLI stored, and is passed through to the provider. |
+| `mcpServers.scrim` in the same settings | Registers `scrim mcp`. Gemini CLI starts stdio MCP servers with an environment that drops names holding `TOKEN`, so `SCRIM_API_SOCKET`, `SCRIM_SESSION_TOKEN` and `SCRIM_SESSION_ID` are set in the server's `env` as `$SCRIM_...` references, which Gemini CLI resolves from its own environment when it loads the settings; the token is never written to the file. An `allowed` list under `mcp` in your settings gets `scrim` added, and an `excluded` list there loses it. Each [brokered MCP server](#brokered-mcp-servers) gets an entry of its own name the same way, running `scrim mcp bridge <name>`; it replaces a server of that name from your settings whole. Not set with `run.mcp: false`. |
+| `GEMINI_CLI_CUSTOM_HEADERS` gets `x-scrim-session: <token>` | Gemini CLI adds these headers to every Gemini API request, so the base-URL listener can identify the session. The listener strips the header before the provider. Headers you set there yourself are kept. `--print-env` has no session, so it does not list this variable. |
+| `CODE_ASSIST_ENDPOINT`, `GOOGLE_VERTEX_BASE_URL` | Set to a path on the LLM base URL that is not a route, so scrim answers `404` and forwards nothing. See below. |
+
+Gemini CLI sends Gemini API requests (`streamGenerateContent`, `generateContent`, and `countTokens`
+for prompts with images or files) to `GOOGLE_GEMINI_BASE_URL`, which every session sets to scrim's
+`/gemini` route. The key goes in `x-goog-api-key`, or as a bearer token with
+`GEMINI_API_KEY_AUTH_MECHANISM=bearer`, and is passed through.
+
+**Google account sign-in is not served.** With a Google account (`oauth-personal`), Compute or Cloud
+Shell credentials, Gemini CLI talks to Code Assist (`cloudcode-pa.googleapis.com`), whose requests
+wrap the prompt in a shape scrim's LLM proxy has no route for; through the forward proxy they would
+reach Google as tool traffic, without the model-request redaction. Vertex AI mode has its own base
+URL and authentication. So the session selects the API key in Gemini CLI's settings, and when your
+settings or `GOOGLE_GENAI_USE_GCA`, `GOOGLE_GENAI_USE_VERTEXAI`, `GEMINI_CLI_USE_COMPUTE_ADC` or
+`CLOUD_SHELL` select one of the others, `scrim run` says it uses the API key instead. A workspace's
+`.gemini/settings.json` ranks above your settings and could select another auth type again, and a
+project `.env` could set the variables; `CODE_ASSIST_ENDPOINT` and `GOOGLE_VERTEX_BASE_URL` point
+those requests at scrim, which refuses them. Gemini CLI loads `.env` files without replacing
+variables that are already set, so a project cannot move the base URLs. Without a key, Gemini CLI
+stops and asks for `GEMINI_API_KEY`.
+
+Gemini CLI starts stdio MCP servers only in a trusted folder (`gemini trust`, or
+`GEMINI_CLI_TRUST_WORKSPACE=true`); elsewhere it reports `scrim` as failed and runs without it. Its
+own HTTPS (web fetches, update checks, usage statistics) goes through `HTTPS_PROXY` with the session
+in the proxy URL and trusts scrim's CA through `NODE_EXTRA_CA_CERTS`; `NO_PROXY` keeps the base URL
+direct. `gemini -p` has nobody to answer a tool confirmation, so allow the tools it may use with
+`--approval-mode yolo` or `--allowed-tools`. Tested with Gemini CLI 0.72.0 against a fake model.
+
 ### Other agents (`generic`)
 
 Any other command gets the common environment only. Agents built on the Anthropic or OpenAI SDKs
@@ -186,6 +222,24 @@ scrim. Proxy traffic carries the session; requests to the base URL are identifie
 the agent sends `x-scrim-session: $SCRIM_SESSION_TOKEN` with them (most SDKs take default
 headers, for example `default_headers` in the Anthropic and OpenAI Python SDKs). Without it they
 reach scrim as an unknown caller.
+
+## Brokered MCP servers
+
+An MCP server that needs a secret, a display or its own network cannot run inside the session: the
+view hides the files its secret comes from, the forward proxy sits in its TLS, and `proxy-only`
+removes the display. Declare it under `mcp.servers` instead and scrim starts it outside the session
+for each session that uses it ([agent-tools.md](agent-tools.md#brokered-mcp-servers)).
+
+Before the agent starts, `scrim run` asks the daemon for the configured servers, passes it its own
+`DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY` and `XDG_RUNTIME_DIR` for servers with `display: true`
+(once; the agent cannot change them), and registers `scrim mcp bridge <name>` for each server in the
+preset's MCP configuration next to `scrim mcp`. It prints one line per server, says when it replaces
+a server of the same name in the project's `.mcp.json`, and leaves out a server that cannot start
+(`network: scrim` without a forward proxy, `as: exec-user` without `exec.user`), saying why. When a
+server runs as your own user and the session shares its user namespace (the home mirror, or
+`run.fs-view: off`), it warns that the session can read the server's environment.
+
+The server stops when the agent closes the bridge, and with the session.
 
 ## Declared placeholders
 
@@ -619,7 +673,10 @@ set
 ## Tests
 
 - `internal/run` unit tests cover the environment and arguments per preset, inherited variables
-  being replaced or removed, placeholders, trust inputs and every refusal.
+  being replaced or removed, placeholders, trust inputs and every refusal. `TestRunGeminiHome` starts
+  an agent with the `gemini` preset and checks that it finds the session settings and the real
+  transcript directory through `GEMINI_CLI_HOME`, that its writes there land in the real directory,
+  and that the real files are unchanged and still there after the session.
 - An integration test runs a small agent under `scrim run` against the fake provider behind a
   stand-in redactor and a CONNECT proxy with its own CA: the provider sees placeholders only, the
   tool call is tunnelled and trusts the session CA, the agent is identified by its session, the exit
@@ -700,10 +757,16 @@ set
     that does not come from the session, so the run only completes when OpenCode sends the session
     header. `TestOpenCodeSessionProviders` runs it on the openai (Responses API) and google
     (Gemini) providers too. `SCRIM_E2E_OPENCODE` names the native `opencode` binary (from the `opencode-ai` npm
-    package). CI installs the three agents at pinned versions into the runner's temporary
-    directory and runs it with `SCRIM_E2E_REQUIRE_TOOLS=1`, then runs the three agent sessions
-    again with `SCRIM_E2E_RUN_NETWORK=proxy-only`, which sets `run.network: proxy-only` for every
-    `scrim run` of the suite.
+    package). `TestGeminiSession` runs it with `gemini -p --approval-mode yolo` on the Gemini API:
+    the same steps through `run_shell_command`, then scrim's `secrets_list` over the MCP server
+    the preset registers, with the same policy rule, so the run only completes when Gemini CLI
+    sends the session header. Its user settings select Google account sign-in, and the test checks
+    that the session used the API key and left the settings file unchanged. `SCRIM_E2E_GEMINI`
+    names the `gemini` launcher (from the `@google/gemini-cli` npm package). CI installs the four
+    agents at pinned versions into the runner's temporary directory and runs it with
+    `SCRIM_E2E_REQUIRE_TOOLS=1`, then runs the four agent sessions again with
+    `SCRIM_E2E_RUN_NETWORK=proxy-only`, which sets `run.network: proxy-only` for every `scrim run`
+    of the suite.
   - `e2e-tools` also runs `TestProxyOnlyNetwork`: real curl under `scrim run --run-network
     proxy-only` calls the tool API through `HTTPS_PROXY` (the API gets the real token, the session
     sees the placeholder) and the fake provider through the base URL (it gets the secret as a
@@ -754,9 +817,28 @@ backend only one of them can hold the state file, so a second concurrent `scrim 
   are not matched by a pattern rule yet.
 - Codex's update checks and plugin downloads (`github.com`) go through the forward proxy as tool
   traffic.
+- Gemini CLI: Google account sign-in, Compute and Cloud Shell credentials and Vertex AI mode are
+  not served ([Gemini CLI](#gemini-cli-gemini)); the session uses a Gemini API key, and requests in
+  the other modes end at scrim. Changes Gemini CLI makes to `settings.json` during a session, and
+  files it creates at the top of `~/.gemini` (a first run's `projects.json` or `installation_id`),
+  stay in the session directory and are removed with it; a file it replaces by renaming over the
+  link is not updated either. Entries inside the linked directories, such as transcripts under
+  `tmp/`, are the real ones. On Windows the session home needs symbolic links (Developer Mode),
+  and `scrim run` refuses to start Gemini CLI without them.
+- Gemini CLI keeps your Google account tokens in `~/.gemini/oauth_creds.json`, or encrypted in
+  `gemini-credentials.json` or the system keychain. The session does not use them, but the agent's
+  own tools can read the files like any other in your home; hide the first with
+  `run.fs-view-hide` (`.gemini/oauth_creds.json`) when the agent does not need it. With Gemini
+  CLI's environment variable redaction on (`security.environmentVariableRedaction.enabled`), its
+  shell commands lose the proxy variables, whose URL carries the session, and reach the network
+  around scrim unless `run.network: proxy-only` is set. An editor that starts Gemini CLI over the
+  Agent Client Protocol (`--acp`) can give it a base URL of its own.
 - OpenCode's managed configuration (`/etc/opencode` on Linux, `/Library/Application Support/opencode`
   and managed preferences on macOS) ranks above `OPENCODE_CONFIG_CONTENT`. A provider base URL or
   `enabled_providers` set there is not changed by `scrim run`.
+- Brokered MCP servers are registered for Claude Code, Codex, OpenCode and Gemini CLI; another agent can run
+  `scrim mcp bridge <name>` as an MCP server itself, with `SCRIM_API_SOCKET` and
+  `SCRIM_SESSION_TOKEN` in its environment.
 - OpenCode is limited to its `anthropic`, `openai` and `google` providers in the session.
   `enabled_providers` in a project's `opencode.json` or `.opencode/opencode.json` is not read, so the
   session's narrowed list replaces it. scrim's

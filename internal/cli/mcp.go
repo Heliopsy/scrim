@@ -19,7 +19,7 @@ import (
 
 // MCP serves the agent tools over MCP on stdio.
 func (Commands) MCP(e *Env) *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "mcp",
 		Short: "Serve the agent tools over MCP (stdio)",
 		Long: "Serves secrets_list, secret_request, secret_gen, secret_capture, secret_ask_human, approval_status, " +
@@ -36,6 +36,8 @@ func (Commands) MCP(e *Env) *cobra.Command {
 			return mcp.Serve(cmd.Context(), mcp.NewServer(c, version.Version), e.Stdin, e.Stdout)
 		},
 	}
+	cmd.AddCommand(mcpBridge(e))
+	return cmd
 }
 
 // API runs and inspects the control plane's local agent API.

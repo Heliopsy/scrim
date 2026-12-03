@@ -113,6 +113,10 @@ type Plan struct {
 	// slash-separated path relative to it, to the absolute target: the
 	// credential helper names tool profiles run scrim as.
 	Links map[string]string `json:"-"`
+	// Mirror are symbolic links created in the session directory, keyed by
+	// slash-separated path relative to it, to absolute paths outside it: an
+	// agent's own files seen through a session home (the gemini preset).
+	Mirror map[string]string `json:"-"`
 	// Profiles are the tool profiles applied (docs/cli-tools.md).
 	Profiles []string `json:"profiles,omitempty"`
 	// Project names the secret values found in project files and
@@ -146,6 +150,9 @@ type Input struct {
 	MCP bool
 	// ScrimPath is the scrim executable the agent starts for MCP.
 	ScrimPath string
+	// Brokered names the brokered MCP servers (mcp.servers) registered
+	// with MCP, each as `scrim mcp bridge <name>`.
+	Brokered []string
 	// Placeholders are the declared catalog placeholders to export.
 	Placeholders []string
 	// Reserved reports names that must not be exported as placeholders

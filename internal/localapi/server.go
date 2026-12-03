@@ -91,6 +91,11 @@ type Server struct {
 	// /v1/own-paths: `scrim run` hides them from its sessions. Paths only,
 	// never content. Unset, the route answers with an empty list.
 	OwnPaths func() []OwnPath
+	// MCP, when set, serves PUT /v1/sessions/self/mcp and POST
+	// /v1/mcp/servers/{name}/connect: brokered MCP servers
+	// (internal/mcpbroker), started outside the session and relayed to its
+	// `scrim mcp bridge`.
+	MCP MCPBroker
 }
 
 // OwnPath is a file or directory the daemon reads secrets or key material
@@ -306,6 +311,8 @@ func (s *Server) Handler() http.Handler {
 	authed("POST "+v+"/databases/query", s.databaseQuery)
 	authed("POST "+v+"/ssh/keys", s.sshKeys)
 	authed("POST "+v+"/ssh/sign", s.sshSign)
+	authed("PUT "+v+"/sessions/self/mcp", s.mcpSession)
+	authed("POST "+v+"/mcp/servers/{name}/connect", s.mcpConnect)
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, agenttools.Errorf(agenttools.CodeNotFound, "no such route in API %s", Version))
 	})

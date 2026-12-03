@@ -225,8 +225,9 @@ e2e-tools *args:
 e2e-chain *args:
     test/e2e/run.sh chain {{args}}
 
-# Realistic Claude Code, Codex and OpenCode sessions under scrim run; each skipped without its agent
-# (SCRIM_E2E_CODEX and SCRIM_E2E_OPENCODE name the codex and opencode binaries).
+# Realistic Claude Code, Codex, OpenCode and Gemini CLI sessions under scrim run; each skipped without
+# its agent (SCRIM_E2E_CODEX, SCRIM_E2E_OPENCODE and SCRIM_E2E_GEMINI name the codex, opencode and
+# gemini executables).
 e2e-session *args:
     test/e2e/run.sh session {{args}}
 
@@ -289,8 +290,9 @@ service-vm-test:
 service-transparent-test:
     test/service/transparent-test.sh
 
-# The exec broker running commands as exec.user, as root in a throwaway rootless podman container
-# (test/exec/separate-user.sh): the agent's user cannot read the command's environment.
+# The exec broker and the MCP server broker running their processes as exec.user, as root in
+# throwaway rootless podman containers (test/exec/separate-user.sh): the agent's user cannot read
+# the process's environment.
 exec-user-test:
     test/exec/separate-user.sh
 
