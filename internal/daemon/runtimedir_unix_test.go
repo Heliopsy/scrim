@@ -59,7 +59,7 @@ func TestConnectRefusesALooseRuntimeDir(t *testing.T) {
 		t.Fatalf("Connect = %v, want a refusal naming %s", err, dir)
 	}
 	// The daemon refuses to listen there as well.
-	if _, err := listenAdmin("", secret.Value{}); err == nil || !strings.Contains(err.Error(), dir) {
+	if _, err := listenAdmin("", secret.Value{}, peerCheck{}); err == nil || !strings.Contains(err.Error(), dir) {
 		t.Fatalf("listenAdmin = %v, want a refusal naming %s", err, dir)
 	}
 }

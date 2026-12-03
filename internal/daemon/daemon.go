@@ -810,7 +810,7 @@ func (d *Daemon) refresherFor(ref stores.Ref) (*refresh.Refresher, error) {
 func (d *Daemon) listenControl(cfg *config.Config) error {
 	pp := d.app.PolicyParts
 	tok, _ := cfg.Secret(AdminToken)
-	adm, err := listenAdmin(approval.AdminURL.Get(cfg), tok)
+	adm, err := listenAdmin(approval.AdminURL.Get(cfg), tok, peerCheck{SessionOf: d.runtime.Sessions.SessionOf, Refused: d.adminRefused})
 	if err != nil {
 		return err
 	}

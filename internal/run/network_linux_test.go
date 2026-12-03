@@ -121,11 +121,17 @@ func TestRunNetworkRefusals(t *testing.T) {
 }
 
 // TestRunNetworkPrintEnv: --print-env shows the bridged listeners, masked
-// sockets and gaps of proxy-only.
+// sockets and gaps of proxy-only. The daemon's admin socket is masked
+// although scrim's runtime directory, which holds it, is kept for the agent
+// API socket.
 func TestRunNetworkPrintEnv(t *testing.T) {
 	h := newHarness(t, true)
 	yes := func(context.Context, string) fsview.Availability { return fsview.Availability{Namespace: true} }
-	plan, err := PrintEnv(context.Background(), Options{Command: []string{"claude"}, Environ: baseEnv(t), Daemon: h.daemon(),
+	env := baseEnv(t)
+	ep := h.ep
+	ep.AdminSocket = filepath.Join(envMap(env)["XDG_RUNTIME_DIR"], "scrim", "admin.sock")
+	plan, err := PrintEnv(context.Background(), Options{Command: []string{"claude"}, Environ: env,
+		Daemon:  Fixed{Instance: &Static{EP: ep}},
 		Network: NetworkOptions{Mode: NetworkProxyOnly, Probe: yes}})
 	if err != nil {
 		t.Fatal(err)
@@ -133,6 +139,9 @@ func TestRunNetworkPrintEnv(t *testing.T) {
 	n := plan.Network
 	if !n.ProxyOnly() || len(n.Bridges) != 2 || len(n.Masked) == 0 || len(n.Gaps) == 0 {
 		t.Fatalf("network plan = %+v", n)
+	}
+	if !slices.Contains(n.Masked, ep.AdminSocket) {
+		t.Errorf("the admin socket %s is not masked: %v", ep.AdminSocket, n.Masked)
 	}
 	if n.Bridges[0].Addr != strings.TrimPrefix(h.ep.LLMBaseURL, "http://") {
 		t.Errorf("LLM bridge = %+v, want %s", n.Bridges[0], h.ep.LLMBaseURL)

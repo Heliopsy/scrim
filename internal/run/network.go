@@ -134,6 +134,11 @@ func (p *Prepared) buildNetwork(ctx context.Context, ep Endpoints) error {
 		return err
 	}
 	n.Masked = launcherSockets(envMap(o.environ()), os.Getuid(), p.keepSockets())
+	// scrim's own runtime directory is kept for the agent API, but its
+	// admin socket is no business of the agent's.
+	if a := filepath.Clean(ep.AdminSocket); ep.AdminSocket != "" && filepath.IsAbs(a) && a != filepath.Clean(ep.APISocket) && !slices.Contains(n.Masked, a) {
+		n.Masked = append(n.Masked, a)
+	}
 	if o.Log != nil {
 		o.Log.Debug("run.network is proxy-only: paths masked for the agent", "masked", n.Masked)
 	}

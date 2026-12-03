@@ -65,3 +65,29 @@ func descends(pi ProcInfo, pid int32, root Proc) (bool, error) {
 	}
 	return false, fmt.Errorf("identity: process tree of %d deeper than %d", pid, maxDepth)
 }
+
+// errTooDeep means a walk up the process tree went past maxDepth.
+var errTooDeep = fmt.Errorf("identity: process tree deeper than %d", maxDepth)
+
+// walkToRoot walks pid and its parents up to init and returns the session
+// whose root (PID and start time) is the first one met: pid's innermost
+// session. Any lookup error is returned, a process that is gone included.
+func walkToRoot(pi ProcInfo, pid int32, roots map[int32][]Session) (Session, bool, error) {
+	cur := pid
+	for range maxDepth {
+		p, err := pi.Lookup(cur)
+		if err != nil {
+			return Session{}, false, err
+		}
+		for _, s := range roots[p.PID] {
+			if s.Root.Start == p.Start {
+				return s, true, nil
+			}
+		}
+		if p.PPID <= 0 || p.PPID == p.PID {
+			return Session{}, false, nil
+		}
+		cur = p.PPID
+	}
+	return Session{}, false, errTooDeep
+}

@@ -152,3 +152,38 @@ func TestHomeMirrorOwnFiles(t *testing.T) {
 		t.Errorf("own files under $HOME refused: %v", err)
 	}
 }
+
+// TestControlPaths: the admin socket and the daemon info file are hidden by
+// the namespace view like scrim's own files; the home mirror, which cannot
+// hide them, leaves them out without refusing the session and lists the gap.
+func TestControlPaths(t *testing.T) {
+	dir, sess, _ := home(t)
+	run := t.TempDir() // the runtime directory, outside the home
+	write(t, filepath.Join(run, "admin.sock"), "")
+	write(t, filepath.Join(run, "daemon.json"), "{}")
+	own := []OwnPath{
+		{Path: filepath.Join(run, "admin.sock"), Origin: "admin socket", Control: true},
+		{Path: filepath.Join(run, "daemon.json"), Origin: "daemon info file", Control: true},
+	}
+	keep := []string{sess, filepath.Join(run, "api.sock")}
+	p, err := Build(Input{Mode: ModeNamespace, Available: yes, Home: dir, PasswdHome: dir, SessionDir: sess, Own: own, Keep: keep})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := byTarget(p.Entries)
+	for _, o := range own {
+		if e, ok := m[o.Path]; !ok || !e.Hidden() || !e.Own || !e.Control {
+			t.Errorf("namespace view: %s = %+v (present %v), want a hidden control entry", o.Path, e, ok)
+		}
+	}
+	p, err = Build(Input{Mode: ModeHome, Home: dir, SessionDir: sess, Own: own, Keep: keep})
+	if err != nil {
+		t.Fatalf("home mirror refused the session over control paths: %v", err)
+	}
+	if len(p.Entries) != 0 || len(p.Exposed) != 0 {
+		t.Errorf("home mirror: entries %+v, exposed %v", p.Entries, p.Exposed)
+	}
+	if !strings.Contains(strings.Join(p.Gaps, "\n"), "admin socket") {
+		t.Errorf("home mirror gaps do not mention the admin socket: %v", p.Gaps)
+	}
+}

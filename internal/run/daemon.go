@@ -46,6 +46,13 @@ type Endpoints struct {
 	// agent (package providercred): the agent gets a placeholder for each
 	// in place of its own key.
 	Credentials []string
+	// AdminSocket is the daemon's admin API socket and InfoFile its daemon
+	// info file (daemon.json), when the agent's user can reach them (a user
+	// install); empty otherwise. The session's view hides both and
+	// run.network: proxy-only masks the socket. The admin API refuses
+	// processes of a session whatever the view.
+	AdminSocket string
+	InfoFile    string
 }
 
 // route returns the prefix for provider.

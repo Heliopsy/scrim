@@ -554,6 +554,11 @@ func (s *Server) mint(w http.ResponseWriter, r *http.Request, id identity.Identi
 		UID: id.Peer.UID, PID: id.Peer.PID, Tool: "session_mint", Outcome: agenttools.OutcomeOK}
 	if err != nil {
 		entry.Outcome = agenttools.OutcomeDenied
+		if in, ok := errors.AsType[*identity.MintInSessionError](err); ok {
+			entry.SessionID, entry.Detail = in.SessionID, DetailInSession
+		} else if errors.Is(err, identity.ErrSessionUnchecked) {
+			entry.Detail = DetailUnchecked
+		}
 		s.audit(r.Context(), entry)
 		if errors.Is(err, identity.ErrMintRefused) {
 			writeError(w, agenttools.Errorf(agenttools.CodeForbidden, "%s", strings.TrimPrefix(err.Error(), "identity: ")))
@@ -588,12 +593,50 @@ func (s *Server) mint(w http.ResponseWriter, r *http.Request, id identity.Identi
 	})
 }
 
+// Audit details of a request refused because it came from a scrim run
+// session's process tree, or because that could not be checked.
+const (
+	DetailInSession = "caller belongs to a scrim run session"
+	DetailUnchecked = "caller's process tree unreadable while sessions are active"
+)
+
+// outsideSessions reports whether a peer caller (no token) is outside every
+// active scrim run session's process tree. The operator-only routes call it:
+// a process of a session that leaves its token out is still that session,
+// not the local user. A tree that cannot be checked counts as inside. A
+// refusal is audited under tool. A caller inside session except is let
+// through: ending one's own session needs no operator.
+func (s *Server) outsideSessions(r *http.Request, id identity.Identity, tool, except string) bool {
+	if s.Sessions == nil {
+		return true
+	}
+	in, ok, err := s.Sessions.SessionOf(r.Context(), id.Peer.PID)
+	if err == nil && (!ok || except != "" && in.ID == except) {
+		return true
+	}
+	entry := agenttools.AuditEntry{Agent: id.Agent, Principal: id.Principal(), Source: string(id.Source),
+		UID: id.Peer.UID, PID: id.Peer.PID, Tool: tool, Outcome: agenttools.OutcomeRefused, Detail: DetailInSession}
+	if err != nil {
+		entry.Detail = DetailUnchecked
+		s.logger().Warn("refused an operator request: the caller's process tree could not be checked", "tool", tool,
+			"uid", id.Peer.UID, "pid", id.Peer.PID, "error", err)
+	} else {
+		entry.SessionID = in.ID
+	}
+	s.audit(r.Context(), entry)
+	return false
+}
+
 // ownPaths answers only a caller that may mint sessions: the `scrim run`
 // that is about to start an agent. Sessions and agents never hold that
 // scope, so an agent cannot ask the daemon where its secrets live.
-func (s *Server) ownPaths(w http.ResponseWriter, _ *http.Request, id identity.Identity) {
+func (s *Server) ownPaths(w http.ResponseWriter, r *http.Request, id identity.Identity) {
 	if id.Source != identity.SourcePeer || !id.Has(identity.ScopeSessionsMint) {
 		writeError(w, agenttools.Errorf(agenttools.CodeForbidden, "only a mapped local user with %s can list scrim's own files", identity.ScopeSessionsMint))
+		return
+	}
+	if !s.outsideSessions(r, id, "own_paths", "") {
+		writeError(w, agenttools.Errorf(agenttools.CodeForbidden, "a process of a scrim run session cannot list scrim's own files"))
 		return
 	}
 	out := OwnPathsOutput{Paths: []OwnPath{}}
@@ -622,7 +665,8 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request, id identity.Iden
 	// IDs cannot be probed.
 	sess, err := s.Sessions.Get(r.Context(), sid)
 	allowed := err == nil && (id.SessionID == sid ||
-		id.Source == identity.SourcePeer && id.Has(identity.ScopeSessionsMint) && id.Peer.UID == sess.UID)
+		id.Source == identity.SourcePeer && id.Has(identity.ScopeSessionsMint) && id.Peer.UID == sess.UID &&
+			s.outsideSessions(r, id, "session_revoke", sid))
 	if !allowed {
 		writeError(w, agenttools.Errorf(agenttools.CodeNotFound, "no session %s", sid))
 		return
