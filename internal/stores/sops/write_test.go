@@ -197,12 +197,16 @@ func TestWriteCreatesFromCreationRule(t *testing.T) {
 		}
 	}
 	equalFields(t, "created", readAll(t, a, "prod/new/app.yaml"), map[string]string{"db/password": v})
-	if fi, err := os.Stat(filepath.Join(root, "prod/new/app.yaml")); err != nil || fi.Mode().Perm() != 0o600 && runtime.GOOS != "windows" {
-		t.Errorf("new file mode: %v %v", fi.Mode(), err)
+	fi, err := os.Stat(filepath.Join(root, "prod/new/app.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o600 && runtime.GOOS != "windows" {
+		t.Errorf("new file mode %v, want 0600", fi.Mode())
 	}
 
 	// The rule leaves `user` unencrypted: scrim never writes it.
-	_, err := write(t, a, "prod/new/app.yaml", "db/user", gen(t))
+	_, err = write(t, a, "prod/new/app.yaml", "db/user", gen(t))
 	if !errors.Is(err, stores.ErrInvalidRef) || !strings.Contains(err.Error(), "unencrypted") {
 		t.Errorf("write to an unencrypted key: %v", err)
 	}
