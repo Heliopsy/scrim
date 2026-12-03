@@ -39,6 +39,15 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   hands them over. The bridge redacts the values it knows and withholds binary parts that hold the
   server's own values, but text in pixels is not read. `network: direct` takes the server's traffic
   out of scrim's view. Placeholders in tool arguments reach the server as they are.
+- **The agent's own provider key.** By default the agent holds its key (`ANTHROPIC_API_KEY`,
+  `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, `GEMINI_API_KEY`) and scrim passes it through, so the
+  agent can print it or send it to any host it reaches. `proxy.credentials.<kind>` moves an API key
+  or the token of `claude setup-token` into scrim: the agent gets a per-session placeholder and the
+  LLM proxy sends the real key ([run.md](run.md#provider-keys-by-reference)). Claude Code's
+  subscription login (`~/.claude/.credentials.json`) and Codex's ChatGPT sign-in
+  (`~/.codex/auth.json`) refresh their tokens and cannot be held this way; their files stay readable
+  by the agent unless the filesystem view hides them. A placeholder works through this scrim while
+  its session lives, so a process that copies it can spend the key through scrim until then.
 - **The agent's own disk.** Transcripts, memory and history files hold whatever the agent read, in
   clear: a `cat .env` is in the local transcript even though the provider only saw placeholders.
   scrim protects the wire to the provider, not the agent's files. Keep agent state on an encrypted

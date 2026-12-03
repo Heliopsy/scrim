@@ -43,6 +43,7 @@ use crate::asks::Broker;
 use crate::events::Bus;
 use crate::identity::Identity;
 use crate::scopes::Scopes;
+use crate::sessions::Sessions;
 
 /// The decision engine this build runs, reported as `StatusResponse.policy_engine`: the
 /// decision table of format 1.
@@ -190,13 +191,18 @@ impl Decisions {
     /// The request gate the LLM proxy runs per request, with the whole dictionary for every
     /// caller.
     pub fn llm_gate(self: &Arc<Self>) -> Arc<dyn RequestGate> {
-        self.llm_gate_scoped(Arc::new(Scopes::default()))
+        self.llm_gate_scoped(Arc::new(Scopes::default()), Arc::default())
     }
 
     /// The request gate the LLM proxy runs per request; a request that proves a session with a
-    /// scope is redacted with that scope's narrower redactor and guard.
-    pub fn llm_gate_scoped(self: &Arc<Self>, scopes: Arc<Scopes>) -> Arc<dyn RequestGate> {
-        Arc::new(LlmGate(Arc::clone(self), scopes))
+    /// scope is redacted with that scope's narrower redactor and guard, and one that proves a
+    /// live session takes that session's chain.
+    pub fn llm_gate_scoped(
+        self: &Arc<Self>,
+        scopes: Arc<Scopes>,
+        sessions: Arc<Sessions>,
+    ) -> Arc<dyn RequestGate> {
+        Arc::new(LlmGate(Arc::clone(self), scopes, sessions))
     }
 
     /// The injection policy the tool proxy runs per credential and request.
@@ -375,8 +381,9 @@ impl Decisions {
 }
 
 /// The LLM proxy's per-request gate: `llm.forward` for the caller, then the restore policy
-/// bound to that caller and, for a session with a redaction scope, its narrower redaction.
-struct LlmGate(Arc<Decisions>, Arc<Scopes>);
+/// bound to that caller and, for a session with a redaction scope, its narrower redaction, and
+/// for a live session the chain it chose at mint.
+struct LlmGate(Arc<Decisions>, Arc<Scopes>, Arc<Sessions>);
 
 impl RequestGate for LlmGate {
     fn admit<'a>(
@@ -399,6 +406,7 @@ impl RequestGate for LlmGate {
             Admission::Forward {
                 policy: Arc::new(d.restore_policy(who.caller(Some(info.provider)))),
                 redaction: self.1.for_caller(&who),
+                chain: self.2.chain_for(&who),
             }
         })
     }

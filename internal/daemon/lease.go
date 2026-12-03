@@ -41,6 +41,9 @@ type RunEndpoints struct {
 	// UpstreamProxy is the daemon's upstream proxy (URL without
 	// credentials) or "direct"; empty when the daemon does not say.
 	UpstreamProxy string
+	// Credentials are the kinds of provider credential the daemon holds for
+	// agents.
+	Credentials []string
 }
 
 // Lease is one `scrim run`'s use of a daemon: a shared one found running,
@@ -130,7 +133,7 @@ func acquireSystem(ctx context.Context, cfg *config.Config) (*Lease, error) {
 		return nil, fmt.Errorf("the scrim system service is not ready: %v", ep.Problems)
 	}
 	l := &Lease{cfg: cfg, sys: c, ca: []byte(ep.CAPEM),
-		info: Info{Ready: true, Bypass: ep.Bypass, UpstreamProxy: ep.UpstreamProxy,
+		info: Info{Ready: true, Bypass: ep.Bypass, UpstreamProxy: ep.UpstreamProxy, Credentials: ep.Credentials,
 			Addrs: Addrs{AgentAPI: sock, BaseURL: ep.BaseURL, ForwardProxy: ep.ForwardProxy}}}
 	if ep.ForwardProxy != "" && len(l.ca) == 0 {
 		c.Close()
@@ -146,9 +149,11 @@ func (l *Lease) Endpoints() RunEndpoints {
 		a = l.own.Addrs()
 	}
 	ep := RunEndpoints{APISocket: a.AgentAPI, LLMBaseURL: a.BaseURL, Routes: maps.Clone(DefaultRoutes),
-		CACertPEM: slices.Clone(l.ca), Bypass: slices.Clone(l.info.Bypass), UpstreamProxy: l.info.UpstreamProxy}
+		CACertPEM: slices.Clone(l.ca), Bypass: slices.Clone(l.info.Bypass), UpstreamProxy: l.info.UpstreamProxy,
+		Credentials: slices.Clone(l.info.Credentials)}
 	if l.own != nil {
 		ep.UpstreamProxy = upstreamProxyName(l.own.app.Config.Current())
+		ep.Credentials = CredentialKinds(l.own.app.Config.Current())
 	}
 	// Cloud provider routes are read from this run's configuration; a system
 	// service is not asked for its own.

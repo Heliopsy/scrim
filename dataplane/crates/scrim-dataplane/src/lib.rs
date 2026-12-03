@@ -50,6 +50,7 @@ pub mod mtls;
 pub mod policy;
 pub mod scopes;
 pub mod server;
+pub mod sessions;
 pub mod settings;
 pub mod snapshot;
 pub mod transport;

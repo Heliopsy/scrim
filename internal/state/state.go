@@ -122,6 +122,9 @@ type Session struct {
 	EndedAt   time.Time
 	EndReason string
 	Labels    map[string]string
+	// Chain is the chained upstream the session chose at mint: empty for
+	// the configured one, "none" for none, else its URL.
+	Chain string
 }
 
 // Kinds of [RedactionToken].

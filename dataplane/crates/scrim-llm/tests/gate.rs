@@ -61,6 +61,7 @@ impl RequestGate for Gate {
                 Admission::Forward {
                     policy: Arc::clone(&self.policy),
                     redaction: None,
+                    chain: scrim_llm::ChainChoice::Route,
                 }
             }
         })

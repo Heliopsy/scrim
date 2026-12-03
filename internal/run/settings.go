@@ -3,6 +3,8 @@
 package run
 
 import (
+	"errors"
+	"net/url"
 	"strings"
 	"time"
 
@@ -49,6 +51,33 @@ var (
 		Flag:        true,
 	})
 )
+
+// Values of run.chain besides a URL.
+const (
+	// ChainConfigured takes the daemon's proxy.chain.url, if any.
+	ChainConfigured = ""
+	// ChainNone sends the session's provider requests to the provider
+	// directly.
+	ChainNone = "none"
+)
+
+// Chain picks the session's chained upstream.
+var Chain = config.Register(config.Spec[string]{
+	Key: "run.chain",
+	Description: "The chained upstream (for example caveman) of the session's provider requests: empty for scrim's proxy.chain.url, " +
+		"none for no chain, or a URL scrim allows (proxy.chain.url or proxy.chain.allowed). scrim run --chain URL and --no-chain set it. " +
+		"The choice is fixed when the session is minted and redaction stays before the chain.",
+	Validate: func(s string) error {
+		if s == ChainConfigured || s == ChainNone {
+			return nil
+		}
+		u, err := url.Parse(s)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return errors.New("must be empty, none, or an absolute http or https URL")
+		}
+		return nil
+	},
+})
 
 // Project file scan settings (specs/credential-injection "Secrets in
 // project files").

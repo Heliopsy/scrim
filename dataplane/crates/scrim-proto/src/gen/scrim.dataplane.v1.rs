@@ -111,6 +111,32 @@ pub struct Snapshot {
     /// does.
     #[prost(message, optional, tag = "16")]
     pub upstream_proxy: ::core::option::Option<UpstreamProxy>,
+    /// sessions are the `scrim run` sessions that are live (minted, not ended,
+    /// not expired), with what each chose at mint (llm-proxy spec, "Per-session
+    /// chain" and "Provider credentials by reference"). A request is a
+    /// session's only when it carried that session's token, checked against the
+    /// token of that id among the values of store `scrim-sessions`. Empty, every
+    /// request takes its route's chain and no credential placeholder matches.
+    #[prost(message, repeated, tag = "17")]
+    pub sessions: ::prost::alloc::vec::Vec<SessionRoute>,
+}
+/// SessionRoute is what one live session chose for its provider requests.
+/// Nothing in it is secret.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SessionRoute {
+    /// session_id is the session's public id.
+    #[prost(string, tag = "1")]
+    pub session_id: ::prost::alloc::string::String,
+    /// no_chain sends the session's requests to the provider directly, skipping
+    /// the routes' chain.
+    #[prost(bool, tag = "2")]
+    pub no_chain: bool,
+    /// chain, when set (and no_chain is false), sends the session's requests to
+    /// this chained upstream in place of the routes' own. The control plane only
+    /// writes a URL its configuration allows (`proxy.chain.url` or
+    /// `proxy.chain.allowed`). Unset: the route's chain.
+    #[prost(message, optional, tag = "3")]
+    pub chain: ::core::option::Option<RouteChain>,
 }
 /// ClientCertificateTrust says which client certificates a TLS listener
 /// accepts, and which certificate the listener presents. Everything in it is
@@ -521,7 +547,7 @@ pub struct PolicyRule {
     #[prost(string, tag = "9")]
     pub reason: ::prost::alloc::string::String,
 }
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Route {
     /// name identifies the route in events and status.
     #[prost(string, tag = "1")]
@@ -550,6 +576,27 @@ pub struct Route {
     /// with auth has no chain. Unset: the agent's own credentials pass through.
     #[prost(message, optional, tag = "7")]
     pub auth: ::core::option::Option<RouteAuth>,
+    /// credentials are provider credentials scrim holds for agents (llm-proxy
+    /// spec, "Provider credentials by reference"). A request whose header
+    /// carries the placeholder a live session (Snapshot.sessions) derives for a
+    /// credential's kind gets the credential's value in that header instead,
+    /// toward the route's upstream or chain. A route with auth has none.
+    #[prost(message, repeated, tag = "8")]
+    pub credentials: ::prost::alloc::vec::Vec<RouteCredential>,
+}
+/// RouteCredential is one provider credential a route puts in place of its
+/// placeholder. It holds a reference, never a value.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RouteCredential {
+    /// kind selects the placeholder's shape and where it is read:
+    /// `anthropic-api-key` (x-api-key), `anthropic-oauth` (authorization,
+    /// `Bearer `), `openai-api-key` (authorization, `Bearer `) or
+    /// `gemini-api-key` (x-goog-api-key).
+    #[prost(string, tag = "1")]
+    pub kind: ::prost::alloc::string::String,
+    /// value_ref is the reference of the value among this snapshot's values.
+    #[prost(string, tag = "2")]
+    pub value_ref: ::prost::alloc::string::String,
 }
 /// RouteAuth is how a cloud provider route authenticates. It holds references,
 /// never values.

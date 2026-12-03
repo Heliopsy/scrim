@@ -320,7 +320,7 @@ func (t *Tx) RevokeGrant(ctx context.Context, id, by string, at time.Time) error
 // --- sessions
 
 const sessionCols = `id, agent_id, agent, name, token_hash, uid, root_pid, root_ppid, root_start, scopes, ` +
-	`created_at, expires_at, ended_at, end_reason, labels`
+	`created_at, expires_at, ended_at, end_reason, labels, chain`
 
 // CreateSession implements [state.Tx]. An empty token hash is stored as
 // NULL, so many sessions may lack one while a set hash stays unique.
@@ -356,9 +356,9 @@ func (t *Tx) CreateSession(ctx context.Context, s *state.Session) error {
 	}
 	rootStart := int64(s.RootStart)
 	_, err = t.exec(ctx, "create session",
-		`INSERT INTO sessions (`+sessionCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO sessions (`+sessionCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		s.ID, s.Agent.ID, agent, s.Name, hash, int64(s.UID), int64(s.RootPID), int64(s.RootPPID), rootStart,
-		scopes, ts(s.CreatedAt), ts(s.ExpiresAt), ts(s.EndedAt), s.EndReason, labels)
+		scopes, ts(s.CreatedAt), ts(s.ExpiresAt), ts(s.EndedAt), s.EndReason, labels, s.Chain)
 	return err
 }
 
@@ -371,7 +371,7 @@ func scanSession(sc interface{ Scan(...any) error }) (state.Session, error) {
 		created, expires, ended           sql.NullInt64
 	)
 	if err := sc.Scan(&s.ID, &agentID, &agent, &s.Name, &hash, &uid, &rootPID, &rootPPID, &rootStart, &scopes,
-		&created, &expires, &ended, &s.EndReason, &labels); err != nil {
+		&created, &expires, &ended, &s.EndReason, &labels, &s.Chain); err != nil {
 		return s, err
 	}
 	s.TokenHash = hash.String

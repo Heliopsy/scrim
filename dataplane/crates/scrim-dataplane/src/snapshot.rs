@@ -206,6 +206,7 @@ pub fn build(mut snap: v1::Snapshot, applied: u64, hooks: &Hooks) -> Result<Buil
     check_entries(&snap)?;
     let client_trust = client_trust(&snap)?;
     let routes = route_table(&snap)?;
+    let (sessions, credentials) = crate::sessions::build(&snap)?;
     let keyring = Arc::new(keyring(&snap.placeholder_keys, !snap.values.is_empty())?);
     let min_value_length = match snap.redaction.as_ref().map(|r| r.min_value_length) {
         None | Some(0) => DEFAULT_MIN_VALUE_LENGTH,
@@ -261,7 +262,8 @@ pub fn build(mut snap: v1::Snapshot, applied: u64, hooks: &Hooks) -> Result<Buil
     );
     llm.remote = remote_policy(snap.redaction.as_ref())?;
     llm.routes = Some(Arc::new(routes));
-    llm.gate = Some(decisions.llm_gate_scoped(Arc::clone(&scopes)));
+    llm.gate = Some(decisions.llm_gate_scoped(Arc::clone(&scopes), Arc::new(sessions)));
+    llm.credentials = credentials;
 
     let values = snap
         .values

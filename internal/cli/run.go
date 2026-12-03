@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/heliopsy/scrim/internal/catalog"
 	"github.com/heliopsy/scrim/internal/config"
+	"github.com/heliopsy/scrim/internal/daemon"
 	"github.com/heliopsy/scrim/internal/fsview"
 	"github.com/heliopsy/scrim/internal/obs"
 	"github.com/heliopsy/scrim/internal/profiles"
@@ -37,9 +39,9 @@ var runDaemon = func(_ context.Context, e *Env) (agentrun.Daemon, error) {
 // Run runs an agent with its traffic through scrim.
 func (Commands) Run(e *Env) *cobra.Command {
 	var (
-		agent, name, output string
-		printEnv            bool
-		ttl                 time.Duration
+		agent, name, output, chain string
+		printEnv, noChain          bool
+		ttl                        time.Duration
 	)
 	cmd := &cobra.Command{
 		Use:   "run [flags] -- <agent> [args...]",
@@ -69,6 +71,14 @@ func (Commands) Run(e *Env) *cobra.Command {
 					AllowReadableOwn: fsview.AllowReadableOwn.Get(cfg)},
 				SSHAgent: agentrun.SSHAgent.Get(cfg),
 				Network:  agentrun.NetworkOptions{Mode: agentrun.Network.Get(cfg)},
+			}
+			for _, k := range daemon.ProviderCredentials {
+				if ref := k.Get(cfg); ref.Kind() == config.RefEnv {
+					o.CredentialEnv = append(o.CredentialEnv, strings.TrimPrefix(string(ref), "env:"))
+				}
+			}
+			if o.Chain, err = runChain(agentrun.Chain.Get(cfg), chain, noChain); err != nil {
+				return &ExitCodeError{Code: ExitRunRefused, Err: err}
 			}
 			if log, err := obs.LoggerFromConfig(e.Stderr, cfg, nil); err == nil {
 				o.Log = obs.WithComponent(log, "run")
@@ -119,7 +129,25 @@ func (Commands) Run(e *Env) *cobra.Command {
 	f.StringVarP(&output, "output", "o", "text", "--print-env format: text or json")
 	f.StringVar(&name, "name", "", "session name shown in audit and whoami (default: the agent's command name)")
 	f.DurationVar(&ttl, "ttl", 0, "session token lifetime (default session.ttl); the session ends earlier when the agent exits")
+	f.StringVar(&chain, "chain", "", "send this session's provider requests through this chained upstream (run.chain); scrim must allow it in proxy.chain.url or proxy.chain.allowed")
+	f.BoolVar(&noChain, "no-chain", false, "send this session's provider requests to the provider directly, without scrim's chained upstream (run.chain: none)")
 	return cmd
+}
+
+// runChain is the session's chain: --chain or --no-chain over run.chain.
+func runChain(setting, flag string, none bool) (string, error) {
+	switch {
+	case flag != "" && none:
+		return "", errors.New("--chain and --no-chain exclude each other")
+	case none:
+		return agentrun.ChainNone, nil
+	case flag == "":
+		return setting, nil
+	}
+	if u, err := url.Parse(flag); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", fmt.Errorf("--chain %s: not an absolute http or https URL", flag)
+	}
+	return flag, nil
 }
 
 // renderProfiles selects and renders the session's tool profiles against the

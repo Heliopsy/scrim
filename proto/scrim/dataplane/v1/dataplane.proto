@@ -186,6 +186,28 @@ message Snapshot {
   // plane connects directly, as a data plane that does not know the field
   // does.
   UpstreamProxy upstream_proxy = 16;
+  // sessions are the `scrim run` sessions that are live (minted, not ended,
+  // not expired), with what each chose at mint (llm-proxy spec, "Per-session
+  // chain" and "Provider credentials by reference"). A request is a
+  // session's only when it carried that session's token, checked against the
+  // token of that id among the values of store `scrim-sessions`. Empty, every
+  // request takes its route's chain and no credential placeholder matches.
+  repeated SessionRoute sessions = 17;
+}
+
+// SessionRoute is what one live session chose for its provider requests.
+// Nothing in it is secret.
+message SessionRoute {
+  // session_id is the session's public id.
+  string session_id = 1;
+  // no_chain sends the session's requests to the provider directly, skipping
+  // the routes' chain.
+  bool no_chain = 2;
+  // chain, when set (and no_chain is false), sends the session's requests to
+  // this chained upstream in place of the routes' own. The control plane only
+  // writes a URL its configuration allows (`proxy.chain.url` or
+  // `proxy.chain.allowed`). Unset: the route's chain.
+  RouteChain chain = 3;
 }
 
 // ClientCertificateTrust says which client certificates a TLS listener
@@ -586,6 +608,24 @@ message Route {
   // by reference, and drop whatever authentication the agent sent. A route
   // with auth has no chain. Unset: the agent's own credentials pass through.
   RouteAuth auth = 7;
+  // credentials are provider credentials scrim holds for agents (llm-proxy
+  // spec, "Provider credentials by reference"). A request whose header
+  // carries the placeholder a live session (Snapshot.sessions) derives for a
+  // credential's kind gets the credential's value in that header instead,
+  // toward the route's upstream or chain. A route with auth has none.
+  repeated RouteCredential credentials = 8;
+}
+
+// RouteCredential is one provider credential a route puts in place of its
+// placeholder. It holds a reference, never a value.
+message RouteCredential {
+  // kind selects the placeholder's shape and where it is read:
+  // `anthropic-api-key` (x-api-key), `anthropic-oauth` (authorization,
+  // `Bearer `), `openai-api-key` (authorization, `Bearer `) or
+  // `gemini-api-key` (x-goog-api-key).
+  string kind = 1;
+  // value_ref is the reference of the value among this snapshot's values.
+  string value_ref = 2;
 }
 
 // RouteAuth is how a cloud provider route authenticates. It holds references,

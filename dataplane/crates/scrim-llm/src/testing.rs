@@ -610,6 +610,8 @@ impl Fixture {
             remote: self.remote.clone(),
             routes: None,
             gate: None,
+            chain: crate::engine::ChainChoice::Route,
+            credentials: None,
         }
     }
 

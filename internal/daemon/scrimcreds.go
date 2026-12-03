@@ -87,6 +87,14 @@ func (s *scrimCredentials) EachValue(fn func(refresh.Source, secret.Value)) {
 		if strings.HasPrefix(key, dbproxy.CollectionKey+".") {
 			return
 		}
+		if kind, ok := strings.CutPrefix(key, "proxy.credentials."); ok {
+			// A provider credential carries a reference, so the LLM proxy
+			// can put it in place of its placeholder (llm-proxy spec,
+			// "Provider credentials by reference"). It is bound to no host:
+			// the tool proxy never injects it.
+			fn(refresh.Source{Ref: credentialRef(kind)}, v)
+			return
+		}
 		if v.Len() >= ownCredMinLen {
 			fn(refresh.Source{}, v)
 		}

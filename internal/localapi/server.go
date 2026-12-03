@@ -453,6 +453,10 @@ type Endpoints struct {
 	// through (URL without credentials) or "direct"; empty from an older
 	// daemon.
 	UpstreamProxy string `json:"upstream_proxy,omitempty"`
+	// Credentials are the kinds of provider credential the daemon holds for
+	// agents (proxy.credentials.<kind>): scrim run gives the agent a
+	// placeholder for each.
+	Credentials []string `json:"credentials,omitempty"`
 }
 
 func (s *Server) endpoints(w http.ResponseWriter, _ *http.Request) {
@@ -477,6 +481,10 @@ type MintInput struct {
 	Name       string           `json:"name,omitempty"`
 	TTLSeconds int              `json:"ttl_seconds,omitempty"`
 	Scopes     []identity.Scope `json:"scopes,omitempty"`
+	// Chain picks the chained upstream of the session's provider requests:
+	// empty for the configured one, "none" for none, else a URL the daemon
+	// allows (proxy.chain.url or proxy.chain.allowed). Fixed at mint.
+	Chain string `json:"chain,omitempty"`
 }
 
 // SessionInfo describes a session without its token.
@@ -488,11 +496,12 @@ type SessionInfo struct {
 	CreatedAt time.Time        `json:"created_at"`
 	ExpiresAt time.Time        `json:"expires_at"`
 	RootPID   int32            `json:"root_pid"`
+	Chain     string           `json:"chain,omitempty"`
 }
 
 func sessionInfo(s identity.Session) SessionInfo {
 	return SessionInfo{ID: s.ID, Agent: s.Agent, Name: s.Name, Scopes: s.Scopes, CreatedAt: s.CreatedAt,
-		ExpiresAt: s.ExpiresAt, RootPID: s.Root.PID}
+		ExpiresAt: s.ExpiresAt, RootPID: s.Root.PID, Chain: s.Chain}
 }
 
 func (s *Server) mint(w http.ResponseWriter, r *http.Request, id identity.Identity) {
@@ -509,7 +518,7 @@ func (s *Server) mint(w http.ResponseWriter, r *http.Request, id identity.Identi
 		return
 	}
 	m, err := s.Sessions.Mint(r.Context(), id, identity.MintRequest{Name: in.Name,
-		TTL: time.Duration(in.TTLSeconds) * time.Second, Scopes: in.Scopes})
+		TTL: time.Duration(in.TTLSeconds) * time.Second, Scopes: in.Scopes, Chain: in.Chain})
 	entry := agenttools.AuditEntry{Agent: id.Agent, Principal: id.Principal(), Source: string(id.Source),
 		UID: id.Peer.UID, PID: id.Peer.PID, Tool: "session_mint", Outcome: agenttools.OutcomeOK}
 	if err != nil {

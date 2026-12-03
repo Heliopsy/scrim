@@ -8,11 +8,13 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/heliopsy/scrim/internal/config"
+	"github.com/heliopsy/scrim/internal/providercred"
 	"github.com/heliopsy/scrim/internal/stores"
 )
 
@@ -154,6 +156,22 @@ var (
 			return httpURL(s)
 		},
 	})
+	// ChainAllowed lists the chained upstreams a session may choose.
+	ChainAllowed = config.Register(config.Spec[[]string]{
+		Key:     "proxy.chain.allowed",
+		Default: []string{},
+		Description: "Chained upstreams a `scrim run` session may choose instead of proxy.chain.url (scrim run --chain, run.chain). " +
+			"A session may also choose proxy.chain.url itself or no chain (--no-chain). The choice is fixed when the session is minted; " +
+			"a URL in neither setting is refused, so an agent cannot send its own traffic to a host of its choosing.",
+		Validate: func(v []string) error {
+			for _, s := range v {
+				if err := httpURL(s); err != nil {
+					return fmt.Errorf("%s: %w", s, err)
+				}
+			}
+			return nil
+		},
+	})
 	// ChainOnUnavailable decides what happens when the chain is down.
 	ChainOnUnavailable = config.Register(config.Spec[string]{
 		Key:         "proxy.chain.on-unavailable",
@@ -161,6 +179,9 @@ var (
 		Enum:        []string{"fail", "direct"},
 		Description: "When the chained upstream cannot be reached: fail refuses the request, direct sends the already redacted request to the provider and audits the skip.",
 	})
+	// ProviderCredentials are the provider credentials scrim holds for agents,
+	// by kind (specs/llm-proxy "Provider credentials by reference").
+	ProviderCredentials = providerCredentialSettings()
 	// CaptureDir turns on capture mode.
 	CaptureDir = config.Register(config.Spec[string]{
 		Key:             "proxy.capture.dir",
@@ -444,4 +465,61 @@ func captureRules(cfg *config.Config) []CaptureRule {
 		}
 	}
 	return out
+}
+
+// credentialUse says, per kind, where the agent's placeholder goes.
+var credentialUse = map[string]string{
+	providercred.AnthropicAPIKey: "an Anthropic API key, sent as x-api-key; agents get a placeholder in ANTHROPIC_API_KEY",
+	providercred.AnthropicOAuth: "a Claude OAuth token from `claude setup-token`, sent as Authorization: Bearer; agents get a placeholder in " +
+		"CLAUDE_CODE_OAUTH_TOKEN. Claude Code's subscription login in ~/.claude/.credentials.json refreshes its tokens and cannot be held this way",
+	providercred.OpenAIAPIKey: "an OpenAI API key, sent as Authorization: Bearer; agents get a placeholder in OPENAI_API_KEY and CODEX_API_KEY",
+	providercred.GeminiAPIKey: "a Gemini API key, sent as x-goog-api-key; agents get a placeholder in GEMINI_API_KEY, GOOGLE_API_KEY and " +
+		"GOOGLE_GENERATIVE_AI_API_KEY",
+}
+
+// providerCredentialSettings registers proxy.credentials.<kind> for every
+// kind.
+func providerCredentialSettings() map[string]config.Key[config.SecretRef] {
+	out := map[string]config.Key[config.SecretRef]{}
+	for _, k := range providercred.Kinds {
+		out[k.Name] = config.Register(config.Spec[config.SecretRef]{
+			Key: "proxy.credentials." + k.Name,
+			Description: "Reference (env:, file:, cred: or a store reference) to " + credentialUse[k.Name] + ". " +
+				"scrim run gives the agent a placeholder derived from its session token instead of the value, and the LLM proxy puts the value " +
+				"in place of the placeholder on the way out (to the provider, or to the chained upstream). The value is never in the agent's " +
+				"environment or files. A request with any other key passes through unchanged.",
+			RequireReference: true,
+		})
+	}
+	return out
+}
+
+// CredentialKinds are the kinds of provider credential cfg holds a value for.
+func CredentialKinds(cfg *config.Config) []string {
+	var out []string
+	for _, k := range providercred.Kinds {
+		if _, ok := cfg.Secret(ProviderCredentials[k.Name]); ok {
+			out = append(out, k.Name)
+		}
+	}
+	return out
+}
+
+// credentialRef is the reference the value of a provider credential setting
+// has in the snapshot: scrim's own configuration, by setting key.
+func credentialRef(kind string) stores.Ref {
+	return stores.Ref{Scheme: scrimConfigStore, Path: "proxy.credentials." + kind}
+}
+
+// ChainAllowedURL reports whether a session may choose the chained upstream
+// raw under cfg: proxy.chain.url or one of proxy.chain.allowed.
+func ChainAllowedURL(cfg *config.Config, raw string) bool {
+	norm := func(s string) string { return strings.TrimRight(s, "/") }
+	if raw == "" {
+		return false
+	}
+	if norm(raw) == norm(ChainURL.Get(cfg)) {
+		return true
+	}
+	return slices.ContainsFunc(ChainAllowed.Get(cfg), func(s string) bool { return norm(s) == norm(raw) })
 }

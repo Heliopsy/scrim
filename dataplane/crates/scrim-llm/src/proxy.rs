@@ -13,7 +13,7 @@ use http_body::Body;
 use http_body_util::{BodyExt, Full, Limited};
 
 use crate::audit::{AuditEvent, AuditSink, RefusalReason};
-use crate::auth::{AGENT_AUTH_HEADERS, RouteAuth};
+use crate::auth::AGENT_AUTH_HEADERS;
 use crate::body::{BoxError, ProxyBody, Restoring, full};
 use crate::capture::{Capture, CaptureError, Record};
 use crate::codec::{self, Api};
@@ -79,8 +79,9 @@ struct Target<'a> {
     method: &'a http::Method,
     headers: &'a HeaderMap,
     metrics: Option<&'a RouteMetrics>,
-    /// Authentication the route adds after redaction.
-    auth: Option<&'a RouteAuth>,
+    /// The snapshot bound to this request: its chain and the provider credentials put in
+    /// place of their placeholders after redaction.
+    snap: &'a Snapshot,
 }
 
 /// Why one send failed.
@@ -194,9 +195,14 @@ pub(crate) async fn admit(
         extensions: &parts.extensions,
     };
     match gate.admit(info).await {
-        Admission::Forward { policy, redaction } => {
+        Admission::Forward {
+            policy,
+            redaction,
+            chain,
+        } => {
             let mut s = (*snap).clone();
             s.policy = policy;
+            s.chain = chain;
             if let Some(r) = redaction {
                 s.redactor = r.redactor;
                 s.guard = r.guard;
@@ -205,6 +211,23 @@ pub(crate) async fn admit(
             Ok(Arc::new(s))
         }
         Admission::Deny { detail } => Err(Refusal::new(RefusalReason::PolicyDenied, detail)),
+    }
+}
+
+/// Refuses, before the body is read, a request on a route that signs with credentials scrim holds
+/// when they are not loaded, and one that carries the placeholder of a provider credential the
+/// snapshot does not hold.
+pub(crate) fn credentials_loaded(
+    snap: &Snapshot,
+    route: &Route,
+    headers: &HeaderMap,
+) -> Result<(), Refusal> {
+    if let Some(a) = route.auth.as_deref() {
+        a.check()?;
+    }
+    match snap.credentials.as_deref() {
+        Some(c) => c.check(&route.name, headers),
+        None => Ok(()),
     }
 }
 
@@ -426,9 +449,7 @@ impl Proxy {
             Ok(s) => s,
             Err(r) => return self.refuse(Some(route), api, &r),
         };
-        // A route that signs with credentials scrim holds refuses before reading the body when
-        // they are not loaded.
-        if let Some(Err(r)) = route.auth.as_deref().map(RouteAuth::check) {
+        if let Err(r) = credentials_loaded(&snap, route, &parts.headers) {
             return self.refuse(Some(route), api, &r);
         }
         let count_tokens = route.provider == Provider::Bedrock
@@ -494,7 +515,7 @@ impl Proxy {
             method: &parts.method,
             headers: &headers,
             metrics: rm.as_deref(),
-            auth: route.auth.as_deref(),
+            snap: &snap,
         };
         match self.forward(&target, &out).await {
             Ok((upstream_resp, record, chain_skipped)) => {
@@ -722,7 +743,7 @@ impl Proxy {
         out: &Outgoing,
     ) -> Result<(Response<hyper::body::Incoming>, Option<Record>, bool), Forward> {
         let direct = Route::target(&t.route.upstream, t.rest, t.query);
-        let Some((chain, base)) = &t.route.chain else {
+        let Some((chain, base)) = t.snap.chain.pick(t.route) else {
             let (resp, rec) = self
                 .send(t, direct, out)
                 .await
@@ -774,7 +795,7 @@ impl Proxy {
         *up.method_mut() = t.method.clone();
         *up.uri_mut() = uri;
         *up.headers_mut() = t.headers.clone();
-        if let Some(auth) = t.auth {
+        if let Some(auth) = t.route.auth.as_deref() {
             let token = match auth.token_source() {
                 Some((m, cred)) => Some(
                     self.tokens
@@ -796,6 +817,10 @@ impl Proxy {
             )
             .map_err(SendError::Auth)?;
             up = Request::from_parts(parts, body);
+        }
+        if let Some(c) = t.snap.credentials.as_deref() {
+            c.apply(&t.route.name, up.headers_mut())
+                .map_err(SendError::Auth)?;
         }
         let sent = t.metrics.map(|_| Instant::now());
         let res = self.client.request(up).await;

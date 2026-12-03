@@ -16,6 +16,7 @@ import (
 	"github.com/heliopsy/scrim/internal/config"
 	"github.com/heliopsy/scrim/internal/localapi"
 	"github.com/heliopsy/scrim/internal/profiles"
+	"github.com/heliopsy/scrim/internal/providercred"
 	"github.com/heliopsy/scrim/internal/secret"
 )
 
@@ -730,5 +731,77 @@ func TestProxyName(t *testing.T) {
 		if got := proxyName(in); got != want {
 			t.Errorf("proxyName(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// TestProviderCredentialPlaceholders: with a credential scrim holds, the
+// agent gets its placeholder in the provider's variables, derived from the
+// session token, and the key the launcher exported is gone from its
+// environment; --print-env shows neither.
+func TestProviderCredentialPlaceholders(t *testing.T) {
+	in := input("claude", "-p", "hi")
+	in.Endpoints.Credentials = []string{providercred.AnthropicOAuth, providercred.OpenAIAPIKey, "a-kind-of-a-newer-scrim"}
+	launcher := "launcher-exported-real-token-0123456789"
+	in.Environ = append(in.Environ, "CLAUDE_CODE_OAUTH_TOKEN="+launcher, "ANTHROPIC_API_KEY=launcher-api-key-0123456789",
+		"OPENAI_API_KEY=launcher-openai-key-0123456789", "GEMINI_API_KEY=own-gemini-key",
+		// scrim reads a credential from it (an env: reference).
+		"MY_CLAUDE_TOKEN=launcher-named-variable-0123456789")
+	in.CredentialEnv = []string{"MY_CLAUDE_TOKEN"}
+	p := mustBuild(t, in)
+	v := vars(p)
+	for _, name := range []string{"CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY"} {
+		if !v[name].Secret || strings.Contains(v[name].Value, "launcher") {
+			t.Errorf("%s = %+v, want a secret placeholder", name, v[name])
+		}
+	}
+	if !slices.Contains(p.Unset, "ANTHROPIC_API_KEY") {
+		t.Errorf("unset %v lacks ANTHROPIC_API_KEY", p.Unset)
+	}
+	tok := "scrim_st_aaaaaaaaaaaaaaaa_" + strings.Repeat("b", 43)
+	env, err := p.Environ(in.Environ, secret.FromString(tok))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := envMap(env)
+	oauth, _ := providercred.Lookup(providercred.AnthropicOAuth)
+	openai, _ := providercred.Lookup(providercred.OpenAIAPIKey)
+	if got["CLAUDE_CODE_OAUTH_TOKEN"] != oauth.Placeholder([]byte(tok)) {
+		t.Errorf("CLAUDE_CODE_OAUTH_TOKEN = %q", got["CLAUDE_CODE_OAUTH_TOKEN"])
+	}
+	if got["OPENAI_API_KEY"] != openai.Placeholder([]byte(tok)) || got["CODEX_API_KEY"] != got["OPENAI_API_KEY"] {
+		t.Errorf("OPENAI_API_KEY = %q, CODEX_API_KEY = %q", got["OPENAI_API_KEY"], got["CODEX_API_KEY"])
+	}
+	if _, ok := got["ANTHROPIC_API_KEY"]; ok {
+		t.Error("ANTHROPIC_API_KEY reaches the agent")
+	}
+	if got["GEMINI_API_KEY"] != "own-gemini-key" {
+		t.Error("a key scrim does not hold was changed")
+	}
+	for _, kv := range env {
+		if strings.Contains(kv, "launcher") {
+			t.Errorf("agent environment holds %q", kv)
+		}
+	}
+
+	// OpenCode reads the placeholder over a key from `opencode auth login`.
+	in.Command = []string{"opencode", "run", "hi"}
+	in.Endpoints.Credentials = []string{providercred.AnthropicAPIKey}
+	p = mustBuild(t, in)
+	var oc map[string]any
+	if err := json.Unmarshal([]byte(vars(p)[EnvOpenCodeConfig].Value), &oc); err != nil {
+		t.Fatal(err)
+	}
+	opts := oc["provider"].(map[string]any)["anthropic"].(map[string]any)["options"].(map[string]any)
+	if opts["apiKey"] != "{env:ANTHROPIC_API_KEY}" {
+		t.Errorf("anthropic options %v", opts)
+	}
+	if _, ok := oc["provider"].(map[string]any)["openai"].(map[string]any)["options"].(map[string]any)["apiKey"]; ok {
+		t.Error("openai apiKey set without the credential")
+	}
+
+	// Without a session token there is nothing to derive a placeholder from.
+	in.Token = false
+	if _, ok := vars(mustBuild(t, in))["ANTHROPIC_API_KEY"]; ok {
+		t.Error("placeholder without a session")
 	}
 }

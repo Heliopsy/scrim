@@ -72,6 +72,12 @@ type Options struct {
 	SessionName string
 	// SessionTTL asks for a session lifetime; zero is the server default.
 	SessionTTL time.Duration
+	// Chain picks the session's chained upstream (run.chain): empty for the
+	// daemon's, ChainNone for none, else a URL the daemon allows.
+	Chain string
+	// CredentialEnv names variables provider credentials are read from
+	// (Input.CredentialEnv).
+	CredentialEnv []string
 	// AllowUnredacted starts the agent without scrim when scrim cannot
 	// serve it (weakening; run.allow-unredacted-start).
 	AllowUnredacted bool
@@ -231,7 +237,7 @@ func Prepare(ctx context.Context, o Options) (*Prepared, error) {
 		if name == "" {
 			name = filepath.Base(o.Command[0])
 		}
-		m, err := p.client.Mint(ctx, localapi.MintInput{Name: name, TTLSeconds: int(o.SessionTTL / time.Second)})
+		m, err := p.client.Mint(ctx, localapi.MintInput{Name: name, TTLSeconds: int(o.SessionTTL / time.Second), Chain: o.Chain})
 		p.client.Close()
 		p.client = nil
 		if err != nil {
@@ -295,7 +301,7 @@ func (p *Prepared) build(ctx context.Context, ep Endpoints) error {
 		Command: o.Command, Preset: o.Preset, Environ: o.environ(), Endpoints: ep,
 		SessionDir: dir, SessionID: p.Session.ID, Token: !p.token.IsZero() || o.dry(),
 		MCP: o.MCP, ScrimPath: scrimPath, Brokered: brokered, Placeholders: phs, Reserved: o.Reserved, Profiles: rendered,
-		SSHAgent: o.SSHAgent,
+		SSHAgent: o.SSHAgent, CredentialEnv: o.CredentialEnv,
 	}
 	if ep.ForwardProxy != "" {
 		in.SystemRoots, in.NodeExtra = trustInputs(envMap(o.environ()))

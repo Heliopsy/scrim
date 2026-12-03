@@ -63,8 +63,10 @@ type sessionToken struct {
 	agent string
 	// ended is set when the session was revoked: its token stays in the
 	// redaction set until it expires, but the session leaves the narrowed
-	// redaction scopes.
+	// redaction scopes and the live sessions of the snapshot.
 	ended bool
+	// chain is the chain the session chose at mint (identity.Session.Chain).
+	chain string
 	// shared is the expiry last handed to share.
 	shared time.Time
 }
@@ -139,7 +141,7 @@ func (t *sessionTokens) add(s identity.Session, v secret.Value) {
 	if old, ok := t.tokens[s.ID]; ok {
 		old.v.Wipe()
 	}
-	t.tokens[s.ID] = sessionToken{v: v, expires: s.ExpiresAt, agent: s.Agent, ended: !s.RevokedAt.IsZero(), shared: s.ExpiresAt}
+	t.tokens[s.ID] = sessionToken{v: v, expires: s.ExpiresAt, agent: s.Agent, ended: !s.RevokedAt.IsZero(), shared: s.ExpiresAt, chain: s.Chain}
 	t.mu.Unlock()
 	if t.share != nil {
 		_ = v.Expose(func(b []byte) error { t.offer(s.ID, b, s.ExpiresAt); return nil })
@@ -153,7 +155,7 @@ func (t *sessionTokens) add(s identity.Session, v secret.Value) {
 // before a restart) shared, and holds it until expires. A session token is
 // keyed by its session ID, any other by its SHA-256. A token already held
 // keeps its value and gets the later expiry; ended is only ever set.
-func (t *sessionTokens) addShared(sessionID, agent string, ended bool, v secret.Value, expires time.Time) {
+func (t *sessionTokens) addShared(sessionID, agent, chain string, ended bool, v secret.Value, expires time.Time) {
 	id := sessionID
 	if id == "" {
 		_ = v.Expose(func(b []byte) error { id = tokenKey(b); return nil })
@@ -172,7 +174,7 @@ func (t *sessionTokens) addShared(sessionID, agent string, ended bool, v secret.
 		}
 		old.ended = old.ended || ended
 		if old.agent == "" {
-			old.agent = agent
+			old.agent, old.chain = agent, chain
 		}
 		t.tokens[id] = old
 		t.mu.Unlock()
@@ -182,7 +184,7 @@ func (t *sessionTokens) addShared(sessionID, agent string, ended bool, v secret.
 		return
 	}
 	// shared is set so this replica does not share the token back.
-	t.tokens[id] = sessionToken{v: v, expires: expires, agent: agent, ended: ended, shared: expires}
+	t.tokens[id] = sessionToken{v: v, expires: expires, agent: agent, ended: ended, shared: expires, chain: chain}
 	t.mu.Unlock()
 	if t.onChange != nil {
 		t.onChange()
@@ -231,6 +233,21 @@ func (t *sessionTokens) sessionsByAgent() map[string][]string {
 	for id, tok := range t.tokens {
 		if tok.agent != "" && !tok.ended && now.Before(tok.expires) {
 			out[tok.agent] = append(out[tok.agent], id)
+		}
+	}
+	return out
+}
+
+// sessionRoutes lists the unexpired sessions held that were not revoked,
+// with the chain each chose at mint.
+func (t *sessionTokens) sessionRoutes() []SessionChain {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.now()
+	var out []SessionChain
+	for id, tok := range t.tokens {
+		if tok.agent != "" && !tok.ended && now.Before(tok.expires) {
+			out = append(out, SessionChain{ID: id, Chain: tok.chain})
 		}
 	}
 	return out

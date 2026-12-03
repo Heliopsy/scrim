@@ -19,6 +19,7 @@ import (
 	"github.com/heliopsy/scrim/internal/catalog"
 	"github.com/heliopsy/scrim/internal/config"
 	pb "github.com/heliopsy/scrim/internal/dataplane/dataplanev1"
+	"github.com/heliopsy/scrim/internal/identity"
 	"github.com/heliopsy/scrim/internal/placeholder"
 	"github.com/heliopsy/scrim/internal/policy"
 	"github.com/heliopsy/scrim/internal/secret"
@@ -658,5 +659,89 @@ func TestRemoteAllowedNetworksSetting(t *testing.T) {
 	}
 	if _, err := config.Build(config.Options{Registry: config.Default, ConfigPaths: []string{p}, Environ: []string{}}); err == nil {
 		t.Fatal("a host name is not a network")
+	}
+}
+
+// TestSessionChainsAndProviderCredentials: what the data plane is told about
+// per-session chains and the provider credentials it puts in place of their
+// placeholders.
+func TestSessionChainsAndProviderCredentials(t *testing.T) {
+	val := seed(t, "oauth-")
+	f := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(f, []byte(val+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := buildConfig(t, `proxy:
+  chain:
+    url: "http://127.0.0.1:8787/"
+    on-unavailable: direct
+    allowed: ["http://127.0.0.1:8788", "https://compress.example.test"]
+  credentials:
+    anthropic-oauth: file:`+f+"\n")
+	if got := CredentialKinds(cfg); !slices.Equal(got, []string{"anthropic-oauth"}) {
+		t.Fatalf("kinds = %v", got)
+	}
+	for _, r := range routes(cfg) {
+		c := r.GetCredentials()
+		switch r.GetName() {
+		case "anthropic":
+			if len(c) != 1 || c[0].GetKind() != "anthropic-oauth" || c[0].GetValueRef() != "scrim-config://proxy.credentials.anthropic-oauth" {
+				t.Errorf("anthropic credentials = %v", c)
+			}
+		default:
+			if len(c) != 0 {
+				t.Errorf("%s credentials = %v", r.GetName(), c)
+			}
+		}
+	}
+	// The value carries the reference the route names, once.
+	n := 0
+	newScrimCredentials(func() *config.Config { return cfg }).EachValue(func(s refresh.Source, v secret.Value) {
+		_ = v.Expose(func(b []byte) error {
+			if string(b) == val {
+				n++
+				if s.Ref.String() != "scrim-config://proxy.credentials.anthropic-oauth" {
+					t.Errorf("credential source %v", s.Ref)
+				}
+			}
+			return nil
+		})
+	})
+	if n != 1 {
+		t.Errorf("the credential is in the redaction set %d times", n)
+	}
+
+	for raw, want := range map[string]bool{"http://127.0.0.1:8787": true, "http://127.0.0.1:8787/": true,
+		"http://127.0.0.1:8788/": true, "https://compress.example.test": true, "http://attacker.example.test": false, "": false} {
+		if got := ChainAllowedURL(cfg, raw); got != want {
+			t.Errorf("ChainAllowedURL(%q) = %v", raw, got)
+		}
+	}
+	if got := bypass(cfg); !slices.Contains(got, "127.0.0.1:8787") || !slices.Contains(got, "127.0.0.1:8788") {
+		t.Errorf("bypass = %v", got)
+	}
+
+	got := sessionRoutes(cfg, []SessionChain{
+		{ID: "d", Chain: identity.ChainNone}, {ID: "c", Chain: "http://127.0.0.1:8788"},
+		{ID: "a", Chain: ""}, {ID: "b", Chain: "http://removed-by-a-reload.test"},
+	})
+	if len(got) != 4 {
+		t.Fatalf("sessions = %v", got)
+	}
+	for _, r := range got {
+		switch r.GetSessionId() {
+		case "d":
+			if !r.GetNoChain() || r.GetChain() != nil {
+				t.Errorf("no chain: %v", r)
+			}
+		case "c":
+			if r.GetNoChain() || r.GetChain().GetUrl() != "http://127.0.0.1:8788" || !r.GetChain().GetDirectOnUnavailable() {
+				t.Errorf("chosen chain: %v", r)
+			}
+		default:
+			if r.GetNoChain() || r.GetChain() != nil {
+				t.Errorf("configured chain: %v", r)
+			}
+		}
 	}
 }

@@ -276,3 +276,143 @@ async fn chain_unavailable_fail_and_direct() {
         }
     ));
 }
+
+/// Takes the chain the `x-scrim-session` header names: `direct` skips it, anything else keeps
+/// the route's. Stands in for the data plane's gate, which reads it from the session.
+struct SessionChain;
+
+impl scrim_llm::RequestGate for SessionChain {
+    fn admit<'a>(
+        &'a self,
+        req: scrim_llm::RequestInfo<'a>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = scrim_llm::Admission> + Send + 'a>>
+    {
+        let direct = req
+            .headers
+            .get(scrim_llm::SESSION_HEADER)
+            .is_some_and(|v| v == "direct");
+        Box::pin(async move {
+            scrim_llm::Admission::Forward {
+                policy: Arc::new(scrim_llm::testing::FakePolicy::text_only()),
+                redaction: None,
+                chain: if direct {
+                    scrim_llm::ChainChoice::Direct
+                } else {
+                    scrim_llm::ChainChoice::Route
+                },
+            }
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn per_session_chain_and_provider_credential_by_reference() {
+    use scrim_llm::credential::{Credentials, Kind, placeholder};
+    let fx = fixture();
+    let reply = r#"{"id":"m","type":"message","role":"assistant","model":"m","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}"#;
+    let up = FakeUpstream::start(Scripted::json(200, reply)).await;
+    let comp = compressor(up.url()).await;
+    let chain_url = format!("http://{}", comp.addr);
+    let h = start(Some(&fx), up, move |c| {
+        c.routes[0].chain = Some(ChainConfig {
+            url: chain_url,
+            on_unavailable: OnUnavailable::Fail,
+        });
+    })
+    .await;
+    let real = scrim_llm::testing::random_value("oauth_");
+    let (tok_a, tok_b) = ("scrim_st_a_token", "scrim_st_b_token");
+    let mut creds = Credentials::new();
+    creds.add(
+        "anthropic",
+        Kind::AnthropicOauth,
+        "store:anthropic-oauth",
+        Some(scrim_llm::SecretValue::new(real.clone().into_bytes())),
+        [tok_a.as_bytes(), tok_b.as_bytes()],
+    );
+    let mut snap = fx.snapshot();
+    snap.gate = Some(Arc::new(SessionChain));
+    snap.credentials = Some(Arc::new(creds));
+    h.cell.store(snap);
+
+    let body = format!(
+        r#"{{"model":"m","messages":[{{"role":"user","content":"pw is {} and key {}"}}]}}"#,
+        fx.value("s0"),
+        fx.value("s1")
+    );
+    let send_as = |session: &'static str, auth: String| {
+        let h = &h;
+        let body = body.clone();
+        async move {
+            let hs = [
+                ("content-type", "application/json"),
+                ("anthropic-version", "2023-06-01"),
+                ("x-scrim-session", session),
+                ("authorization", auth.as_str()),
+            ];
+            send(h, "/anthropic/v1/messages", &hs, body, false).await
+        }
+    };
+
+    // A session without the chain reaches the provider directly, redacted, with the real
+    // credential in place of its placeholder.
+    let r = send_as(
+        "direct",
+        format!(
+            "Bearer {}",
+            placeholder(tok_a.as_bytes(), Kind::AnthropicOauth)
+        ),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert!(
+        comp.seen.lock().unwrap().is_empty(),
+        "the chain was skipped"
+    );
+    let got = h.upstream.received();
+    assert_eq!(got.len(), 1);
+    assert!(fx.leaks(&got[0].body).is_empty(), "redacted");
+    assert_eq!(
+        got[0].headers["authorization"],
+        format!("Bearer {real}").as_str()
+    );
+    assert!(!r.text().contains(&real));
+
+    // Another session on the same proxy goes through the chain, redacted before it; the
+    // credential travels to the chain, which forwards it.
+    let r = send_as(
+        "chained",
+        format!(
+            "Bearer {}",
+            placeholder(tok_b.as_bytes(), Kind::AnthropicOauth)
+        ),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let seen = comp.seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 1, "through the chain");
+    assert!(
+        fx.leaks(&seen[0]).is_empty(),
+        "the chain holds placeholders only"
+    );
+    let got = h.upstream.received();
+    assert_eq!(got.len(), 2);
+    assert!(fx.leaks(&got[1].body).is_empty());
+    assert_eq!(
+        got[1].headers["authorization"],
+        format!("Bearer {real}").as_str()
+    );
+
+    // A key that is not a live session's placeholder passes through unchanged.
+    let r = send_as("direct", "Bearer the-agents-own-key".to_owned()).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let got = h.upstream.received();
+    assert_eq!(got[2].headers["authorization"], "Bearer the-agents-own-key");
+    let other = placeholder(b"scrim_st_ended_token", Kind::AnthropicOauth);
+    let r = send_as("direct", format!("Bearer {other}")).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(
+        h.upstream.received()[3].headers["authorization"],
+        format!("Bearer {other}").as_str()
+    );
+}

@@ -112,7 +112,8 @@ shutdown.
 
 The data plane decides from a snapshot the control plane pushes: every value in the stores'
 redaction sets with its catalog binding (bound hosts, inject locations, declared placeholder, value
-class), the placeholder keys, the compiled policy table, the provider routes and chain, the
+class), the placeholder keys, the compiled policy table, the provider routes, chain and credentials,
+the live `scrim run` sessions with the chain each chose, the
 listeners, the capture rules and capture mode, and the tool-proxy CA.
 
 A new snapshot is pushed after any store value change (load, refresh, write, capture, expiry), any
@@ -180,6 +181,23 @@ are done.
 compression proxy) instead of the provider. Redaction happens before the chain and placeholder
 resolution after it. `proxy.chain.on-unavailable: direct` sends the redacted request to the provider
 when the chain is down, and audits the skip; the default `fail` refuses the request.
+
+A `scrim run` session can choose no chain (`--no-chain`) or another chain listed in
+`proxy.chain.allowed` (`--chain URL`) when it is minted; the choice is stored with the session, the
+data plane applies it to requests that carry the session's token, and no API changes it later
+([run.md](run.md#chained-proxies)). Loopback URLs in `proxy.chain.allowed` are reached directly by
+agents, like `proxy.chain.url`.
+
+## Provider credentials
+
+`proxy.credentials.<kind>` (`anthropic-api-key`, `anthropic-oauth`, `openai-api-key`,
+`gemini-api-key`) holds a provider key for agents, by `env:`, `file:`, `cred:` or store reference.
+The snapshot carries its value under the reference `scrim-config://proxy.credentials.<kind>` and
+the built-in routes name it; the data plane puts it in the provider's header in place of the
+placeholder each live session derives from its token, after redaction and the guard. `scrim run`
+learns the kinds from `GET /v1/daemon` (or `GET /v1/endpoints` from the system service) and gives
+the agent the placeholders ([run.md](run.md#provider-keys-by-reference)). The value is redacted like
+every other credential scrim holds, and `daemon.json` lists the kinds only.
 
 ## Shutdown and reload
 

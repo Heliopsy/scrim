@@ -72,6 +72,9 @@ type Options struct {
 	// OnMint, when set, receives a copy of every session token minted (see
 	// identity.ManagerOptions.OnMint).
 	OnMint func(identity.Session, secret.Value)
+	// CheckChain says whether a session may choose a chained upstream (see
+	// identity.ManagerOptions.CheckChain).
+	CheckChain func(url string) error
 	// OnKubeToken, when set, receives every Kubernetes service account
 	// token scrim verified (see identity.KubeResolver.OnVerified).
 	OnKubeToken func(tok []byte, expires time.Time)
@@ -93,7 +96,7 @@ func New(a *app.App, o Options) (*Runtime, error) {
 		return nil, err
 	}
 	mgr := identity.NewManager(sessionstate.New(a.State), identity.ManagerOptions{
-		DefaultTTL: SessionTTL.Get(cfg), MaxTTL: SessionMaxTTL.Get(cfg), OnMint: o.OnMint})
+		DefaultTTL: SessionTTL.Get(cfg), MaxTTL: SessionMaxTTL.Get(cfg), OnMint: o.OnMint, CheckChain: o.CheckChain})
 
 	entryLn, err := entrypage.Listen(EntryListen.Get(cfg))
 	if err != nil {

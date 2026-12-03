@@ -51,6 +51,7 @@ pub mod codec;
 pub mod config;
 #[cfg(feature = "redact")]
 pub mod core;
+pub mod credential;
 pub mod engine;
 pub mod error;
 pub mod eventstream;
@@ -80,10 +81,10 @@ pub use body::{BoxError, ProxyBody};
 pub use codec::Api;
 pub use config::{ChainConfig, OnUnavailable, Provider, ProxyConfig, RouteConfig};
 pub use engine::{
-    Admission, BinaryPolicy, EngineError, Guard, GuardVerdict, KeepAll, PlaceholderMatch,
-    Placeholders, RedactReport, Redactor, RemoteMode, RemotePolicy, RequestGate, RequestInfo,
-    Resolved, RestoreDecision, RestorePolicy, RestoreSite, ScopedRedaction, SecretRef, SecretValue,
-    Snapshot, SnapshotCell, SnapshotSource, ToolInputRestore, ToolMode, ValueClass,
+    Admission, BinaryPolicy, ChainChoice, EngineError, Guard, GuardVerdict, KeepAll,
+    PlaceholderMatch, Placeholders, RedactReport, Redactor, RemoteMode, RemotePolicy, RequestGate,
+    RequestInfo, Resolved, RestoreDecision, RestorePolicy, RestoreSite, ScopedRedaction, SecretRef,
+    SecretValue, Snapshot, SnapshotCell, SnapshotSource, ToolInputRestore, ToolMode, ValueClass,
 };
 pub use error::{ERROR_HEADER, Refusal};
 pub use metrics::LlmMetrics;

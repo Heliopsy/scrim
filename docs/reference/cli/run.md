@@ -34,7 +34,11 @@ Flags:
 ```text
       --agent string             agent preset: claude, codex, opencode, gemini or generic (default: from the
                                  command name)
+      --chain string             send this session's provider requests through this chained upstream (run.chain);
+                                 scrim must allow it in proxy.chain.url or proxy.chain.allowed
       --name string              session name shown in audit and whoami (default: the agent's command name)
+      --no-chain[=true|false]    send this session's provider requests to the provider directly, without scrim's
+                                 chained upstream (run.chain: none)
   -o, --output string            --print-env format: text or json (default "text")
       --print-env[=true|false]   print what would be set for the agent and exit; the session token is never printed
       --ttl duration             session token lifetime (default session.ttl); the session ends earlier when the
