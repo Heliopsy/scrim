@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -165,6 +166,9 @@ func TestDiagnose(t *testing.T) {
 }
 
 func TestDiagnoseResolvesSymlinks(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the binary's own path is a Linux path only on Linux")
+	}
 	dir := t.TempDir()
 	real := filepath.Join(dir, "real-scrim")
 	write(t, real, "")

@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -303,7 +304,28 @@ func TestEBPFInstallDryRunAndRefusals(t *testing.T) {
 	}
 }
 
+// scrim install --apparmor and uninstall --apparmor refuse cleanly where
+// there is no AppArmor.
+func TestAppArmorInstallOnlyOnLinux(t *testing.T) {
+	for _, goos := range []string{"darwin", "windows"} {
+		f := newInstallFixture(t, 0)
+		installGOOS = goos
+		for _, args := range [][]string{{"install", "--apparmor"}, {"uninstall", "--apparmor"}} {
+			code, out, errb := f.run(t, args...)
+			if code == 0 || !strings.Contains(errb, "supports Linux") || out != "" {
+				t.Errorf("%s %v: exit %d: %s%s", goos, args, code, out, errb)
+			}
+		}
+		if len(f.runner.calls) != 0 {
+			t.Errorf("%s: calls %v", goos, f.runner.calls)
+		}
+	}
+}
+
 func TestAppArmorInstallFlags(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the profile names the binary's Linux path")
+	}
 	f := newInstallFixture(t, 1000)
 	installRoot = ""
 	if code, _, errb := f.run(t, "install", "--apparmor"); code == 0 || !strings.Contains(errb, "install --apparmor") || !strings.Contains(errb, "sudo /") {

@@ -6,6 +6,9 @@
 // the profile that lets one scrim binary create user namespaces, and works
 // out whether the restriction is why the view fails on this host.
 //
+// Profile paths are Linux paths and use slash semantics (package path)
+// whatever the build's OS; only the files under Host.Root are host paths.
+//
 // The profile follows Ubuntu's own exceptions for such programs (ch-run,
 // linux-sandbox): flags=(unconfined) with the userns rule, attached by the
 // binary's path. scrim run creates the namespace itself, in the clone that
@@ -21,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -41,24 +45,24 @@ const (
 
 // Name is the profile name for the scrim binary at path: scrim- and the
 // first 12 hex digits of the path's SHA-256, one profile per path.
-func Name(path string) string {
-	s := sha256.Sum256([]byte(path))
+func Name(bin string) string {
+	s := sha256.Sum256([]byte(bin))
 	return profilePrefix + hex.EncodeToString(s[:6])
 }
 
 // File is where the profile for path lives.
-func File(path string) string { return filepath.Join(Dir, Name(path)) }
+func File(bin string) string { return path.Join(Dir, Name(bin)) }
 
 // CheckPath refuses a path the profile cannot name literally: relative,
 // or with AppArmor's glob, variable or quoting characters, or control
 // characters.
-func CheckPath(path string) error {
-	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
-		return fmt.Errorf("apparmor: %q is not a clean absolute path", path)
+func CheckPath(bin string) error {
+	if !path.IsAbs(bin) || path.Clean(bin) != bin {
+		return fmt.Errorf("apparmor: %q is not a clean absolute path", bin)
 	}
-	for _, r := range path {
+	for _, r := range bin {
 		if r < 0x20 || r == 0x7f || strings.ContainsRune(`*?[]{}^"\#`, r) {
-			return fmt.Errorf("apparmor: the path %q has %q, which an AppArmor profile cannot name literally; move the scrim binary to a plain path such as /usr/local/bin/scrim", path, r)
+			return fmt.Errorf("apparmor: the path %q has %q, which an AppArmor profile cannot name literally; move the scrim binary to a plain path such as /usr/local/bin/scrim", bin, r)
 		}
 	}
 	return nil
@@ -66,11 +70,11 @@ func CheckPath(path string) error {
 
 // Profile is the profile that lets the scrim binary at path create user
 // namespaces and confines nothing else.
-func Profile(path string) ([]byte, error) {
-	if err := CheckPath(path); err != nil {
+func Profile(bin string) ([]byte, error) {
+	if err := CheckPath(bin); err != nil {
 		return nil, err
 	}
-	name := Name(path)
+	name := Name(bin)
 	var b bytes.Buffer
 	fmt.Fprintf(&b, `# AppArmor profile written by scrim install. kernel.apparmor_restrict_unprivileged_userns=1
 # denies unprivileged user namespaces to programs without a profile that allows them; scrim run needs
@@ -87,7 +91,7 @@ profile %s "%s" flags=(unconfined) {
   # Site-specific additions and overrides. See local/README for details.
   include if exists <local/%s>
 }
-`, marker, path, name, path, name)
+`, marker, bin, name, bin, name)
 	return b.Bytes(), nil
 }
 
@@ -145,7 +149,7 @@ func (h Host) Profiles() []Installed {
 			continue
 		}
 		if p, ok := profilePath(b); ok {
-			out = append(out, Installed{File: filepath.Join(Dir, filepath.Base(f)), Path: p})
+			out = append(out, Installed{File: path.Join(Dir, filepath.Base(f)), Path: p})
 		}
 	}
 	return out
