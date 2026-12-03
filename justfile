@@ -160,6 +160,12 @@ ebpf-vm-test *args:
 ebpf-install-vm-test:
     test/ebpf/install-test.sh
 
+# scrim run's namespace view under Ubuntu's AppArmor restriction of user namespaces, and
+# `scrim install --apparmor`, in a qemu VM with an Ubuntu 24.04 root file system and an Ubuntu kernel
+# (test/fsview/apparmor-vm-test.sh). SCRIM_VM_KERNEL and SCRIM_SVC_BIN as for ebpf-install-vm-test.
+apparmor-vm-test:
+    test/fsview/apparmor-vm-test.sh
+
 # Regenerate the config JSON Schema and the settings reference from the registry.
 config-docs:
     go run . config schema > schema/config-v1.json

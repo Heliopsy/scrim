@@ -64,6 +64,26 @@ func TestResolve(t *testing.T) {
 	}
 }
 
+// The one-time fix travels with the reason: in the refusal of namespace,
+// and in the plan when auto falls back.
+func TestResolveCarriesFix(t *testing.T) {
+	a := Availability{Reason: "making the mount tree private: permission denied (AppArmor ...)", Fix: "sudo /x/scrim install --apparmor"}
+	if _, _, err := Resolve(ModeNamespace, a); err == nil || !strings.Contains(err.Error(), "to fix it once: sudo /x/scrim install --apparmor") {
+		t.Errorf("namespace refusal: %v", err)
+	}
+	dir, sess, _ := home(t)
+	p, err := Build(Input{Mode: ModeAuto, Available: func() Availability { return a }, Home: dir, PasswdHome: dir, SessionDir: sess, Hide: DefaultHide})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Mode != ModeHome || p.FallbackFix != a.Fix {
+		t.Errorf("plan = %+v", p)
+	}
+	if p, _ := Build(Input{Mode: ModeAuto, Available: yes, Home: dir, PasswdHome: dir, SessionDir: sess, Hide: DefaultHide}); p.FallbackFix != "" {
+		t.Errorf("a fix without a fallback: %+v", p)
+	}
+}
+
 // home builds a home directory and a session directory with a generated
 // file.
 func home(t *testing.T) (dir, sess, gen string) {

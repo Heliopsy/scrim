@@ -343,6 +343,16 @@ These pages list their own limits in more detail:
 
 ## Platforms
 
+- **On Ubuntu 23.10 and later the namespace view needs an AppArmor profile for scrim.** With
+  `kernel.apparmor_restrict_unprivileged_userns=1` (the default there) and no profile, `scrim run`
+  falls back to the home mirror, which a tool that opens a credential file by its real path gets
+  around, and `run.network: proxy-only` is not available. `scrim run` and `scrim doctor` name the
+  cause and the fix, `sudo <path of scrim> install --apparmor`
+  ([install.md](install.md#ubuntu-apparmor-and-the-namespace-view)); `scrim install --system` writes
+  it for `/usr/local/bin/scrim`. The profile is bound to one path: a binary moved elsewhere has none
+  until the command runs again for it, and a profile on a path your user can write (`~/.local/bin`)
+  lets anything that replaces the binary there create user namespaces. No deb or rpm package
+  installs the profile, since the release ships none.
 - **The macOS binaries are not notarised.** The release workflow signs and notarises them only
   when Apple's signing credentials are set as repository secrets, and they are not set yet
   ([install.md](install.md#for-maintainers-macos-signing-and-notarisation)). The release notes say

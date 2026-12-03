@@ -155,6 +155,9 @@ type RunView struct {
 	// Fallback is why the namespace view is unavailable, when auto falls
 	// back to the home mirror (or namespace refuses).
 	Fallback string `json:"fallback,omitempty"`
+	// Fix is the one-time step that gives the namespace view, when the
+	// cause is known (Ubuntu's AppArmor restriction).
+	Fix string `json:"fix,omitempty"`
 	// Gaps are what the view does not cover.
 	Gaps []string `json:"gaps,omitempty"`
 	// ReadableOwn are scrim's own secret files (file: reference targets,
@@ -173,6 +176,9 @@ type RunNetwork struct {
 	Available bool `json:"available"`
 	// Reason is why it cannot.
 	Reason string `json:"reason,omitempty"`
+	// Fix is the one-time step that makes it possible, when the cause is
+	// known.
+	Fix string `json:"fix,omitempty"`
 	// Gaps are what the mode does not stop.
 	Gaps []string `json:"gaps,omitempty"`
 }

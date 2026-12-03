@@ -351,6 +351,13 @@ away with the agent's process tree, and the real files are untouched.
 If a mount fails, or the helper does not run, the agent is not started (exit 125): it never starts
 with half a view.
 
+On Ubuntu 23.10 and later (`kernel.apparmor_restrict_unprivileged_userns=1`) the namespace needs an
+AppArmor profile for the scrim binary, which `sudo "$(command -v scrim)" install --apparmor` writes
+([install.md](install.md#ubuntu-apparmor-and-the-namespace-view)). Without it `scrim run` uses the
+home mirror, or with `run.fs-view: namespace` refuses, and names the cause: the restriction, the
+binary no profile covers (and the paths the existing scrim profiles cover, for a moved binary), or a
+scrim profile that is written but not loaded. It prints the command that fixes it for that binary.
+
 Not covered by the namespace view:
 
 - setuid programs (`sudo`, `newuidmap` and so rootless `podman`) gain no privileges inside the user
@@ -368,8 +375,9 @@ scan, inside the namespace view.
 ### Home mirror (fallback)
 
 On macOS, and on Linux hosts that forbid unprivileged user namespaces (Ubuntu 24.04's default
-AppArmor policy, `kernel.apparmor_restrict_unprivileged_userns=1`; `user.max_user_namespaces=0`;
-many containers), `HOME` points at `<session-dir>/fsview/home`: every entry of your home directory is
+AppArmor policy, `kernel.apparmor_restrict_unprivileged_userns=1`, until the scrim binary has its
+profile; `user.max_user_namespaces=0`; many containers), `HOME` points at
+`<session-dir>/fsview/home`: every entry of your home directory is
 a symbolic link to the real one, except along the way to a covered path, where the directory is
 recreated with links to its other entries, the covered path links to the generated file, and a hidden
 path is left out. `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` move with
@@ -453,9 +461,9 @@ filesystem view: namespace (user and mount namespace)
 
 `scrim status` shows the view sessions get on this host under "Filesystem view (scrim run)", with
 the fallback reason and its gaps, and `scrim doctor` checks it (`run-fs-view`): a warning for the
-fallback, `home` or `off`, a failure when `run.fs-view` is `namespace` and the host has none. To get
-the namespace view on Ubuntu, either `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`
-or give the scrim binary an AppArmor profile with `userns,`.
+fallback, `home` or `off`, a failure when `run.fs-view` is `namespace` and the host has none. When
+Ubuntu's AppArmor restriction is the cause, both print the one-time fix for the binary you ran,
+`sudo <path of scrim> install --apparmor` ([install.md](install.md#ubuntu-apparmor-and-the-namespace-view)).
 
 ## Agent network
 
@@ -587,6 +595,10 @@ network: proxy-only (network namespace with loopback only; 2 of scrim's listener
   ...
 ```
 
+`proxy-only` needs the same user namespace as the [namespace view](#namespace-view-linux), so on
+Ubuntu 23.10 and later it needs the scrim binary's AppArmor profile too
+([install.md](install.md#ubuntu-apparmor-and-the-namespace-view)); the refusal prints the fix.
+
 `scrim status` shows it under "Agent network (scrim run)", and `scrim doctor` checks it
 (`run-network`): a failure when `run.network` is `proxy-only` and the host cannot create the
 namespace, and a passing note when it is `open` that says whether `proxy-only` would work here. The
@@ -708,6 +720,15 @@ set
   that does not run) and `run.fs-view: off` as a control are covered too. The namespace tests skip
   without user namespaces unless `SCRIM_TEST_REQUIRE_USERNS=1`, which the `e2e-profiles` CI job sets.
   `TestStatusRunFSViewOnThisHost` runs on macOS in CI and checks that status lists the fallback.
+- `test/fsview/apparmor-vm-test.sh` (`just apparmor-vm-test`, CI job `apparmor`) boots Ubuntu 24.04
+  with AppArmor and `kernel.apparmor_restrict_unprivileged_userns=1` in qemu, on an Ubuntu kernel,
+  with scrim in a user's `~/.local/bin`. Without a profile, `scrim run` with `run.fs-view: namespace`
+  refuses and names the restriction and `sudo <path> install --apparmor`, `auto` falls back and says
+  the same, and `scrim doctor` warns with that fix. After `scrim install --apparmor` a hidden ssh key
+  is unreadable in the session; a copy of the binary elsewhere is refused with the path the profile
+  covers, an unloaded profile is reported as such, `scrim uninstall --apparmor` brings the refusal
+  back, and `scrim install --system` writes and `scrim uninstall --system` removes the profile for
+  `/usr/local/bin/scrim`. `internal/apparmor` unit tests cover the profile and each diagnosis.
 - `internal/run/network_linux_test.go` (`TestRunNetworkProxyOnly`) runs the small agent under
   `run.network: proxy-only`: its provider requests through the base URL and its tool call through
   the forward proxy work and reach the provider redacted, while dialling the tool server's address

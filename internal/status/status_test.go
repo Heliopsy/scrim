@@ -206,6 +206,19 @@ func fixtures() map[string]Sources {
 			State:     fakeState{Backend: "memory", Healthy: true},
 			RunView:   &RunView{Requested: "namespace", Mode: RunViewRefused, Fallback: "creating a user namespace is not allowed: operation not permitted"},
 		},
+		// Ubuntu's AppArmor restriction: the fallback with its one-time fix,
+		// and proxy-only unavailable for the same reason.
+		"run-fs-view-apparmor": {
+			Version:   "0.1.0",
+			DataPlane: fakeDP{Running: true, PID: 7, Healthy: true},
+			State:     fakeState{Backend: "memory", Healthy: true},
+			RunView: &RunView{Requested: "auto", Mode: "home",
+				Fallback: "making the mount tree private: permission denied (AppArmor restricts unprivileged user namespaces (kernel.apparmor_restrict_unprivileged_userns=1), and no AppArmor profile allows them for /home/bob/.local/bin/scrim)",
+				Fix:      "sudo /home/bob/.local/bin/scrim install --apparmor (a profile that allows user namespaces for this binary only)",
+				Gaps:     []string{"tools that find the home directory through the password database instead of HOME (ssh) read the real files"}},
+			RunNetwork: &RunNetwork{Requested: "proxy-only", Reason: "making the mount tree private: permission denied",
+				Fix: "sudo /home/bob/.local/bin/scrim install --apparmor (a profile that allows user namespaces for this binary only)"},
+		},
 		// Weakened settings taken from the configuration manager.
 		"config-weakened": {
 			Version: "0.1.0",

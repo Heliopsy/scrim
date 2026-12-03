@@ -9,7 +9,7 @@ Global flags are listed in [the CLI reference](README.md#global-flags).
 Run scrim as a service: a systemd user unit, a hardened system unit, or a podman Quadlet container.
 
 ```text
-scrim install (--user | --system | --quadlet [--system] | --hooks | --managed-settings) [flags]
+scrim install (--user | --system | --quadlet [--system] | --hooks | --managed-settings | --apparmor) [flags]
 
 Shows every change before making it and records it in a manifest, so `scrim uninstall` reverts exactly those changes.
 Running it again with a new binary upgrades the service.
@@ -38,7 +38,13 @@ protection: tool results and prompts only; see docs/interception.md, method 6).
 --managed-settings (as root): Claude Code's managed settings drop-in and Codex's requirements.toml, pinning each agent
 to scrim's endpoint so its own settings cannot point it elsewhere.
 
-See docs/service.md and docs/interception.md.
+--apparmor (as root, Linux): where AppArmor restricts unprivileged user namespaces
+(kernel.apparmor_restrict_unprivileged_userns=1, Ubuntu 23.10 and later), write a profile to /etc/apparmor.d that lets
+this scrim binary, at its path, create them, and load it, so scrim run gets its namespace filesystem view. Run it with
+the full path of the binary you use: sudo "$(command -v scrim)" install --apparmor. --system writes the same profile for
+/usr/local/bin/scrim. Reverted by `scrim uninstall --apparmor`.
+
+See docs/service.md, docs/interception.md and docs/install.md.
 ```
 
 Flags:
@@ -48,6 +54,8 @@ Flags:
                                         the agents found on this machine)
       --agent-user strings              with --system: add this user to the group scrim-agents and map it to an
                                         agent of the same name (repeatable)
+      --apparmor[=true|false]           write and load the AppArmor profile that lets this scrim binary create
+                                        user namespaces (needs root)
       --block-unrouted[=true|false]     with --transparent, --ebpf or --dns: close connections to hosts scrim has
                                         no route for instead of passing them through untouched
       --cover-cgroup strings            with --transparent or --ebpf: a control group below /sys/fs/cgroup, such

@@ -53,6 +53,14 @@ so; `scrim uninstall` then reverts what was made up to that point.
 | Manifest | `~/.local/state/scrim/install.json` | `/etc/scrim/install.json` |
 | Logs | `journalctl --user -u scrim` | `journalctl -u scrim` |
 
+On a kernel with Ubuntu's AppArmor restriction of user namespaces
+(`/proc/sys/kernel/apparmor_restrict_unprivileged_userns` exists, Ubuntu 23.10 and later), the
+system install also writes `/etc/apparmor.d/scrim-<hash>`, the profile that lets
+`/usr/local/bin/scrim` create the user namespace of `scrim run`'s namespace view, and loads it with
+`apparmor_parser -r`; uninstall unloads and removes it. Elsewhere it prints that no profile is
+needed. For a binary at another path, `sudo <path> install --apparmor` writes the profile alone
+([install.md](install.md#ubuntu-apparmor-and-the-namespace-view)).
+
 The binary is copied from the one you run, unless it already is the installed one. Directories
 install creates (`~/.local/bin`, `~/.config/systemd/user` and their parents) are recorded too, so
 uninstall removes them when they are empty again. A file at one of these paths that scrim did not
@@ -235,7 +243,9 @@ install as root and yours otherwise; the manifest says whether it was a unit or 
 `scrim uninstall --system` the managed agent settings of `scrim install --managed-settings`; each
 has a manifest of its own (`agent-hooks.json` in the state directory,
 `/etc/scrim/managed-settings.json`), and `scrim uninstall --hooks` or `--managed-settings` reverts
-only that one ([interception.md](interception.md)).
+only that one ([interception.md](interception.md)). The AppArmor profiles of
+`scrim install --apparmor` have their own manifest too, `/etc/scrim/apparmor.json`, reverted by
+`sudo scrim uninstall --apparmor`.
 
 The state (CA and key, placeholder keys, the state database, the audit log) is kept unless you
 pass `--purge`, and so are the Quadlet volume and the pulled image. A kept item stays in the

@@ -9,7 +9,7 @@ Global flags are listed in [the CLI reference](README.md#global-flags).
 Revert every change `scrim install` recorded.
 
 ```text
-scrim uninstall [--user | --system | --hooks | --managed-settings] [--purge] [flags]
+scrim uninstall [--user | --system | --hooks | --managed-settings | --apparmor] [--purge] [flags]
 
 Reverts each change in the install manifest, newest first: the CA trust, the service, the unit, the configuration file
 it wrote, the binary, the users and groups it created. A change that cannot be reverted (a file edited since) stays
@@ -20,12 +20,14 @@ unless --purge is given.
 
 Without --user or --system: the system install when run as root, otherwise this user's. Each also reverts the agent-side
 mode of its scope: managed settings for the system, hooks for a user. --hooks or --managed-settings reverts only that
-mode.
+mode. --apparmor unloads and removes the AppArmor profiles `scrim install --apparmor` wrote.
 ```
 
 Flags:
 
 ```text
+      --apparmor[=true|false]           unload and remove only the AppArmor profiles of scrim install --apparmor
+                                        (needs root)
       --dry-run[=true|false]            show what would be reverted without changing anything
       --hooks[=true|false]              revert only the agent hooks of this user
       --managed-settings[=true|false]   revert only the managed agent settings (needs root)

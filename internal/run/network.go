@@ -151,6 +151,9 @@ func (p *Prepared) buildNetwork(ctx context.Context, ep Endpoints) error {
 		probe = fsview.ProbeNetwork
 	}
 	if a := probe(ctx, o.FSView.helper()); !a.Namespace {
+		if a.Fix != "" {
+			return refused("run.network is proxy-only, but this host cannot give the agent a network namespace of its own: %s; to fix it once: %s", a.Reason, a.Fix)
+		}
 		return refused("run.network is proxy-only, but this host cannot give the agent a network namespace of its own: %s", a.Reason)
 	}
 	return nil
