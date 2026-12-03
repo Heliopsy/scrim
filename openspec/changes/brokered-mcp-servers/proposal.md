@@ -42,7 +42,7 @@ servers, and MCP servers are how agents use most tools.
 ## Impact
 
 - Specs: agent-tools (new requirements for brokered MCP servers, the bridge, its redaction and tool
-  policy), interception (agent presets register brokered servers).
+  policy), interception (new requirement: agent presets register brokered servers).
 - Code: new `internal/mcpbroker`, `internal/testing/fakemcp`; `internal/execbroker` (shared pieces
   exported), `internal/localapi` (routes and client), `internal/agentapi`, `internal/daemon` (wiring,
   value source), `internal/cli` (`scrim mcp bridge`), `internal/run` (registration, notices).
