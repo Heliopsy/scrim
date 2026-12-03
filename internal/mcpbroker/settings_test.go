@@ -78,6 +78,51 @@ func TestServersFromConfig(t *testing.T) {
 	}
 }
 
+func TestServerCommandAndFileRefsExpandPaths(t *testing.T) {
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "token"), []byte("generated-mcp-token-0123456789\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(t.TempDir(), "config.yaml")
+	data := "apiVersion: " + config.APIVersion + "\nkind: " + config.FileKind + "\n" + `mcp:
+  servers:
+    local:
+      command: ~/bin/local-mcp
+      env:
+        TOKEN: {secret: "file:${HOME}/token"}
+    named:
+      command: tix
+`
+	if err := os.WriteFile(f, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Build(config.Options{ConfigPaths: []string{f}, Environ: []string{"HOME=" + home}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	servers, err := ServersFrom(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := servers["local"].Command, filepath.Join(home, "bin", "local-mcp"); got != want {
+		t.Errorf("command = %q, want %q", got, want)
+	}
+	if got := servers["named"].Command; got != "tix" {
+		t.Errorf("a command name changed: %q", got)
+	}
+	// The reference keeps its form; its file: path expands when the
+	// broker resolves it through Config.ResolveRef at server start.
+	ref := servers["local"].Env[0].Value.Ref
+	if ref != "file:${HOME}/token" {
+		t.Errorf("ref = %q", ref)
+	}
+	v, err := cfg.ResolveRef(t.Context(), ref)
+	if err != nil || v.IsZero() {
+		t.Errorf("ResolveRef(%s): %v", ref, err)
+	}
+	v.Wipe()
+}
+
 func TestServersConfigRefused(t *testing.T) {
 	for name, body := range map[string]string{
 		"reserved":       "scrim: {command: /bin/true}",

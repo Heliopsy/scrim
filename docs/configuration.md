@@ -175,7 +175,10 @@ scrim never substitutes an empty string. `$NAME` without braces, `~user` and a `
 start the value are kept as written, and `${XDG_RUNTIME_DIR}` has no default.
 
 Only paths are expanded. Other strings, `env:`, `cred:` and store references, literal secrets and
-the values any reference resolves to are used as written. `admin.url` and
+the values any reference resolves to are used as written. A `file:` reference outside a secret
+setting or field, such as a `{secret: file:...}` value of `mcp.servers.<name>.env`, keeps its form
+in the configuration and expands when scrim resolves it (for an MCP server, when the server starts),
+so an unset variable there is reported then. `admin.url` and
 `databases.<name>.listen` are expanded only in their `unix:/path` form. Config file locations
 (`--config`, `SCRIM_CONFIG`) and `include` paths are not settings and are not expanded.
 
@@ -718,6 +721,7 @@ MCP servers scrim starts outside the agent's session and bridges into the agent'
 | Type | collection of named instances (names: lower-case words with dashes) |
 | Environment | `SCRIM_MCP_SERVERS` (JSON object of instances, replaces the collection); `SCRIM_MCP_SERVERS_<NAME>_<FIELD>` for one field |
 | Required fields | `command` |
+| Path fields | `command` (a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables)) |
 | Reload | hot |
 
 ### `notify.plugins.<name>`

@@ -9,7 +9,7 @@
 
 ## 2. Settings and status
 
-- [x] 2.1 Mark the path settings and collection fields (sockets, CA and certificate files, key and state directories, `catalog.files`, `ssh-agent.known-hosts`, `admin.url` and `databases.<name>.listen` in `unix:` form, store `root` and `tls.ca-file`, plugin `command`, exec `path`)
+- [x] 2.1 Mark the path settings and collection fields (sockets, CA and certificate files, key and state directories, `catalog.files`, `ssh-agent.known-hosts`, `admin.url` and `databases.<name>.listen` in `unix:` form, store `root` and `tls.ca-file`, plugin `command`, exec `path`, `interpreter` and `read-only-dirs`, MCP server `command`; verify: `internal/mcpbroker` `TestServerCommandAndFileRefsExpandPaths`, watched failing without the path field)
 - [x] 2.2 `scrim status` lists expanded paths under Configuration; verify: `internal/status` golden `status-healthy`
 
 ## 3. Docs
