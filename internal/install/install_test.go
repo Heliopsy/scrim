@@ -153,6 +153,17 @@ func (h *fakeHost) Run(_ context.Context, name string, args ...string) ([]byte, 
 		if slices.Contains(args, "show") {
 			return []byte("loaded\n"), nil
 		}
+	case "apparmor_parser": // apparmor_parser -r|-R FILE
+		loaded := "sys/kernel/security/apparmor/profiles"
+		name := filepath.Base(last)
+		_ = os.MkdirAll(filepath.Join(h.root, filepath.Dir(loaded)), 0o755)
+		h.edit(loaded, func(l []string) []string {
+			l = slices.DeleteFunc(l, func(s string) bool { return s == "" || strings.HasPrefix(s, name+" (") })
+			if args[0] == "-r" {
+				l = append(l, name+" (unconfined)")
+			}
+			return l
+		})
 	case "podman":
 		switch {
 		case len(args) >= 3 && args[0] == "volume" && args[1] == "exists":

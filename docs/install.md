@@ -143,6 +143,59 @@ The SBOM for an archive is `scrim_${VERSION}_${OS}_${ARCH}.tar.gz.spdx.json`, co
 signed checksums. It lists the Go modules of the control plane and the Rust crates of the embedded
 data plane.
 
+## Ubuntu: AppArmor and the namespace view
+
+Ubuntu 23.10 and later, 24.04 LTS included, set `kernel.apparmor_restrict_unprivileged_userns=1`:
+a program may create an unprivileged user namespace only when an AppArmor profile that allows
+`userns` applies to it. `scrim run` creates one for its [namespace view](run.md#namespace-view-linux),
+which hides `.env` files, ssh keys and other credential files from the agent. Without a profile it
+falls back to the [home mirror](run.md#home-mirror-fallback), which a tool that opens the real path
+gets around, and `run.network: proxy-only` is not available. `scrim run` and `scrim doctor` say so
+and print the fix for the binary you ran.
+
+The fix is a profile for the scrim binary only, in the form Ubuntu uses for its own exceptions
+(`/etc/apparmor.d/ch-run`, `/etc/apparmor.d/linux-sandbox`): `flags=(unconfined)` and `userns,`,
+attached to the binary's path. scrim writes and loads it:
+
+<!-- docs-test: skip: needs root and AppArmor -->
+
+```sh
+sudo "$(command -v scrim)" install --apparmor
+scrim doctor
+```
+
+Give `sudo` the full path: its own `PATH` usually leaves out `~/.local/bin`. The profile goes to
+`/etc/apparmor.d/scrim-<hash of the path>`, is loaded with `apparmor_parser -r` and is loaded again
+at every boot by `apparmor.service`. `scrim uninstall --apparmor` unloads and removes it.
+
+- **Which binary.** The profile is for the binary at the path the command ran from, symbolic
+  links resolved, since that is the path AppArmor matches. `scrim run` creates the namespace itself
+  and its helper is the same binary started again, so this one profile covers both.
+- **Upgrades.** Replacing the binary at the same path keeps the profile.
+- **A moved or second copy** has no profile: `scrim run` and `scrim doctor` name the path the
+  existing profiles cover and the command for the new one. Run `scrim install --apparmor` again
+  from the new path; `scrim uninstall --apparmor` removes them all.
+- **A binary your user can write** (`~/.local/bin/scrim`): the profile lets whatever sits at that
+  path create user namespaces, so anything running as you could put another program there and get
+  the exception. `scrim install --apparmor` points this out. To keep the exception to scrim, put the
+  binary where only root can write and give that path the profile:
+
+  <!-- docs-test: skip: needs root and AppArmor -->
+
+  ```sh
+  sudo install -m 0755 ~/.local/bin/scrim /usr/local/bin/scrim
+  sudo /usr/local/bin/scrim install --apparmor
+  ```
+
+- **`sudo scrim install --system`** writes the same profile for `/usr/local/bin/scrim`, the binary it
+  installs, whenever the kernel has the restriction, and `scrim uninstall --system` removes it.
+
+Turning the restriction off for the whole machine, `sudo sysctl -w
+kernel.apparmor_restrict_unprivileged_userns=0` (kept across boots in a file under
+`/etc/sysctl.d/`), also works, but it lifts the restriction for every program, not just scrim.
+
+The release ships archives and images, not deb or rpm packages, so no package installs the profile.
+
 ## Windows
 
 Download and verify the archive the same way, from Git Bash or WSL with the commands above

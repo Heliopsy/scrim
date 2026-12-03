@@ -157,6 +157,9 @@ func (e Entry) Hidden() bool { return e.Source == "" }
 type Availability struct {
 	Namespace bool   `json:"namespace"`
 	Reason    string `json:"reason,omitempty"`
+	// Fix is the one-time step that makes the namespace view work, when
+	// the cause is known (Ubuntu's AppArmor restriction).
+	Fix string `json:"fix,omitempty"`
 }
 
 // Input is what a plan is built from.
@@ -200,6 +203,9 @@ type Plan struct {
 	// Fallback is set when auto fell back to the home mirror, with the
 	// reason the namespace view is unavailable.
 	Fallback string `json:"fallback,omitempty"`
+	// FallbackFix is the one-time step that gives the namespace view
+	// instead, when its cause is known.
+	FallbackFix string `json:"fallback_fix,omitempty"`
 	// Homes are the home directories covered.
 	Homes []string `json:"homes,omitempty"`
 	// Entries are the covered paths, by target.
@@ -265,6 +271,9 @@ func Resolve(requested string, avail Availability) (mode, fallback string, err e
 		return ModeHome, "", nil
 	case ModeNamespace:
 		if !avail.Namespace {
+			if avail.Fix != "" {
+				return "", "", fmt.Errorf("run.fs-view is namespace, but this host has no unprivileged user and mount namespaces: %s; to fix it once: %s", avail.Reason, avail.Fix)
+			}
 			return "", "", fmt.Errorf("run.fs-view is namespace, but this host has no unprivileged user and mount namespaces: %s", avail.Reason)
 		}
 		return ModeNamespace, "", nil
@@ -333,6 +342,9 @@ func Build(in Input) (*Plan, error) {
 		return nil, err
 	}
 	p.Mode, p.Fallback = mode, fallback
+	if fallback != "" {
+		p.FallbackFix = avail.Fix
+	}
 	switch mode {
 	case ModeNamespace:
 		p.Homes, p.Entries = homes, mergeOwn(nsEntries, own)

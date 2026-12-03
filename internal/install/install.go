@@ -169,7 +169,7 @@ type Installer struct {
 
 // SystemScope reports whether the install is system-wide.
 func (in *Installer) SystemScope() bool {
-	return in.Mode == ModeSystem || in.Mode == ModeManaged || in.System
+	return in.Mode == ModeSystem || in.Mode == ModeManaged || in.Mode == ModeAppArmor || in.System
 }
 
 // AgentMode reports whether the mode changes agents' configuration rather
@@ -188,6 +188,8 @@ func (in *Installer) ManifestPath() string {
 	switch in.Mode {
 	case ModeManaged:
 		return in.path(ManagedManifest)
+	case ModeAppArmor:
+		return in.path(AppArmorManifest)
 	case ModeHooks:
 		return filepath.Join(in.StateDir, HooksManifestName)
 	}
@@ -206,7 +208,7 @@ func (in *Installer) scope() string {
 
 // uninstallFlag is the `scrim uninstall` flag that reverts this install.
 func (in *Installer) uninstallFlag() string {
-	if in.AgentMode() {
+	if in.AgentMode() || in.Mode == ModeAppArmor {
 		return string(in.Mode)
 	}
 	return in.scope()
@@ -358,6 +360,8 @@ func describeMode(m Mode, system bool) string {
 		return "agent hooks"
 	case m == ModeManaged:
 		return "managed agent settings"
+	case m == ModeAppArmor:
+		return "AppArmor profile"
 	case m == ModeQuadlet && system:
 		return "system Quadlet container"
 	case m == ModeQuadlet:
@@ -374,6 +378,8 @@ func (in *Installer) install(ctx context.Context, again bool) error {
 		return in.installHooks()
 	case ModeManaged:
 		return in.installManaged()
+	case ModeAppArmor:
+		return in.installAppArmor(ctx)
 	}
 	if in.SystemScope() {
 		return in.installSystem(ctx, again)
@@ -412,6 +418,9 @@ func (in *Installer) installSystem(ctx context.Context, again bool) error {
 	}
 	if in.Mode == ModeSystem {
 		if err := in.installBinary(in.path(SystemBinary)); err != nil {
+			return err
+		}
+		if err := in.appArmorProfile(ctx, SystemBinary); err != nil {
 			return err
 		}
 	}
@@ -903,6 +912,12 @@ func (in *Installer) summary() {
 		}
 		in.printf(".\nThey take effect when the agent next starts; run /status in Claude Code to see the managed source.\n" +
 			"Remove them with `scrim uninstall --managed-settings`.\n")
+		return
+	}
+	if in.Mode == ModeAppArmor {
+		in.printf("\nscrim run gets its namespace view with this binary; `scrim doctor` checks it (run-fs-view).\n" +
+			"A profile matches the binary's path: an upgrade in place keeps it, a binary moved elsewhere needs\n" +
+			"`scrim install --apparmor` again. Remove the profiles with `scrim uninstall --apparmor`.\n")
 		return
 	}
 	in.printf("\nscrim runs as %s. Check it with `scrim status`; logs: ", UnitName)

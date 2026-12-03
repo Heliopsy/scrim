@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -300,5 +301,54 @@ func TestEBPFInstallDryRunAndRefusals(t *testing.T) {
 	installGOOS = "darwin"
 	if code, _, errb := f.run(t, "install", "--system", "--ebpf", "--cover-cgroup", "agents.slice", "--dry-run"); code == 0 || !strings.Contains(errb, "Linux") {
 		t.Fatalf("darwin: exit %d: %s", code, errb)
+	}
+}
+
+// scrim install --apparmor and uninstall --apparmor refuse cleanly where
+// there is no AppArmor.
+func TestAppArmorInstallOnlyOnLinux(t *testing.T) {
+	for _, goos := range []string{"darwin", "windows"} {
+		f := newInstallFixture(t, 0)
+		installGOOS = goos
+		for _, args := range [][]string{{"install", "--apparmor"}, {"uninstall", "--apparmor"}} {
+			code, out, errb := f.run(t, args...)
+			if code == 0 || !strings.Contains(errb, "supports Linux") || out != "" {
+				t.Errorf("%s %v: exit %d: %s%s", goos, args, code, out, errb)
+			}
+		}
+		if len(f.runner.calls) != 0 {
+			t.Errorf("%s: calls %v", goos, f.runner.calls)
+		}
+	}
+}
+
+func TestAppArmorInstallFlags(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the profile names the binary's Linux path")
+	}
+	f := newInstallFixture(t, 1000)
+	installRoot = ""
+	if code, _, errb := f.run(t, "install", "--apparmor"); code == 0 || !strings.Contains(errb, "install --apparmor") || !strings.Contains(errb, "sudo /") {
+		t.Errorf("not root: exit %d: %s", code, errb)
+	}
+	installRoot = f.root
+	for _, args := range [][]string{{"install", "--apparmor", "--system"}, {"install", "--apparmor", "--hooks"}, {"uninstall", "--apparmor", "--managed-settings"}} {
+		if code, _, errb := f.run(t, args...); code == 0 || !strings.Contains(errb, "--apparmor") {
+			t.Errorf("%v: exit %d: %s", args, code, errb)
+		}
+	}
+	// The profile for the running binary, recorded and reverted.
+	_ = os.MkdirAll(filepath.Join(f.root, "proc/sys/kernel"), 0o755)
+	_ = os.MkdirAll(filepath.Join(f.root, "etc/apparmor.d"), 0o755)
+	_ = os.WriteFile(filepath.Join(f.root, "proc/sys/kernel/apparmor_restrict_unprivileged_userns"), []byte("1\n"), 0o644)
+	code, out, errb := f.run(t, "install", "--apparmor")
+	loaded := slices.ContainsFunc(f.runner.calls, func(c string) bool {
+		return strings.HasPrefix(c, "apparmor_parser -r "+f.root+"/etc/apparmor.d/scrim-")
+	})
+	if code != 0 || !strings.Contains(out, "/etc/apparmor.d/scrim-") || !loaded {
+		t.Fatalf("install --apparmor: exit %d: %s%s\ncalls %v", code, out, errb, f.runner.calls)
+	}
+	if code, out, errb := f.run(t, "uninstall", "--apparmor"); code != 0 || !strings.Contains(out, "unload the AppArmor profile") {
+		t.Fatalf("uninstall --apparmor: exit %d: %s%s", code, out, errb)
 	}
 }

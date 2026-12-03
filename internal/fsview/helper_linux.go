@@ -22,6 +22,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/heliopsy/scrim/internal/apparmor"
 )
 
 // HelperName is argv[0] of the scrim executable started to set up the
@@ -349,20 +351,35 @@ func probeWith(ctx context.Context, exe string, withNet bool) Availability {
 	if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EINVAL) {
 		reason = "creating a user namespace is not allowed: " + reason
 	}
-	return Availability{Reason: reason + availabilityHint()}
+	return unavailable(reason, permissionDenied(err, errb.String()), apparmor.Host{}, exe)
 }
 
-func availabilityHint() string {
-	if b, err := os.ReadFile("/proc/sys/kernel/apparmor_restrict_unprivileged_userns"); err == nil && strings.TrimSpace(string(b)) == "1" {
-		return " (AppArmor restricts unprivileged user namespaces: kernel.apparmor_restrict_unprivileged_userns=1)"
+// permissionDenied reports whether the probe failed for lack of
+// permission: the clone or the ID mapping refused, or a mount in the new
+// namespace denied.
+func permissionDenied(err error, stderr string) bool {
+	if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
+		return true
+	}
+	s := strings.ToLower(stderr)
+	return strings.Contains(s, "permission denied") || strings.Contains(s, "operation not permitted")
+}
+
+// unavailable is the Availability of a failed probe: the reason with its
+// cause, and the fix when the cause is the AppArmor restriction.
+func unavailable(reason string, denied bool, h apparmor.Host, exe string) Availability {
+	if denied {
+		if d, err := h.Diagnose(exe); err == nil {
+			return Availability{Reason: reason + " (" + d.Cause + ")", Fix: d.Fix}
+		}
 	}
 	if b, err := os.ReadFile("/proc/sys/user/max_user_namespaces"); err == nil && strings.TrimSpace(string(b)) == "0" {
-		return " (user.max_user_namespaces=0)"
+		return Availability{Reason: reason + " (user.max_user_namespaces=0)"}
 	}
 	if b, err := os.ReadFile("/proc/sys/kernel/unprivileged_userns_clone"); err == nil && strings.TrimSpace(string(b)) == "0" {
-		return " (kernel.unprivileged_userns_clone=0)"
+		return Availability{Reason: reason + " (kernel.unprivileged_userns_clone=0)"}
 	}
-	return ""
+	return Availability{Reason: reason}
 }
 
 func sysProcAttr(withNet bool) *syscall.SysProcAttr {

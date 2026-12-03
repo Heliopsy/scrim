@@ -433,6 +433,9 @@ func (p *Prepared) buildView(ctx context.Context, ep Endpoints, dir, scrimPath s
 		why := "run.fs-view is home"
 		if v.Fallback != "" {
 			why = "user namespaces are unavailable: " + v.Fallback
+			if v.FallbackFix != "" {
+				why += "; to get the namespace view, fix it once: " + v.FallbackFix
+			}
 		}
 		p.Plan.Warnings = append(p.Plan.Warnings, "filesystem view: HOME points at a mirror of your home without its credential files ("+why+"); not covered: "+strings.Join(v.Gaps, "; "))
 	}
