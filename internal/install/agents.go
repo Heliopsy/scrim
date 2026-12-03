@@ -56,21 +56,49 @@ const (
 	HookMarker = "# scrim-hook"
 	// HookTimeout is the hook timeout in seconds, for both agents.
 	HookTimeout = 30
+	// ToolHookTimeout is the PreToolUse hook timeout in seconds: the hook
+	// may wait for an approval (localapi.MaxToolCallWait) and answers
+	// before this.
+	ToolHookTimeout = 660
+	// FailClosedFlag is added to the PreToolUse command by --fail-closed.
+	FailClosedFlag = "--fail-closed"
 )
 
 // Agents with an agent-side mode.
 const (
 	AgentClaude = "claude"
 	AgentCodex  = "codex"
+	// AgentGemini is Gemini CLI. It gets the tool-call hook (BeforeTool)
+	// only: scrim does not redact its tool results or prompts with hooks.
+	AgentGemini = "gemini"
 )
 
-// HookEvents are the events scrim's hook runs on.
-var HookEvents = []string{"PostToolUse", "UserPromptSubmit"}
+// HookAgents are the agents `scrim install --hooks` knows, in a stable
+// order.
+var HookAgents = []string{AgentClaude, AgentCodex, AgentGemini}
+
+// HookEvents are the events scrim's hook runs on in Claude Code and Codex.
+var HookEvents = []string{"PreToolUse", "PostToolUse", "UserPromptSubmit"}
+
+// GeminiHookEvents are the events scrim's hook runs on in Gemini CLI.
+var GeminiHookEvents = []string{"BeforeTool"}
+
+// EventsFor returns the events scrim's hook runs on for agent.
+func EventsFor(agent string) []string {
+	if agent == AgentGemini {
+		return GeminiHookEvents
+	}
+	return HookEvents
+}
+
+// toolEvent reports whether event is the before-tool event of an agent.
+func toolEvent(event string) bool { return event == "PreToolUse" || event == "BeforeTool" }
 
 // What each agent-side mode covers and does not, for `scrim status` and
 // `scrim doctor` (docs/interception.md, methods 6 and the add-on).
 var (
 	HooksCovers = []string{
+		"tool calls are decided by scrim's tool rules before they run (op tool.call: deny, or ask for an approval); Gemini CLI gets this hook only",
 		"tool results (Claude Code: replaced by the redacted result; Codex: blocked, the redacted result sent as the hook's reason)",
 		"prompts holding a known value are blocked before they are sent",
 	}
@@ -151,23 +179,41 @@ func tomlString(s string) string {
 }
 
 // HookCommand is the shell command an agent runs for event: the scrim
-// binary, quoted for sh, then HookMarker.
-func HookCommand(scrim, agent, event string) string {
-	return shellQuote(scrim) + " hooks run --agent " + agent + " --event " + event + " " + HookMarker
+// binary, quoted for sh, then HookMarker. failClosed adds FailClosedFlag
+// to the PreToolUse command.
+func HookCommand(scrim, agent, event string, failClosed bool) string {
+	c := shellQuote(scrim) + " hooks run --agent " + agent + " --event " + event + " "
+	if failClosed && toolEvent(event) {
+		c += FailClosedFlag + " "
+	}
+	return c + HookMarker
 }
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // hookGroup is the matcher group scrim adds for event.
-func hookGroup(scrim, agent, event string) map[string]any {
-	h := map[string]any{"type": "command", "command": HookCommand(scrim, agent, event), "timeout": HookTimeout}
-	if agent == AgentClaude && event == "UserPromptSubmit" {
-		// A prompt check that cannot run blocks the prompt (Claude Code
-		// v2.1.295 or later; older versions ignore the field).
+func hookGroup(scrim, agent, event string, failClosed bool) map[string]any {
+	timeout := HookTimeout
+	if toolEvent(event) {
+		timeout = ToolHookTimeout
+	}
+	if agent == AgentGemini {
+		// Gemini CLI's hook timeout is in milliseconds.
+		timeout *= 1000
+	}
+	h := map[string]any{"type": "command", "command": HookCommand(scrim, agent, event, failClosed), "timeout": timeout}
+	if agent == AgentGemini {
+		h["name"] = "scrim-tool-rules"
+	}
+	if agent == AgentClaude && (event == "UserPromptSubmit" || (event == "PreToolUse" && failClosed)) {
+		// A prompt check, or a fail-closed tool check, that cannot run
+		// (does not start, times out) blocks (Claude Code v2.1.295 or
+		// later; older versions ignore the field). Codex has no such
+		// setting: a hook that cannot run lets the call through.
 		h["onFailure"] = "block"
 	}
 	g := map[string]any{"hooks": []any{h}}
-	if event == "PostToolUse" {
+	if event == "PostToolUse" || toolEvent(event) {
 		g["matcher"] = "*"
 	}
 	return g
@@ -291,7 +337,8 @@ func withoutOurs(groups []any) ([]any, bool) {
 // settings.json or Codex's hooks.json; both keep hooks under a top-level
 // "hooks" object) with scrim's hooks for agent installed: any handler of
 // scrim's already there is replaced, everything else is kept in order.
-func MergeHooks(doc []byte, scrim, agent string) ([]byte, error) {
+// failClosed installs the PreToolUse hook with FailClosedFlag.
+func MergeHooks(doc []byte, scrim, agent string, failClosed bool) ([]byte, error) {
 	o, err := parseObject(doc)
 	if err != nil {
 		return nil, err
@@ -300,7 +347,7 @@ func MergeHooks(doc []byte, scrim, agent string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("hooks: %w", err)
 	}
-	for _, ev := range HookEvents {
+	for _, ev := range EventsFor(agent) {
 		var groups []any
 		if raw, ok := hooks.vals[ev]; ok {
 			if err := json.Unmarshal(raw, &groups); err != nil {
@@ -308,7 +355,7 @@ func MergeHooks(doc []byte, scrim, agent string) ([]byte, error) {
 			}
 		}
 		groups, _ = withoutOurs(groups)
-		groups = append(groups, hookGroup(scrim, agent, ev))
+		groups = append(groups, hookGroup(scrim, agent, ev, failClosed))
 		raw, err := json.Marshal(groups)
 		if err != nil {
 			return nil, err
@@ -375,8 +422,8 @@ func RemoveHooks(doc []byte) (out []byte, changed, empty bool, err error) {
 }
 
 // HasHooks reports whether doc holds a hook handler scrim installed for
-// each of HookEvents.
-func HasHooks(doc []byte) bool {
+// each of the events of agent.
+func HasHooks(doc []byte, agent string) bool {
 	o, err := parseObject(doc)
 	if err != nil {
 		return false
@@ -385,7 +432,7 @@ func HasHooks(doc []byte) bool {
 	if err != nil {
 		return false
 	}
-	for _, ev := range HookEvents {
+	for _, ev := range EventsFor(agent) {
 		var groups []any
 		if json.Unmarshal(hooks.vals[ev], &groups) != nil {
 			return false
@@ -400,8 +447,11 @@ func HasHooks(doc []byte) bool {
 
 // HooksFile is the file an agent's user hooks live in.
 func (in *Installer) HooksFile(agent string) string {
-	if agent == AgentCodex {
+	switch agent {
+	case AgentCodex:
 		return filepath.Join(in.CodexHome, "hooks.json")
+	case AgentGemini:
+		return filepath.Join(in.GeminiHome, ".gemini", "settings.json")
 	}
 	return filepath.Join(in.ClaudeConfigDir, "settings.json")
 }
@@ -432,7 +482,7 @@ func (in *Installer) hooksFile(path, agent string) error {
 	if err != nil && !created {
 		return fmt.Errorf("install: %w", err)
 	}
-	next, err := MergeHooks(cur, in.HookExecutable, agent)
+	next, err := MergeHooks(cur, in.HookExecutable, agent, in.HooksFailClosed)
 	if err != nil {
 		return fmt.Errorf("install: %s: %w; fix the file and run install again", path, err)
 	}
@@ -445,9 +495,13 @@ func (in *Installer) hooksFile(path, agent string) error {
 	if bytes.Equal(cur, next) && in.recorded(e) {
 		return nil
 	}
-	desc := fmt.Sprintf("add scrim's %s hooks for %s to %s", strings.Join(HookEvents, " and "), agent, path)
+	events := strings.Join(EventsFor(agent), ", ")
+	if in.HooksFailClosed {
+		events += " (fail closed)"
+	}
+	desc := fmt.Sprintf("add scrim's %s hooks for %s to %s", events, agent, path)
 	if created {
-		desc = fmt.Sprintf("write %s with scrim's %s hooks for %s", path, strings.Join(HookEvents, " and "), agent)
+		desc = fmt.Sprintf("write %s with scrim's %s hooks for %s", path, events, agent)
 	}
 	return in.change(desc, e, func() error {
 		mode := fs.FileMode(0o600)
@@ -609,7 +663,7 @@ func ReadAgentMode(path, root string) (AgentModeState, bool, error) {
 			addAgent(e.Group)
 			st.Files = append(st.Files, e.Target)
 			b, err := os.ReadFile(e.Target) // #nosec G304 -- a path install recorded
-			if err != nil || !HasHooks(b) {
+			if err != nil || !HasHooks(b, e.Group) {
 				st.Changed = append(st.Changed, e.Target)
 			}
 		case KindFile:

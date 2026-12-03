@@ -117,6 +117,9 @@ const (
 	ActionAskHuman Action = "secret.ask"    // ask a human to enter a value
 	ActionSign     Action = "ssh.sign"      // sign with an ssh-agent key
 	ActionDatabase Action = "database.auth" // authenticate a database connection
+	// ActionToolCall is an agent's own tool call, sent by its PreToolUse
+	// hook (`scrim hooks run`) before the tool runs.
+	ActionToolCall Action = "tool.call"
 )
 
 // Request is everything a rule may look at. Fields that do not apply are
@@ -151,10 +154,27 @@ type Request struct {
 	// Tool is the agent tool or command name; Command its argv[0].
 	Tool    string
 	Command string
+	// ToolServer is the MCP server of an agent's MCP tool call
+	// (ActionToolCall), from a tool name of the form mcp__<server>__<tool>.
+	ToolServer string `json:",omitempty"`
+	// ToolInput summarises the arguments of an agent's tool call
+	// (ActionToolCall), redacted before the request is built.
+	ToolInput ToolInput `json:",omitzero"`
 	// SSH describes an ssh-agent signature (ActionSign).
 	SSH SSHRequest `json:",omitzero"`
 	// Time is when the request was made; zero means now.
 	Time time.Time
+}
+
+// ToolInput is the part of an agent's tool call arguments rules see. Both
+// fields are redacted by the data plane before a request holds them: a
+// known value in a command or path is a placeholder here.
+type ToolInput struct {
+	// Command is the shell command of a shell tool (Bash).
+	Command string `json:"command,omitempty"`
+	// Path is the file a file tool reads or writes (Read, Write, Edit,
+	// apply_patch).
+	Path string `json:"path,omitempty"`
 }
 
 // SSHRequest is what scrim's ssh-agent knows about a signature request. It

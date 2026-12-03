@@ -333,6 +333,13 @@ These pages list their own limits in more detail:
 - [run.md](run.md#limitations): `scrim run` with Codex, OpenCode and Gemini CLI (Google account
   sign-in and Vertex AI are not served), custom model providers and trust stores.
 - [interception.md](interception.md#what-it-does-not-protect): what hooks-only mode leaves uncovered.
+- [approvals.md](approvals.md#tool-call-approvals): tool-call approvals rely on the agent running
+  its tool-call hook. Claude Code, Codex and Gemini CLI do; OpenCode has no command hooks. An
+  agent that can edit its own settings file can remove the hook (managed settings can keep hooks in
+  place, but `scrim install --managed-settings` does not write them yet). Rules match the redacted
+  command as text, so a command built to look different (encoded, split across files, run through a
+  script the agent wrote) gets past a rule on its text. Codex and Gemini CLI run the tool when their
+  hook cannot start or times out, even with `--fail-closed`.
 - [ssh-agent.md](ssh-agent.md#limitations): `IdentityAgent` in `~/.ssh/config`, RSA and ECDSA keys
   that cannot be wiped, encrypted and security keys (your own work only through your own agent),
   key files created after the session started, and `IdentitiesOnly` without a `.pub` next to a

@@ -29,7 +29,7 @@ func LeakTraffic(t *testing.T, s state.Store, leaks []string) {
 		err := state.Apply(ctx, s, func(tx state.Tx) (state.Change, error) {
 			a := &state.Approval{
 				Request: policy.Request{Agent: ag, Action: policy.ActionInject, Ref: ref, Host: "api." + v, Path: "/x/" + v,
-					Tool: v, Command: v, Name: v},
+					Tool: v, Command: v, Name: v, ToolServer: v, ToolInput: policy.ToolInput{Command: "git push " + v, Path: "/home/" + v}},
 				Rule: "r", Reason: "agent pasted " + v, CreatedAt: t0, ExpiresAt: t0.Add(time.Minute),
 			}
 			if err := tx.CreateApproval(ctx, a); err != nil {

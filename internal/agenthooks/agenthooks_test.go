@@ -49,10 +49,17 @@ func postInput(t *testing.T, resp any) []byte {
 	return b
 }
 
+// redactOnly is an API whose tool-call decisions are never asked for.
+type redactOnly struct{ Redactor }
+
+func (redactOnly) ToolCall(context.Context, localapi.ToolCallInput) (localapi.ToolCallOutput, error) {
+	return localapi.ToolCallOutput{}, errors.New("not a tool call test")
+}
+
 func run(t *testing.T, agent, event string, in []byte, r Redactor) (string, error) {
 	t.Helper()
 	var out bytes.Buffer
-	err := Run(context.Background(), agent, event, bytes.NewReader(in), &out, r)
+	err := Run(context.Background(), Call{Agent: agent, Event: event}, bytes.NewReader(in), &out, redactOnly{r})
 	return out.String(), err
 }
 
@@ -84,7 +91,7 @@ func TestClaudePostToolUseReplacesTheResult(t *testing.T) {
 }
 
 func TestNothingFoundLeavesTheResult(t *testing.T) {
-	for _, agent := range Agents {
+	for _, agent := range []string{AgentClaude, AgentCodex} {
 		got, err := run(t, agent, EventPostToolUse, postInput(t, map[string]any{"stdout": "hello"}), &fakeRedactor{value: generated(t)})
 		if err != nil || got != "" {
 			t.Fatalf("%s: answered %q, %v; want nothing", agent, got, err)
@@ -130,7 +137,7 @@ func TestCodexPostToolUseBlocksWithTheRedactedResult(t *testing.T) {
 func TestPromptWithAValueIsBlocked(t *testing.T) {
 	v := generated(t)
 	in, _ := json.Marshal(map[string]any{"hook_event_name": EventUserPromptSubmit, "prompt": "deploy with " + v})
-	for _, agent := range Agents {
+	for _, agent := range []string{AgentClaude, AgentCodex} {
 		got, err := run(t, agent, EventUserPromptSubmit, in, &fakeRedactor{value: v})
 		if err != nil || strings.Contains(got, v) || !strings.Contains(got, `"decision":"block"`) || !strings.Contains(got, placeholder) {
 			t.Fatalf("%s: %s, %v", agent, got, err)

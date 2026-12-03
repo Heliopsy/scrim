@@ -38,6 +38,9 @@ func Fields(r Request) []Field {
 		add("Destination", strings.TrimSpace(s.Method+" "+s.Host+path))
 	}
 	add("Tool", strings.TrimSpace(s.Tool+" "+s.Command))
+	add("MCP server", s.ToolServer)
+	add("Command", Clip(s.ToolInput.Command))
+	add("File", Clip(s.ToolInput.Path))
 	add("Rule", r.Rule)
 	add("Reason", r.Reason)
 	if !r.ExpiresAt.IsZero() {
@@ -60,8 +63,28 @@ func Title(r Request) string {
 		return fmt.Sprintf("%s: %s %s", r.Agent.ID, what, s.Ref.String())
 	case s.Host != "":
 		return fmt.Sprintf("%s: %s toward %s", r.Agent.ID, what, s.Host)
+	case s.Tool != "":
+		return fmt.Sprintf("%s: %s %s", r.Agent.ID, what, s.Tool)
 	}
 	return fmt.Sprintf("%s: %s", r.Agent.ID, what)
+}
+
+// MaxField bounds a tool call's command or path in a notification. The text
+// was redacted before the approval was created; clipping only keeps a long
+// heredoc off a phone screen.
+const MaxField = 512
+
+// Clip shortens s to MaxField bytes, on a character boundary, marking the
+// cut.
+func Clip(s string) string {
+	if len(s) <= MaxField {
+		return s
+	}
+	cut := MaxField
+	for cut > 0 && s[cut]&0xC0 == 0x80 {
+		cut--
+	}
+	return s[:cut] + " [...]"
 }
 
 // Text renders the fields as "Label: value" lines.

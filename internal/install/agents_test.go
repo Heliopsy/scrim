@@ -24,11 +24,11 @@ const userSettings = `{
 `
 
 func TestMergeAndRemoveHooksKeepTheUsersSettings(t *testing.T) {
-	merged, err := MergeHooks([]byte(userSettings), "/opt/scrim it's/scrim", AgentClaude)
+	merged, err := MergeHooks([]byte(userSettings), "/opt/scrim it's/scrim", AgentClaude, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !HasHooks(merged) {
+	if !HasHooks(merged, AgentClaude) {
 		t.Fatalf("hooks not installed:\n%s", merged)
 	}
 	s := string(merged)
@@ -38,21 +38,21 @@ func TestMergeAndRemoveHooksKeepTheUsersSettings(t *testing.T) {
 	if strings.Index(s, `"theme"`) > strings.Index(s, `"hooks"`) || strings.Index(s, `"hooks"`) > strings.Index(s, `"permissions"`) {
 		t.Fatalf("key order changed:\n%s", s)
 	}
-	if c := HookCommand("/opt/scrim it's/scrim", AgentClaude, "PostToolUse"); c != `'/opt/scrim it'\''s/scrim' hooks run --agent claude --event PostToolUse # scrim-hook` {
+	if c := HookCommand("/opt/scrim it's/scrim", AgentClaude, "PostToolUse", false); c != `'/opt/scrim it'\''s/scrim' hooks run --agent claude --event PostToolUse # scrim-hook` {
 		t.Fatalf("command not quoted for sh: %s", c)
 	}
-	if want, _ := json.Marshal(HookCommand("/opt/scrim it's/scrim", AgentClaude, "PostToolUse")); !strings.Contains(s, string(want)) {
+	if want, _ := json.Marshal(HookCommand("/opt/scrim it's/scrim", AgentClaude, "PostToolUse", false)); !strings.Contains(s, string(want)) {
 		t.Fatalf("hook command missing:\n%s", s)
 	}
 	if !strings.Contains(s, `"onFailure": "block"`) {
 		t.Fatalf("the prompt hook does not block on failure:\n%s", s)
 	}
 	// Merging again replaces scrim's handlers instead of adding more.
-	again, err := MergeHooks(merged, "/usr/local/bin/scrim", AgentClaude)
+	again, err := MergeHooks(merged, "/usr/local/bin/scrim", AgentClaude, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(string(again), HookMarker); n != 2 || strings.Contains(string(again), "/opt/scrim") {
+	if n := strings.Count(string(again), HookMarker); n != len(HookEvents) || strings.Contains(string(again), "/opt/scrim") {
 		t.Fatalf("second merge left %d scrim handlers:\n%s", n, again)
 	}
 
@@ -71,15 +71,63 @@ func TestMergeAndRemoveHooksKeepTheUsersSettings(t *testing.T) {
 		t.Fatalf("remove did not restore the settings:\n%s", back)
 	}
 
-	fresh, err := MergeHooks(nil, "/usr/local/bin/scrim", AgentCodex)
+	fresh, err := MergeHooks(nil, "/usr/local/bin/scrim", AgentCodex, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, _, empty, _ := RemoveHooks(fresh); !empty {
 		t.Fatal("a file holding only scrim's hooks is not reported empty after removal")
 	}
-	if _, err := MergeHooks([]byte(`[1]`), "/s", AgentClaude); err == nil {
+	if _, err := MergeHooks([]byte(`[1]`), "/s", AgentClaude, false); err == nil {
 		t.Fatal("a non-object settings file was accepted")
+	}
+}
+
+// TestPreToolUseHook: the PreToolUse hook matches every tool, gets the long
+// timeout an approval needs, and only with --fail-closed carries the flag
+// (and, for Claude Code, blocks when it cannot run).
+func TestPreToolUseHook(t *testing.T) {
+	type handler struct {
+		Command   string `json:"command"`
+		Timeout   int    `json:"timeout"`
+		OnFailure string `json:"onFailure"`
+	}
+	type group struct {
+		Matcher string    `json:"matcher"`
+		Hooks   []handler `json:"hooks"`
+	}
+	for _, tc := range []struct {
+		agent      string
+		failClosed bool
+		onFailure  string
+	}{
+		{AgentClaude, false, ""}, {AgentClaude, true, "block"}, {AgentCodex, false, ""}, {AgentCodex, true, ""},
+	} {
+		doc, err := MergeHooks(nil, "/usr/local/bin/scrim", tc.agent, tc.failClosed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var f struct {
+			Hooks map[string][]group `json:"hooks"`
+		}
+		if err := json.Unmarshal(doc, &f); err != nil {
+			t.Fatal(err)
+		}
+		g := f.Hooks["PreToolUse"]
+		if len(g) != 1 || g[0].Matcher != "*" || len(g[0].Hooks) != 1 {
+			t.Fatalf("%s: PreToolUse groups %+v", tc.agent, g)
+		}
+		h := g[0].Hooks[0]
+		want := "'/usr/local/bin/scrim' hooks run --agent " + tc.agent + " --event PreToolUse "
+		if tc.failClosed {
+			want += FailClosedFlag + " "
+		}
+		if h.Command != want+HookMarker || h.Timeout != ToolHookTimeout || h.OnFailure != tc.onFailure {
+			t.Errorf("%s fail-closed %v: handler %+v", tc.agent, tc.failClosed, h)
+		}
+		if tc.failClosed && strings.Contains(string(doc), "PostToolUse "+FailClosedFlag) {
+			t.Errorf("%s: --fail-closed reached another event:\n%s", tc.agent, doc)
+		}
 	}
 }
 
@@ -89,7 +137,7 @@ func agentInstaller(t *testing.T, mode Mode) (*Installer, *bytes.Buffer) {
 	out := &bytes.Buffer{}
 	in := &Installer{Mode: mode, Out: out, Root: t.TempDir(), Home: home,
 		StateDir:        filepath.Join(home, ".local", "state", "scrim"),
-		ClaudeConfigDir: filepath.Join(home, ".claude"), CodexHome: filepath.Join(home, ".codex"),
+		ClaudeConfigDir: filepath.Join(home, ".claude"), CodexHome: filepath.Join(home, ".codex"), GeminiHome: home,
 		HookExecutable: "/usr/local/bin/scrim", Agents: []string{AgentClaude, AgentCodex},
 		Managed: ManagedOptions{AnthropicBaseURL: "http://127.0.0.1:9790/anthropic", OpenAIBaseURL: "http://127.0.0.1:9790/openai/v1"}}
 	return in, out
@@ -97,6 +145,7 @@ func agentInstaller(t *testing.T, mode Mode) (*Installer, *bytes.Buffer) {
 
 func TestHooksInstallAndUninstall(t *testing.T) {
 	in, out := agentInstaller(t, ModeHooks)
+	in.Agents = append(in.Agents, AgentGemini)
 	ctx := context.Background()
 	if err := os.MkdirAll(in.ClaudeConfigDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -109,14 +158,19 @@ func TestHooksInstallAndUninstall(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	codex := filepath.Join(in.CodexHome, "hooks.json")
-	for _, p := range []string{claude, codex} {
+	gemini := filepath.Join(in.GeminiHome, ".gemini", "settings.json")
+	for agent, p := range map[string]string{AgentClaude: claude, AgentCodex: codex, AgentGemini: gemini} {
 		b, err := os.ReadFile(p) //nolint:gosec // test file
-		if err != nil || !HasHooks(b) {
+		if err != nil || !HasHooks(b, agent) {
 			t.Fatalf("%s: hooks missing (%v)", p, err)
 		}
 	}
+	if b, _ := os.ReadFile(gemini); !strings.Contains(string(b), `"BeforeTool"`) || strings.Contains(string(b), "PostToolUse") || //nolint:gosec // test file
+		!strings.Contains(string(b), `"timeout": 660000`) {
+		t.Fatalf("Gemini CLI hooks:\n%s", b)
+	}
 	st, found, err := ReadAgentMode(in.ManifestPath(), in.Root)
-	if err != nil || !found || st.Mode != ModeHooks || len(st.Agents) != 2 || len(st.Changed) != 0 {
+	if err != nil || !found || st.Mode != ModeHooks || len(st.Agents) != 3 || len(st.Changed) != 0 {
 		t.Fatalf("state = %+v, %v, %v", st, found, err)
 	}
 	// Installing again changes nothing.
@@ -137,7 +191,7 @@ func TestHooksInstallAndUninstall(t *testing.T) {
 	}
 
 	un, _ := agentInstaller(t, ModeHooks)
-	un.Home, un.StateDir, un.ClaudeConfigDir, un.CodexHome = in.Home, in.StateDir, in.ClaudeConfigDir, in.CodexHome
+	un.Home, un.StateDir, un.ClaudeConfigDir, un.CodexHome, un.GeminiHome = in.Home, in.StateDir, in.ClaudeConfigDir, in.CodexHome, in.GeminiHome
 	if err := un.Uninstall(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +199,7 @@ func TestHooksInstallAndUninstall(t *testing.T) {
 	if strings.Contains(string(b), HookMarker) || !strings.Contains(string(b), "prettier --write") {
 		t.Fatalf("uninstall left:\n%s", b)
 	}
-	for _, p := range []string{in.CodexHome, in.ManifestPath(), in.StateDir} {
+	for _, p := range []string{in.CodexHome, filepath.Dir(gemini), in.ManifestPath(), in.StateDir} {
 		if _, err := os.Stat(p); !os.IsNotExist(err) {
 			t.Fatalf("%s still exists", p)
 		}

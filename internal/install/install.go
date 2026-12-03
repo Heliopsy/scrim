@@ -135,11 +135,16 @@ type Installer struct {
 	// Agents are the agents of an agent-side mode (ModeHooks,
 	// ModeManaged).
 	Agents []string
+	// GeminiHome ($GEMINI_CLI_HOME or ~) holds Gemini CLI's .gemini.
+	GeminiHome string
 	// ClaudeConfigDir ($CLAUDE_CONFIG_DIR or ~/.claude) and CodexHome
 	// ($CODEX_HOME or ~/.codex) hold the agents' user hooks files.
 	ClaudeConfigDir, CodexHome string
 	// HookExecutable is the scrim binary the hooks run.
 	HookExecutable string
+	// HooksFailClosed installs the PreToolUse hook so that a tool call
+	// scrim cannot decide is denied rather than let through with a warning.
+	HooksFailClosed bool
 	// Managed are the endpoints managed settings pin.
 	Managed ManagedOptions
 
@@ -899,9 +904,13 @@ func (in *Installer) summary() {
 	case ModeHooks:
 		in.printf("\nHooks installed for %s. This is partial protection: model traffic does not pass scrim, and nothing\n"+
 			"restores placeholders. `scrim status` lists what is not covered. scrim must be running (scrim install --user,\n"+
-			"or scrim proxy) for the hooks to redact; while it is not, tool results are withheld and prompts blocked.\n", strings.Join(in.Agents, " and "))
+			"or scrim proxy) for the hooks to work; while it is not, tool results are withheld, prompts blocked and tool calls\n"+
+			"run unchecked (denied with --fail-closed).\n", strings.Join(in.Agents, " and "))
 		if slices.Contains(in.Agents, AgentCodex) {
 			in.printf("Codex runs a new user hook only after you trust it: open /hooks in Codex once.\n")
+		}
+		if slices.Contains(in.Agents, AgentGemini) {
+			in.printf("Gemini CLI gets the tool-call hook only: its tool results and prompts are not redacted by hooks.\n")
 		}
 		in.printf("Remove them with `scrim uninstall --hooks`.\n")
 		return

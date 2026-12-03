@@ -248,6 +248,9 @@ func (n *Notifier) Build(r notify.Request) Envelope {
 	case s.Command != "" || s.Tool != "":
 		b.CapabilityType = "command"
 		b.Command = s.Command
+		if s.ToolInput.Command != "" {
+			b.Command = notify.Clip(s.ToolInput.Command)
+		}
 		if b.Command == "" {
 			b.Command = s.Tool
 		}

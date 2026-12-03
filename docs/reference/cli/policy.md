@@ -58,6 +58,9 @@ Flags:
       --request string                JSON request file
       --secret-label stringToString   secret labels, key=value (default [])
       --tool string                   tool name
+      --tool-input-command string     shell command of an agent's tool call (op tool.call)
+      --tool-input-path string        file path of an agent's tool call (op tool.call)
+      --tool-server string            MCP server of an agent's tool call (op tool.call)
 ```
 
 ## scrim policy snapshot

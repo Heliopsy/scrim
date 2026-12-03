@@ -33,8 +33,10 @@ combine it with --transparent where that matters.
 Each adds the CA to the Java truststores as well as the system store.
 
 Agent-side modes, recorded in a manifest of their own and also reverted by `scrim uninstall`:
---hooks: scrim's PostToolUse and UserPromptSubmit hooks in this user's Claude Code and Codex configuration (partial
-protection: tool results and prompts only; see docs/interception.md, method 6).
+--hooks: scrim's PreToolUse, PostToolUse and UserPromptSubmit hooks in this user's Claude Code and Codex configuration,
+and its BeforeTool hook in Gemini CLI's: tool calls are decided by scrim's tool rules (docs/approvals.md), tool results
+and prompts are redacted (partial protection; see docs/interception.md, method 6). With --fail-closed a tool call scrim
+cannot decide is denied instead of run with a warning.
 --managed-settings (as root): Claude Code's managed settings drop-in and Codex's requirements.toml, pinning each agent
 to scrim's endpoint so its own settings cannot point it elsewhere.
 
@@ -50,8 +52,8 @@ See docs/service.md, docs/interception.md and docs/install.md.
 Flags:
 
 ```text
-      --agent strings                   with --hooks or --managed-settings: claude or codex (repeatable; default
-                                        the agents found on this machine)
+      --agent strings                   with --hooks or --managed-settings: claude or codex, or gemini with
+                                        --hooks (repeatable; default the agents found on this machine)
       --agent-user strings              with --system: add this user to the group scrim-agents and map it to an
                                         agent of the same name (repeatable)
       --apparmor[=true|false]           write and load the AppArmor profile that lets this scrim binary create
@@ -71,6 +73,8 @@ Flags:
       --ebpf[=true|false]               with --system: attach scrim's eBPF hooks to the --cover-cgroup control
                                         groups at every boot, redirecting their provider connections to scrim and
                                         denying their direct egress
+      --fail-closed[=true|false]        with --hooks: deny a tool call when scrim cannot decide it (not running,
+                                        cannot redact) instead of letting it run with a warning
       --forward-proxy[=true|false]      with --managed-settings: also pin Claude Code's HTTPS_PROXY to scrim's
                                         forward proxy (the CA must be in the system trust store)
       --hooks[=true|false]              install scrim's hooks into this user's agent configuration (partial protection)

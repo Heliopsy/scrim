@@ -43,6 +43,8 @@ type compiledRule struct {
 	labels bool
 	// partial evaluates with secret.labels unknown; set when labels is.
 	partial cel.Program
+	// toolCall: the condition names the operation "tool.call" (TargetsToolCalls).
+	toolCall bool
 }
 
 var (
@@ -59,7 +61,7 @@ var (
 //	secret   policy.RuleSecret  the secret reference and metadata
 //	provider string             the model provider, if any
 //	dest     policy.RuleDest    host, method, path
-//	tool     policy.RuleTool    tool name and command
+//	tool     policy.RuleTool    tool name, command, MCP server and input
 //	ssh      policy.RuleSSH     ssh-agent signature details
 //	now      timestamp          request time
 //
@@ -77,6 +79,7 @@ func newEnv() (*cel.Env, error) {
 			reflect.TypeFor[RuleSecret](),
 			reflect.TypeFor[RuleDest](),
 			reflect.TypeFor[RuleTool](),
+			reflect.TypeFor[RuleToolInput](),
 			reflect.TypeFor[RuleSSH](),
 			ext.ParseStructTags(true),
 		),
@@ -155,6 +158,7 @@ func Compile(cfg Config) (*RuleSet, error) {
 				continue
 			}
 			cr.ast, cr.prg, cr.labels = ast, prg, readsSecretLabels(ast)
+			cr.toolCall = TargetsToolCalls(ast)
 			if cr.labels {
 				if cr.partial, err = env.Program(ast,
 					cel.CostLimit(costLimit),
@@ -228,13 +232,23 @@ type EvalError struct {
 // matches, the default decision applies. A rule whose expression fails on the
 // request (for example indexing a label the agent does not have) is treated
 // as matching when it denies or asks and as not matching when it allows.
+//
+// An agent's tool call (op tool.call) is the exception (specs/policy-approvals
+// "Only tool rules decide tool calls"): only rules whose condition names
+// "tool.call" are evaluated, and when none matches the call is allowed,
+// whatever the default. Rules written for secret use, without that literal,
+// never touch tool calls.
 func (rs *RuleSet) Evaluate(req Request) Result {
 	v := newView(&req)
 	act := v.activation()
 	res := Result{}
+	toolCall := req.Action == ActionToolCall
 	var best *compiledRule
 	for i := range rs.rules {
 		cr := &rs.rules[i]
+		if toolCall && !cr.toolCall {
+			continue
+		}
 		var matched bool
 		var err error
 		if req.SecretLabelsUnknown && cr.labels {
@@ -254,6 +268,11 @@ func (rs *RuleSet) Evaluate(req Request) Result {
 			best = cr
 		}
 	}
+	if best == nil && toolCall {
+		res.Effect, res.Rule, res.Default = Allow, DefaultRule, true
+		res.Reason = ReasonNoToolRule
+		return res
+	}
 	if best == nil {
 		res.Effect, res.Rule, res.Default = rs.def, DefaultRule, true
 		res.Reason = "no rule matched; default is " + rs.def.String()
@@ -272,6 +291,25 @@ func (rs *RuleSet) Decide(_ context.Context, req Request) (Decision, error) {
 		d.GrantTTL = r.grant.TTL.D()
 	}
 	return d, nil
+}
+
+// ReasonNoToolRule is the reason of a tool call no tool rule matched.
+const ReasonNoToolRule = "no tool rule matched; tool calls are left to the agent's own permissions"
+
+// TargetsToolCalls reports whether a rule condition is a tool rule: it holds
+// the string literal "tool.call", as in `op == "tool.call"` or
+// `op in ["tool.call", ...]`. Only tool rules decide tool calls, so a rule
+// written for secret use keeps its meaning and never touches them.
+func TargetsToolCalls(a *cel.Ast) bool {
+	found := false
+	celast.PreOrderVisit(a.NativeRep().Expr(), celast.NewExprVisitor(func(e celast.Expr) {
+		if e.Kind() == celast.LiteralKind {
+			if s, ok := e.AsLiteral().(types.String); ok && string(s) == string(ActionToolCall) {
+				found = true
+			}
+		}
+	}))
+	return found
 }
 
 // errLabelsUnknown is the evaluation error of a rule that reads

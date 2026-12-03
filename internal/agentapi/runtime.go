@@ -217,6 +217,10 @@ func (r *Runtime) SetSessionValues(fn func(ctx context.Context, sessionID string
 	r.api.SessionEnded = ended
 }
 
+// SetToolCalls serves POST /v1/tool-calls with fn, which redacts and decides
+// an agent's tool call for its PreToolUse hook. Call it before Serve.
+func (r *Runtime) SetToolCalls(fn localapi.ToolCallFunc) { r.api.ToolCalls = fn }
+
 // SetExec serves POST /v1/exec with fn, the exec broker. Call it before
 // Serve.
 func (r *Runtime) SetExec(fn func(ctx context.Context, id identity.Identity, in agenttools.ExecInput) (agenttools.ExecOutput, error)) {

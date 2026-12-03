@@ -54,9 +54,10 @@ type installFlags struct {
 	agents                               []string
 	intercept                            install.Interception
 	// hooks and managed select an agent-side mode; agentNames are its
-	// agents and forwardProxy also pins the forward proxy.
-	hooks, managed, forwardProxy bool
-	agentNames                   []string
+	// agents, forwardProxy also pins the forward proxy and failClosed
+	// installs the PreToolUse hook fail closed.
+	hooks, managed, forwardProxy, failClosed bool
+	agentNames                               []string
 	// apparmor writes the AppArmor profile for this binary only.
 	apparmor bool
 }
@@ -90,8 +91,10 @@ func (Commands) Install(e *Env) *cobra.Command {
 			"bypass it; combine it with --transparent where that matters.\n" +
 			"Each adds the CA to the Java truststores as well as the system store.\n\n" +
 			"Agent-side modes, recorded in a manifest of their own and also reverted by `scrim uninstall`:\n" +
-			"--hooks: scrim's PostToolUse and UserPromptSubmit hooks in this user's Claude Code and Codex configuration " +
-			"(partial protection: tool results and prompts only; see docs/interception.md, method 6).\n" +
+			"--hooks: scrim's PreToolUse, PostToolUse and UserPromptSubmit hooks in this user's Claude Code and Codex " +
+			"configuration, and its BeforeTool hook in Gemini CLI's: tool calls are decided by scrim's tool rules " +
+			"(docs/approvals.md), tool results and prompts are redacted (partial protection; see docs/interception.md, method 6). With --fail-closed a tool call scrim " +
+			"cannot decide is denied instead of run with a warning.\n" +
 			"--managed-settings (as root): Claude Code's managed settings drop-in and Codex's requirements.toml, pinning " +
 			"each agent to scrim's endpoint so its own settings cannot point it elsewhere.\n\n" +
 			"--apparmor (as root, Linux): where AppArmor restricts unprivileged user namespaces " +
@@ -116,7 +119,8 @@ func (Commands) Install(e *Env) *cobra.Command {
 	c.Flags().StringSliceVar(&f.agents, "agent-user", nil, "with --system: add this user to the group scrim-agents and map it to an agent of the same name (repeatable)")
 	c.Flags().BoolVar(&f.hooks, "hooks", false, "install scrim's hooks into this user's agent configuration (partial protection)")
 	c.Flags().BoolVar(&f.managed, "managed-settings", false, "write the agents' managed settings so they can only use scrim's endpoint (needs root)")
-	c.Flags().StringSliceVar(&f.agentNames, "agent", nil, "with --hooks or --managed-settings: claude or codex (repeatable; default the agents found on this machine)")
+	c.Flags().BoolVar(&f.failClosed, "fail-closed", false, "with --hooks: deny a tool call when scrim cannot decide it (not running, cannot redact) instead of letting it run with a warning")
+	c.Flags().StringSliceVar(&f.agentNames, "agent", nil, "with --hooks or --managed-settings: claude or codex, or gemini with --hooks (repeatable; default the agents found on this machine)")
 	c.Flags().BoolVar(&f.forwardProxy, "forward-proxy", false, "with --managed-settings: also pin Claude Code's HTTPS_PROXY to scrim's forward proxy (the CA must be in the system trust store)")
 	c.Flags().BoolVar(&f.apparmor, "apparmor", false, "write and load the AppArmor profile that lets this scrim binary create user namespaces (needs root)")
 	c.Flags().BoolVar(&f.dryRun, "dry-run", false, "show the changes without making them")
@@ -203,6 +207,9 @@ func newInstaller(cmd *cobra.Command, e *Env, f installFlags, installing bool) (
 	}
 	in := &install.Installer{Root: installRoot, Runner: installRunner, Probe: installProbe, Chown: installChown,
 		Out: cmd.OutOrStdout(), DryRun: f.dryRun, Purge: f.purge, AgentUsers: f.agents, Intercept: f.intercept, EBPF: installEBPF}
+	if f.failClosed && !f.hooks {
+		return nil, errors.New("--fail-closed goes with --hooks")
+	}
 	if f.apparmor {
 		return appArmorInstaller(in, f, installing)
 	}
@@ -323,7 +330,7 @@ func agentInstaller(in *install.Installer, cmd *cobra.Command, e *Env, f install
 		return nil, err
 	}
 	if installing {
-		if in.Agents, err = agentsFor(f.agentNames, e.getenv); err != nil {
+		if in.Agents, err = agentsFor(f.agentNames, e.getenv, f.hooks); err != nil {
 			return nil, err
 		}
 	}
@@ -347,6 +354,7 @@ func agentInstaller(in *install.Installer, cmd *cobra.Command, e *Env, f install
 		return in, nil
 	}
 	in.Mode = install.ModeHooks
+	in.HooksFailClosed = f.failClosed
 	getenv := e.getenv
 	in.Home = getenv("HOME")
 	if in.Home == "" || !filepath.IsAbs(in.Home) {
@@ -363,6 +371,10 @@ func agentInstaller(in *install.Installer, cmd *cobra.Command, e *Env, f install
 	if d := getenv("CODEX_HOME"); d != "" && filepath.IsAbs(d) {
 		in.CodexHome = d
 	}
+	in.GeminiHome = in.Home
+	if d := getenv("GEMINI_CLI_HOME"); d != "" && filepath.IsAbs(d) {
+		in.GeminiHome = d
+	}
 	if installing {
 		exe, err := installExecutable()
 		if err != nil {
@@ -377,12 +389,21 @@ func agentInstaller(in *install.Installer, cmd *cobra.Command, e *Env, f install
 
 // agentsFor checks the agents named, or finds the agents on this machine:
 // an executable on PATH or a configuration directory in HOME.
-func agentsFor(names []string, getenv func(string) string) ([]string, error) {
+func agentsFor(names []string, getenv func(string) string, hooks bool) ([]string, error) {
+	known := []struct{ name, dir string }{{install.AgentClaude, ".claude"}, {install.AgentCodex, ".codex"}}
+	if hooks {
+		known = append(known, struct{ name, dir string }{install.AgentGemini, ".gemini"})
+	}
+	var names0, dirs []string
+	for _, a := range known {
+		names0 = append(names0, a.name)
+		dirs = append(dirs, "~/"+a.dir)
+	}
 	if len(names) > 0 {
 		var out []string
 		for _, n := range names {
-			if n != install.AgentClaude && n != install.AgentCodex {
-				return nil, fmt.Errorf("--agent %q: one of claude, codex", n)
+			if !slices.Contains(names0, n) {
+				return nil, fmt.Errorf("--agent %q: one of %s", n, strings.Join(names0, ", "))
 			}
 			if !slices.Contains(out, n) {
 				out = append(out, n)
@@ -392,14 +413,14 @@ func agentsFor(names []string, getenv func(string) string) ([]string, error) {
 	}
 	home := getenv("HOME")
 	var out []string
-	for _, a := range []struct{ name, dir string }{{install.AgentClaude, ".claude"}, {install.AgentCodex, ".codex"}} {
+	for _, a := range known {
 		_, err := installRunner.LookPath(a.name)
 		if err == nil || (home != "" && dirExists(filepath.Join(home, a.dir))) {
 			out = append(out, a.name)
 		}
 	}
 	if len(out) == 0 {
-		return nil, errors.New("no agent found (claude or codex on PATH, or ~/.claude, ~/.codex): name one with --agent")
+		return nil, fmt.Errorf("no agent found (%s on PATH, or %s): name one with --agent", strings.Join(names0, ", "), strings.Join(dirs, ", "))
 	}
 	return out, nil
 }

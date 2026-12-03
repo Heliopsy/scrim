@@ -832,10 +832,12 @@ Service and DNS only, and with no ready scrim endpoint its requests fail.
 ## 6. Hooks only
 
 Hooks are commands the agent runs at points in its loop. `scrim install --hooks` adds scrim's to
-the agent's user configuration: after each tool call the hook sends the tool result to scrim's local
-API (`POST /v1/redact`), the data plane runs it through the same redactor and guard as a provider
-request, and the agent gets the redacted copy, so a secret a tool printed never enters the
-conversation. Before each prompt the hook checks the prompt the same way. No network setup is
+the agent's user configuration. Before each tool call the PreToolUse hook has scrim's rules decide
+the call, which may hold it for an approval ([approvals.md](approvals.md#tool-call-approvals)); that
+part works with any interception method, `scrim run` included. After each tool call the hook sends
+the tool result to scrim's local API (`POST /v1/redact`), the data plane runs it through the same
+redactor and guard as a provider request, and the agent gets the redacted copy, so a secret a tool
+printed never enters the conversation. Before each prompt the hook checks the prompt the same way. No network setup is
 needed, and it is the weakest method. scrim still has to run (`scrim install --user` or
 `scrim proxy`), because the redaction happens in its data plane.
 
@@ -856,22 +858,29 @@ flowchart LR
 ### Setup
 
 ```sh
-scrim install --hooks                  # the agents found: claude and codex on PATH or in ~/.claude, ~/.codex
+scrim install --hooks                  # the agents found: claude, codex, gemini on PATH or in ~/.claude, ~/.codex, ~/.gemini
 scrim install --hooks --agent claude   # or name them
+scrim install --hooks --fail-closed    # deny tool calls scrim cannot decide
 scrim uninstall --hooks
 ```
 
 | Agent | File | Events |
 | --- | --- | --- |
-| Claude Code | `~/.claude/settings.json` (`$CLAUDE_CONFIG_DIR/settings.json`) | `PostToolUse` (matcher `*`), `UserPromptSubmit` (with `onFailure: "block"`) |
-| Codex | `~/.codex/hooks.json` (`$CODEX_HOME/hooks.json`) | `PostToolUse`, `UserPromptSubmit` |
+| Claude Code | `~/.claude/settings.json` (`$CLAUDE_CONFIG_DIR/settings.json`) | `PreToolUse` (matcher `*`, timeout 660 s, `onFailure: "block"` with `--fail-closed`), `PostToolUse` (matcher `*`), `UserPromptSubmit` (with `onFailure: "block"`) |
+| Codex | `~/.codex/hooks.json` (`$CODEX_HOME/hooks.json`) | `PreToolUse` (matcher `*`, timeout 660 s), `PostToolUse`, `UserPromptSubmit` |
+| Gemini CLI | `~/.gemini/settings.json` (`$GEMINI_CLI_HOME/.gemini/settings.json`) | `BeforeTool` (matcher `*`, timeout 660000 ms, named `scrim-tool-rules`) only |
 
 Install adds one matcher group per event whose command is
-`'<scrim>' hooks run --agent <agent> --event <event> # scrim-hook` and leaves everything else in the
-file as it was, key order included. The change is recorded in `agent-hooks.json` in the state
-directory; uninstall removes the handlers that end with `# scrim-hook` and nothing else, and removes
-a file it created once nothing else is left in it. Codex runs a new user hook only after you trust
-it in `/hooks`. Linux only, like the rest of `scrim install`.
+`'<scrim>' hooks run --agent <agent> --event <event> # scrim-hook` (with `--fail-closed` before the
+marker on the PreToolUse or BeforeTool command when installed with it) and leaves everything else in the file as it
+was, key order included. An install from before the PreToolUse hook shows as changed in
+`scrim status`; run `scrim install --hooks` again to add it. Gemini CLI gets the tool-call hook
+only: its tool results and prompts are not redacted by hooks (run it under `scrim run` for that).
+Its settings file must be plain JSON for install to edit it; comments are refused. The change is
+recorded in `agent-hooks.json` in the state directory; uninstall removes the handlers that end with
+`# scrim-hook` and nothing else, and removes a file it created once nothing else is left in it.
+Codex runs a new user hook only after you trust it in `/hooks`. Linux only, like the rest of
+`scrim install`.
 
 ### What the agents offer
 
@@ -887,6 +896,33 @@ supported. A hook can return `decision: "block"`, which replaces the tool result
 reason (Codex docs, [Hooks](https://developers.openai.com/codex/hooks)). scrim's reason carries the
 redacted result, so the model still sees what the tool printed, with placeholders, as feedback.
 
+`PreToolUse` runs before the tool. Both agents read the same answer:
+`hookSpecificOutput.permissionDecision: "deny"` with `permissionDecisionReason` blocks the call and
+shows the reason to the model (Claude Code docs, "Hooks reference",
+[PreToolUse decision control](https://code.claude.com/docs/en/hooks#pretooluse-decision-control);
+Codex 0.171.0, `codex-rs/hooks/src/events/pre_tool_use.rs`). scrim answers a call its rules allow
+with nothing, so the agent's own permission checks still run. Codex rejects `allow` without
+`updatedInput` and ignores `ask`, so scrim sends neither. When scrim cannot decide, the hook either
+lets the call run with a `systemMessage` warning or, installed with `--fail-closed`, denies it.
+Claude Code's `onFailure: "block"` also blocks a fail-closed call whose hook cannot start or times
+out; Codex runs the tool when its hook fails, whatever the hook would have said.
+
+Gemini CLI 0.72.0 runs `BeforeTool` before each tool and reads `decision: "deny"` with `reason`,
+which it returns to the model as the tool's error (Gemini CLI docs,
+[Hooks reference](https://github.com/google-gemini/gemini-cli/blob/v0.72.0/docs/hooks/reference.md)).
+It names MCP tools `mcp_<server>_<tool>` and passes the server in `mcp_context.server_name`, which
+is what scrim reads. A hook that fails or times out is a warning and the tool runs, so
+`--fail-closed` covers only scrim being unreachable. With its environment variable redaction on
+(`security.environmentVariableRedaction.enabled`), Gemini CLI drops variables named like `*TOKEN*`
+from a hook's environment, and when `GITHUB_SHA` is set it drops every variable not on its own list.
+`SCRIM_SESSION_TOKEN` and `SCRIM_API_SOCKET` are then missing and a `scrim run` session's calls are
+decided as the local user, or not at all; list both in
+`security.environmentVariableRedaction.allowed`.
+
+OpenCode has no command hooks. Its plugins (JavaScript modules) can stop a call from
+`tool.execute.before`, but `scrim install --hooks` writes no plugin, so OpenCode's tool calls are
+not decided by scrim's rules.
+
 `UserPromptSubmit` can only block in both agents. A prompt holding a known value is not sent; the
 user sees the redacted prompt in the block message and can send that instead.
 
@@ -894,7 +930,12 @@ Tested with Claude Code 2.1.330: `just e2e-agentmodes` (test/e2e/agentmodes) run
 private network namespace straight against a fake provider, with a seeded `.env`. Without hooks the
 `cat .env` result carries the value to the provider; with `scrim install --hooks` the `Bash` and
 `Read` results reach it with the placeholder, a prompt holding the value is blocked, and
-`scrim status` reports the mode as partial. Codex's hook is covered by unit tests only.
+`scrim status` reports the mode as partial. `TestClaudeCodeToolApprovals` (test/e2e/session, in the
+Agent CLIs end-to-end job) runs Claude Code under `scrim run` with an ask rule on `git push`: without
+the hook the push runs unasked; with it the push waits for an approval given through the admin API,
+the approval holds the command with a placeholder where it held a seeded value, and a denied push
+reaches the model as the rule's reason. `TestGeminiToolCallDenied` does the same with Gemini CLI
+0.72.0 and a deny rule. Codex's hooks are covered by unit tests only.
 
 ### What it does not protect
 

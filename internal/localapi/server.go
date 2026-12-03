@@ -75,6 +75,11 @@ type Server struct {
 	// SessionEnded, when set, is called with the ID of every session this
 	// API revokes or sweeps.
 	SessionEnded func(id string)
+	// ToolCalls, when set, serves POST /v1/tool-calls: an agent's tool
+	// call from its PreToolUse hook, redacted and decided by policy, which
+	// may hold it for an approval. It never decides an approval: those are
+	// settled through the admin API and decision links only.
+	ToolCalls ToolCallFunc
 	// Exec, when set, serves POST /v1/exec: the exec broker
 	// (internal/execbroker), which runs an allow-listed command with
 	// the secrets its placeholders name and returns redacted output.
@@ -339,6 +344,7 @@ func (s *Server) Handler() http.Handler {
 	authed("GET "+v+"/grants", s.grants)
 	authed("POST "+v+"/redact", s.redact)
 	authed("POST "+v+"/exec", s.exec)
+	mux.HandleFunc("POST "+v+"/tool-calls", s.toolCall)
 	authed("GET "+v+"/databases", s.databaseList)
 	authed("POST "+v+"/databases/query", s.databaseQuery)
 	authed("POST "+v+"/ssh/keys", s.sshKeys)
