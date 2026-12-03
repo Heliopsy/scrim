@@ -36,8 +36,9 @@ var xdgDefaults = map[string]string{
 // or `~/` becomes $HOME and `${NAME}` becomes the variable NAME of env.
 // Anything else, `$NAME` without braces included, is kept as written. A
 // variable that is unset or empty is an error, never an empty string, and so
-// is a value that expands to a relative path. changed reports whether
-// anything was expanded. Expanding an expanded path again changes nothing
+// is a value that expands to a relative path. An expanded path is cleaned
+// ([filepath.Clean]); a value with nothing to expand is returned as written.
+// changed reports whether anything was expanded. Expanding an expanded path again changes nothing
 // unless a variable's value itself holds `${`.
 func ExpandPath(p string, env map[string]string) (out string, changed bool, err error) {
 	var b strings.Builder
@@ -71,10 +72,15 @@ func ExpandPath(p string, env map[string]string) (out string, changed bool, err 
 		changed = true
 	}
 	out = b.String()
-	if changed && !filepath.IsAbs(out) {
+	if !changed {
+		return out, false, nil
+	}
+	if !filepath.IsAbs(out) {
 		return "", false, fmt.Errorf("%q expands to %q, which is not an absolute path", p, out)
 	}
-	return out, changed, nil
+	// An expanded path is cleaned, so `${HOME}/x` with HOME ending in a
+	// separator, or a Windows HOME followed by `/x`, gives one form.
+	return filepath.Clean(out), true, nil
 }
 
 func homeDir(env map[string]string) (string, error) {

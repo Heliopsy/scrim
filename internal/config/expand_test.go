@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -13,21 +14,30 @@ import (
 	"github.com/heliopsy/scrim/internal/config"
 )
 
+// abs turns a slash path into an absolute path of this platform: itself on
+// Unix, on drive C: on Windows.
+func abs(p string) string {
+	if runtime.GOOS == "windows" {
+		return `C:` + filepath.FromSlash(p)
+	}
+	return p
+}
+
 func TestExpandPath(t *testing.T) {
 	env := map[string]string{
-		"HOME":            "/home/u",
-		"PROJ":            "/srv/proj",
+		"HOME":            abs("/home/u"),
+		"PROJ":            abs("/srv/proj"),
 		"EMPTY":           "",
 		"REL":             "rel/dir",
 		"XDG_STATE_HOME":  "relative/state",
-		"XDG_DATA_HOME":   "/data",
-		"XDG_RUNTIME_DIR": "/run/user/1000",
+		"XDG_DATA_HOME":   abs("/data"),
+		"XDG_RUNTIME_DIR": abs("/run/user/1000"),
 	}
 	ok := []struct{ in, want string }{
 		{"~", "/home/u"},
 		{"~/.config/scrim/secrets", "/home/u/.config/scrim/secrets"},
 		{"${HOME}/x", "/home/u/x"},
-		{"${PROJ}/a/${HOME}", "/srv/proj/a//home/u"},
+		{"${PROJ}/a//b/", "/srv/proj/a/b"},
 		{"${XDG_CONFIG_HOME}/sops/age/keys.txt", "/home/u/.config/sops/age/keys.txt"}, // unset: default
 		{"${XDG_STATE_HOME}/scrim", "/home/u/.local/state/scrim"},                     // relative: default
 		{"${XDG_DATA_HOME}/scrim", "/data/scrim"},
@@ -36,8 +46,9 @@ func TestExpandPath(t *testing.T) {
 	}
 	for _, tc := range ok {
 		got, changed, err := config.ExpandPath(tc.in, env)
-		if err != nil || got != tc.want || !changed {
-			t.Errorf("ExpandPath(%q) = %q, %v, %v; want %q, true, nil", tc.in, got, changed, err, tc.want)
+		want := filepath.Clean(abs(tc.want))
+		if err != nil || got != want || !changed {
+			t.Errorf("ExpandPath(%q) = %q, %v, %v; want %q, true, nil", tc.in, got, changed, err, want)
 		}
 	}
 	unchanged := []string{"/etc/scrim/x", "relative/x", "/a/$HOME/b", "/a/$/b", "~user/x", "/a/~/b", ""}
@@ -66,7 +77,7 @@ func TestExpandPath(t *testing.T) {
 			t.Errorf("ExpandPath(%q) without HOME: %v, want an error naming HOME", in, err)
 		}
 	}
-	if _, _, err := config.ExpandPath("${XDG_RUNTIME_DIR}/x", map[string]string{"HOME": "/home/u"}); err == nil {
+	if _, _, err := config.ExpandPath("${XDG_RUNTIME_DIR}/x", map[string]string{"HOME": abs("/home/u")}); err == nil {
 		t.Error("an unset XDG_RUNTIME_DIR expanded; it has no default")
 	}
 }
@@ -130,7 +141,7 @@ func (w *pathWorld) home() string { return filepath.Join(w.dir, "home") }
 
 func TestBuildExpandsPathSettings(t *testing.T) {
 	w := newPathWorld(t)
-	w.setenv("PROJ=/srv/proj", "XDG_RUNTIME_DIR=/run/user/1000")
+	w.setenv("PROJ="+abs("/srv/proj"), "XDG_RUNTIME_DIR="+abs("/run/user/1000"))
 	p := w.file("c.yaml", header+
 		"policy.rules-file: ~/rules.yaml\n"+
 		"catalog.files: ['${PROJ}/catalog.yaml', /etc/scrim/catalog.yaml]\n"+
@@ -142,13 +153,13 @@ func TestBuildExpandsPathSettings(t *testing.T) {
 	if got, want := w.root.Get(c), filepath.Join(w.home(), "rules.yaml"); got != want {
 		t.Errorf("policy.rules-file = %q, want %q", got, want)
 	}
-	if got := w.files.Get(c); !slices.Equal(got, []string{"/srv/proj/catalog.yaml", "/etc/scrim/catalog.yaml"}) {
+	if got := w.files.Get(c); !slices.Equal(got, []string{abs("/srv/proj/catalog.yaml"), "/etc/scrim/catalog.yaml"}) {
 		t.Errorf("catalog.files = %q", got)
 	}
 	if got, want := w.keyFile.Get(c), filepath.Join(w.home(), ".config/nats/creds"); got != want {
 		t.Errorf("nats.credentials-file = %q, want %q", got, want)
 	}
-	if got := w.adminURL.Get(c); got != "unix:/run/user/1000/scrim/admin.sock" {
+	if got := w.adminURL.Get(c); got != "unix:"+abs("/run/user/1000/scrim/admin.sock") {
 		t.Errorf("admin.url = %q", got)
 	}
 	if got := w.plain.Get(c); got != "~/${HOME}" {
@@ -212,7 +223,7 @@ func TestBuildPathExpansionErrorsNameTheSetting(t *testing.T) {
 
 func TestBuildExpandsCollectionPathFields(t *testing.T) {
 	w := newPathWorld(t)
-	w.setenv("XDG_RUNTIME_DIR=/run/user/1000", "SCRIM_VAULTS_SOPS_ROOT=${HOME}/env-root")
+	w.setenv("XDG_RUNTIME_DIR="+abs("/run/user/1000"), "SCRIM_VAULTS_SOPS_ROOT=${HOME}/env-root")
 	keyPath := w.file("home/.config/sops/age/keys.txt", "test-identity-generated-at-runtime\n")
 	p := w.file("c.yaml", header+
 		"vaults:\n"+
@@ -239,7 +250,7 @@ func TestBuildExpandsCollectionPathFields(t *testing.T) {
 		"age-identity": "file:" + keyPath,
 		"token":        "env:HOME",
 		"tls.ca-file":  filepath.Join(w.home(), "ca.pem"),
-		"listen":       "unix:/run/user/1000/db.sock",
+		"listen":       "unix:" + abs("/run/user/1000/db.sock"),
 		"note":         "~/not-a-path",
 	}
 	for f, want := range checks {

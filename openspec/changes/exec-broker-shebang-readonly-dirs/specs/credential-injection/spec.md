@@ -4,13 +4,8 @@
 
 Shells, interpreters and programs that run other programs SHALL be refused like transforms, whatever
 the allow list or policy says, and SHALL not be accepted as allow-list entries. A program that starts
-with `#!` SHALL be treated as the interpreter its first line names, resolved by the broker
-(`env NAME` in `exec.path`) and executed by the broker with the script as its argument, never handed
-to the kernel to resolve. A script SHALL run only from an allow-list entry whose `interpreter` names
-the same file as the script's first line, and never with a shell or a program that runs or prints
-others as its interpreter. The broker SHALL refuse a script whose first line uses `env` with options,
-assignments, a path or more than one word, names a relative path, a missing interpreter or another
-script, and a script or interpreter that a user other than root or scrim's own could replace.
+with `#!` SHALL be treated as the interpreter its first line names, resolved and executed by the
+broker with the script as its argument, never handed to the kernel to resolve.
 
 #### Scenario: Shell with an allow rule
 
@@ -21,6 +16,16 @@ script, and a script or interpreter that a user other than root or scrim's own c
 
 - **WHEN** a rule allows every `exec` and an agent names a script in `exec.path` whose first line is `#!/usr/bin/env python3` or `#!/bin/sh`
 - **THEN** the broker refuses it and audits the blocked transform
+
+## ADDED Requirements
+
+### Requirement: Exec broker scripts with a checked interpreter
+
+A script SHALL run only from an allow-list entry whose `interpreter` names the same file as the
+script's first line, never with a shell or a program that runs or prints others. The broker SHALL
+refuse a first line that uses `env` with options, assignments, a path or several words, names a
+relative path, a missing interpreter or another script, and a script or interpreter that a user
+other than root or scrim's own could replace.
 
 #### Scenario: Allow-listed script
 
@@ -41,8 +46,6 @@ script, and a script or interpreter that a user other than root or scrim's own c
 
 - **WHEN** an allow-listed script, or a directory above it, is writable by other users
 - **THEN** the broker refuses it and runs nothing
-
-## ADDED Requirements
 
 ### Requirement: Exec broker read-only directories
 
