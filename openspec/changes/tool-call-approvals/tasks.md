@@ -28,6 +28,9 @@
   `onFailure: "block"` when fail closed); verify: `TestPreToolUseHook`, `TestHooksInstallAndUninstall`
 - [x] 3.3 Claude Code end-to-end under `scrim run`: fails without the hook, approve and deny with
   it; verify: `TestClaudeCodeToolApprovals` (Agent CLIs end-to-end job)
+- [x] 3.4 Gemini CLI BeforeTool hook in `~/.gemini/settings.json` (only that hook, timeout in
+  milliseconds, MCP server from `mcp_context`); verify: `TestGeminiBeforeTool`,
+  `TestHooksInstallAndUninstall`, `TestGeminiToolCallDenied`
 
 ## 4. Docs
 

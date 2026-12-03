@@ -36,9 +36,9 @@ func (Commands) Hooks(e *Env) *cobra.Command {
 	}
 	var call agenthooks.Call
 	run := &cobra.Command{
-		Use:   "run --agent claude|codex --event PreToolUse|PostToolUse|UserPromptSubmit",
+		Use:   "run --agent claude|codex|gemini --event PreToolUse|BeforeTool|PostToolUse|UserPromptSubmit",
 		Short: "Handle one hook call: the agent's hook JSON on standard input, the answer on standard output",
-		Long: "PreToolUse sends the tool name, MCP server, shell command and file path to scrim's local API, which redacts " +
+		Long: "PreToolUse (Claude Code, Codex) and BeforeTool (Gemini CLI) send the tool name, MCP server, shell command and file path to scrim's local API, which redacts " +
 			"them and decides the call with the policy rules (op tool.call), waiting for an approval when a rule asks. " +
 			"A denied call is blocked with the reason; an allowed one gets no answer, so the agent's own permissions still " +
 			"apply. When scrim cannot decide, the call goes ahead with a warning, or is denied with --fail-closed. " +
@@ -54,7 +54,7 @@ func (Commands) Hooks(e *Env) *cobra.Command {
 				r = c
 			}
 			wait := hookWait
-			if call.Event == agenthooks.EventPreToolUse {
+			if call.Event == agenthooks.EventPreToolUse || call.Event == agenthooks.EventBeforeTool {
 				wait = toolCallWait
 			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), wait)
@@ -66,10 +66,10 @@ func (Commands) Hooks(e *Env) *cobra.Command {
 			return err
 		},
 	}
-	run.Flags().StringVar(&call.Agent, "agent", "", "the agent running the hook: claude or codex")
-	run.Flags().StringVar(&call.Event, "event", "", "the hook event: PreToolUse, PostToolUse or UserPromptSubmit")
+	run.Flags().StringVar(&call.Agent, "agent", "", "the agent running the hook: claude, codex or gemini")
+	run.Flags().StringVar(&call.Event, "event", "", "the hook event: PreToolUse, PostToolUse or UserPromptSubmit (Claude Code, Codex); BeforeTool (Gemini CLI)")
 	run.Flags().BoolVar(&call.FailClosed, "fail-closed", false,
-		"PreToolUse: deny a tool call scrim cannot decide (not running, cannot redact) instead of letting it run with a warning")
+		"PreToolUse and BeforeTool: deny a tool call scrim cannot decide (not running, cannot redact) instead of letting it run with a warning")
 	_ = run.MarkFlagRequired("agent")
 	_ = run.MarkFlagRequired("event")
 	cmd.AddCommand(run)

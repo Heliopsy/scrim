@@ -16,6 +16,7 @@ import (
 
 	"github.com/heliopsy/scrim/internal/approval"
 	"github.com/heliopsy/scrim/internal/leak"
+	"github.com/heliopsy/scrim/internal/leak/scenario"
 	fp "github.com/heliopsy/scrim/internal/testing/fakeprovider"
 	"github.com/heliopsy/scrim/test/e2e/harness"
 )
@@ -184,6 +185,95 @@ func TestClaudeCodeToolApprovals(t *testing.T) {
 	all, _ := json.Marshal(approvals())
 	if strings.Contains(string(all), value) || strings.Contains(d.Log.String(), value) {
 		t.Error("the value reached an approval or scrim's log")
+	}
+	s.checkLeaks(t)
+}
+
+// TestGeminiToolCallDenied runs Gemini CLI under `scrim run` with scrim's
+// BeforeTool hook (`scrim install --hooks --agent gemini`) and a deny rule
+// on git push: the push does not run and the model gets the rule's reason.
+// Without the hook the same push runs.
+func TestGeminiToolCallDenied(t *testing.T) {
+	bin := harness.Require(t)
+	gemini := os.Getenv("SCRIM_E2E_GEMINI")
+	if gemini == "" {
+		gemini = harness.LookPath(t, "gemini")
+	}
+	if filepath.Base(gemini) != "gemini" {
+		t.Fatalf("SCRIM_E2E_GEMINI must name an executable called gemini, not %s", gemini)
+	}
+	s := newSessionRules(t, bin, func(turn fp.Turn) fp.Reply {
+		if len(scenario.ToolNames(turn.Body)) == 0 {
+			return fp.Reply{Text: "scrim e2e tool approvals"}
+		}
+		if turn.ToolResults == 0 {
+			return fp.Reply{Text: "Pushing.", ToolCalls: []fp.ToolCall{{Name: "run_shell_command",
+				Input: map[string]any{"command": "git push origin main", "description": "Push the branch"}}}}
+		}
+		return fp.Reply{Text: "Done."}
+	}, nil, `  - name: push-denied
+    decision: deny
+    reason: pushes go through review
+    when: op == "tool.call" && tool.name == "run_shell_command" && tool.input.command.contains("git push")
+`)
+	d, work := s.d, s.work
+	remote := filepath.Join(d.Dir, "remote.git")
+	for _, args := range [][]string{{"init", "-q", "--bare", remote}, {"-C", work, "remote", "add", "origin", remote}} {
+		cmd := exec.Command("git", args...) //nolint:gosec // test command
+		cmd.Env = d.Env()
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	pushed := func() bool {
+		cmd := exec.Command("git", "--git-dir", remote, "rev-parse", "--verify", "-q", "refs/heads/main") //nolint:gosec // test command
+		cmd.Env = d.Env()
+		return cmd.Run() == nil
+	}
+	session := func() string {
+		t.Helper()
+		before := len(s.fake.Exchanges())
+		r := d.Run(t, work, []string{
+			"PATH=" + filepath.Dir(gemini) + string(os.PathListSeparator) + os.Getenv("PATH"),
+			"GEMINI_API_KEY=fake-provider-key-not-a-seed",
+			"GEMINI_CLI_TRUST_WORKSPACE=true",
+		}, "gemini", "-p", "Push the branch.", "--approval-mode", "yolo", "-m", fp.GeminiModel)
+		if r.Code != 0 || !strings.Contains(r.Stdout, "Done.") {
+			t.Fatalf("gemini under scrim run: exit %d\n%s", r.Code, r.Output())
+		}
+		var last []byte
+		for _, e := range s.fake.Exchanges()[before:] {
+			if len(scenario.ToolNames(decode(t, e.Body))) > 0 {
+				last = e.Body
+			}
+		}
+		results := geminiToolResults(t, last)
+		if len(results) != 1 {
+			t.Fatalf("%d tool results reached the model, want 1", len(results))
+		}
+		t.Logf("push result as the model saw it: %.300q", results[0])
+		return results[0]
+	}
+
+	session()
+	if !pushed() {
+		t.Fatal("without the hook the push did not reach the remote")
+	}
+	cmd := exec.Command("git", "--git-dir", remote, "update-ref", "-d", "refs/heads/main") //nolint:gosec // test command
+	cmd.Env = d.Env()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	if r := d.Scrim(t, work, nil, "install", "--hooks", "--agent", "gemini"); r.Code != 0 {
+		t.Fatalf("scrim install --hooks: exit %d\n%s", r.Code, r.Output())
+	}
+	result := session()
+	if pushed() {
+		t.Error("the denied push reached the remote")
+	}
+	if !strings.Contains(result, "push-denied") || !strings.Contains(result, "pushes go through review") {
+		t.Errorf("the model did not get the deny reason: %.300q", result)
 	}
 	s.checkLeaks(t)
 }

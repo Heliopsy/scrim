@@ -47,17 +47,19 @@ import (
 const (
 	AgentClaude = "claude"
 	AgentCodex  = "codex"
+	AgentGemini = "gemini"
 
 	EventPreToolUse       = "PreToolUse"
+	EventBeforeTool       = "BeforeTool" // Gemini CLI's PreToolUse
 	EventPostToolUse      = "PostToolUse"
 	EventUserPromptSubmit = "UserPromptSubmit"
 )
 
 // Agents lists the agents with hooks, in a stable order.
-var Agents = []string{AgentClaude, AgentCodex}
+var Agents = []string{AgentClaude, AgentCodex, AgentGemini}
 
 // Events lists the events the hook is installed for.
-var Events = []string{EventPreToolUse, EventPostToolUse, EventUserPromptSubmit}
+var Events = []string{EventPreToolUse, EventBeforeTool, EventPostToolUse, EventUserPromptSubmit}
 
 // Withheld replaces every string in a tool result scrim could not check.
 const Withheld = "[withheld by scrim: the tool result could not be checked for secret values]"
@@ -101,9 +103,13 @@ var ErrBadInput = errors.New("hook input is not the agent's hook JSON")
 
 // input is the part of the hook input both agents send that the hook reads.
 type input struct {
-	Event        string          `json:"hook_event_name"`
-	ToolName     string          `json:"tool_name"`
-	ToolInput    json.RawMessage `json:"tool_input"`
+	Event     string          `json:"hook_event_name"`
+	ToolName  string          `json:"tool_name"`
+	ToolInput json.RawMessage `json:"tool_input"`
+	// MCPContext is Gemini CLI's description of an MCP tool's server.
+	MCPContext struct {
+		ServerName string `json:"server_name"`
+	} `json:"mcp_context"`
 	ToolResponse json.RawMessage `json:"tool_response"`
 	Prompt       *string         `json:"prompt"`
 }
@@ -113,8 +119,11 @@ type input struct {
 // values; the buffers read are wiped.
 func Run(ctx context.Context, c Call, in io.Reader, out io.Writer, r API) error {
 	agent, event := c.Agent, c.Event
-	if agent != AgentClaude && agent != AgentCodex {
-		return fmt.Errorf("unknown agent %q (claude, codex)", agent)
+	switch {
+	case agent != AgentClaude && agent != AgentCodex && agent != AgentGemini:
+		return fmt.Errorf("unknown agent %q (claude, codex, gemini)", agent)
+	case (agent == AgentGemini) != (event == EventBeforeTool):
+		return fmt.Errorf("the %s hook is not one of %s's (Claude Code and Codex: PreToolUse, PostToolUse, UserPromptSubmit; Gemini CLI: BeforeTool)", event, agent)
 	}
 	raw, err := io.ReadAll(io.LimitReader(in, maxInput))
 	defer secret.WipeBytes(raw)
@@ -131,7 +140,7 @@ func Run(ctx context.Context, c Call, in io.Reader, out io.Writer, r API) error 
 	defer secret.WipeBytes(hi.ToolResponse)
 	defer secret.WipeBytes(hi.ToolInput)
 	switch event {
-	case EventPreToolUse:
+	case EventPreToolUse, EventBeforeTool:
 		if hi.ToolName == "" {
 			return fmt.Errorf("%w: no tool_name", ErrBadInput)
 		}

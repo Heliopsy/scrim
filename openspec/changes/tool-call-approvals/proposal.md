@@ -10,7 +10,7 @@ prompt is sent.
 ## What Changes
 
 - New operation `tool.call`. A PreToolUse hook (`scrim hooks run --event PreToolUse`), installed by
-  `scrim install --hooks` for Claude Code and Codex, sends the tool name, the MCP server of an
+  `scrim install --hooks` for Claude Code and Codex, and a BeforeTool hook for Gemini CLI, send the tool name, the MCP server of an
   `mcp__<server>__<tool>` tool, a shell tool's command and a file tool's path to the local API
   (`POST /v1/tool-calls`) before the tool runs.
 - The control plane redacts those fields through the data plane before it decides, so the policy
@@ -21,8 +21,10 @@ prompt is sent.
   rule refuses the call, an ask rule holds it through the approval engine, an allow rule lets it
   run. Approving releases that one call; no grant is created. Break-glass leaves calls the rules let
   through alone and refuses asks.
-- The hook answers in the agent's protocol: `permissionDecision: "deny"` with the reason; nothing
-  for an allowed call, so the agent's own permissions still apply.
+- The hook answers in the agent's protocol: `permissionDecision: "deny"` with the reason (Gemini
+  CLI: `decision: "deny"`); nothing for an allowed call, so the agent's own permissions still apply.
+- `scrim install --hooks` knows Gemini CLI (`~/.gemini/settings.json`) and installs only its
+  BeforeTool hook there.
 - The caller is the `scrim run` session when the hook has `SCRIM_SESSION_TOKEN`, otherwise the
   local user's mapped agent identity, or an unknown caller (decided, not refused). A refused session
   token denies the call.
@@ -32,7 +34,7 @@ prompt is sent.
 - `scrim policy eval` takes `--tool-server`, `--tool-input-command` and `--tool-input-path`.
 - No route the agent can reach decides an approval: tool-call approvals are settled through the
   admin API and decision links only.
-- Not covered: OpenCode (no command hooks) and Gemini CLI (not pinned or installed by scrim yet).
+- Not covered: OpenCode, which has no command hooks.
 
 ## Impact
 

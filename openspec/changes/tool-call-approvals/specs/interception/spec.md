@@ -3,7 +3,7 @@
 ### Requirement: PreToolUse hook
 
 `scrim install --hooks` SHALL install a PreToolUse hook for every tool (matcher `*`) in Claude Code
-and Codex, with a timeout longer than the hook's own wait. The hook SHALL answer a denied call with
+and Codex, and a BeforeTool hook in Gemini CLI, with a timeout longer than the hook's own wait. The hook SHALL answer a denied call with
 the agent's deny decision and the reason, and SHALL answer an allowed call with nothing, so the
 agent's own permission settings still apply; it SHALL NOT answer `allow` or `ask`.
 
@@ -11,6 +11,12 @@ agent's own permission settings still apply; it SHALL NOT answer `allow` or `ask
 
 - **WHEN** Claude Code runs a `git push` that an ask rule matches and the hook is not installed
 - **THEN** the push runs and no approval is raised
+
+#### Scenario: Gemini CLI
+
+- **WHEN** Gemini CLI with the BeforeTool hook calls `run_shell_command` with a `git push` a deny
+  rule matches
+- **THEN** the push does not run and the model gets the rule's reason
 
 #### Scenario: Allowed call
 

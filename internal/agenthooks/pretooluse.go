@@ -15,14 +15,20 @@ import (
 )
 
 // preToolUse asks scrim to decide the tool call and answers in the agent's
-// PreToolUse protocol. Claude Code and Codex read the same answer:
+// protocol. Claude Code and Codex read the same PreToolUse answer:
 // hookSpecificOutput.permissionDecision "deny" with a reason blocks the call
-// and shows the reason to the model. An allow is answered with nothing, so
-// the agent's own permission settings still apply: scrim's rules only take
+// and shows the reason to the model. Gemini CLI's BeforeTool reads
+// decision "deny" and reason. An allow is answered with nothing, so the
+// agent's own permission settings still apply: scrim's rules only take
 // calls away. Codex refuses "allow" without updatedInput and does not
 // support "ask", so neither is ever sent.
 func preToolUse(ctx context.Context, c Call, hi input, out io.Writer, r ToolCaller) error {
 	call := Summarise(hi.ToolName, hi.ToolInput)
+	if c.Agent == AgentGemini {
+		// Gemini CLI names MCP tools mcp_<server>_<tool>, which does not
+		// split where a name holds an underscore; mcp_context says.
+		call.Server = hi.MCPContext.ServerName
+	}
 	call.Agent = c.Agent
 	res, err := r.ToolCall(ctx, call)
 	switch {
@@ -36,23 +42,26 @@ func preToolUse(ctx context.Context, c Call, hi input, out io.Writer, r ToolCall
 		if res.Reason != "" {
 			reason += ": " + res.Reason
 		}
-		return deny(out, reason)
+		return deny(out, c.Agent, reason)
 	case ctx.Err() != nil:
 		// The hook's own deadline: no decision arrived in time. Letting the
 		// call through here would release a call a rule held for a human.
-		return deny(out, "scrim did not decide this tool call in time (an approval may still be pending), so it was not run")
+		return deny(out, c.Agent, "scrim did not decide this tool call in time (an approval may still be pending), so it was not run")
 	case agenttools.CodeOf(err) == agenttools.CodeUnauthenticated:
 		// A revoked or expired session: its calls are refused.
-		return deny(out, "scrim refused this session's credentials, so the tool call was not run: "+errText(err))
+		return deny(out, c.Agent, "scrim refused this session's credentials, so the tool call was not run: "+errText(err))
 	case c.FailClosed:
-		return deny(out, "scrim could not decide this tool call, and this hook is set to fail closed, so it was not run: "+errText(err))
+		return deny(out, c.Agent, "scrim could not decide this tool call, and this hook is set to fail closed, so it was not run: "+errText(err))
 	}
 	// Fail open: the call goes ahead and the user is told it was not checked.
 	return writeJSON(out, map[string]any{"systemMessage": fmt.Sprintf(
 		"scrim could not check this %s call, so it runs without scrim's tool rules: %s", hi.ToolName, errText(err))})
 }
 
-func deny(out io.Writer, reason string) error {
+func deny(out io.Writer, agent, reason string) error {
+	if agent == AgentGemini {
+		return writeJSON(out, map[string]any{"decision": "deny", "reason": reason})
+	}
 	return writeJSON(out, map[string]any{"hookSpecificOutput": map[string]any{
 		"hookEventName":            EventPreToolUse,
 		"permissionDecision":       "deny",

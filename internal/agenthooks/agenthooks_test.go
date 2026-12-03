@@ -91,7 +91,7 @@ func TestClaudePostToolUseReplacesTheResult(t *testing.T) {
 }
 
 func TestNothingFoundLeavesTheResult(t *testing.T) {
-	for _, agent := range Agents {
+	for _, agent := range []string{AgentClaude, AgentCodex} {
 		got, err := run(t, agent, EventPostToolUse, postInput(t, map[string]any{"stdout": "hello"}), &fakeRedactor{value: generated(t)})
 		if err != nil || got != "" {
 			t.Fatalf("%s: answered %q, %v; want nothing", agent, got, err)
@@ -137,7 +137,7 @@ func TestCodexPostToolUseBlocksWithTheRedactedResult(t *testing.T) {
 func TestPromptWithAValueIsBlocked(t *testing.T) {
 	v := generated(t)
 	in, _ := json.Marshal(map[string]any{"hook_event_name": EventUserPromptSubmit, "prompt": "deploy with " + v})
-	for _, agent := range Agents {
+	for _, agent := range []string{AgentClaude, AgentCodex} {
 		got, err := run(t, agent, EventUserPromptSubmit, in, &fakeRedactor{value: v})
 		if err != nil || strings.Contains(got, v) || !strings.Contains(got, `"decision":"block"`) || !strings.Contains(got, placeholder) {
 			t.Fatalf("%s: %s, %v", agent, got, err)

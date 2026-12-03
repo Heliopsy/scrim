@@ -48,6 +48,10 @@ func preInput(t *testing.T, tool string, args any) []byte {
 func runPre(t *testing.T, ctx context.Context, c Call, in []byte, f *fakeDecider) string {
 	t.Helper()
 	c.Event = EventPreToolUse
+	if c.Agent == AgentGemini {
+		c.Event = EventBeforeTool
+		in = bytes.Replace(in, []byte(`"hook_event_name":"PreToolUse"`), []byte(`"hook_event_name":"BeforeTool"`), 1)
+	}
 	var out bytes.Buffer
 	if err := Run(ctx, c, bytes.NewReader(in), &out, f); err != nil {
 		t.Fatal(err)
@@ -57,7 +61,10 @@ func runPre(t *testing.T, ctx context.Context, c Call, in []byte, f *fakeDecider
 
 type preAnswer struct {
 	SystemMessage string `json:"systemMessage"`
-	HSO           struct {
+	// Gemini CLI's answer.
+	Decision string `json:"decision"`
+	Reason   string `json:"reason"`
+	HSO      struct {
 		Event    string `json:"hookEventName"`
 		Decision string `json:"permissionDecision"`
 		Reason   string `json:"permissionDecisionReason"`
@@ -69,6 +76,10 @@ func parsePre(t *testing.T, s string) preAnswer {
 	var a preAnswer
 	if err := json.Unmarshal([]byte(s), &a); err != nil {
 		t.Fatalf("%v: %q", err, s)
+	}
+	if a.Decision != "" {
+		// Gemini CLI's shape, read as the others' for the checks.
+		a.HSO.Event, a.HSO.Decision, a.HSO.Reason = EventBeforeTool, a.Decision, a.Reason
 	}
 	return a
 }
@@ -91,7 +102,7 @@ func TestPreToolUseDenyCarriesTheReason(t *testing.T) {
 		f := &fakeDecider{out: localapi.ToolCallOutput{Decision: localapi.ToolCallDeny, Rule: "no-force-push", Reason: "force pushes need a human"}}
 		a := parsePre(t, runPre(t, context.Background(), Call{Agent: agent},
 			preInput(t, "Bash", map[string]any{"command": "git push --force"}), f))
-		if a.HSO.Event != EventPreToolUse || a.HSO.Decision != "deny" ||
+		if (a.HSO.Event != EventPreToolUse && a.HSO.Event != EventBeforeTool) || a.HSO.Decision != "deny" ||
 			!strings.Contains(a.HSO.Reason, "no-force-push") || !strings.Contains(a.HSO.Reason, "force pushes need a human") {
 			t.Errorf("%s: answer %+v", agent, a)
 		}
@@ -153,6 +164,34 @@ func TestSummarise(t *testing.T) {
 		if got := Summarise(tc.tool, raw); got != tc.want {
 			t.Errorf("Summarise(%s, %s) = %+v, want %+v", tc.tool, raw, got, tc.want)
 		}
+	}
+}
+
+// TestGeminiBeforeTool: Gemini CLI's hook answers decision deny with the
+// reason, and takes the MCP server from mcp_context.
+func TestGeminiBeforeTool(t *testing.T) {
+	f := &fakeDecider{out: localapi.ToolCallOutput{Decision: localapi.ToolCallDeny, Rule: "billing", Reason: "moves money"}}
+	in, _ := json.Marshal(map[string]any{"hook_event_name": EventBeforeTool, "tool_name": "mcp_billing_api_refund",
+		"tool_input": map[string]any{"amount": 5}, "mcp_context": map[string]any{"server_name": "billing_api", "tool_name": "refund"}})
+	got := runPre(t, context.Background(), Call{Agent: AgentGemini}, in, f)
+	var a struct {
+		Decision string `json:"decision"`
+		Reason   string `json:"reason"`
+		HSO      any    `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal([]byte(got), &a); err != nil || a.Decision != "deny" || !strings.Contains(a.Reason, "moves money") || a.HSO != nil {
+		t.Fatalf("answer %s (%v)", got, err)
+	}
+	if len(f.got) != 1 || f.got[0].Server != "billing_api" || f.got[0].Agent != AgentGemini {
+		t.Fatalf("sent %+v", f.got)
+	}
+	// Gemini CLI has only the tool hook; the others have no BeforeTool.
+	var out bytes.Buffer
+	if err := Run(context.Background(), Call{Agent: AgentGemini, Event: EventPostToolUse}, strings.NewReader("{}"), &out, f); err == nil {
+		t.Error("gemini PostToolUse accepted")
+	}
+	if err := Run(context.Background(), Call{Agent: AgentClaude, Event: EventBeforeTool}, strings.NewReader("{}"), &out, f); err == nil {
+		t.Error("claude BeforeTool accepted")
 	}
 }
 

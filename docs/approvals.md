@@ -219,19 +219,21 @@ The operator's name comes from the admin connection and is recorded as the appro
 
 ## Tool-call approvals
 
-Approvals are not only for secrets. With scrim's PreToolUse hook installed, every tool call Claude
-Code or Codex is about to make goes to scrim's policy first, as the operation `tool.call`. A rule can
+Approvals are not only for secrets. With scrim's tool-call hook installed, every tool call Claude
+Code, Codex or Gemini CLI is about to make goes to scrim's policy first, as the operation
+`tool.call`. A rule can
 deny the call or hold it for an approval, through the same approval flow, notifiers and timeout as a
 secret's use.
 
 ```sh
-scrim install --hooks                  # PreToolUse, PostToolUse and UserPromptSubmit hooks
+scrim install --hooks                  # Claude Code and Codex: PreToolUse and more; Gemini CLI: BeforeTool
 scrim install --hooks --fail-closed    # the same, but deny tool calls scrim cannot decide
 ```
 
 [interception.md](interception.md#6-hooks-only) lists the files and handlers install writes. The
-hook (`scrim hooks run --event PreToolUse`) sends four things to the local API
-(`POST /v1/tool-calls`): the tool name, the MCP server of an `mcp__<server>__<tool>` tool, the
+hook (`scrim hooks run --event PreToolUse`, `BeforeTool` for Gemini CLI) sends four things to the local API
+(`POST /v1/tool-calls`): the tool name, the MCP server of an `mcp__<server>__<tool>` tool (Gemini CLI's
+`mcp_context.server_name`), the
 `command` of a shell tool and the file path of a file tool (`file_path`, `notebook_path`, `path`, or
 the first file of a Codex `apply_patch`). File contents, an edit's old and new text and other
 arguments are not sent.
@@ -296,7 +298,7 @@ through alone and refuses an ask, because no approval can be raised while it is 
 An allowed call gets no answer from the hook, so the agent's own permission settings still apply:
 scrim's rules take calls away and never grant one the agent would have asked the user about. The
 hook never answers `ask`, which Codex does not support and which would let the terminal user approve
-in scrim's place.
+in scrim's place. OpenCode has no command hooks, so its tool calls are not decided this way.
 
 ### Who the caller is
 
@@ -318,7 +320,7 @@ that settles an approval. Tool-call approvals are decided like every other one, 
 | scrim not running, configuration not loadable, the call cannot be redacted | the call runs; the user sees a "could not check" message | denied with the reason |
 | an ask still pending when the hook's wait ends (10 minutes) | denied | denied |
 | the session token refused | denied | denied |
-| the hook cannot start or the agent's hook timeout passes | the call runs | Claude Code: blocked (`onFailure: "block"`); Codex: runs, Codex has no such setting |
+| the hook cannot start or the agent's hook timeout passes | the call runs | Claude Code: blocked (`onFailure: "block"`); Codex and Gemini CLI: runs, they have no such setting |
 
 `--fail-closed` goes in the hook command of the agents installed with it, so one machine can have a
 strict agent and a lenient one. An approval timeout above 10 minutes is cut to 10 for tool calls:

@@ -28,7 +28,7 @@ func TestMergeAndRemoveHooksKeepTheUsersSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !HasHooks(merged) {
+	if !HasHooks(merged, AgentClaude) {
 		t.Fatalf("hooks not installed:\n%s", merged)
 	}
 	s := string(merged)
@@ -137,7 +137,7 @@ func agentInstaller(t *testing.T, mode Mode) (*Installer, *bytes.Buffer) {
 	out := &bytes.Buffer{}
 	in := &Installer{Mode: mode, Out: out, Root: t.TempDir(), Home: home,
 		StateDir:        filepath.Join(home, ".local", "state", "scrim"),
-		ClaudeConfigDir: filepath.Join(home, ".claude"), CodexHome: filepath.Join(home, ".codex"),
+		ClaudeConfigDir: filepath.Join(home, ".claude"), CodexHome: filepath.Join(home, ".codex"), GeminiHome: home,
 		HookExecutable: "/usr/local/bin/scrim", Agents: []string{AgentClaude, AgentCodex},
 		Managed: ManagedOptions{AnthropicBaseURL: "http://127.0.0.1:9790/anthropic", OpenAIBaseURL: "http://127.0.0.1:9790/openai/v1"}}
 	return in, out
@@ -145,6 +145,7 @@ func agentInstaller(t *testing.T, mode Mode) (*Installer, *bytes.Buffer) {
 
 func TestHooksInstallAndUninstall(t *testing.T) {
 	in, out := agentInstaller(t, ModeHooks)
+	in.Agents = append(in.Agents, AgentGemini)
 	ctx := context.Background()
 	if err := os.MkdirAll(in.ClaudeConfigDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -157,14 +158,19 @@ func TestHooksInstallAndUninstall(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	codex := filepath.Join(in.CodexHome, "hooks.json")
-	for _, p := range []string{claude, codex} {
+	gemini := filepath.Join(in.GeminiHome, ".gemini", "settings.json")
+	for agent, p := range map[string]string{AgentClaude: claude, AgentCodex: codex, AgentGemini: gemini} {
 		b, err := os.ReadFile(p) //nolint:gosec // test file
-		if err != nil || !HasHooks(b) {
+		if err != nil || !HasHooks(b, agent) {
 			t.Fatalf("%s: hooks missing (%v)", p, err)
 		}
 	}
+	if b, _ := os.ReadFile(gemini); !strings.Contains(string(b), `"BeforeTool"`) || strings.Contains(string(b), "PostToolUse") || //nolint:gosec // test file
+		!strings.Contains(string(b), `"timeout": 660000`) {
+		t.Fatalf("Gemini CLI hooks:\n%s", b)
+	}
 	st, found, err := ReadAgentMode(in.ManifestPath(), in.Root)
-	if err != nil || !found || st.Mode != ModeHooks || len(st.Agents) != 2 || len(st.Changed) != 0 {
+	if err != nil || !found || st.Mode != ModeHooks || len(st.Agents) != 3 || len(st.Changed) != 0 {
 		t.Fatalf("state = %+v, %v, %v", st, found, err)
 	}
 	// Installing again changes nothing.
@@ -185,7 +191,7 @@ func TestHooksInstallAndUninstall(t *testing.T) {
 	}
 
 	un, _ := agentInstaller(t, ModeHooks)
-	un.Home, un.StateDir, un.ClaudeConfigDir, un.CodexHome = in.Home, in.StateDir, in.ClaudeConfigDir, in.CodexHome
+	un.Home, un.StateDir, un.ClaudeConfigDir, un.CodexHome, un.GeminiHome = in.Home, in.StateDir, in.ClaudeConfigDir, in.CodexHome, in.GeminiHome
 	if err := un.Uninstall(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +199,7 @@ func TestHooksInstallAndUninstall(t *testing.T) {
 	if strings.Contains(string(b), HookMarker) || !strings.Contains(string(b), "prettier --write") {
 		t.Fatalf("uninstall left:\n%s", b)
 	}
-	for _, p := range []string{in.CodexHome, in.ManifestPath(), in.StateDir} {
+	for _, p := range []string{in.CodexHome, filepath.Dir(gemini), in.ManifestPath(), in.StateDir} {
 		if _, err := os.Stat(p); !os.IsNotExist(err) {
 			t.Fatalf("%s still exists", p)
 		}
