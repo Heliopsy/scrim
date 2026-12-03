@@ -203,6 +203,13 @@ func (d *Decoder) Strings(key string) []string {
 	return nil
 }
 
+// Raw returns an option's value as decoded from the configuration, for
+// options with a shape of their own (a list of maps). Nested maps are
+// flattened to dotted keys; lists are not.
+func (d *Decoder) Raw(key string) (any, bool) {
+	return d.take(key)
+}
+
 // Errorf records a validation error for the instance.
 func (d *Decoder) Errorf(format string, args ...any) {
 	d.errs = append(d.errs, fmt.Errorf("store %s: "+format, append([]any{d.store}, args...)...))

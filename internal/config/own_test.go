@@ -89,6 +89,54 @@ vaults:
 	}
 }
 
+// TestOwnPathsKeyMaterialLists: each path of a key-material list field is
+// listed on its own (list items, items with a path key, a comma-separated
+// string, a leading ~/ expanded), and nothing else from that field: a store
+// defined by a list of files hides those files, not their directories.
+func TestOwnPathsKeyMaterialLists(t *testing.T) {
+	w := newWorld(t)
+	home := filepath.Join(w.dir, "home")
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	_, err := config.RegisterCollectionIn(w.reg, config.CollectionSpec{
+		Key: "vaults", Description: "Vaults.", KeyMaterialLists: []string{"files"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := filepath.Join(w.dir, "srv", "a.enc.env")
+	b := filepath.Join(w.dir, "x", "creds.yaml")
+	c := filepath.Join(w.dir, "lists", "c.yaml")
+	d := filepath.Join(w.dir, "d.json")
+	cfgFile := w.file("c.yaml", header+`
+vaults:
+  one:
+    files:
+      - '`+a+`'
+      - {path: '`+b+`', name: creds}
+      - ~/secrets/app.enc.env
+  two:
+    files: '`+c+`, `+d+`'
+`)
+	got := map[string]string{}
+	for _, p := range w.build(cfgFile).OwnPaths() {
+		got[p.Path] = p.Origin
+	}
+	for p, o := range map[string]string{
+		a: "vaults.one.files", b: "vaults.one.files", filepath.Join(home, "secrets", "app.enc.env"): "vaults.one.files",
+		c: "vaults.two.files", d: "vaults.two.files",
+	} {
+		if got[p] != o {
+			t.Errorf("%s: origin %q, want %q", p, got[p], o)
+		}
+	}
+	for _, dir := range []string{filepath.Dir(a), filepath.Dir(b), filepath.Join(home, "secrets")} {
+		if _, ok := got[dir]; ok {
+			t.Errorf("directory %s listed: only the files are scrim's own", dir)
+		}
+	}
+}
+
 // TestOwnPathsKeyMaterialWhen: a key-material setting with a default path
 // counts only while the feature that reads it is on. A pod's service account
 // token at its default path is not scrim's own file unless scrim uses it.

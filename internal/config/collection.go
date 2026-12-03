@@ -61,6 +61,11 @@ type CollectionSpec struct {
 	// path of a file or directory scrim reads secrets or key material from
 	// (see [Config.OwnPaths]).
 	KeyMaterialFields []string
+	// KeyMaterialLists are the dotted leaf paths whose value is a list of
+	// such paths: a list whose items are paths or maps with a `path` key,
+	// or a comma-separated string as an environment variable carries it.
+	// A leading `~/` is the home directory ([ExpandHome]).
+	KeyMaterialLists []string
 }
 
 // Collection is a handle to a registered collection.
@@ -126,6 +131,7 @@ func RegisterCollectionIn(r *Registry, spec CollectionSpec) (Collection, error) 
 	s.SecretFields = slices.Clone(spec.SecretFields)
 	s.RequiredFields = slices.Clone(spec.RequiredFields)
 	s.KeyMaterialFields = slices.Clone(spec.KeyMaterialFields)
+	s.KeyMaterialLists = slices.Clone(spec.KeyMaterialLists)
 
 	r.mu.Lock()
 	defer r.mu.Unlock()

@@ -62,7 +62,7 @@ generated from the adapters, as are the tables on each store's page: after chang
 | `kubernetes` | yes | yes | yes | with `writable: true` | yes | no | no | none |
 | `env` | yes | yes | no | no | yes | no | no | none |
 | `file` | yes | yes | yes | no | yes | no | no | none |
-| `sops` | yes | yes | yes | no | yes | no | no | none |
+| `sops` | yes | yes | yes | with `writable: true` | yes | no | no | none |
 | `keyring` Secret Service (Linux) | yes | yes | no | no | yes | no | no | none |
 | `keyring` Keychain (macOS), Credential Manager (Windows) | yes | no | no | no | no | no | no | none |
 | `memory` | yes | yes | yes | yes | no | no | no | none |

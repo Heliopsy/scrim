@@ -84,7 +84,7 @@ func storeCapsRows() []capsRow {
 		{kind: "kubernetes", opts: map[string]any{"namespace": "default"}, alt: map[string]any{"writable": true}},
 		{kind: "env"},
 		{kind: "file", opts: map[string]any{"root": os.TempDir()}},
-		{kind: "sops", opts: map[string]any{"root": os.TempDir(), "age-identity": ref}},
+		{kind: "sops", opts: map[string]any{"root": os.TempDir(), "age-identity": ref}, alt: map[string]any{"writable": true}},
 		{kind: "keyring", label: "Secret Service (Linux)", opts: kr, open: keyringBackend(keyring.BackendSecretService)},
 		// The Windows Credential Manager backend cannot be built off Windows;
 		// like the Keychain it reads single items only (backend_windows.go).

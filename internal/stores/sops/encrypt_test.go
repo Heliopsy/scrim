@@ -8,12 +8,8 @@ package sops
 
 import (
 	"bytes"
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha512"
-	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -46,23 +42,11 @@ type encOptions struct {
 
 func sealValue(t TB, key []byte, plaintext []byte, additional, typ string) string {
 	t.Helper()
-	block, err := aes.NewCipher(key)
+	s, err := seal(key, plaintext, additional, typ)
 	if err != nil {
-		t.Fatalf("aes: %v", err)
+		t.Fatalf("seal: %v", err)
 	}
-	gcm, err := cipher.NewGCMWithNonceSize(block, 32)
-	if err != nil {
-		t.Fatalf("gcm: %v", err)
-	}
-	iv := make([]byte, 32)
-	if _, err := rand.Read(iv); err != nil {
-		t.Fatalf("rand: %v", err)
-	}
-	out := gcm.Seal(nil, iv, plaintext, []byte(additional))
-	data, tag := out[:len(out)-gcm.Overhead()], out[len(out)-gcm.Overhead():]
-	return fmt.Sprintf("ENC[AES256_GCM,data:%s,iv:%s,tag:%s,type:%s]",
-		base64.StdEncoding.EncodeToString(data), base64.StdEncoding.EncodeToString(iv),
-		base64.StdEncoding.EncodeToString(tag), typ)
+	return s
 }
 
 // encryptTree encrypts the string leaves of data in place the way sops does
@@ -192,107 +176,6 @@ func render(t TB, f Format, data, meta *node) []byte {
 	}
 	t.Fatalf("render: unknown format %s", f)
 	return nil
-}
-
-func toYAML(n *node) *yaml.Node {
-	switch n.kind {
-	case kindMap:
-		y := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-		for i, k := range n.keys {
-			y.Content = append(y.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: k}, toYAML(n.vals[i]))
-		}
-		return y
-	case kindList:
-		y := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
-		for _, it := range n.items {
-			y.Content = append(y.Content, toYAML(it))
-		}
-		return y
-	case kindNull:
-		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: "null"}
-	}
-	if n.str {
-		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: n.text}
-	}
-	switch n.text {
-	case "True":
-		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"}
-	case "False":
-		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"}
-	}
-	tag := "!!int"
-	if strings.ContainsAny(n.text, ".eE") {
-		tag = "!!float"
-	}
-	return &yaml.Node{Kind: yaml.ScalarNode, Tag: tag, Value: n.text}
-}
-
-func writeJSON(b *bytes.Buffer, n *node) {
-	q := func(s string) {
-		e, _ := json.Marshal(s)
-		b.Write(e)
-	}
-	switch n.kind {
-	case kindMap:
-		b.WriteByte('{')
-		for i, k := range n.keys {
-			if i > 0 {
-				b.WriteByte(',')
-			}
-			q(k)
-			b.WriteByte(':')
-			writeJSON(b, n.vals[i])
-		}
-		b.WriteByte('}')
-	case kindList:
-		b.WriteByte('[')
-		for i, it := range n.items {
-			if i > 0 {
-				b.WriteByte(',')
-			}
-			writeJSON(b, it)
-		}
-		b.WriteByte(']')
-	case kindNull:
-		b.WriteString("null")
-	default:
-		switch {
-		case n.str:
-			q(n.text)
-		case n.text == "True":
-			b.WriteString("true")
-		case n.text == "False":
-			b.WriteString("false")
-		default:
-			b.WriteString(n.text)
-		}
-	}
-}
-
-// flatten is sops' metadata flattening for dotenv and ini.
-func flatten(n *node, prefix string) [][2]string {
-	var out [][2]string
-	switch n.kind {
-	case kindMap:
-		for i, k := range n.keys {
-			p := k
-			if prefix != "" {
-				p = prefix + flatMap + k
-			}
-			out = append(out, flatten(n.vals[i], p)...)
-		}
-	case kindList:
-		for i, it := range n.items {
-			out = append(out, flatten(it, fmt.Sprintf("%s%s%d", prefix, flatList, i))...)
-		}
-	default:
-		text := n.text
-		if !n.str {
-			text = strings.ToLower(text)
-		}
-		out = append(out, [2]string{prefix, text})
-	}
-	return out
 }
 
 // flatDoc builds a flat document from fields, keys sorted.

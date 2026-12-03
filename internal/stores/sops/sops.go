@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Package sops is the SOPS file store adapter: secrets read from
-// SOPS-encrypted files under one configured root directory, addressed as
-// `<instance>://<path under root>[#key-path]`.
+// Package sops is the SOPS file store adapter: secrets kept in
+// SOPS-encrypted files, either every file under one configured root
+// directory, addressed as `<instance>://<path under root>[#key-path]`, or a
+// configured list of files, each addressed by its name
+// (`<instance>://<name>[#key-path]`).
 //
-// The source is read-only: it declares read, list, watch and glob, and a
-// write is refused with stores.ErrUnsupported ("sops source is read-only")
+// The store declares read, list, watch and glob. With `writable: true` it
+// declares write too: a write sets fields in a file, keeping every other
+// value, comment and the order, re-encrypts the MAC and replaces the file
+// (write.go). Without it a write is refused with stores.ErrUnsupported
 // before anything is touched.
 //
 // Files are YAML, JSON, dotenv or INI documents as sops writes them (a
@@ -28,7 +32,7 @@
 // sops metadata is plaintext, so List and ReadMetadata report field names
 // and native labels (sops.*) without decrypting anything.
 //
-// Every access goes through an os.Root opened on the configured root, as in
+// Under a root, every access goes through an os.Root opened on it, as in
 // the file source. Watch polls, comparing each file's size, modification
 // time and a keyed digest of its bytes; the digest key is random per process
 // and the digest never leaves the adapter.
@@ -63,7 +67,7 @@ import (
 // Kind is the adapter kind this package registers.
 const Kind = "sops"
 
-const readOnly = "sops source is read-only"
+const readOnly = "sops source is read-only (set writable: true to write to it)"
 
 // Defaults.
 const (
@@ -100,8 +104,12 @@ func init() {
 // Config is the SOPS source's configuration.
 type Config struct {
 	// Root is the absolute directory every reference is resolved under
-	// (option `root`, required).
+	// (option `root`). Exactly one of Root and Files is set.
 	Root string
+	// Files are the files of a store defined by a list (option `files`).
+	Files []FileEntry
+	// Writable declares write (option `writable`, default false).
+	Writable bool
 	// Format is the document format (option `format`, default auto).
 	Format Format
 	// AgeIdentity names the age identities, in age's identity file format,
@@ -119,14 +127,21 @@ func ParseOptions(store string, raw map[string]any) (Config, error) {
 	d := options.New(store, raw)
 	cfg := Config{
 		Root:          d.String("root", ""),
+		Writable:      d.Bool("writable", false),
 		Format:        Format(d.String("format", string(FormatAuto))),
 		AgeIdentity:   d.SecretRef("age-identity"),
 		MaxSize:       d.Size("max-size", DefaultMaxSize),
 		WatchInterval: d.Duration("watch.interval", DefaultWatchInterval),
 	}
-	if cfg.Root == "" {
-		d.Errorf("option root is required")
-	} else if !filepath.IsAbs(cfg.Root) {
+	files, hasFiles := d.Raw("files")
+	switch {
+	case cfg.Root != "" && hasFiles:
+		d.Errorf("options root and files exclude each other")
+	case hasFiles:
+		cfg.Files = parseFiles(d, files)
+	case cfg.Root == "":
+		d.Errorf("option root or files is required")
+	case !filepath.IsAbs(cfg.Root):
 		d.Errorf("option root must be an absolute path")
 	}
 	switch cfg.Format {
@@ -146,6 +161,83 @@ func ParseOptions(store string, raw map[string]any) (Config, error) {
 	return cfg, d.Finish()
 }
 
+// parseFiles reads the `files` option: a list whose items are a path or a
+// map with `path` and an optional `name`, or a comma-separated string of
+// paths (an environment variable). A path is absolute or starts with `~/`.
+// A file's name is its base name unless the item names it; names must be
+// unique.
+func parseFiles(d *options.Decoder, raw any) []FileEntry {
+	var items []any
+	switch x := raw.(type) {
+	case string:
+		for p := range strings.SplitSeq(x, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				items = append(items, p)
+			}
+		}
+	case []string:
+		for _, p := range x {
+			items = append(items, p)
+		}
+	case []any:
+		items = x
+	default:
+		d.Errorf("option files must be a list of paths")
+		return nil
+	}
+	if len(items) == 0 {
+		d.Errorf("option files must name at least one file")
+		return nil
+	}
+	var out []FileEntry
+	seen := map[string]string{}
+	for i, it := range items {
+		var e FileEntry
+		switch x := it.(type) {
+		case string:
+			e.Path = x
+		case map[string]any:
+			for k := range x {
+				if k != "path" && k != "name" {
+					d.Errorf("option files item %d: unknown key %s (path or name)", i, k)
+				}
+			}
+			e.Path, _ = x["path"].(string)
+			e.Name, _ = x["name"].(string)
+		default:
+			d.Errorf("option files item %d must be a path or a map with path and name", i)
+			continue
+		}
+		p, err := config.ExpandHome(e.Path)
+		switch {
+		case e.Path == "":
+			d.Errorf("option files item %d has no path", i)
+			continue
+		case err != nil:
+			d.Errorf("option files item %d: the home directory is not known", i)
+			continue
+		case !filepath.IsAbs(p):
+			d.Errorf("option files item %d must be an absolute path or start with ~/", i)
+			continue
+		}
+		e.Path = filepath.Clean(p)
+		if e.Name == "" {
+			e.Name = filepath.Base(e.Path)
+		}
+		if c, ok := clean(e.Name); !ok || c == "." || strings.Contains(e.Name, "*") {
+			d.Errorf("option files item %d: name %q must be a relative reference path without .., * or empty segments", i, e.Name)
+			continue
+		}
+		if prev, dup := seen[e.Name]; dup {
+			d.Errorf("option files: %s and %s are both named %s; give one a name (- {path: ..., name: ...})", prev, e.Path, e.Name)
+			continue
+		}
+		seen[e.Name] = e.Path
+		out = append(out, e)
+	}
+	return out
+}
+
 // Resolver resolves the age identity reference (stores.Instance.Resolve).
 type Resolver func(ctx context.Context, ref config.SecretRef) (secret.Value, error)
 
@@ -153,9 +245,16 @@ type Resolver func(ctx context.Context, ref config.SecretRef) (secret.Value, err
 type Adapter struct {
 	name    string
 	cfg     Config
-	root    *os.Root
+	b       backend
 	key     []byte // digest key for change detection, never exposed
 	resolve Resolver
+
+	// writeMu serialises scrim's own writes, so two writes to one file
+	// never read the same version.
+	writeMu sync.Mutex
+	// beforeReplace, set by tests, runs between building a write and
+	// checking the file did not change meanwhile.
+	beforeReplace func()
 
 	idMu sync.Mutex
 	ids  []age.Identity
@@ -168,8 +267,10 @@ type Adapter struct {
 	closed    bool
 }
 
-// New opens the root and returns a SOPS source. Missing or unreadable roots
-// fail here, at start-up. The age identity is resolved on first use.
+// New opens the root, or checks the listed files' directories, and returns
+// a SOPS source. A missing or unreadable root or directory fails here, at
+// start-up; a listed file may be missing until it is written. The age
+// identity is resolved on first use.
 func New(name string, cfg Config, resolve Resolver) (*Adapter, error) {
 	if cfg.Format == "" {
 		cfg.Format = FormatAuto
@@ -180,27 +281,45 @@ func New(name string, cfg Config, resolve Resolver) (*Adapter, error) {
 	if cfg.WatchInterval <= 0 {
 		cfg.WatchInterval = DefaultWatchInterval
 	}
-	if !filepath.IsAbs(cfg.Root) {
-		return nil, fmt.Errorf("store %s: option root must be an absolute path", name)
-	}
-	root, err := os.OpenRoot(cfg.Root)
-	if err != nil {
-		return nil, fmt.Errorf("store %s: open root: %w", name, err)
+	var b backend
+	if len(cfg.Files) > 0 {
+		if cfg.Root != "" {
+			return nil, fmt.Errorf("store %s: options root and files exclude each other", name)
+		}
+		fb := newFilesBackend(cfg.Files)
+		if err := fb.health(); err != nil {
+			return nil, fmt.Errorf("store %s: %w", name, err)
+		}
+		b = fb
+	} else {
+		if !filepath.IsAbs(cfg.Root) {
+			return nil, fmt.Errorf("store %s: option root must be an absolute path", name)
+		}
+		root, err := os.OpenRoot(cfg.Root)
+		if err != nil {
+			return nil, fmt.Errorf("store %s: open root: %w", name, err)
+		}
+		b = &rootBackend{dir: cfg.Root, root: root}
 	}
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
-		_ = root.Close()
+		_ = b.close()
 		return nil, err
 	}
-	return &Adapter{name: name, cfg: cfg, root: root, key: key, resolve: resolve}, nil
+	return &Adapter{name: name, cfg: cfg, b: b, key: key, resolve: resolve}, nil
 }
 
 // Name implements stores.Adapter.
 func (a *Adapter) Name() string { return a.name }
 
-// Capabilities implements stores.Adapter: read, list, watch and glob.
+// Capabilities implements stores.Adapter: read, list, watch and glob, and
+// write when the instance is writable.
 func (a *Adapter) Capabilities() stores.Capabilities {
-	return stores.CapRead | stores.CapList | stores.CapWatch | stores.CapGlob
+	c := stores.CapRead | stores.CapList | stores.CapWatch | stores.CapGlob
+	if a.cfg.Writable {
+		c |= stores.CapWrite
+	}
+	return c
 }
 
 func (a *Adapter) err(op stores.Op, ref stores.Ref, kind error, detail string, cause error) error {
@@ -318,19 +437,21 @@ func (a *Adapter) classifyDoc(op stores.Op, ref stores.Ref, err error) error {
 	return a.err(op, ref, stores.ErrInvalidRef, err.Error(), nil)
 }
 
+// format is the format of the file p names, detected from its file name
+// (not its reference name) under auto.
 func (a *Adapter) format(p string) Format {
 	if a.cfg.Format == FormatAuto {
-		return detect(p)
+		return detect(filepath.ToSlash(a.b.abs(p)))
 	}
 	return a.cfg.Format
 }
 
-// baseLabels are the labels every file gets: sops.root, sops.path (the
-// absolute path) and sops.format.
+// baseLabels are the labels every file gets: sops.root (under a root),
+// sops.path (the absolute path) and sops.format.
 func (a *Adapter) baseLabels(p string) map[string]string {
 	l := map[string]string{}
 	stores.SetNative(l, Kind, labelRoot, a.cfg.Root)
-	stores.SetNative(l, Kind, labelPath, filepath.Join(a.cfg.Root, filepath.FromSlash(p)))
+	stores.SetNative(l, Kind, labelPath, a.b.abs(p))
 	stores.SetNative(l, Kind, labelFormat, string(a.format(p)))
 	return l
 }
@@ -369,10 +490,10 @@ func version(fi fs.FileInfo) string {
 	return fmt.Sprintf("%d-%d", fi.ModTime().UnixNano(), fi.Size())
 }
 
-// readFile opens p under the root and reads it whole. The caller wipes the
+// readFile opens the file p names and reads it whole. The caller wipes the
 // returned buffer (a SOPS file can hold unencrypted leaves).
 func (a *Adapter) readFile(op stores.Op, ref stores.Ref, p string) ([]byte, fs.FileInfo, error) {
-	f, err := a.root.Open(p)
+	f, err := a.b.open(p)
 	if err != nil {
 		return nil, nil, a.classify(op, ref, err)
 	}
@@ -425,9 +546,9 @@ func (a *Adapter) load(op stores.Op, ref stores.Ref) (string, *node, *metadata, 
 	if ref.Selectors != "" {
 		return "", nil, nil, nil, a.err(op, ref, stores.ErrInvalidRef, "the sops source has no version selectors", nil)
 	}
-	p, ok := clean(ref.Path)
-	if !ok || p == "." {
-		return "", nil, nil, nil, a.err(op, ref, stores.ErrInvalidRef, "path must be relative to the store root without .. segments", nil)
+	p, err := a.filePath(op, ref)
+	if err != nil {
+		return "", nil, nil, nil, err
 	}
 	buf, fi, err := a.readFile(op, ref, p)
 	if err != nil {
@@ -508,6 +629,22 @@ func (a *Adapter) ReadMetadata(_ context.Context, ref stores.Ref) (stores.Metada
 	}, nil
 }
 
+// filePath validates a reference's path: relative to the root without ..
+// segments, or the name of a listed file (an unknown name is not found).
+func (a *Adapter) filePath(op stores.Op, ref stores.Ref) (string, error) {
+	if len(a.cfg.Files) > 0 {
+		if !a.b.valid(ref.Path) {
+			return "", a.err(op, ref, stores.ErrNotFound, "not one of the store's files", nil)
+		}
+		return ref.Path, nil
+	}
+	p, ok := clean(ref.Path)
+	if !ok || p == "." {
+		return "", a.err(op, ref, stores.ErrInvalidRef, "path must be relative to the store root without .. segments", nil)
+	}
+	return p, nil
+}
+
 type entry struct {
 	path string
 	fi   fs.FileInfo
@@ -518,43 +655,6 @@ type entry struct {
 func skipName(p string) bool {
 	base := p[strings.LastIndexByte(p, '/')+1:]
 	return base == ".sops.yaml" || base == ".sops.yml"
-}
-
-// walk lists regular files under prefix (a file or directory), following
-// symlinks only where they stay inside the root.
-func (a *Adapter) walk(prefix string) ([]entry, error) {
-	fi, err := a.root.Stat(prefix)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	if fi.Mode().IsRegular() {
-		return []entry{{prefix, fi}}, nil
-	}
-	if !fi.IsDir() {
-		return nil, nil
-	}
-	var out []entry
-	err = fs.WalkDir(a.root.FS(), prefix, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil
-			}
-			return err
-		}
-		if d.IsDir() || skipName(p) {
-			return nil
-		}
-		fi, err := a.root.Stat(p)
-		if err != nil || !fi.Mode().IsRegular() {
-			return nil //nolint:nilerr // unreadable and non-regular entries are skipped, not fatal
-		}
-		out = append(out, entry{p, fi})
-		return nil
-	})
-	return out, err
 }
 
 // scope is what a List or Watch prefix covers: everything walked from dir
@@ -602,7 +702,7 @@ func (a *Adapter) List(_ context.Context, prefix stores.Ref) ([]stores.Metadata,
 	if err != nil {
 		return nil, err
 	}
-	entries, err := a.walk(sc.dir)
+	entries, err := a.b.entries(sc)
 	if err != nil {
 		return nil, a.classify(stores.OpList, prefix, err)
 	}
@@ -638,7 +738,7 @@ type state struct {
 }
 
 func (a *Adapter) snapshot(sc scope) (map[string]state, error) {
-	entries, err := a.walk(sc.dir)
+	entries, err := a.b.entries(sc)
 	if err != nil {
 		return nil, err
 	}
@@ -726,24 +826,17 @@ func diff(scheme string, prev, cur map[string]state) []stores.Change {
 	return out
 }
 
-// Write implements stores.Adapter: always refused, before anything is
-// touched.
-func (a *Adapter) Write(_ context.Context, ref stores.Ref, _ map[string]secret.Value, _ stores.WriteOptions) (stores.Metadata, error) {
-	return stores.Metadata{}, a.err(stores.OpWrite, ref.Secret(), stores.ErrUnsupported, readOnly, nil)
-}
-
 // Health implements stores.Adapter: the root must still be a readable
-// directory and the age identity must resolve and parse.
+// directory (the listed files' directories must exist) and the age
+// identity must resolve and parse.
 func (a *Adapter) Health(ctx context.Context) error {
 	if a.isClosed() {
 		return a.err(stores.OpHealth, stores.Ref{}, stores.ErrUnavailable, "closed", nil)
 	}
-	f, err := a.root.Open(".")
-	if err != nil {
-		return a.err(stores.OpHealth, stores.Ref{}, stores.ErrUnavailable, "store root not readable", err)
+	if err := a.b.health(); err != nil {
+		return a.err(stores.OpHealth, stores.Ref{}, stores.ErrUnavailable, "store files not reachable", err)
 	}
-	_ = f.Close()
-	_, err = a.identities(ctx, stores.OpHealth, stores.Ref{})
+	_, err := a.identities(ctx, stores.OpHealth, stores.Ref{})
 	return err
 }
 
@@ -761,7 +854,7 @@ func (a *Adapter) Close() error {
 		}
 		a.keys, a.ids = nil, nil
 		a.idMu.Unlock()
-		err = a.root.Close()
+		err = a.b.close()
 	})
 	return err
 }

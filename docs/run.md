@@ -379,8 +379,9 @@ agent's user can read:
   with its `-wal`, `-shm` and `-journal` files, `proxy.capture.dir`);
 - token and credential files (`identity.kubernetes.token-file`, `nats.credentials-file`,
   `edge-forwarder.client-key-file`, `edge-forwarder.token-file`);
-- store files: the file and sops stores' `root`, a Kubernetes store's `auth.kubeconfig`, and
-  `auth.*token-file` options.
+- store files: the file and sops stores' `root` (the whole directory), each file a sops store lists
+  in `files` (only those files, so the rest of their directories stays usable), a Kubernetes store's
+  `auth.kubeconfig`, and `auth.*token-file` options.
 
 A path counts only while the configuration makes scrim read it. A setting whose feature is off is not
 one of scrim's own files, even at a non-empty default: `identity.kubernetes.token-file` only with

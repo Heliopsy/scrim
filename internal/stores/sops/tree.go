@@ -24,18 +24,25 @@ const (
 // does: by extension, with anything unknown read as JSON (sops writes
 // binary files as a JSON document with one `data` key).
 func detect(name string) Format {
+	f, _ := detectKnown(name)
+	return f
+}
+
+// detectKnown is detect, and whether the name had a known extension (false:
+// sops treats the file as binary).
+func detectKnown(name string) (Format, bool) {
 	base := name[strings.LastIndexByte(name, '/')+1:]
 	switch {
 	case strings.HasSuffix(base, ".yaml"), strings.HasSuffix(base, ".yml"):
-		return FormatYAML
+		return FormatYAML, true
 	case strings.HasSuffix(base, ".json"):
-		return FormatJSON
+		return FormatJSON, true
 	case strings.HasSuffix(base, ".env"), strings.HasPrefix(base, ".env"):
-		return FormatDotenv
+		return FormatDotenv, true
 	case strings.HasSuffix(base, ".ini"):
-		return FormatINI
+		return FormatINI, true
 	}
-	return FormatJSON
+	return FormatJSON, false
 }
 
 type nodeKind uint8

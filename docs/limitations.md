@@ -323,6 +323,9 @@ These pages list their own limits in more detail:
 - The store guides, each under "Limitations": for example [openbao.md](stores/openbao.md#limitations),
   [infisical.md](stores/infisical.md#limitations), [gcp.md](stores/gcp.md#limitations),
   [doppler.md](stores/doppler.md#limitations) and [local.md](stores/local.md#limitations).
+- [stores/sops.md](stores/sops.md#limitations): a writable sops store trusts the files and the
+  `.sops.yaml` it writes to (`scrim run` hides listed files, not the `.sops.yaml` beside them), and a
+  write made while a `sops edit` of the same file is open is lost when that edit is saved.
 
 ## Platforms
 

@@ -1,0 +1,21 @@
+# Tasks
+
+## 1. Writable sops store
+
+- [x] 1.1 Encryption and emission: AES-256-GCM with a 32-byte IV and the key path as additional data, MAC over the new document, YAML (indent 4) and JSON (tab) as sops emits them, dotenv and INI edited line by line; verify: `TestWriteKeepsTheRest` (all four formats, untouched ciphertext kept, both recipients still decrypt)
+- [x] 1.2 Recipients from the file's metadata for an update, from the matching `.sops.yaml` creation rule for a new file, scrim's recipient required, unsupported key types refused; verify: `TestWriteCreatesFromCreationRule`, `TestWriteCreationRuleProblems`
+- [x] 1.3 Refusals before anything changes: tampered MAC, not a SOPS file, no key, unencrypted key, map or list in place of a value, missing list item, metadata keys, binary name with another field, symlink under root; verify: `TestWriteRefusals`, watched failing with the MAC check and the unencrypted-key check removed
+- [x] 1.4 Create-only per field; verify: `TestWriteCreateOnlyIsPerField`, watched failing without the check
+- [x] 1.5 Concurrency: re-read before replace and start over, writes serialised; verify: `TestWriteStartsOverWhenTheFileChanges`, `TestConcurrentWritesToOneFile`, watched failing without the re-read and without the lock
+- [x] 1.6 Conformance suite through the store's own writes for YAML, JSON, dotenv and INI; verify: `TestConformanceWritable*`
+- [x] 1.7 Compatibility with the sops binary both ways (sops-encrypted file written by scrim and decrypted by sops with exactly the changed value, sops `set` on scrim's files read by scrim, files scrim creates decrypted by sops, binary files); verify: `TestSopsBinaryRoundTripWrites` with `SCRIM_TEST_SOPS=1` (CI installs the pinned sops)
+
+## 2. Store defined by a list of files
+
+- [x] 2.1 `files` option: paths, `~/`, `{path, name}`, comma-separated from the environment, unique names; verify: `TestParseOptions`, `TestFilesHomeAndEnvironment`
+- [x] 2.2 Read, list, glob, watch and write per file, in-place rewrite of an existing file; verify: `TestFilesStore`, watched failing with a rename instead
+- [x] 2.3 Own-files hiding covers exactly the listed files (`KeyMaterialLists`); verify: `TestOwnPathsKeyMaterialLists`
+
+## 3. Docs
+
+- [x] 3.1 docs/stores/sops.md (configuration, writing, worked example with age), generated capability tables, docs/run.md, docs/limitations.md
