@@ -486,6 +486,7 @@ func scanLines(b []byte, rel string, o Options, allKeys bool) ([]Finding, []URLH
 	var out []Finding
 	var urls []URLHost
 	n := 0
+	var meta sopsBlock
 	for ls := 0; ls < len(b); {
 		le := len(b)
 		next := len(b)
@@ -493,6 +494,10 @@ func scanLines(b []byte, rel string, o Options, allKeys bool) ([]Finding, []URLH
 			le, next = ls+i, ls+i+1
 		}
 		n++
+		if meta.skip(b[ls:le]) {
+			ls = next
+			continue
+		}
 		fs, u, bad := scanLine(b[ls:le], ls, rel, n, o, allKeys)
 		if bad != "" {
 			for _, f := range append(out, fs...) {
@@ -591,6 +596,52 @@ func scanLine(l []byte, base int, rel string, n int, o Options, allKeys bool) ([
 	return sc.out, u, ""
 }
 
+// sopsBlock follows the metadata block of a sops-encrypted YAML, JSON or
+// INI file (`sops:`, `"sops": {`, `[sops]`): key ids, the encrypted data
+// keys and the MAC, none of them a secret value.
+type sopsBlock struct {
+	in    bool
+	kind  byte // 'y' YAML, 'j' JSON, 'i' INI
+	depth int
+}
+
+// skip reports whether line l belongs to the metadata block.
+func (s *sopsBlock) skip(l []byte) bool {
+	t := bytes.TrimSpace(l)
+	if !s.in {
+		switch {
+		case bytes.Equal(bytes.TrimRight(l, " \t\r"), []byte("sops:")):
+			s.in, s.kind = true, 'y'
+			return true
+		case bytes.HasPrefix(t, []byte(`"sops":`)) && bytes.HasSuffix(bytes.TrimSuffix(t, []byte(",")), []byte("{")):
+			s.in, s.kind, s.depth = true, 'j', 1
+			return true
+		case bytes.Equal(t, []byte("[sops]")):
+			s.in, s.kind = true, 'i'
+			return true
+		}
+		return false
+	}
+	switch s.kind {
+	case 'y':
+		if len(t) == 0 || l[0] == ' ' || l[0] == '\t' {
+			return true
+		}
+	case 'j':
+		s.depth += bytes.Count(t, []byte("{")) + bytes.Count(t, []byte("[")) - bytes.Count(t, []byte("}")) - bytes.Count(t, []byte("]"))
+		if s.depth <= 0 {
+			s.in = false
+		}
+		return true
+	case 'i':
+		if !bytes.HasPrefix(t, []byte("[")) {
+			return true
+		}
+	}
+	s.in = false
+	return false
+}
+
 // blockScalar is a YAML block indicator: the value is on the lines below.
 var blockScalar = regexp.MustCompile(`^[|>][-+0-9]*$`)
 
@@ -612,7 +663,7 @@ const (
 // unless it is a sample word or a path. Values of at least MinLength bytes
 // are registered, shorter ones masked.
 func classify(v []byte, keySecret, allKeys bool, o Options) verdict {
-	if len(v) == 0 || !keySecret && !allKeys || reference(v) || boolean(v) {
+	if len(v) == 0 || !keySecret && !allKeys || reference(v) || boolean(v) || SopsCiphertext(v) {
 		return skipValue
 	}
 	if len(bytes.Trim(v, string(v[:1]))) == 0 { // one repeated character
@@ -635,6 +686,16 @@ func classify(v []byte, keySecret, allKeys bool, o Options) verdict {
 		return maskValue
 	}
 	return registerValue
+}
+
+// sopsValue is a value sops encrypted: ENC[<cipher>,data:<base64>,iv:<base64>,
+// tag:<base64>,type:<type>]. Only this exact shape counts.
+var sopsValue = regexp.MustCompile(`^ENC\[[A-Z0-9_]+,data:[A-Za-z0-9+/]*={0,2},iv:[A-Za-z0-9+/]+={0,2},tag:[A-Za-z0-9+/]+={0,2},type:(str|int|float|bool|bytes|comment)\]$`)
+
+// SopsCiphertext reports whether v is a value sops encrypted: ciphertext,
+// not a secret, so it is neither redacted, overlaid nor moved.
+func SopsCiphertext(v []byte) bool {
+	return bytes.HasPrefix(v, []byte("ENC[")) && sopsValue.Match(v)
 }
 
 // reference reports a value that names another value: an interpolation, a

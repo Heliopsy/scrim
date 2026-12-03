@@ -5,6 +5,7 @@ package projectscan
 import (
 	"bytes"
 	"regexp"
+	"strings"
 )
 
 // The dotenv reader (openspec/changes/project-overlay, design.md "Dotenv
@@ -47,6 +48,7 @@ func scanDotenv(b []byte, rel string, o Options, allKeys bool) ([]Finding, []URL
 		return nil, nil, "line " + itoa(n) + ": " + why
 	}
 	pos, n := 0, 0
+	var allKeysHere bool
 	if bytes.HasPrefix(b, []byte(bom)) {
 		pos = len(bom)
 	}
@@ -82,6 +84,11 @@ func scanDotenv(b []byte, rel string, o Options, allKeys bool) ([]Finding, []URL
 			i++
 		}
 		keySecret := SecretKey(key)
+		if sopsKey(key) {
+			keySecret, allKeysHere = false, false
+		} else {
+			allKeysHere = allKeys
+		}
 		if i == len(l) {
 			pos = next // empty value
 			continue
@@ -140,14 +147,23 @@ func scanDotenv(b []byte, rel string, o Options, allKeys bool) ([]Finding, []URL
 			urls = append(urls, URLHost{File: rel, Key: key, Host: h})
 		}
 		line := n - bytes.Count(b[vs:end], []byte("\n"))
-		if bytes.Contains(v, []byte("://")) && !allKeys {
-			fs.urlPassword(v, start, rel, line, key, quote, o)
+		if bytes.Contains(v, []byte("://")) && !allKeysHere {
+			if !sopsKey(key) {
+				fs.urlPassword(v, start, rel, line, key, quote, o)
+			}
 		} else {
-			fs.add(rel, line, key, start, end, quote, v, classify(v, keySecret, allKeys, o))
+			fs.add(rel, line, key, start, end, quote, v, classify(v, keySecret, allKeysHere, o))
 		}
 		pos = next
 	}
 	return fs.out, urls, ""
+}
+
+// sopsKey is a key of the metadata sops writes into an encrypted dotenv
+// file (sops_version, sops_mac, sops_age__list_0__map_enc, ...): key ids,
+// encrypted data keys and the MAC, no secret value.
+func sopsKey(key string) bool {
+	return len(key) > 5 && strings.EqualFold(key[:5], "sops_")
 }
 
 // commentStart is the offset of a # preceded by a space or tab, or -1.

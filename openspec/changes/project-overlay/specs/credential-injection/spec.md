@@ -280,3 +280,19 @@ network open, it SHALL say that services outside the session can read the real f
 - **WHEN** `scrim run` starts an agent with overlaid files and `run.network` at its default
 - **THEN** it prints that commands can read the real files through outside services and that
   `run.network: proxy-only` closes this
+
+### Requirement: sops ciphertext is not a secret
+
+The scan SHALL skip a value of the exact sops ciphertext form `ENC[<cipher>,data:,iv:,tag:,type:]`
+and the metadata sops writes into a file, so such values are neither redacted, overlaid nor offered
+to `scrim project move`. A value that only resembles that form SHALL still be found.
+
+#### Scenario: sops-encrypted .env
+
+- **WHEN** every value of a `.env` is sops ciphertext and it holds sops's `sops_*` metadata
+- **THEN** the scan finds nothing in it and it is not overlaid
+
+#### Scenario: Lookalike
+
+- **WHEN** a `.env` holds `API_TOKEN=ENC[<plain text>]` that is not sops ciphertext
+- **THEN** the value is found

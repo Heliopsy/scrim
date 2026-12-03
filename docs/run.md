@@ -282,7 +282,11 @@ usually written into: `.env` and `.env.*` (not `.env.example`, `.sample`, `.temp
 of every key whose name says it holds a secret (`TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `DSN`, `AUTH`,
 ...) and the password of every URL with credentials, skipping empty values, references
 (`{{scrim:...}}`, `SCRIM_*`, `${...}`, `$VAR`), placeholders, booleans, one repeated character, paths
-and sample words. A value shorter than 8 characters is not registered (it would match unrelated text
+and sample words. sops ciphertext is not a secret either: a value of the exact form
+`ENC[<cipher>,data:...,iv:...,tag:...,type:...]` is skipped, as is the metadata sops writes (the
+`sops:` block of YAML and JSON, the `[sops]` section of INI, `sops_*` keys in dotenv), so a fully
+sops-encrypted file gives no findings and is not overlaid. A value that only starts with `ENC[` is
+still a secret. A value shorter than 8 characters is not registered (it would match unrelated text
 in model traffic); in the overlay it is shown as asterisks of the same length.
 
 `run.project-files` adds files: project-relative patterns in which `**` matches any number of

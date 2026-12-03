@@ -2,6 +2,7 @@
 
 - [x] 1.1 projectscan: keep scanned content, record URL hosts and value contexts, skip generated placeholders
 - [x] 1.3 dotenv reader, masking of short values, fail-closed files; `TestDotenvFormatMatrix`, `TestDotenvUnparsedFailsClosed`, `TestYAMLBlockScalarFailsClosed`, `TestAllKeys`, `TestParsePattern`
+- [x] 1.4 sops ciphertext and metadata skipped; `TestSopsCiphertextIsNotASecret`, `TestSopsMixedAndLookalike`
 - [x] 1.2 `Result.Render` and `Fit`; `TestRenderReplacesOnlyTheValues`, `TestRenderFailsClosed`, `TestFitPercentEncodesAURLPassword`, `TestPlaceholdersAreNotValues`, `TestScanRecordsURLHosts`
 
 ## 2. Bindings
