@@ -285,10 +285,14 @@ func (p *Prepared) build(ctx context.Context, ep Endpoints) error {
 			}
 		}
 	}
+	var brokered, notes, sameUser []string
+	if o.MCP {
+		brokered, notes, sameUser = p.brokered(ctx, ep.APISocket)
+	}
 	in := Input{
 		Command: o.Command, Preset: o.Preset, Environ: o.environ(), Endpoints: ep,
 		SessionDir: dir, SessionID: p.Session.ID, Token: !p.token.IsZero() || o.dry(),
-		MCP: o.MCP, ScrimPath: scrimPath, Placeholders: phs, Reserved: o.Reserved, Profiles: rendered,
+		MCP: o.MCP, ScrimPath: scrimPath, Brokered: brokered, Placeholders: phs, Reserved: o.Reserved, Profiles: rendered,
 		SSHAgent: o.SSHAgent,
 	}
 	if ep.ForwardProxy != "" {
@@ -299,6 +303,7 @@ func (p *Prepared) build(ctx context.Context, ep Endpoints) error {
 		return fmt.Errorf("%w: %w", ErrRefused, err)
 	}
 	p.Plan = plan
+	plan.Warnings = append(plan.Warnings, notes...)
 	if o.ScanProject {
 		if err := p.scanProject(ctx); err != nil {
 			return err
@@ -315,7 +320,11 @@ func (p *Prepared) build(ctx context.Context, ep Endpoints) error {
 	if err := p.buildView(ctx, ep, dir, scrimPath, rendered); err != nil {
 		return err
 	}
-	return p.buildNetwork(ctx, ep)
+	if err := p.buildNetwork(ctx, ep); err != nil {
+		return err
+	}
+	p.warnSameUser(sameUser)
+	return nil
 }
 
 // writeFiles writes the plan's directories and files into the session

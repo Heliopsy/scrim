@@ -600,6 +600,7 @@ is out of date.
 | [`catalog.entries.<name>.*`](#catalogentriesname) | collection | empty | hot |
 | [`databases.<name>.*`](#databasesname) | collection | empty | restart required |
 | [`exec.commands.<name>.*`](#execcommandsname) | collection | empty | hot |
+| [`mcp.servers.<name>.*`](#mcpserversname) | collection | empty | hot |
 | [`notify.plugins.<name>.*`](#notifypluginsname) | collection | empty | restart required |
 | [`providers.<name>.*`](#providersname) | collection | empty | hot |
 | [`redaction.placeholder-keys.<name>.*`](#redactionplaceholder-keysname) | collection | empty | hot |
@@ -639,6 +640,17 @@ Commands the exec broker may run with secrets, by the name agents call them: `pa
 | Type | collection of named instances (names: lower-case words with dashes) |
 | Environment | `SCRIM_EXEC_COMMANDS` (JSON object of instances, replaces the collection); `SCRIM_EXEC_COMMANDS_<NAME>_<FIELD>` for one field |
 | Required fields | `path`, `secrets` |
+| Reload | hot |
+
+### `mcp.servers.<name>`
+
+MCP servers scrim starts outside the agent's session and bridges into the agent's MCP configuration under `scrim run` (`scrim mcp bridge <name>`): `command` (absolute path, or a name looked up in exec.path; required), `args` (list), `env` (map), where an item or value is a plain string or `{secret: <reference>}` (store, env:, file: or cred: reference, resolved by scrim when the server starts), `network` (scrim: through scrim's forward proxy, the default; direct: the host's network without scrim's proxy), `display` (pass DISPLAY, WAYLAND_DISPLAY, XAUTHORITY and XDG_RUNTIME_DIR from the session's scrim run), `as` (scrim: scrim's own user, the default; exec-user: exec.user), `allow-tools`, `deny-tools` and `ask-tools` (globs over the server's tool names; default allow all, deny none, ask none). The name scrim is reserved.
+
+| | |
+|---|---|
+| Type | collection of named instances (names: lower-case words with dashes) |
+| Environment | `SCRIM_MCP_SERVERS` (JSON object of instances, replaces the collection); `SCRIM_MCP_SERVERS_<NAME>_<FIELD>` for one field |
+| Required fields | `command` |
 | Reload | hot |
 
 ### `notify.plugins.<name>`
@@ -3338,7 +3350,7 @@ Home-relative paths or glob patterns hidden by the session filesystem view in ad
 
 #### `run.mcp`
 
-Register scrim mcp with the agent for this session (Claude Code --mcp-config, Codex -c mcp_servers.scrim, OpenCode OPENCODE_CONFIG_CONTENT, Gemini CLI the session copy of its settings under GEMINI_CLI_HOME). Nothing is written to the agent's own configuration.
+Register scrim mcp with the agent for this session (Claude Code --mcp-config, Codex -c mcp_servers.scrim, OpenCode OPENCODE_CONFIG_CONTENT, Gemini CLI the session copy of its settings under GEMINI_CLI_HOME), and `scrim mcp bridge <name>` for each brokered server in mcp.servers. Nothing is written to the agent's own configuration.
 
 | | |
 |---|---|

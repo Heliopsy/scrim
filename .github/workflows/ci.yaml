@@ -856,7 +856,7 @@ jobs:
       # The same sessions with run.network: proxy-only: the agents and their
       # tools reach nothing but scrim's listeners.
       - name: Agent sessions in the proxy-only network
-        run: test/e2e/run.sh session -test.run 'TestClaudeCodeSession$|TestCodexSession$|TestOpenCodeSession$|TestGeminiSession$'
+        run: test/e2e/run.sh session -test.run 'TestClaudeCodeSession$|TestCodexSession$|TestOpenCodeSession$|TestGeminiSession$|TestClaudeCodeBrokeredMCP$'
         env:
           SCRIM_E2E_REQUIRE_TOOLS: "1"
           SCRIM_E2E_RUN_NETWORK: proxy-only

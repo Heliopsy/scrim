@@ -1462,6 +1462,29 @@
       },
       "type": "object"
     },
+    "mcp": {
+      "additionalProperties": false,
+      "properties": {
+        "servers": {
+          "additionalProperties": {
+            "properties": {},
+            "required": [
+              "command"
+            ],
+            "type": "object"
+          },
+          "description": "MCP servers scrim starts outside the agent's session and bridges into the agent's MCP configuration under `scrim run` (`scrim mcp bridge <name>`): `command` (absolute path, or a name looked up in exec.path; required), `args` (list), `env` (map), where an item or value is a plain string or `{secret: <reference>}` (store, env:, file: or cred: reference, resolved by scrim when the server starts), `network` (scrim: through scrim's forward proxy, the default; direct: the host's network without scrim's proxy), `display` (pass DISPLAY, WAYLAND_DISPLAY, XAUTHORITY and XDG_RUNTIME_DIR from the session's scrim run), `as` (scrim: scrim's own user, the default; exec-user: exec.user), `allow-tools`, `deny-tools` and `ask-tools` (globs over the server's tool names; default allow all, deny none, ask none). The name scrim is reserved.",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+          },
+          "type": "object",
+          "x-scrim-collection": true,
+          "x-scrim-env": "SCRIM_MCP_SERVERS",
+          "x-scrim-restart-required": false
+        }
+      },
+      "type": "object"
+    },
     "metrics": {
       "additionalProperties": false,
       "properties": {
@@ -2617,7 +2640,7 @@
         },
         "mcp": {
           "default": true,
-          "description": "Register scrim mcp with the agent for this session (Claude Code --mcp-config, Codex -c mcp_servers.scrim, OpenCode OPENCODE_CONFIG_CONTENT, Gemini CLI the session copy of its settings under GEMINI_CLI_HOME). Nothing is written to the agent's own configuration.",
+          "description": "Register scrim mcp with the agent for this session (Claude Code --mcp-config, Codex -c mcp_servers.scrim, OpenCode OPENCODE_CONFIG_CONTENT, Gemini CLI the session copy of its settings under GEMINI_CLI_HOME), and `scrim mcp bridge <name>` for each brokered server in mcp.servers. Nothing is written to the agent's own configuration.",
           "type": "boolean",
           "x-scrim-env": "SCRIM_RUN_MCP",
           "x-scrim-flag": "--run-mcp",
