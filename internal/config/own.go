@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -55,6 +56,28 @@ func (c *Config) OwnPaths() []OwnPath {
 			add(strings.TrimPrefix(string(f.ref), "file:"), f.key)
 		}
 	}
+	// A file: reference can sit anywhere a component reads references
+	// from: a map or list setting (identity.store-credentials), a field
+	// that is not a declared secret field (an MCP server's
+	// `env: {X: {secret: file:...}}`, a catalog entry's ref, an adapter
+	// option). Every string value of every setting and collection instance
+	// that is a file: reference counts, with its path expanded as
+	// [Config.ResolveRef] expands it.
+	addRef := func(v, origin string) {
+		p, ok := strings.CutPrefix(v, "file:")
+		if !ok {
+			return
+		}
+		if e, _, err := ExpandPath(p, c.resolver.env); err == nil {
+			add(e, origin)
+		}
+	}
+	for _, e := range c.Entries() {
+		if e.Setting.Kind == KindSecretRef {
+			continue
+		}
+		walkStrings(e.Value, e.Setting.Key, addRef)
+	}
 	for _, e := range c.Entries() {
 		if !e.Setting.KeyMaterialIn(c) {
 			continue
@@ -88,6 +111,7 @@ func (c *Config) OwnPaths() []OwnPath {
 						}
 					}
 				}
+				walkStrings(inst.Fields, col.Key+"."+name, addRef)
 			}
 		}
 	}
@@ -141,4 +165,30 @@ func ExpandHome(p string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(home, p[1:]), nil
+}
+
+// walkStrings calls fn with every string in v (a setting value or a
+// collection instance's decoded fields) and the dotted key it sits at, in a
+// stable order. List items are keyed by their index.
+func walkStrings(v any, key string, fn func(s, key string)) {
+	switch t := v.(type) {
+	case string:
+		fn(t, key)
+	case []string:
+		for i, s := range t {
+			fn(s, key+"."+strconv.Itoa(i))
+		}
+	case map[string]string:
+		for _, k := range slices.Sorted(maps.Keys(t)) {
+			fn(t[k], key+"."+k)
+		}
+	case []any:
+		for i, x := range t {
+			walkStrings(x, key+"."+strconv.Itoa(i), fn)
+		}
+	case map[string]any:
+		for _, k := range slices.Sorted(maps.Keys(t)) {
+			walkStrings(t[k], key+"."+k, fn)
+		}
+	}
 }

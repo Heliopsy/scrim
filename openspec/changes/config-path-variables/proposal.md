@@ -19,6 +19,10 @@ across machines and users needed per-user absolute paths. Users worked around it
 - New: `admin.url` and `databases.<name>.listen` expand only in their `unix:/path` form.
 - New: `scrim status` and `scrim config show` show the expanded value; status lists each
   expanded path with the form written under Configuration.
+- Fixed: `Config.OwnPaths` missed `file:` references outside declared secret fields, such as a
+  brokered MCP server's `env: {X: {secret: file:...}}` (#242) and `identity.store-credentials`
+  entries, so `scrim run` did not hide them and an agent could read the file. It now walks every
+  setting value and collection field.
 - A running daemon expands with the environment it started with; a reload does not see a changed
   environment. The system service expands with its own `HOME=/var/lib/scrim`.
 
@@ -27,7 +31,8 @@ which would read like a secret reference whose value scrim redacts and never sho
 
 ## Impact
 
-- Specs: configuration (new requirement "Paths with home and environment variables").
+- Specs: configuration (new requirements on path expansion); credential-injection (every file
+  reference is one of scrim's own files).
 - Code: `internal/config` (expand.go, registry, collections, build, manager status),
   `internal/status`, the path settings' declarations, the `stores`, `databases`,
   `notify.plugins` and `exec.commands` collections.

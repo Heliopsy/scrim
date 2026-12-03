@@ -663,7 +663,9 @@ the daemon which files it reads secrets or key material from (`GET /v1/own-paths
 answered only to a local user that may mint sessions, never to a session) and hides each one the
 agent's user can read:
 
-- the target of every `file:` reference in scrim's configuration, settings and store fields alike;
+- the target of every `file:` reference in scrim's configuration, wherever it is: settings, entries
+  of map settings such as `identity.store-credentials`, store fields, and nested values such as a
+  brokered MCP server's `env` or `args` item `{secret: file:...}`, with `~` and `${NAME}` expanded;
 - scrim's config files;
 - the state directory (`$XDG_STATE_HOME/scrim`: CA keys, placeholder key, issuer keys, the SQLite
   database), and those directories or files wherever their settings move them (`tool-proxy.ca.dir`,

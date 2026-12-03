@@ -15,3 +15,7 @@
 ## 3. Docs
 
 - [x] 3.1 docs/configuration.md "Paths and variables", `just config-docs`; docs/stores/sops.md and docs/stores/local.md
+
+## 4. Own files
+
+- [x] 4.1 `Config.OwnPaths` lists the target of every `file:` reference in any setting value or collection instance field, expanded; verify: `TestOwnPathsFileReferencesAnywhere`, and `internal/run` `TestFSViewHidesMCPServerFileSecrets` (namespace view cannot read an `mcp.servers` env secret file), both watched failing without the walk
