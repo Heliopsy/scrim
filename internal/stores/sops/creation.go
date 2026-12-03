@@ -111,20 +111,21 @@ func present(v any) bool {
 	return !ok || len(l) > 0
 }
 
-// findSopsConfig looks for .sops.yaml in the directory of the file at abs
-// and its parents, and returns its content and the file's path relative to
-// the config's directory, slash-separated.
-func findSopsConfig(abs string) (cfg []byte, rel, where string, err error) {
-	dir := filepath.Dir(abs)
+// errOutside: a path would leave the store.
+type errOutside struct{ what string }
+
+func (e errOutside) Error() string { return e.what }
+
+// findSopsConfigFrom looks for .sops.yaml in dir and its parents. dir is
+// configuration (a listed file's directory, the root's parent), and rel is
+// the file's slash-separated path relative to dir. It returns the content,
+// the file's path relative to the config's directory and the config's path.
+func findSopsConfigFrom(dir, rel string) (cfg []byte, frel, where string, err error) {
 	for range maxConfigDepth {
 		p := filepath.Join(dir, sopsConfigName)
 		b, err := os.ReadFile(p)
 		if err == nil {
-			r, err := filepath.Rel(dir, abs)
-			if err != nil {
-				return nil, "", "", err
-			}
-			return b, filepath.ToSlash(r), p, nil
+			return b, rel, p, nil
 		}
 		if !errors.Is(err, os.ErrNotExist) {
 			return nil, "", "", fmt.Errorf("reading %s: %w", p, err)
@@ -133,9 +134,10 @@ func findSopsConfig(abs string) (cfg []byte, rel, where string, err error) {
 		if up == dir {
 			break
 		}
+		rel = filepath.Base(dir) + "/" + rel
 		dir = up
 	}
-	return nil, "", "", errNoRule{fmt.Sprintf("no %s in the file's directory or above it; scrim creates a SOPS file only for the recipients of a creation rule", sopsConfigName)}
+	return nil, "", "", errNoRule{fmt.Sprintf("no %s in the file's directory or above it", sopsConfigName)}
 }
 
 // creationFor returns the age recipients and encryption rule sops would use

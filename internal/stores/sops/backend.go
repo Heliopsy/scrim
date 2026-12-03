@@ -28,6 +28,10 @@ type backend interface {
 	entries(sc scope) ([]entry, error)
 	// abs is the absolute path of the file p names.
 	abs(p string) string
+	// sopsConfig finds the .sops.yaml sops would use for the file p names
+	// (creation.go): its content, the file's path relative to its
+	// directory, and where it is. errNoRule means there is none.
+	sopsConfig(p string) (cfg []byte, rel, where string, err error)
 	// health checks the files can still be reached.
 	health() error
 	// replace makes b the content of the file p names. cur is the file as
@@ -60,6 +64,31 @@ func (b *rootBackend) valid(p string) bool {
 func (b *rootBackend) open(p string) (*os.File, error) { return b.root.Open(p) }
 
 func (b *rootBackend) abs(p string) string { return filepath.Join(b.dir, filepath.FromSlash(p)) }
+
+// sopsConfig looks for .sops.yaml in the file's directory and its parents
+// up to the root through the os.Root, so a .sops.yaml that is a symlink
+// out of the root, or reached through one, is refused rather than read;
+// above the root it continues from the configured root's parent, a path
+// no reference chooses.
+func (b *rootBackend) sopsConfig(p string) ([]byte, string, string, error) {
+	c, ok := clean(p)
+	if !ok || c == "." {
+		return nil, "", "", errOutside{"the path leaves the store root"}
+	}
+	segs := strings.Split(c, "/")
+	for i := len(segs) - 1; i >= 0; i-- {
+		dir := path.Join(segs[:i]...)
+		cand := path.Join(dir, sopsConfigName)
+		cfg, err := b.root.ReadFile(cand)
+		if err == nil {
+			return cfg, path.Join(segs[i:]...), filepath.Join(b.dir, filepath.FromSlash(cand)), nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return nil, "", "", errOutside{fmt.Sprintf("%s cannot be read inside the store root (a symlink out of it, or not a file)", cand)}
+		}
+	}
+	return findSopsConfigFrom(filepath.Dir(b.dir), filepath.Base(b.dir)+"/"+c)
+}
 
 func (b *rootBackend) health() error {
 	f, err := b.root.Open(".")
@@ -218,6 +247,17 @@ func (b *filesBackend) open(p string) (*os.File, error) {
 }
 
 func (b *filesBackend) abs(p string) string { return b.byKey[p] }
+
+// sopsConfig looks for .sops.yaml from the listed file's directory up, as
+// sops does. The path is the configured one, never the reference's.
+func (b *filesBackend) sopsConfig(p string) ([]byte, string, string, error) {
+	for _, f := range b.files {
+		if f.Name == p {
+			return findSopsConfigFrom(filepath.Dir(f.Path), filepath.Base(f.Path))
+		}
+	}
+	return nil, "", "", errOutside{"not one of the store's files"}
+}
 
 // health checks every file's directory is still there; a file itself may
 // be missing until it is first written.

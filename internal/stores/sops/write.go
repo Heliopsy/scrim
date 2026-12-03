@@ -340,7 +340,7 @@ func (a *Adapter) writeOnce(ctx context.Context, ref stores.Ref, p string, f For
 func (a *Adapter) newFile(p string, ids []age.Identity) ([]byte, *node, error) {
 	rule := encRule{name: "unencrypted_suffix", value: defaultUnencryptedSuffix}
 	var noRule errNoRule
-	cfg, rel, where, err := findSopsConfig(a.b.abs(p))
+	cfg, rel, where, err := a.b.sopsConfig(p)
 	switch {
 	case errors.As(err, &noRule):
 		// No .sops.yaml: sops' default encryption rule.
@@ -555,7 +555,8 @@ func (a *Adapter) rekey(f Format, buf []byte, data *node, md *metadata, old []by
 func (a *Adapter) classifyNew(ref stores.Ref, err error) error {
 	var noRule errNoRule
 	var rcp errRecipients
-	if errors.As(err, &noRule) || errors.As(err, &rcp) {
+	var out errOutside
+	if errors.As(err, &noRule) || errors.As(err, &rcp) || errors.As(err, &out) {
 		return a.err(stores.OpWrite, ref, stores.ErrPermission, err.Error(), nil)
 	}
 	return a.classifyDoc(stores.OpWrite, ref, err)

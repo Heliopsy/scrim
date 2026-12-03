@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -774,5 +775,67 @@ func TestRecipientsOption(t *testing.T) {
 	}
 	if _, err := New("s", Config{Root: t.TempDir(), Writable: true, AgeIdentity: "env:X"}, nil); err == nil {
 		t.Error("New accepted a writable store without recipients")
+	}
+}
+
+// A reference never reaches a file, or a .sops.yaml, outside the store: not
+// with .. segments, not as an absolute path, not through a symlink that
+// leaves the root.
+func TestWriteStaysInsideTheStore(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	id := identity(t)
+	a, root := writable(t, FormatAuto, id)
+	outside := t.TempDir()
+	// A .sops.yaml outside the root that must never be read: it does not
+	// parse, so reading it would fail the write with its path.
+	put(t, outside, ".sops.yaml", []byte("creation_rules: [unclosed\n"))
+	planted := encryptFile(t, FormatYAML, flatDoc(map[string]string{"k": gen(t)}), encOptions{recipients: []*age.X25519Recipient{id.Recipient()}})
+	put(t, outside, "planted.yaml", planted)
+	if err := os.Symlink(outside, filepath.Join(root, "out")); err != nil {
+		t.Fatal(err)
+	}
+	// A directory inside the root whose .sops.yaml links out of it.
+	if err := os.MkdirAll(filepath.Join(root, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, ".sops.yaml"), filepath.Join(root, "sub", ".sops.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := func() map[string]string {
+		m := map[string]string{}
+		entries, _ := os.ReadDir(outside)
+		for _, e := range entries {
+			b, _ := os.ReadFile(filepath.Join(outside, e.Name()))
+			m[e.Name()] = string(b)
+		}
+		return m
+	}
+	before := snapshot()
+	v := gen(t)
+	for _, p := range []string{
+		"../x.yaml", "a/../../x.yaml", filepath.ToSlash(filepath.Join(outside, "abs.yaml")),
+		"out/new.yaml", "out/planted.yaml", "out/sub/new.yaml", "sub/new.yaml",
+	} {
+		// The reference as a caller may build it, not normalised by a parser.
+		r := stores.Ref{Scheme: "vault-files", Path: p}
+		_, err := a.Write(t.Context(), r, map[string]secret.Value{"k": secret.FromString(v)}, stores.WriteOptions{})
+		if err == nil {
+			t.Errorf("write %s: accepted", p)
+			continue
+		}
+		if strings.Contains(err.Error(), "does not parse") {
+			t.Errorf("write %s reached outside the root: %v", p, err)
+		}
+		assertNoLeak(t, err, v)
+	}
+	for _, p := range []string{"../x.yaml", filepath.ToSlash(filepath.Join(outside, "planted.yaml")), "out/planted.yaml"} {
+		if _, err := a.Read(t.Context(), stores.Ref{Scheme: "vault-files", Path: p}); err == nil {
+			t.Errorf("read %s: accepted", p)
+		}
+	}
+	if after := snapshot(); !maps.Equal(before, after) {
+		t.Errorf("files outside the root changed: %v", slices.Sorted(maps.Keys(after)))
 	}
 }

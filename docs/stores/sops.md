@@ -181,7 +181,9 @@ A new file gets a new data key, encrypted to the store's `recipients`. Its encry
 `.sops.yaml` creation rule sops would use for it: the nearest `.sops.yaml` in the file's directory or
 above it, and in it the first creation rule whose `path_regex` matches the file's path relative to
 that directory (or that has no `path_regex`). Without a `.sops.yaml` or a matching rule, the file gets
-sops' default rule (keys ending in `_unencrypted` stay in clear). The rule's recipients are not used:
+sops' default rule (keys ending in `_unencrypted` stay in clear). Under `root`, a `.sops.yaml` that is
+a symlink out of the root, or reached through one, fails the write instead of being read. The rule's
+recipients are not used:
 scrim refuses to create a file when the rule names
 
 - an `age` recipient (a comma-separated string or a list, or one key group's `age` list) that is not
