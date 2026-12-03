@@ -86,8 +86,10 @@ type Manifest struct {
 	Mode    Mode `json:"mode"`
 	// System is true for a system-wide install (--system, or --quadlet
 	// --system).
-	System  bool    `json:"system"`
-	Image   string  `json:"image,omitempty"`
+	System bool   `json:"system"`
+	Image  string `json:"image,omitempty"`
+	// Project is the project directory of project hooks.
+	Project string  `json:"project,omitempty"`
 	Entries []Entry `json:"entries"`
 }
 

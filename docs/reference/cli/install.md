@@ -9,7 +9,7 @@ Global flags are listed in [the CLI reference](README.md#global-flags).
 Run scrim as a service: a systemd user unit, a hardened system unit, or a podman Quadlet container.
 
 ```text
-scrim install (--user | --system | --quadlet [--system] | --hooks | --managed-settings | --apparmor) [flags]
+scrim install (--user | --system | --quadlet [--system] | --hooks [--project] | --managed-settings | --apparmor) [flags]
 
 Shows every change before making it and records it in a manifest, so `scrim uninstall` reverts exactly those changes.
 Running it again with a new binary upgrades the service.
@@ -37,6 +37,8 @@ Agent-side modes, recorded in a manifest of their own and also reverted by `scri
 and its BeforeTool hook in Gemini CLI's: tool calls are decided by scrim's tool rules (docs/approvals.md), tool results
 and prompts are redacted (partial protection; see docs/interception.md, method 6). With --fail-closed a tool call scrim
 cannot decide is denied instead of run with a warning.
+--hooks --project: the same hooks for Claude Code in the project in the current directory only, in its
+.claude/settings.local.json, recorded per project; pair it with `scrim run -- claude` there.
 --managed-settings (as root): Claude Code's managed settings drop-in and Codex's requirements.toml, pinning each agent
 to scrim's endpoint so its own settings cannot point it elsewhere.
 
@@ -53,7 +55,8 @@ Flags:
 
 ```text
       --agent strings                   with --hooks or --managed-settings: claude or codex, or gemini with
-                                        --hooks (repeatable; default the agents found on this machine)
+                                        --hooks (repeatable; default the agents found on this machine, claude with
+                                        --project)
       --agent-user strings              with --system: add this user to the group scrim-agents and map it to an
                                         agent of the same name (repeatable)
       --apparmor[=true|false]           write and load the AppArmor profile that lets this scrim binary create
@@ -83,6 +86,8 @@ Flags:
                                         truststore gets the CA (repeatable)
       --managed-settings[=true|false]   write the agents' managed settings so they can only use scrim's endpoint
                                         (needs root)
+      --project[=true|false]            with --hooks: install them into the Claude Code settings of the project in
+                                        the current directory (.claude/settings.local.json) instead of this user's
       --quadlet[=true|false]            run the container image through a podman Quadlet unit (rootless, or with
                                         --system as root)
       --system[=true|false]             install system-wide, as the dedicated user scrim (needs root)

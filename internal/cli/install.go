@@ -35,6 +35,7 @@ var (
 	installProbe      install.Probe  = install.SocketProbe{}
 	installRoot                      = ""
 	installExecutable                = os.Executable
+	installGetwd                     = os.Getwd
 	installEUID                      = os.Geteuid
 	installGOOS                      = runtime.GOOS
 	installMemlock                   = memlockUnlimited
@@ -54,10 +55,11 @@ type installFlags struct {
 	agents                               []string
 	intercept                            install.Interception
 	// hooks and managed select an agent-side mode; agentNames are its
-	// agents, forwardProxy also pins the forward proxy and failClosed
-	// installs the PreToolUse hook fail closed.
-	hooks, managed, forwardProxy, failClosed bool
-	agentNames                               []string
+	// agents, forwardProxy also pins the forward proxy, failClosed
+	// installs the PreToolUse hook fail closed and project moves the
+	// hooks into the current directory's Claude Code settings.
+	hooks, managed, forwardProxy, failClosed, project bool
+	agentNames                                        []string
 	// apparmor writes the AppArmor profile for this binary only.
 	apparmor bool
 }
@@ -67,7 +69,7 @@ type installFlags struct {
 func (Commands) Install(e *Env) *cobra.Command {
 	var f installFlags
 	c := &cobra.Command{
-		Use:   "install (--user | --system | --quadlet [--system] | --hooks | --managed-settings | --apparmor)",
+		Use:   "install (--user | --system | --quadlet [--system] | --hooks [--project] | --managed-settings | --apparmor)",
 		Short: "Run scrim as a service: a systemd user unit, a hardened system unit, or a podman Quadlet container",
 		Long: "Shows every change before making it and records it in a manifest, so `scrim uninstall` reverts exactly " +
 			"those changes. Running it again with a new binary upgrades the service.\n\n" +
@@ -95,6 +97,8 @@ func (Commands) Install(e *Env) *cobra.Command {
 			"configuration, and its BeforeTool hook in Gemini CLI's: tool calls are decided by scrim's tool rules " +
 			"(docs/approvals.md), tool results and prompts are redacted (partial protection; see docs/interception.md, method 6). With --fail-closed a tool call scrim " +
 			"cannot decide is denied instead of run with a warning.\n" +
+			"--hooks --project: the same hooks for Claude Code in the project in the current directory only, in its " +
+			".claude/settings.local.json, recorded per project; pair it with `scrim run -- claude` there.\n" +
 			"--managed-settings (as root): Claude Code's managed settings drop-in and Codex's requirements.toml, pinning " +
 			"each agent to scrim's endpoint so its own settings cannot point it elsewhere.\n\n" +
 			"--apparmor (as root, Linux): where AppArmor restricts unprivileged user namespaces " +
@@ -120,7 +124,8 @@ func (Commands) Install(e *Env) *cobra.Command {
 	c.Flags().BoolVar(&f.hooks, "hooks", false, "install scrim's hooks into this user's agent configuration (partial protection)")
 	c.Flags().BoolVar(&f.managed, "managed-settings", false, "write the agents' managed settings so they can only use scrim's endpoint (needs root)")
 	c.Flags().BoolVar(&f.failClosed, "fail-closed", false, "with --hooks: deny a tool call when scrim cannot decide it (not running, cannot redact) instead of letting it run with a warning")
-	c.Flags().StringSliceVar(&f.agentNames, "agent", nil, "with --hooks or --managed-settings: claude or codex, or gemini with --hooks (repeatable; default the agents found on this machine)")
+	c.Flags().StringSliceVar(&f.agentNames, "agent", nil, "with --hooks or --managed-settings: claude or codex, or gemini with --hooks (repeatable; default the agents found on this machine, claude with --project)")
+	c.Flags().BoolVar(&f.project, "project", false, "with --hooks: install them into the Claude Code settings of the project in the current directory (.claude/settings.local.json) instead of this user's")
 	c.Flags().BoolVar(&f.forwardProxy, "forward-proxy", false, "with --managed-settings: also pin Claude Code's HTTPS_PROXY to scrim's forward proxy (the CA must be in the system trust store)")
 	c.Flags().BoolVar(&f.apparmor, "apparmor", false, "write and load the AppArmor profile that lets this scrim binary create user namespaces (needs root)")
 	c.Flags().BoolVar(&f.dryRun, "dry-run", false, "show the changes without making them")
@@ -142,7 +147,7 @@ func (Commands) Install(e *Env) *cobra.Command {
 func (Commands) Uninstall(e *Env) *cobra.Command {
 	var f installFlags
 	c := &cobra.Command{
-		Use:   "uninstall [--user | --system | --hooks | --managed-settings | --apparmor] [--purge]",
+		Use:   "uninstall [--user | --system | --hooks [--project] | --managed-settings | --apparmor] [--purge]",
 		Short: "Revert every change `scrim install` recorded",
 		Long: "Reverts each change in the install manifest, newest first: the CA trust, the service, the unit, the " +
 			"configuration file it wrote, the binary, the users and groups it created. A change that cannot be " +
@@ -151,10 +156,14 @@ func (Commands) Uninstall(e *Env) *cobra.Command {
 			"image, are kept unless --purge is given.\n\n" +
 			"Without --user or --system: the system install when run as root, otherwise this user's. Each also reverts " +
 			"the agent-side mode of its scope: managed settings for the system, hooks for a user. --hooks or " +
-			"--managed-settings reverts only that mode. --apparmor unloads and removes the AppArmor profiles " +
+			"--managed-settings reverts only that mode. --hooks --project reverts the hooks of the project in the " +
+			"current directory, which no other form touches. --apparmor unloads and removes the AppArmor profiles " +
 			"`scrim install --apparmor` wrote.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if f.project && !f.hooks {
+				return errors.New("--project goes with --hooks")
+			}
 			if f.hooks || f.managed || f.apparmor {
 				if f.user || f.system || (f.hooks && f.managed) || (f.apparmor && (f.hooks || f.managed)) {
 					return errors.New("--hooks, --managed-settings and --apparmor each stand alone")
@@ -194,6 +203,7 @@ func (Commands) Uninstall(e *Env) *cobra.Command {
 	c.Flags().BoolVar(&f.user, "user", false, "uninstall this user's service")
 	c.Flags().BoolVar(&f.system, "system", false, "uninstall the system service (needs root)")
 	c.Flags().BoolVar(&f.hooks, "hooks", false, "revert only the agent hooks of this user")
+	c.Flags().BoolVar(&f.project, "project", false, "with --hooks: revert the hooks of the project in the current directory instead")
 	c.Flags().BoolVar(&f.managed, "managed-settings", false, "revert only the managed agent settings (needs root)")
 	c.Flags().BoolVar(&f.apparmor, "apparmor", false, "unload and remove only the AppArmor profiles of scrim install --apparmor (needs root)")
 	c.Flags().BoolVar(&f.purge, "purge", false, "also remove the state directory, the podman volume and the pulled image")
@@ -209,6 +219,9 @@ func newInstaller(cmd *cobra.Command, e *Env, f installFlags, installing bool) (
 		Out: cmd.OutOrStdout(), DryRun: f.dryRun, Purge: f.purge, AgentUsers: f.agents, Intercept: f.intercept, EBPF: installEBPF}
 	if f.failClosed && !f.hooks {
 		return nil, errors.New("--fail-closed goes with --hooks")
+	}
+	if f.project && !f.hooks {
+		return nil, errors.New("--project goes with --hooks")
 	}
 	if f.apparmor {
 		return appArmorInstaller(in, f, installing)
@@ -329,7 +342,17 @@ func agentInstaller(in *install.Installer, cmd *cobra.Command, e *Env, f install
 	if err != nil {
 		return nil, err
 	}
-	if installing {
+	switch {
+	case f.project:
+		// Only Claude Code reads hooks from a project settings file scrim
+		// can add to and take out again without touching the rest.
+		for _, n := range f.agentNames {
+			if n != install.AgentClaude {
+				return nil, fmt.Errorf("--project installs hooks for Claude Code only (--agent claude), not %q", n)
+			}
+		}
+		in.Agents = []string{install.AgentClaude}
+	case installing:
 		if in.Agents, err = agentsFor(f.agentNames, e.getenv, f.hooks); err != nil {
 			return nil, err
 		}
@@ -355,6 +378,12 @@ func agentInstaller(in *install.Installer, cmd *cobra.Command, e *Env, f install
 	}
 	in.Mode = install.ModeHooks
 	in.HooksFailClosed = f.failClosed
+	if f.project {
+		in.Mode = install.ModeProjectHooks
+		if in.ProjectDir, err = installGetwd(); err != nil {
+			return nil, fmt.Errorf("install: the current directory: %w", err)
+		}
+	}
 	getenv := e.getenv
 	in.Home = getenv("HOME")
 	if in.Home == "" || !filepath.IsAbs(in.Home) {

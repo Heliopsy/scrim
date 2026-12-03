@@ -145,6 +145,9 @@ type Installer struct {
 	// HooksFailClosed installs the PreToolUse hook so that a tool call
 	// scrim cannot decide is denied rather than let through with a warning.
 	HooksFailClosed bool
+	// ProjectDir is the project whose Claude Code settings get the hooks
+	// in ModeProjectHooks.
+	ProjectDir string
 	// Managed are the endpoints managed settings pin.
 	Managed ManagedOptions
 
@@ -179,7 +182,9 @@ func (in *Installer) SystemScope() bool {
 
 // AgentMode reports whether the mode changes agents' configuration rather
 // than installing the service.
-func (in *Installer) AgentMode() bool { return in.Mode == ModeHooks || in.Mode == ModeManaged }
+func (in *Installer) AgentMode() bool {
+	return in.Mode == ModeHooks || in.Mode == ModeProjectHooks || in.Mode == ModeManaged
+}
 
 func (in *Installer) path(p string) string {
 	if in.Root == "" {
@@ -197,6 +202,8 @@ func (in *Installer) ManifestPath() string {
 		return in.path(AppArmorManifest)
 	case ModeHooks:
 		return filepath.Join(in.StateDir, HooksManifestName)
+	case ModeProjectHooks:
+		return filepath.Join(in.StateDir, ProjectHooksManifestName(in.ProjectDir))
 	}
 	if in.SystemScope() {
 		return in.path(SystemManifest)
@@ -213,6 +220,9 @@ func (in *Installer) scope() string {
 
 // uninstallFlag is the `scrim uninstall` flag that reverts this install.
 func (in *Installer) uninstallFlag() string {
+	if in.Mode == ModeProjectHooks {
+		return "hooks --project"
+	}
 	if in.AgentMode() || in.Mode == ModeAppArmor {
 		return string(in.Mode)
 	}
@@ -342,7 +352,7 @@ func (in *Installer) Install(ctx context.Context) error {
 	if found && (mf.Mode != in.Mode || mf.System != in.SystemScope()) {
 		return fmt.Errorf("install: scrim is already installed here as %s (manifest %s); run scrim uninstall first", describeMode(mf.Mode, mf.System), in.mpath)
 	}
-	mf.Mode, mf.System, mf.Image = in.Mode, in.SystemScope(), in.Image
+	mf.Mode, mf.System, mf.Image, mf.Project = in.Mode, in.SystemScope(), in.Image, in.ProjectDir
 	in.mf = mf
 	if in.DryRun {
 		in.printf("scrim install (%s) would make these changes, in order:\n", describeMode(in.Mode, in.SystemScope()))
@@ -363,6 +373,8 @@ func describeMode(m Mode, system bool) string {
 	switch {
 	case m == ModeHooks:
 		return "agent hooks"
+	case m == ModeProjectHooks:
+		return "project agent hooks"
 	case m == ModeManaged:
 		return "managed agent settings"
 	case m == ModeAppArmor:
@@ -379,7 +391,7 @@ func describeMode(m Mode, system bool) string {
 
 func (in *Installer) install(ctx context.Context, again bool) error {
 	switch in.Mode {
-	case ModeHooks:
+	case ModeHooks, ModeProjectHooks:
 		return in.installHooks()
 	case ModeManaged:
 		return in.installManaged()
@@ -913,6 +925,14 @@ func (in *Installer) summary() {
 			in.printf("Gemini CLI gets the tool-call hook only: its tool results and prompts are not redacted by hooks.\n")
 		}
 		in.printf("Remove them with `scrim uninstall --hooks`.\n")
+		return
+	case ModeProjectHooks:
+		in.printf("\nHooks installed for Claude Code in %s, for sessions started in that directory.\n"+
+			"Run the agent with `scrim run -- claude` there for full coverage: the hooks redact tool results\n"+
+			"before they enter the agent's context, scrim run redacts every model request. On their own the hooks\n"+
+			"are partial protection, and while scrim is not running tool results are withheld and prompts blocked.\n"+
+			"%s is personal: keep it out of version control.\n"+
+			"Remove them with `scrim uninstall --hooks --project` in %s.\n", in.ProjectDir, ClaudeProjectSettings, in.ProjectDir)
 		return
 	case ModeManaged:
 		in.printf("\nManaged settings installed for %s: the agent can only use %s", strings.Join(in.Agents, " and "), in.Managed.AnthropicBaseURL)

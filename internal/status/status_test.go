@@ -450,3 +450,34 @@ func TestHooksOnlyIsPartial(t *testing.T) {
 		t.Fatalf("coverage with the wrapper = %q", r.Coverage)
 	}
 }
+
+// Hooks installed for one project name the project in the report and in
+// doctor's fix.
+func TestProjectHooksNameTheProject(t *testing.T) {
+	src := fixtures()["hooks-only"]
+	src.AgentModes = []AgentMode{{Mode: AgentModeHooks, Project: "/home/u/src/app", Agents: []string{"claude"},
+		Coverage: CoveragePartial, Files: []string{"/home/u/src/app/.claude/settings.local.json"},
+		Changed:  []string{"/home/u/src/app/.claude/settings.local.json"},
+		Manifest: "/home/u/.local/state/scrim/agent-hooks-project-0123456789abcdef.json"}}
+	r := Collect(context.Background(), src)
+	if r.Coverage != CoveragePartial || !slices.Contains(r.Interception, "hooks (partial): claude in /home/u/src/app") {
+		t.Fatalf("coverage %q, interception %v", r.Coverage, r.Interception)
+	}
+	var human bytes.Buffer
+	if err := WriteHuman(&human, r); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(human.String(), "project: /home/u/src/app") {
+		t.Fatalf("status lacks the project:\n%s", human.String())
+	}
+	d := Diagnose(context.Background(), time.Second, ReportChecks(r)...)
+	for _, f := range d.Findings {
+		if f.Check == "agent-mode:hooks" && f.Outcome == Fail {
+			if !strings.Contains(f.Fix, "in /home/u/src/app: scrim install --hooks --project") {
+				t.Fatalf("fix = %q", f.Fix)
+			}
+			return
+		}
+	}
+	t.Fatalf("doctor findings = %+v", d.Findings)
+}

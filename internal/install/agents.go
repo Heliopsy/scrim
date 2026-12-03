@@ -4,6 +4,8 @@ package install
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +24,10 @@ const (
 	// ModeHooks installs scrim's hooks into the agents' user configuration
 	// (this user only).
 	ModeHooks Mode = "hooks"
+	// ModeProjectHooks installs the same hooks into one project's Claude
+	// Code local settings (ClaudeProjectSettings under ProjectDir) instead
+	// of the user configuration. Claude Code only.
+	ModeProjectHooks Mode = "project-hooks"
 	// ModeManaged writes the agents' managed (administrator) settings so
 	// they can only use scrim's endpoint (system-wide, as root).
 	ModeManaged Mode = "managed-settings"
@@ -34,6 +40,16 @@ const (
 
 	// HooksManifestName is the hooks manifest in the user state directory.
 	HooksManifestName = "agent-hooks.json"
+	// ProjectHooksManifestPrefix starts the name of a project hooks
+	// manifest in the user state directory; ProjectHooksManifestName adds
+	// a hash of the project directory, so each project has its own.
+	ProjectHooksManifestPrefix = "agent-hooks-project-"
+	// ClaudeProjectSettings is the file project hooks go in, relative to
+	// the project directory: Claude Code's local project settings, which
+	// are personal and kept out of version control. The hook command names
+	// this machine's scrim binary, so it does not belong in the shared
+	// .claude/settings.json.
+	ClaudeProjectSettings = ".claude/settings.local.json"
 	// ManagedManifest is the managed settings manifest.
 	ManagedManifest = "/etc/scrim/managed-settings.json"
 
@@ -445,8 +461,19 @@ func HasHooks(doc []byte, agent string) bool {
 	return true
 }
 
-// HooksFile is the file an agent's user hooks live in.
+// ProjectHooksManifestName is the name of the manifest of the project hooks
+// of dir, in the user state directory.
+func ProjectHooksManifestName(dir string) string {
+	s := sha256.Sum256([]byte(dir))
+	return ProjectHooksManifestPrefix + hex.EncodeToString(s[:8]) + ".json"
+}
+
+// HooksFile is the file an agent's hooks live in: the user configuration,
+// or the project's local settings in ModeProjectHooks.
 func (in *Installer) HooksFile(agent string) string {
+	if in.Mode == ModeProjectHooks {
+		return filepath.Join(in.ProjectDir, filepath.FromSlash(ClaudeProjectSettings))
+	}
 	switch agent {
 	case AgentCodex:
 		return filepath.Join(in.CodexHome, "hooks.json")
@@ -460,12 +487,25 @@ func (in *Installer) installHooks() error {
 	if in.HookExecutable == "" {
 		return errors.New("install: the scrim binary the hooks run is unknown")
 	}
+	dirMode := fs.FileMode(0o700)
+	if in.Mode == ModeProjectHooks {
+		if in.ProjectDir == "" || !filepath.IsAbs(in.ProjectDir) {
+			return errors.New("install: the project directory is unknown")
+		}
+		for _, a := range in.Agents {
+			if a != AgentClaude {
+				return fmt.Errorf("install: project hooks are for Claude Code only, not %s", a)
+			}
+		}
+		// A project's .claude directory is shared with its other files.
+		dirMode = 0o755
+	}
 	if err := in.ensureDir(filepath.Dir(in.mpath), 0o700); err != nil {
 		return err
 	}
 	for _, a := range in.Agents {
 		path := in.HooksFile(a)
-		if err := in.ensureDir(filepath.Dir(path), 0o700); err != nil {
+		if err := in.ensureDir(filepath.Dir(path), dirMode); err != nil {
 			return err
 		}
 		if err := in.hooksFile(path, a); err != nil {
@@ -630,9 +670,11 @@ func (in *Installer) managedCodex() error {
 // AgentModeState is an installed agent-side mode as its manifest and the
 // files on disk show it, for `scrim status` and `scrim doctor`.
 type AgentModeState struct {
-	Mode   Mode
-	Agents []string
-	Files  []string
+	Mode Mode
+	// Project is the project directory of ModeProjectHooks.
+	Project string
+	Agents  []string
+	Files   []string
 	// Changed are files missing or no longer holding what install wrote.
 	Changed []string
 }
@@ -645,7 +687,7 @@ func ReadAgentMode(path, root string) (AgentModeState, bool, error) {
 	if err != nil || !found {
 		return AgentModeState{}, found, err
 	}
-	st := AgentModeState{Mode: mf.Mode}
+	st := AgentModeState{Mode: mf.Mode, Project: mf.Project}
 	addAgent := func(a string) {
 		if a != "" && !slices.Contains(st.Agents, a) {
 			st.Agents = append(st.Agents, a)

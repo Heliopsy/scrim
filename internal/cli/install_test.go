@@ -352,3 +352,91 @@ func TestAppArmorInstallFlags(t *testing.T) {
 		t.Fatalf("uninstall --apparmor: exit %d: %s%s", code, out, errb)
 	}
 }
+
+// scrim install --hooks --project writes Claude Code's hooks into the
+// current directory's local project settings, records them per project so
+// status reports them, and uninstall --hooks --project takes them out again.
+func TestHooksProjectInstallStatusAndUninstall(t *testing.T) {
+	f := newInstallFixture(t, 1000)
+	project := t.TempDir()
+	oGetwd := installGetwd
+	t.Cleanup(func() { installGetwd = oGetwd })
+	installGetwd = func() (string, error) { return project, nil }
+	local := filepath.Join(project, ".claude", "settings.local.json")
+	if err := os.MkdirAll(filepath.Dir(local), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const own = `{"permissions": {"deny": ["Read(./.env)"]}}` + "\n"
+	if err := os.WriteFile(local, []byte(own), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, args := range [][]string{
+		{"install", "--hooks", "--project", "--agent", "codex"},
+		{"install", "--hooks", "--project", "--agent", "claude", "--agent", "codex"},
+		{"install", "--project"},
+		{"install", "--managed-settings", "--project"},
+		{"uninstall", "--project"},
+	} {
+		if code, _, errOut := f.run(t, args...); code == 0 {
+			t.Fatalf("%v was accepted", args)
+		} else if strings.Contains(args[len(args)-1], "codex") && !strings.Contains(errOut, "Claude Code only") {
+			t.Fatalf("%v: %s", args, errOut)
+		}
+	}
+	if b, _ := os.ReadFile(local); string(b) != own { //nolint:gosec // test file
+		t.Fatalf("a refused install changed the project settings:\n%s", b)
+	}
+
+	if code, out, errOut := f.run(t, "install", "--hooks", "--project"); code != 0 {
+		t.Fatalf("install: %d\n%s\n%s", code, out, errOut)
+	}
+	b, err := os.ReadFile(local) //nolint:gosec // test file
+	if err != nil || !install.HasHooks(b, install.AgentClaude) || !strings.Contains(string(b), "Read(./.env)") ||
+		!strings.Contains(string(b), "hooks run --agent claude --event PostToolUse") {
+		t.Fatalf("project settings (%v):\n%s", err, b)
+	}
+	if _, err := os.Stat(filepath.Join(f.home, ".claude")); !os.IsNotExist(err) {
+		t.Fatal("the user's Claude Code configuration was touched")
+	}
+
+	e, _, _ := newEnv("HOME="+f.home, "XDG_STATE_HOME="+filepath.Join(f.home, ".local/state"))
+	NewRoot(e)
+	cfg, err := e.Config()
+	if err != nil {
+		t.Fatal(err)
+	}
+	modes := installedAgentModes(cfg)
+	if len(modes) != 1 || modes[0].Mode != status.AgentModeHooks || modes[0].Project != project ||
+		modes[0].Coverage != status.CoveragePartial || len(modes[0].Files) != 1 || modes[0].Files[0] != local {
+		t.Fatalf("agent modes = %+v", modes)
+	}
+
+	// A plain uninstall --hooks reverts this user's hooks, not the project's.
+	if code, out, errOut := f.run(t, "uninstall", "--hooks"); code != 0 || !strings.Contains(out, "nothing to uninstall") {
+		t.Fatalf("uninstall --hooks: %d\n%s\n%s", code, out, errOut)
+	}
+	if b, _ := os.ReadFile(local); !install.HasHooks(b, install.AgentClaude) { //nolint:gosec // test file
+		t.Fatal("uninstall --hooks removed the project's hooks")
+	}
+	if code, out, errOut := f.run(t, "uninstall", "--hooks", "--project"); code != 0 {
+		t.Fatalf("uninstall: %d\n%s\n%s", code, out, errOut)
+	}
+	if b, _ := os.ReadFile(local); !jsonEqual(t, b, []byte(own)) { //nolint:gosec // test file
+		t.Fatalf("uninstall left:\n%s", b)
+	}
+	if modes := installedAgentModes(cfg); len(modes) != 0 {
+		t.Fatalf("agent modes after uninstall = %+v", modes)
+	}
+}
+
+func jsonEqual(t *testing.T, a, b []byte) bool {
+	t.Helper()
+	var x, y any
+	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
+		return false
+	}
+	xa, _ := json.Marshal(x)
+	ya, _ := json.Marshal(y)
+	return string(xa) == string(ya)
+}

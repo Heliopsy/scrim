@@ -202,8 +202,11 @@ const (
 // AgentMode is one agent-side mode and what it does and does not cover.
 type AgentMode struct {
 	// Mode is hooks or managed-settings.
-	Mode   string   `json:"mode"`
-	Agents []string `json:"agents"`
+	Mode string `json:"mode"`
+	// Project is the project directory of hooks installed for one project
+	// (scrim install --hooks --project); empty for this user's hooks.
+	Project string   `json:"project,omitempty"`
+	Agents  []string `json:"agents"`
 	// Coverage is partial (hooks) or enforcement add-on (managed settings).
 	Coverage   string   `json:"coverage"`
 	Covers     []string `json:"covers"`
@@ -398,7 +401,11 @@ func Collect(ctx context.Context, src Sources) Report {
 		r.Coverage = CoveragePartial
 	}
 	for _, m := range r.AgentModes {
-		r.Interception = append(r.Interception, m.Mode+" ("+m.Coverage+"): "+strings.Join(m.Agents, ", "))
+		line := m.Mode + " (" + m.Coverage + "): " + strings.Join(m.Agents, ", ")
+		if m.Project != "" {
+			line += " in " + m.Project
+		}
+		r.Interception = append(r.Interception, line)
 	}
 
 	sort.Strings(r.Interception)

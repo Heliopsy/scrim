@@ -85,6 +85,9 @@ func WriteHuman(w io.Writer, r Report) error {
 	}
 	for _, m := range r.AgentModes {
 		p.line("  %s:", m.Mode)
+		if m.Project != "" {
+			p.line("    project: %s", m.Project)
+		}
 		for _, f := range m.Files {
 			p.line("    file: %s", f)
 		}
