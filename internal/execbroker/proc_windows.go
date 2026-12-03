@@ -14,3 +14,6 @@ import (
 var ErrUnsupported = errors.New("execbroker: brokered commands (secret_exec) are not supported on Windows")
 
 func start(context.Context, spec) (outcome, error) { return outcome{}, ErrUnsupported }
+
+// readOnlyDirsSupported: brokered commands do not run on Windows.
+const readOnlyDirsSupported = false

@@ -194,6 +194,15 @@ func (c *call) run(ctx context.Context, req Request) (Result, error) {
 	if path == "" {
 		return Result{}, refuse(agenttools.CodeNotFound, "command %s is not in exec.commands and not found in exec.path", name)
 	}
+	prog, sr := resolveProgram(cmd, name, path, cfg.Path)
+	if sr != nil {
+		if sr.transform != "" {
+			c.entry.Detail = "blocked transform: " + name + " (" + sr.transform + " via #!)"
+		} else {
+			c.entry.Detail = "refused script: " + name
+		}
+		return Result{}, refuse(sr.code, "%s", sr.msg)
+	}
 	rules := builtinTools[filepath.Base(path)]
 	if arg, why := rules.checkArgs(args); why != "" {
 		c.entry.Detail = "blocked argument for " + name
@@ -273,8 +282,11 @@ func (c *call) run(ctx context.Context, req Request) (Result, error) {
 
 	sub := substitution{matches: matches}
 	defer sub.wipe()
-	argv := make([][]byte, 0, len(req.Command))
-	argv = append(argv, []byte(filepath.Base(path)))
+	argv := make([][]byte, 0, len(req.Command)+len(prog.lead))
+	argv = append(argv, []byte(prog.argv0))
+	for _, a := range prog.lead {
+		argv = append(argv, []byte(a))
+	}
 	for _, a := range args {
 		b, err := sub.apply(a, InArgs, slices.Contains(inject, InArgs))
 		if err != nil {
@@ -356,8 +368,12 @@ func (c *call) run(ctx context.Context, req Request) (Result, error) {
 		defer func() { _ = os.RemoveAll(tmp) }()
 		dir = tmp
 	}
-	out, err := c.b.d.runner(ctx, spec{path: path, argv: argv, env: env, stdin: stdin, dir: dir, who: who,
-		timeout: timeout, maxOutput: cfg.MaxOutput})
+	var readOnly []string
+	if cmd != nil {
+		readOnly = cmd.ReadOnlyDirs
+	}
+	out, err := c.b.d.runner(ctx, spec{path: prog.path, argv: argv, env: env, stdin: stdin, dir: dir, who: who,
+		timeout: timeout, maxOutput: cfg.MaxOutput, readOnly: readOnly})
 	sub.wipe()
 	if err != nil {
 		c.b.d.Logger.Warn("starting a brokered command failed", "command", name, "error", err)
@@ -374,6 +390,9 @@ func (c *call) run(ctx context.Context, req Request) (Result, error) {
 	res.Stdout = c.redact(ctx, &res, "stdout", out.stdout, out.stdoutOver, values)
 	res.Stderr = c.redact(ctx, &res, "stderr", out.stderr, out.stderrOver, values)
 	c.entry.Detail = "exit " + strconv.Itoa(res.ExitCode)
+	if prog.interpreter != "" {
+		c.entry.Detail += ", script run by " + prog.interpreter
+	}
 	if res.TimedOut {
 		c.entry.Detail += ", timed out"
 	}

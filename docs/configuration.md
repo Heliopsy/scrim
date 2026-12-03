@@ -699,7 +699,7 @@ Databases the auth proxies and the read-only database tool reach, by name: `kind
 
 ### `exec.commands.<name>`
 
-Commands the exec broker may run with secrets, by the name agents call them: `path` (absolute, required), `secrets` (globs over store references or catalog names whose values the command may receive; its allow list), `inject` (where placeholders are replaced: env, args, stdin; default env), `env-names` (globs of variables the agent may set), `env` (fixed variables, not secret), `dirs` (globs of working directories the agent may choose; default none, a fresh empty directory), `args` (regular expressions; the shell-quoted argument list must match one in full) and `timeout`.
+Commands the exec broker may run with secrets, by the name agents call them: `path` (absolute, required), `secrets` (globs over store references or catalog names whose values the command may receive; its allow list), `inject` (where placeholders are replaced: env, args, stdin; default env), `env-names` (globs of variables the agent may set), `env` (fixed variables, not secret), `dirs` (globs of working directories the agent may choose; default none, a fresh empty directory), `args` (regular expressions; the shell-quoted argument list must match one in full), `timeout`, `interpreter` (absolute path of the interpreter a script's #! line must name, for a `path` that is a script; the broker runs that interpreter with the script and refuses a script without it) and `read-only-dirs` (absolute directories the command and everything it starts can read but not write, bind-mounted read-only in a mount namespace of its own; Linux only, refused elsewhere).
 
 | | |
 |---|---|

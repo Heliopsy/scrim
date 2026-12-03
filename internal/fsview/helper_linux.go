@@ -73,6 +73,11 @@ type spec struct {
 	// KeepDir, set with a view, starts the keeper; it mounts only sources
 	// inside this directory.
 	KeepDir string `json:"keep_dir,omitempty"`
+	// ReadOnly are directories made read-only, with every mount below
+	// them, before the program runs ([WrapReadOnly]); Dir is then entered
+	// as its working directory.
+	ReadOnly []DirRef `json:"read_only_dirs,omitempty"`
+	Dir      *DirRef  `json:"dir,omitempty"`
 }
 
 // mount is one bind mount of the namespace view.
@@ -188,6 +193,18 @@ func helper() int {
 			return fail("%s", msg)
 		}
 	}
+	for _, d := range s.ReadOnly {
+		if err := readOnly(d); err != nil {
+			return fail("making %s read-only failed: %v", d.Path, err)
+		}
+	}
+	if s.Dir != nil {
+		// The working directory was entered before the mounts; enter it
+		// again so it is the read-only one where it lies below one.
+		if err := enter(*s.Dir); err != nil {
+			return fail("entering %s failed: %v", s.Dir.Path, err)
+		}
+	}
 	// The agent runs with no capability: it cannot unmount the view, and
 	// the kernel locks the mounts against a namespace it creates itself.
 	if err := unix.Prctl(unix.PR_CAP_AMBIENT, unix.PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0); err != nil {
@@ -227,6 +244,33 @@ func bindMount(m mount) error {
 	}
 	if err := unix.Mount("", m.Target, "", unix.MS_REMOUNT|unix.MS_BIND|unix.MS_RDONLY|flags, ""); err != nil {
 		return fmt.Errorf("making %s read-only in the session's view failed: %w", m.Target, err)
+	}
+	return nil
+}
+
+// readOnly makes d read-only in this mount namespace: a recursive clone of
+// the mount tree at d, set read-only throughout, is mounted over d itself.
+// Source and target are the descriptor opened and checked here, never the
+// path again, so a link swapped in after the check is not followed. The
+// read-only flag is locked against a less privileged namespace the program
+// creates (mount_setattr and open_tree, Linux 5.12).
+func readOnly(d DirRef) error {
+	fd, err := openDir(d)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unix.Close(fd) }()
+	tree, err := unix.OpenTree(fd, "", unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC|unix.AT_RECURSIVE|unix.AT_EMPTY_PATH)
+	if err != nil {
+		return fmt.Errorf("cloning the mount: %w", err)
+	}
+	defer func() { _ = unix.Close(tree) }()
+	attr := unix.MountAttr{Attr_set: unix.MOUNT_ATTR_RDONLY}
+	if err := unix.MountSetattr(tree, "", unix.AT_EMPTY_PATH|unix.AT_RECURSIVE, &attr); err != nil {
+		return fmt.Errorf("setting it read-only: %w", err)
+	}
+	if err := unix.MoveMount(tree, "", fd, "", unix.MOVE_MOUNT_F_EMPTY_PATH|unix.MOVE_MOUNT_T_EMPTY_PATH); err != nil {
+		return fmt.Errorf("mounting it: %w", err)
 	}
 	return nil
 }
@@ -376,6 +420,48 @@ func ensure(m mount, dir string) error {
 		return bindMount(mount{Source: hidden, Target: m.Target, ReadOnly: true})
 	}
 	return bindMount(m)
+}
+
+// enter makes d the working directory, after checking it is the directory
+// the caller resolved.
+func enter(d DirRef) error {
+	fd, err := openDir(d)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unix.Close(fd) }()
+	// Through the path again, so a read-only mount just placed over it is
+	// the one entered, then checked once more.
+	if err := unix.Chdir(d.Path); err != nil {
+		return err
+	}
+	var st unix.Stat_t
+	if err := unix.Stat(".", &st); err != nil {
+		return err
+	}
+	if st.Dev != d.Dev || st.Ino != d.Ino {
+		return errors.New("it changed after it was checked")
+	}
+	return nil
+}
+
+// openDir opens d's path and checks it is still the directory the caller
+// found there.
+func openDir(d DirRef) (int, error) {
+	fd, err := unix.Open(d.Path, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, err
+	}
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		_ = unix.Close(fd)
+		return -1, err
+	}
+	if st.Dev != d.Dev || st.Ino != d.Ino {
+		_ = unix.Close(fd)
+		return -1, errors.New("it changed after it was checked")
+	}
+	return fd, nil
 }
 
 // network sets up the agent's network namespace: the launcher sockets
@@ -617,6 +703,17 @@ func Wrap(cmd *exec.Cmd, exe string, p *Plan, n *Network) (*Launch, error) {
 		s.Mounts = p.mounts(p.Entries)
 		s.KeepDir = p.dir
 	}
+	l, err := launch(cmd, exe, s, n != nil, p)
+	if err != nil {
+		return nil, err
+	}
+	cmd.SysProcAttr = sysProcAttr(n != nil)
+	return l, nil
+}
+
+// launch hands s to the helper on a pipe and points cmd at the helper. With
+// p it also opens the keeper's channel.
+func launch(cmd *exec.Cmd, exe string, s spec, withNet bool, p *Plan) (*Launch, error) {
 	data, err := json.Marshal(s)
 	if err != nil {
 		return nil, err
@@ -636,7 +733,7 @@ func Wrap(cmd *exec.Cmd, exe string, p *Plan, n *Network) (*Launch, error) {
 		l.Close()
 		return nil, errors.New("the filesystem view cannot wrap a command with extra descriptors")
 	}
-	if n != nil {
+	if withNet {
 		fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
 		if err != nil {
 			l.Close()
@@ -646,7 +743,7 @@ func Wrap(cmd *exec.Cmd, exe string, p *Plan, n *Network) (*Launch, error) {
 		l.child = append(l.child, os.NewFile(uintptr(fds[1]), "net-child"))
 	}
 	if p != nil {
-		if n == nil {
+		if !withNet {
 			l.child = append(l.child, nil) // no fdNet
 		}
 		fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, 0)
@@ -668,7 +765,39 @@ func Wrap(cmd *exec.Cmd, exe string, p *Plan, n *Network) (*Launch, error) {
 	}()
 	cmd.Path, cmd.Args = exe, []string{HelperName}
 	cmd.ExtraFiles = l.child
-	cmd.SysProcAttr = sysProcAttr(n != nil)
+	return l, nil
+}
+
+// WrapReadOnly turns cmd into a start of the helper exe in a mount
+// namespace of its own, which makes dirs read-only, enters dir when it is
+// set, and then executes cmd's program in place with no capabilities. The
+// rest of the file system is unchanged. cmd keeps its process attributes
+// (process group, credentials, parent-death signal). When scrim is root or
+// cmd switches users, the namespace is a mount namespace of the initial
+// user namespace, set up by the helper as cmd's user holding CAP_SYS_ADMIN
+// until it executes the program; otherwise it is a user and mount
+// namespace that maps only scrim's own user, as for [Wrap]. Call Started
+// right after cmd.Start, and Close when done.
+func WrapReadOnly(cmd *exec.Cmd, exe string, dirs []DirRef, dir *DirRef) (*Launch, error) {
+	if len(dirs) == 0 {
+		return nil, errors.New("no read-only directories")
+	}
+	a := syscall.SysProcAttr{}
+	if cmd.SysProcAttr != nil {
+		a = *cmd.SysProcAttr
+	}
+	a.Cloneflags |= syscall.CLONE_NEWNS
+	a.AmbientCaps = append(a.AmbientCaps, unix.CAP_SYS_ADMIN)
+	if a.Credential == nil && os.Geteuid() != 0 {
+		userns := sysProcAttr(false)
+		a.Cloneflags |= userns.Cloneflags
+		a.UidMappings, a.GidMappings, a.GidMappingsEnableSetgroups = userns.UidMappings, userns.GidMappings, false
+	}
+	l, err := launch(cmd, exe, spec{Path: cmd.Path, Args: cmd.Args, ReadOnly: dirs, Dir: dir}, false, nil)
+	if err != nil {
+		return nil, err
+	}
+	cmd.SysProcAttr = &a
 	return l, nil
 }
 

@@ -39,6 +39,12 @@ func Wrap(*exec.Cmd, string, *Plan, *Network) (*Launch, error) {
 	return nil, errors.New("the namespace filesystem view and network namespace need Linux")
 }
 
+// WrapReadOnly always fails: read-only directories need a Linux mount
+// namespace.
+func WrapReadOnly(*exec.Cmd, string, []DirRef, *DirRef) (*Launch, error) {
+	return nil, errors.New("read-only directories need a Linux mount namespace")
+}
+
 // Listeners is never reached.
 func (*Launch) Listeners() []Listener { return nil }
 
