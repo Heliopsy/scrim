@@ -423,7 +423,7 @@ func errText(err error) string {
 var line = regexp.MustCompile(`^\s*(?:export\s+|-\s+)?(["']?)([A-Za-z0-9_.\-/:@]+)(["']?)\s*([=:])\s*`)
 
 var (
-	secretWords = regexp.MustCompile(`(^|_)(TOKEN|KEY|SECRET|PASSWORD|PASSWD|PASS|PWD|PAT|CREDENTIALS?|AUTH|AUTHTOKEN|APIKEY|DSN|PRIVATE|CLIENTSECRET)(_|$)`)
+	secretWords = regexp.MustCompile(`(^|_)(TOKEN|KEY|SECRET|PASSWORD|PASSWD|PASS|PWD|PAT|CREDENTIALS?|AUTH|AUTHTOKEN|APIKEY|DSN|PRIVATE|CLIENTSECRET|JWT|BEARER)(_|$)`)
 	notSecret   = regexp.MustCompile(`(^|_)(FILE|PATH|DIR|URL|URI|HOST|PORT|USER|USERNAME|NAME|ID|TYPE|ALGORITHM|ALG|LENGTH|SIZE|TTL|TIMEOUT|EXPIRY|EXPIRES|HEADER|PREFIX|FORMAT|REGION|ENABLED)$`)
 	camel       = regexp.MustCompile(`([a-z0-9])([A-Z])`)
 	nonAlnum    = regexp.MustCompile(`[^A-Za-z0-9]+`)

@@ -309,9 +309,10 @@ lines (a PEM key), `export`, spaces around `=`, `KEY: value`, CRLF line endings,
 `#` comments after a value and duplicate keys (every occurrence is replaced). Other files are read
 line by line. A file the scan cannot read with confidence is hidden from the session (mode 0000),
 never shown as a copy that could still hold part of a value: in a dotenv file, a line that is not
-`KEY=VALUE` or a comment, a quote that never closes, text after a closing quote, or `\'` inside
-single quotes (which python-dotenv and Node dotenv read differently); in any file, a secret key whose
-value is a YAML block (`password: |`) or an unclosed quote. `scrim run` names each such file before
+`KEY=VALUE` or a comment, a quote that never closes, or a quoted value over several lines that the
+parsers read differently (text after its closing quote, `\'` inside single quotes); in any file, a
+secret key whose value is a YAML block (`password: |`) or an unclosed quote. On one line, such a
+value (`PASSWORD="ab"cd`) is replaced whole, to the end of the line. `scrim run` names each such file before
 the agent starts. A direnv `.envrc` with commands such as `use nix` is hidden for that reason.
 
 The values are sent to scrim over the local agent API (`PUT /v1/sessions/self/values`, the body is

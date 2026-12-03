@@ -29,9 +29,13 @@ import (
 //     space or tab (a comment), with trailing spaces dropped. Node dotenv
 //     ends it at any #; the longer span covers that reading too.
 //
-// Reported unparsed: any other line, a quote that never closes, text after
-// a closing quote, and `\'` inside single quotes (python-dotenv reads it as
-// an escaped quote, Node dotenv as the end of the value).
+// A one-line quoted value the parsers read differently (text after the
+// closing quote, `\'` inside single quotes, which python-dotenv reads as an
+// escaped quote and Node dotenv as the end of the value) is taken whole, to
+// the end of the line: Node dotenv's unquoted reading, the longest span.
+//
+// Reported unparsed: any other line, a quote that never closes, and a
+// value spanning lines that the parsers read differently.
 var dotenvKey = regexp.MustCompile(`^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_.\-]*)[ \t]*`)
 
 const bom = "\xef\xbb\xbf"
@@ -101,16 +105,19 @@ func scanDotenv(b []byte, rel string, o Options, allKeys bool) ([]Finding, []URL
 			quote = q
 			start = vs + 1
 			end = -1
+			ambiguous := false
 			for j := start; j < len(b); j++ {
 				c := b[j]
 				if c == '\\' && j+1 < len(b) {
-					if q == '\'' && b[j+1] == '\'' {
-						return fail(n, "\\' inside single quotes is read differently by different dotenv parsers")
-					}
-					if q != '\'' {
+					if q == '\'' {
+						// python-dotenv reads \' as an escaped quote, Node
+						// dotenv as the end of the value.
+						ambiguous = ambiguous || b[j+1] == '\''
 						j++
 						continue
 					}
+					j++
+					continue
 				}
 				if c == q {
 					end = j
@@ -127,11 +134,23 @@ func scanDotenv(b []byte, rel string, o Options, allKeys bool) ([]Finding, []URL
 				ce = cl + k
 			}
 			rest := bytes.TrimLeft(bytes.TrimSuffix(b[cl:ce], []byte("\r")), " \t")
-			if len(rest) > 0 && rest[0] != '#' {
-				return fail(n, "text after the quoted value of "+key)
+			junk := len(rest) > 0 && rest[0] != '#'
+			multiLine := bytes.IndexByte(b[vs:cl], '\n') >= 0
+			switch {
+			case (ambiguous || junk) && multiLine:
+				return fail(n, "the quoted value of "+key+" spans lines and is read differently by different dotenv parsers")
+			case ambiguous || junk:
+				// One line the parsers read differently (Node dotenv as one
+				// unquoted value, python-dotenv as a quoted one and more):
+				// the whole rest of the line is the value, the longest span.
+				quote, start, end = 0, vs, ls+len(l)
+				for end > start && (b[end-1] == ' ' || b[end-1] == '\t') {
+					end--
+				}
+			default:
+				n += bytes.Count(b[vs:cl], []byte("\n"))
+				next = min(ce+1, len(b))
 			}
-			n += bytes.Count(b[vs:cl], []byte("\n"))
-			next = min(ce+1, len(b))
 		default:
 			start = vs
 			end = ls + len(l)

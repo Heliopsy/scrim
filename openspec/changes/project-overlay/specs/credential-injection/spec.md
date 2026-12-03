@@ -233,8 +233,8 @@ taking wherever parsers disagree the reading that leaves no part of a value in t
 ### Requirement: Files the scan cannot parse are hidden
 
 A project file the scan cannot read with confidence (a dotenv line that is not `KEY=VALUE`, an
-unclosed quote, text after a closing quote, a secret key whose value is a YAML block) SHALL be
-hidden from the session, not overlaid, and named by `scrim run`.
+unclosed quote, a multi-line quoted value the parsers read differently, a secret key whose value is
+a YAML block) SHALL be hidden from the session, not overlaid, and named by `scrim run`.
 
 #### Scenario: Unclosed quote
 

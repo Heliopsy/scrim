@@ -91,6 +91,8 @@ func TestDotenvFormatMatrix(t *testing.T) {
 		"app.secret-key":     matrixValue(t, "dot"),
 		"SHORT_PASSWORD":     "hunter2",
 		"LAST_SECRET":        matrixValue(t, "last"),
+		"QUOTE_START_PASS":   "\"" + matrixValue(t, "qs") + "\"" + matrixValue(t, "qt"),
+		"SINGLE_ESC_TOKEN":   "'" + matrixValue(t, "se") + "\\'" + matrixValue(t, "sf") + "'",
 	}
 	dupFirst := matrixValue(t, "d0")
 	atPass, pctPass := "p@"+matrixValue(t, "at"), "p%40"+matrixValue(t, "pc")
@@ -121,6 +123,8 @@ func TestDotenvFormatMatrix(t *testing.T) {
 		"PCT_DB_URL=postgres://app:" + pctPass + "@db.internal/app\n" +
 		"PORT=8080\n" +
 		"PUBLIC_URL=https://example.test/a#b\n" +
+		"QUOTE_START_PASS=" + secrets["QUOTE_START_PASS"] + "\n" +
+		"SINGLE_ESC_TOKEN=" + secrets["SINGLE_ESC_TOKEN"] + "\n" +
 		"LAST_SECRET=" + secrets["LAST_SECRET"] // no trailing newline
 
 	dir := t.TempDir()
@@ -186,8 +190,7 @@ func TestDotenvUnparsedFailsClosed(t *testing.T) {
 	v := gen(t)
 	for name, body := range map[string]string{
 		"unterminated quote":     "API_TOKEN=\"" + v + "\nOTHER=1\n",
-		"text after quote":       "API_TOKEN=\"" + v + "\"tail\n",
-		"escaped single quote":   "API_TOKEN='a\\'" + v + "'\n",
+		"text after multi-line":  "PEM_KEY=\"" + v + "\n" + v + "\"tail\n",
 		"not key value":          "API_TOKEN " + v + "\n",
 		"unterminated multiline": "PEM_KEY='-----BEGIN\n" + v + "\n",
 	} {

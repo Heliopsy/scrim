@@ -162,7 +162,8 @@ the value under any reading; where no reading is safe, the file is hidden instea
 | `KEY=abc#def` | value `abc` | value `abc#def` | value `abc#def` | value `abc#def` | `abc#def`: the longer span covers both |
 | `KEY=abc #c` | `abc` | `abc` | `abc` | `abc` | `abc` |
 | `"..."` across lines | one value | one value | one value | one value | one value |
-| `'a\'b'` | escape (does not end) | escape | ends at `\'` | varies | hidden: no safe span |
+| `'a\'b'` | escape (does not end) | escape | ends at `\'` | varies | on one line, the whole rest of the line; spanning lines, hidden |
+| `"ab"cd` | one unquoted value `"ab"cd` | `ab`, then an error | error | error | on one line, the whole rest of the line (Node's reading, the longest); spanning lines, hidden |
 | `` `...` `` | quoted, may span lines | literal backticks | literal | literal | the span inside the backticks; either way no byte of the value is left |
 | `\n` in `"..."` | newline | newline | newline | newline | decoded for the placeholder, raw span replaced |
 | `KEY: value` | accepted | invalid line | accepted | invalid | accepted: hiding the value is never wrong |
@@ -173,8 +174,8 @@ the value under any reading; where no reading is safe, the file is hidden instea
 
 The cells follow each project's documentation and source where they are explicit; "varies" marks
 behaviour that differs across versions. Hidden files are, in practice: a `.env` with a line that is
-not `KEY=VALUE` (a bare word, shell code such as direnv's `use nix`), an unclosed quote, text after a
-closing quote, or `\'` inside single quotes; and in YAML, JSON and other line-read files, a secret
+not `KEY=VALUE` (a bare word, shell code such as direnv's `use nix`), an unclosed quote, or a quoted
+value spanning lines with text after its closing quote or `\'` inside single quotes; and in YAML, JSON and other line-read files, a secret
 key whose value is a block (`password: |`) or an unclosed quote. A file that becomes unparsable
 mid-session is hidden over its earlier copy.
 
