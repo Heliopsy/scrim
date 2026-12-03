@@ -1,13 +1,20 @@
 # ssh-agent
 
 `scrim run` gives the agent an ssh-agent of scrim's own. ssh, git over SSH and `ssh-keygen -Y sign`
-use it like any agent, but the keys live in your stores and never leave scrim: the agent side gets
-public keys and signatures. Every signature is a policy decision (op `ssh.sign`) that can allow,
-deny or ask a human, and every one is audited.
+use it like any agent, but no key enters the session: the agent side gets public keys and
+signatures. It serves two kinds of keys:
+
+- keys in your stores, catalog entries with `ssh_key: true`, signed by the control plane;
+- [your own keys](#your-own-keys): the private key files the session's filesystem view hides under
+  `~/.ssh`, and the keys in the ssh-agent you started `scrim run` with, signed by `scrim run` outside
+  the session.
+
+Every signature is a policy decision (op `ssh.sign`) that can allow, deny or ask a human, and every
+one is audited.
 
 Spec: `openspec/specs/credential-injection` ("SSH agent" and the requirements
 after it). Code: `internal/sshagent` (protocol), `internal/sshkeys` (keys, policy, signing),
-`internal/run/sshagent.go` (the session socket).
+`internal/sshuser` (your own keys), `internal/run/sshagent.go` (the session socket).
 
 ## How it fits together
 
@@ -15,19 +22,24 @@ after it). Code: `internal/sshagent` (protocol), `internal/sshkeys` (keys, polic
 ssh / git ──▶ SSH_AUTH_SOCK ──▶ scrim run ──────────▶ scrim (control plane)
              <session>/        agent protocol,       POST /v1/ssh/keys, /v1/ssh/sign as the session:
              ssh-agent.sock    session bindings      catalog ssh_key entries, store read,
-                               no keys               policy gate, approval, audit, signing
+                                                     policy gate, approval, audit, signing
+                               your own keys ──────▶ POST /v1/ssh/user/keys, /v1/ssh/user/check:
+                               (hidden key files,    policy gate, approval, audit; a decision,
+                               your own agent),      never a key or a signature
+                               signed here after
+                               an allow
 ```
 
 1. `scrim run` listens on `ssh-agent.sock` in the session directory (mode 0600, this user only)
-   and sets `SSH_AUTH_SOCK` to it. An inherited `SSH_AUTH_SOCK` is replaced, with a notice: your own
-   agent holds your own keys, and the session should not sign with them behind scrim's back.
-2. The socket speaks the agent protocol and holds no key. It forwards each list and sign request
-   to the local agent API with the session token, so the control plane knows which session asks.
+   and sets `SSH_AUTH_SOCK` to it. An inherited `SSH_AUTH_SOCK` is replaced, with a notice: the
+   session reaches your own agent's keys only through scrim, with a decision and an audit entry for
+   each signature.
+2. The socket speaks the agent protocol. For a catalog key it forwards each list and sign request
+   to the local API with the session token, so the control plane knows which session asks.
 3. The control plane reads the key from its store, decides through the same gate as every other
    operation, signs, and drops the parsed key.
-
-The filesystem view already hides `~/.ssh/id_*` from the session (`run.fs-view-hide`), so an agent
-that runs ssh finds no key file and uses scrim's agent.
+4. For one of your own keys, `scrim run` asks the control plane, as the session, whether the
+   signature is allowed, and signs only after an allow (see [Your own keys](#your-own-keys)).
 
 ## Keys
 
@@ -54,6 +66,82 @@ result reaches the model as a placeholder.
 The comment the agent lists is `scrim:<entry name>`. With a certificate the agent lists the key and
 the certificate.
 
+## Your own keys
+
+The filesystem view hides `~/.ssh/id_*` from the session (the `run.fs-view-hide` default), so the
+agent cannot read your private keys. ssh and git over SSH still work in the session, with no setup,
+because scrim's agent serves those keys:
+
+- **Hidden key files.** Each file the view hides under `~/.ssh` that holds an OpenSSH or PEM private
+  key (the default `.ssh/id_*`, or any `run.fs-view-hide` entry under `~/.ssh` that matches one).
+  `scrim run` runs outside the view: it reads the file once at start to learn its public key, and
+  again for each allowed signature, parses it, signs and wipes the parsed key.
+- **Your own ssh-agent.** Every key in the agent `SSH_AUTH_SOCK` named when you started `scrim run`.
+  That agent signs, with its own confirmations (`ssh-add -c`) and destination constraints
+  (`ssh-add -h`: scrim passes on the session binding). A hidden key file that your agent also holds
+  is signed by your agent.
+- **Encrypted key files** are served only when your own agent holds them. scrim never asks for a
+  passphrase: an agent cannot prompt, and a passphrase typed into a terminal the session shares
+  could reach the model. `scrim run` names each encrypted key your agent does not hold, at start:
+  `ssh-add` it (before or during the session) and it is offered.
+
+The key bytes never enter the session: the session sees the agent protocol, public keys and
+signatures. The control plane never sees them either: it gets the public key, a name and the data
+to sign, and answers allow or deny.
+
+Policy sees these signatures as `ssh.sign` with `ssh.source == "user"`, `secret.name` the key's name
+(`~/.ssh/id_ed25519` for a file, `agent:<comment>` for a key only your agent holds) and
+`secret.ref` `user-ssh://<SHA-256 of the public key>`. Only a `scrim run` session asks about them.
+The built-in rule `builtin.user-ssh-keys` allows them for any host, as plain ssh would:
+
+```yaml
+- name: builtin.user-ssh-keys
+  decision: allow                       # policy.builtin.user-ssh-keys
+  when: op == "ssh.sign" && ssh.source == "user" && agent.kind == "session"
+```
+
+Deny and ask rules in your file still win. `policy.builtin.user-ssh-keys: ask` asks a human for each
+signature (or grant window); `off` leaves them to your rules and `policy.default` (with
+`default: deny`, the session gets none of your keys). There is no separate per-host setting: write
+it as a rule, with the host named in `ssh-agent.known-hosts`:
+
+```yaml
+rules:
+  - name: own-keys-github-only
+    decision: deny
+    when: op == "ssh.sign" && ssh.source == "user" && ssh.kind == "userauth" && dest.host != "github.com"
+```
+
+### IdentityFile and IdentitiesOnly
+
+A `~/.ssh/config` with `IdentityFile ~/.ssh/id_ed25519` and `IdentitiesOnly yes` works unchanged:
+ssh cannot read the hidden private key, takes the public key from `id_ed25519.pub` next to it (left
+visible by the default `!.ssh/id_*.pub`), and uses the agent key that matches it. The same holds for
+`ssh -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes`. Without a `.pub` next to the key, ssh has no public
+key to pick, and fails; `ssh-keygen -y -f ~/.ssh/id_ed25519 > ~/.ssh/id_ed25519.pub` (outside the
+session) creates it.
+
+### Commit signing
+
+`git commit -S` with `gpg.format ssh` signs through the same agent. `user.signingkey` may name the
+private key file (`~/.ssh/id_ed25519`: `ssh-keygen -Y sign` takes the public key from the `.pub`
+and asks the agent) or the key itself (`key::ssh-ed25519 AAAA...`). Each signature is
+`ssh.kind == "sshsig"`, `ssh.namespace == "git"`.
+
+### Where it works
+
+| Platform and view | Your own keys |
+| --- | --- |
+| Linux, namespace view | Served. The key file is a 0000 mount in the session; ssh uses the `.pub` and the agent. |
+| macOS, Seatbelt view (not released yet) | The same: the hidden file is denied to the session, the `.pub` is readable, `scrim run` reads the key outside the sandbox. |
+| Home mirror (macOS today, Linux without user namespaces) | Served, but ssh finds `~` through the password database and reads the real `~/.ssh`, so the key file stays readable to the session (a gap of the mirror, [run.md](run.md#home-mirror-fallback)). |
+| `run.fs-view: off` | Nothing is hidden, so ssh reads the files itself; keys in your own agent are served. |
+| Windows | No scrim ssh-agent; `SSH_AUTH_SOCK` is left as it is. |
+
+With `run.network: proxy-only`, your agent's socket is masked in the session, but `scrim run`
+reaches it from outside, so signing (`git commit -S`) works; ssh itself cannot connect anywhere in
+that mode ([run.md](run.md#agent-network)).
+
 ## Policy
 
 Rules see `op == "ssh.sign"`, the key's catalog entry (`secret.name`, `secret.ref`,
@@ -67,6 +155,7 @@ data to sign:
 | `ssh.namespace` | The SSHSIG namespace: `git` for commit signing, `file` for files |
 | `ssh.key` | SHA256 fingerprint of the signing key |
 | `ssh.host_key` | SHA256 fingerprint of the server's host key, from a verified session binding; empty without one |
+| `ssh.source` | `catalog` for a catalog `ssh_key` entry, `user` for [your own keys](#your-own-keys) |
 | `dest.host` | The server's name, when its host key is listed in `ssh-agent.known-hosts` |
 
 ```yaml
@@ -145,8 +234,10 @@ approve each signature on its own, give the rule `grant: {scope: once}`.
 ## Audit
 
 Every signature leaves a `decision` entry with `action: ssh.sign`, the key's reference, the rule,
-the outcome and `ssh_kind`, `ssh_user`, `ssh_namespace`, `ssh_key` and `ssh_host_key`; its target
-is `dest.host` or `ssh`. Requests refused before policy (unparseable data, a binding mismatch, a
+the outcome and `ssh_kind`, `ssh_user`, `ssh_namespace`, `ssh_key`, `ssh_host_key` and `ssh_source`;
+its target is `dest.host` or `ssh`, and its agent is the session. A signature with one of your own
+keys has the reference `user-ssh://...` and the key's fingerprint; neither the data signed nor the
+signature is recorded. Requests refused before policy (unparseable data, a binding mismatch, a
 forwarded channel, a key scrim does not hold) are recorded with rule `ssh-agent` and the reason.
 
 ## Limitations
@@ -158,7 +249,11 @@ forwarded channel, a key scrim does not hold) are recorded with rule `ssh-agent`
   are not applied to ssh keys yet.
 - Parsed RSA and ECDSA keys live in Go big integers for the length of one request and cannot be
   wiped; ed25519 keys are wiped after use.
-- Encrypted (passphrase-protected) keys and security keys (`sk-*`) are not supported.
+- Encrypted (passphrase-protected) keys and security keys (`sk-*`) are not supported as catalog
+  keys. As your own keys they work only through your own ssh-agent.
+- Your own key files are found once, when the session starts: a key created later is not served
+  until the next session. Keys added to your agent later are.
+- ssh with `IdentitiesOnly` needs the `.pub` next to a hidden key file to pick it.
 - Agent pods in Kubernetes get the socket from the edge forwarder, which carries each connection to the
   central scrim ([edge-forwarder.md](edge-forwarder.md)); the keyring and policy are the same.
 
@@ -171,9 +266,23 @@ forwarded channel, a key scrim does not hold) are recorded with rule `ssh-agent`
 - `internal/sshkeys`: listing by policy, signatures allowed, denied and refused, per-signature and
   grant-window approvals, ed25519, ECDSA, RSA with SHA-2 and a certificate, an encrypted key not
   offered, every outcome audited, and no key material in any audit entry or error.
+- `internal/sshkeys` (`user_test.go`): your own keys offered and decided on `ssh.source`, denied by a
+  deny rule, refused for data that is not a login or SSHSIG, refused to callers that are not a
+  session, hidden by break-glass, grant windows per key, every decision audited.
+- `internal/sshuser`: hidden key files found (plain, encrypted with the public key from the file,
+  non-keys skipped), the list (catalog keys, usable files, your agent's keys), signatures by the
+  file and by your own agent only after an allow, nothing signed after a deny, an encrypted key your
+  agent does not hold named and not offered, and no key material in any error or log.
 - `internal/run`: `SSH_AUTH_SOCK` in the plan, and the session socket answering as the session.
 - `TestSSHAgentGitOverSSH` (`internal/daemon`): a throwaway sshd with a bare repository in rootless
   podman, a daemon whose only copy of the key is an environment store, and real `git` and OpenSSH.
   Clone and push succeed after approval, a denied signature fails the push and the server keeps
   the first commit, and the key appears in no output, log or audit entry. It runs in CI with
   `SCRIM_TEST_PODMAN=1` (job `ssh-agent`) and skips locally without podman.
+- `TestSSHUserKeysInSession` (`internal/daemon`, Linux): a real `scrim run` session with the
+  namespace view over a home with `~/.ssh/id_test`, against the same throwaway sshd. In the session
+  `cat ~/.ssh/id_test` fails, `ssh -o IdentitiesOnly=yes -i ~/.ssh/id_test` (from an ssh config with
+  `IdentityFile` and `IdentitiesOnly yes`) logs in, git clones and pushes over SSH, and two commits
+  signed with `user.signingkey` as the file and as `key::` verify. Each signature is audited as the
+  session with the key's fingerprint, and the key appears in no output, log or audit entry. Without
+  the change it fails with ssh's `Load key "~/.ssh/id_test": Permission denied`. Same CI job.

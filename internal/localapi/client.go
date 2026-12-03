@@ -316,6 +316,24 @@ func (c *Client) SSHKeys(ctx context.Context, bindings []sshagent.Binding) ([]ss
 	return out.Keys, nil
 }
 
+// SSHUserKeys returns the user keys, of keys, that scrim may let this
+// session sign with on a connection with these bindings.
+func (c *Client) SSHUserKeys(ctx context.Context, bindings []sshagent.Binding, keys []sshagent.Key) ([]sshagent.Key, error) {
+	var out SSHKeysOutput
+	if err := c.json(ctx, http.MethodPost, "/ssh/user/keys", SSHUserKeysInput{Bindings: bindings, Keys: keys}, &out); err != nil {
+		return nil, err
+	}
+	return out.Keys, nil
+}
+
+// SSHUserCheck asks scrim whether this session may sign req with the user
+// key name. It returns once policy decided, which may wait for a human's
+// approval; nil means allowed.
+func (c *Client) SSHUserCheck(ctx context.Context, name string, req sshagent.SignRequest) error {
+	var out SSHUserCheckOutput
+	return c.json(ctx, http.MethodPost, "/ssh/user/check", SSHUserCheckInput{Name: name, Request: req}, &out)
+}
+
 // SSHSign asks scrim for a signature. It returns once policy decided, which
 // may wait for a human's approval.
 func (c *Client) SSHSign(ctx context.Context, req sshagent.SignRequest) (sshagent.Signature, error) {

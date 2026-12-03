@@ -36,7 +36,8 @@ var (
 		Key:     "run.ssh-agent",
 		Default: true,
 		Description: "Point SSH_AUTH_SOCK at scrim's ssh-agent for the session: ssh and git over ssh sign with the catalog's " +
-			"ssh_key entries, decided and audited by scrim, and an inherited agent with your own keys is not reachable through it.",
+			"ssh_key entries and with your own keys (the private key files the filesystem view hides and the keys in the " +
+			"ssh-agent you started scrim run with), each signature decided and audited by scrim; no key enters the session.",
 		Flag: true,
 	})
 

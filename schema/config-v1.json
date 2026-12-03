@@ -1812,6 +1812,19 @@
               "x-scrim-env": "SCRIM_POLICY_BUILTIN_INJECT",
               "x-scrim-restart-required": false,
               "x-scrim-weakening": false
+            },
+            "user-ssh-keys": {
+              "default": "allow",
+              "description": "Built-in rule `builtin.user-ssh-keys` for signing with your own ssh keys in a scrim run session (private keys the filesystem view hides, and the keys in your own ssh-agent; ssh.source == \"user\"), for any host, as plain ssh would: allow, ask, or off (such signatures are then decided by your rules and policy.default). Deny rules in the rules file still win.",
+              "enum": [
+                "allow",
+                "ask",
+                "off"
+              ],
+              "type": "string",
+              "x-scrim-env": "SCRIM_POLICY_BUILTIN_USER_SSH_KEYS",
+              "x-scrim-restart-required": false,
+              "x-scrim-weakening": false
             }
           },
           "type": "object"
@@ -2704,7 +2717,7 @@
         },
         "ssh-agent": {
           "default": true,
-          "description": "Point SSH_AUTH_SOCK at scrim's ssh-agent for the session: ssh and git over ssh sign with the catalog's ssh_key entries, decided and audited by scrim, and an inherited agent with your own keys is not reachable through it.",
+          "description": "Point SSH_AUTH_SOCK at scrim's ssh-agent for the session: ssh and git over ssh sign with the catalog's ssh_key entries and with your own keys (the private key files the filesystem view hides and the keys in the ssh-agent you started scrim run with), each signature decided and audited by scrim; no key enters the session.",
           "type": "boolean",
           "x-scrim-env": "SCRIM_RUN_SSH_AGENT",
           "x-scrim-flag": "--run-ssh-agent",

@@ -438,9 +438,10 @@ func (b *builder) proxy() {
 	}
 }
 
-// sshAgent points ssh at scrim's agent, whose keys come from scrim's stores.
-// An inherited agent is replaced: it holds the user's own keys, which the
-// agent would otherwise sign with directly.
+// sshAgent points ssh at scrim's agent: its keys come from scrim's stores
+// and, through the launcher, from the user's own agent and the key files the
+// view hides. An inherited agent is replaced, so every signature with the
+// user's keys goes through scrim's policy and audit log.
 func (b *builder) sshAgent() {
 	if !b.in.SSHAgent || !b.identified() {
 		return
@@ -453,9 +454,9 @@ func (b *builder) sshAgent() {
 	}
 	sock := b.file(FileSSHAgent)
 	if old := b.env["SSH_AUTH_SOCK"]; old != "" && old != sock {
-		b.warn("SSH_AUTH_SOCK from your environment is replaced: ssh in the session signs with scrim's ssh-agent, whose keys come from scrim's stores (docs/ssh-agent.md)")
+		b.warn("SSH_AUTH_SOCK from your environment is replaced: ssh in the session signs through scrim's ssh-agent, with scrim's keys and your own, each signature decided and audited by scrim (docs/ssh-agent.md)")
 	}
-	b.setVar("SSH_AUTH_SOCK", sock, "ssh and git over ssh sign through scrim's ssh-agent; keys stay in scrim")
+	b.setVar("SSH_AUTH_SOCK", sock, "ssh and git over ssh sign through scrim's ssh-agent; no key enters the session")
 	b.unsetVar("SSH_AGENT_PID")
 }
 

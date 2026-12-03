@@ -500,6 +500,7 @@ is out of date.
 | [`notify.webhook.secret`](#notifywebhooksecret) | secret-ref | empty | hot |
 | [`notify.webhook.url`](#notifywebhookurl) | string | `""` | hot |
 | [`policy.builtin.inject`](#policybuiltininject) | string | `allow` | hot |
+| [`policy.builtin.user-ssh-keys`](#policybuiltinuser-ssh-keys) | string | `allow` | hot |
 | [`policy.default`](#policydefault) | string | `deny` | hot |
 | [`policy.deny-all`](#policydeny-all) | bool | `false` | hot |
 | [`policy.deny-all-refresh`](#policydeny-all-refresh) | duration | `1s` | hot |
@@ -2583,6 +2584,19 @@ Built-in rule `builtin.inject-bound` for injecting a credential toward a host it
 | Reload | hot |
 | Values | `allow`, `ask`, `off` |
 
+#### `policy.builtin.user-ssh-keys`
+
+Built-in rule `builtin.user-ssh-keys` for signing with your own ssh keys in a scrim run session (private keys the filesystem view hides, and the keys in your own ssh-agent; ssh.source == "user"), for any host, as plain ssh would: allow, ask, or off (such signatures are then decided by your rules and policy.default). Deny rules in the rules file still win.
+
+| | |
+|---|---|
+| Type | string |
+| Default | `allow` |
+| Environment | `SCRIM_POLICY_BUILTIN_USER_SSH_KEYS` |
+| Flag | none |
+| Reload | hot |
+| Values | `allow`, `ask`, `off` |
+
 #### `policy.default`
 
 Decision applied when no rule matches. Anything other than deny is reported as a weakened protection.
@@ -3423,7 +3437,7 @@ Scan the agent's working directory for secret values in project files (.env*, *.
 
 #### `run.ssh-agent`
 
-Point SSH_AUTH_SOCK at scrim's ssh-agent for the session: ssh and git over ssh sign with the catalog's ssh_key entries, decided and audited by scrim, and an inherited agent with your own keys is not reachable through it.
+Point SSH_AUTH_SOCK at scrim's ssh-agent for the session: ssh and git over ssh sign with the catalog's ssh_key entries and with your own keys (the private key files the filesystem view hides and the keys in the ssh-agent you started scrim run with), each signature decided and audited by scrim; no key enters the session.
 
 | | |
 |---|---|

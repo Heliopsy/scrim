@@ -12,15 +12,18 @@ import (
 
 	"github.com/heliopsy/scrim/internal/identity"
 	"github.com/heliopsy/scrim/internal/sshagent"
+	"github.com/heliopsy/scrim/internal/sshuser"
 )
 
 // maxSocketPath is the longest Unix socket path every platform binds.
 const maxSocketPath = 103
 
 // startSSHAgent serves scrim's ssh-agent on the session directory's socket
-// when the plan points SSH_AUTH_SOCK at it. The agent holds no key: every
-// list and signature goes to the control plane over the local API, as this
-// session.
+// when the plan points SSH_AUTH_SOCK at it. The agent holds no key: catalog
+// keys are listed and signed by the control plane over the local API, as
+// this session; the user's own keys (hidden key files, the user's own
+// ssh-agent) are signed here, outside the session, once the control plane
+// allowed each signature.
 func (p *Prepared) startSSHAgent() error {
 	sock := filepath.Join(p.Dir, FileSSHAgent)
 	if !slices.ContainsFunc(p.Plan.Set, func(v Var) bool { return v.Name == "SSH_AUTH_SOCK" && v.Value == sock }) {
@@ -37,10 +40,16 @@ func (p *Prepared) startSSHAgent() error {
 		_ = ln.Close()
 		return refused("starting scrim's ssh-agent failed: %v", err)
 	}
-	srv := &sshagent.Server{Backend: p.client, Accept: sameUser}
+	user := &sshuser.Backend{Daemon: p.client}
+	if own := envMap(p.opts.environ())["SSH_AUTH_SOCK"]; filepath.IsAbs(own) && own != sock {
+		user.UserAgent = own
+	}
+	srv := &sshagent.Server{Backend: user, Accept: sameUser}
 	if p.opts.Log != nil {
 		srv.Log = p.opts.Log.With("component", "ssh-agent")
+		user.Log = srv.Log
 	}
+	p.sshUser = user
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -51,6 +60,22 @@ func (p *Prepared) startSSHAgent() error {
 	}()
 	p.stopSSH = func() { cancel(); <-done }
 	return nil
+}
+
+// serveUserSSHKeys gives scrim's ssh-agent the private key files the view
+// hides under ~/.ssh, so ssh and git in the session can still sign with
+// them (docs/ssh-agent.md, "Your own keys"). The keys stay outside the
+// session: the launcher reads them and signs after the control plane
+// allowed it. Files scrim cannot serve are named in the plan's warnings.
+func (p *Prepared) serveUserSSHKeys() {
+	if p.sshUser == nil {
+		return
+	}
+	files, notes := sshuser.Discover(p.Plan.FSView)
+	p.sshUser.SetFiles(files)
+	for _, n := range append(notes, p.sshUser.Notes()...) {
+		p.Plan.Warnings = append(p.Plan.Warnings, "ssh-agent: "+n)
+	}
 }
 
 // sameUser accepts connections from this user only.

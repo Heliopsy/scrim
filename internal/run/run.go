@@ -38,6 +38,7 @@ import (
 	"github.com/heliopsy/scrim/internal/projectscan"
 	"github.com/heliopsy/scrim/internal/runtimedir"
 	"github.com/heliopsy/scrim/internal/secret"
+	"github.com/heliopsy/scrim/internal/sshuser"
 )
 
 // Options configure one run.
@@ -189,6 +190,7 @@ type Prepared struct {
 	client   *localapi.Client
 	project  *projectscan.Result
 	stopSSH  func()
+	sshUser  *sshuser.Backend
 }
 
 // Prepare ensures scrim runs, mints the session, writes the session
@@ -320,6 +322,7 @@ func (p *Prepared) build(ctx context.Context, ep Endpoints) error {
 	if err := p.buildView(ctx, ep, dir, scrimPath, rendered); err != nil {
 		return err
 	}
+	p.serveUserSSHKeys()
 	if err := p.buildNetwork(ctx, ep); err != nil {
 		return err
 	}

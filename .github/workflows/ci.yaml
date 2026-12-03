@@ -211,7 +211,9 @@ jobs:
           podman ps -aq --filter name=scrim-test-pg- | xargs -r podman rm -f -v
 
   # GitHub-hosted: git and OpenSSH sign through scrim's ssh-agent against a
-  # throwaway sshd in rootless podman (scrim-sshagent-*).
+  # throwaway sshd in rootless podman (scrim-sshagent-*), with a catalog key
+  # and, in a scrim run session with the namespace view, with the user's own
+  # hidden key file.
   ssh-agent:
     name: ssh-agent git over SSH (podman)
     runs-on: ubuntu-24.04
@@ -226,9 +228,12 @@ jobs:
         with:
           go-version-file: go.mod
       - run: podman version && ssh -V && git --version
-      - run: go test -race -count=1 -timeout 10m -v -run 'TestSSHAgentGitOverSSH' ./internal/daemon/
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: go test -race -count=1 -timeout 10m -v -run 'TestSSHAgentGitOverSSH|TestSSHUserKeysInSession' ./internal/daemon/
         env:
           SCRIM_TEST_PODMAN: "1"
+          SCRIM_TEST_REQUIRE_USERNS: "1"
           SCRIM_TEST_CONTAINER_PREFIX: scrim-sshagent
       - name: Remove leftover containers
         if: always()

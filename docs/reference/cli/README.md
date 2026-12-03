@@ -306,9 +306,11 @@ Every command accepts these.
                                                             the agent when they cannot be registered. (default true)
       --run-ssh-agent[=true|false]                          Point SSH_AUTH_SOCK at scrim's ssh-agent for the
                                                             session: ssh and git over ssh sign with the catalog's
-                                                            ssh_key entries, decided and audited by scrim, and an
-                                                            inherited agent with your own keys is not reachable
-                                                            through it. (default true)
+                                                            ssh_key entries and with your own keys (the private
+                                                            key files the filesystem view hides and the keys in
+                                                            the ssh-agent you started scrim run with), each
+                                                            signature decided and audited by scrim; no key enters
+                                                            the session. (default true)
       --state-backend string                                State backend for approvals, grants, sessions and
                                                             audit metadata. The local profile uses sqlite
                                                             ($XDG_STATE_HOME/scrim/state.db); ci and k8s use

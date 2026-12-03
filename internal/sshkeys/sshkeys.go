@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"strings"
 	"time"
@@ -114,12 +115,21 @@ type key struct {
 	b      catalog.Binding
 	signer ssh.Signer
 	cert   ssh.Signer // nil without a certificate
-	raw    any
+	wipeFn func()
 	fp     string
 }
 
 func (k *key) wipe() {
-	switch p := k.raw.(type) {
+	if k.wipeFn != nil {
+		k.wipeFn()
+	}
+	k.wipeFn, k.signer, k.cert = nil, nil, nil
+}
+
+// wipeRaw clears a parsed private key as far as Go allows: ed25519 keys
+// entirely, the RSA and ECDSA scalars in place.
+func wipeRaw(raw any) {
+	switch p := raw.(type) {
 	case *ed25519.PrivateKey:
 		secret.WipeBytes(*p)
 	case ed25519.PrivateKey:
@@ -134,7 +144,31 @@ func (k *key) wipe() {
 			p.D.SetInt64(0) //nolint:staticcheck // see above
 		}
 	}
-	k.raw, k.signer, k.cert = nil, nil, nil
+}
+
+// ErrEncrypted is returned by [ParseKey] for a key that needs a passphrase.
+// The error also wraps *ssh.PassphraseMissingError, which carries the
+// public key when the file format has it in clear (OpenSSH).
+var ErrEncrypted = errors.New("the key is encrypted")
+
+// ParseKey parses an OpenSSH or PEM private key. wipe clears the parsed key
+// as far as Go allows; the caller calls it once the signer is not needed.
+// Errors never contain key material.
+func ParseKey(pemBytes []byte) (signer ssh.Signer, wipe func(), err error) {
+	raw, err := ssh.ParseRawPrivateKey(pemBytes)
+	if err != nil {
+		var pp *ssh.PassphraseMissingError
+		if errors.As(err, &pp) {
+			return nil, nil, fmt.Errorf("%w: %w", ErrEncrypted, pp)
+		}
+		return nil, nil, errors.New("not an OpenSSH or PEM private key")
+	}
+	s, err := ssh.NewSignerFromKey(raw)
+	if err != nil {
+		wipeRaw(raw)
+		return nil, nil, errors.New("unsupported key type")
+	}
+	return s, func() { wipeRaw(raw) }, nil
 }
 
 func (k *key) blobs() [][]byte {
@@ -168,27 +202,22 @@ func (k *Keyring) load(ctx context.Context, b catalog.Binding) (*key, error) {
 	}
 	defer v.Wipe()
 	out := &key{b: b}
+	var wipe func()
 	err = v.Expose(func(pem []byte) error {
-		raw, err := ssh.ParseRawPrivateKey(pem)
+		s, w, err := ParseKey(pem)
+		if errors.Is(err, ErrEncrypted) {
+			return errors.New("the key is encrypted; scrim needs it without a passphrase (the store protects it)")
+		}
 		if err != nil {
-			var pp *ssh.PassphraseMissingError
-			if errors.As(err, &pp) {
-				return errors.New("the key is encrypted; scrim needs it without a passphrase (the store protects it)")
-			}
 			return errors.New("the value is not an OpenSSH or PEM private key")
 		}
-		out.raw = raw
-		s, err := ssh.NewSignerFromKey(raw)
-		if err != nil {
-			return errors.New("unsupported key type")
-		}
-		out.signer = s
+		out.signer, wipe = s, w
 		return nil
 	})
 	if err != nil {
-		out.wipe()
 		return nil, fmt.Errorf("ssh key %s: %w", b.Name, err)
 	}
+	out.wipeFn = wipe
 	out.fp = ssh.FingerprintSHA256(out.signer.PublicKey())
 	if !b.SSHCertificate.IsZero() {
 		if err := k.loadCert(ctx, out); err != nil {
@@ -263,7 +292,7 @@ func (k *Keyring) Keys(ctx context.Context, id identity.Identity, bindings []ssh
 		}
 		req := k.request(id, b)
 		req.Host = hostName
-		req.SSH = policy.SSHRequest{Kind: policy.SSHKindList, Key: kk.fp, HostKey: hostFP}
+		req.SSH = policy.SSHRequest{Kind: policy.SSHKindList, Key: kk.fp, HostKey: hostFP, Source: policy.SSHSourceCatalog}
 		if k.Labels != nil {
 			req.SecretLabels, err = k.Labels(ctx, b.Ref)
 			req.SecretLabelsUnknown = err != nil
@@ -284,56 +313,87 @@ func (k *Keyring) Sign(ctx context.Context, id identity.Identity, req sshagent.S
 	if err := authorize(id); err != nil {
 		return sshagent.Signature{}, err
 	}
-	refuse := func(ref stores.Ref, attrs map[string]string, reason string) (sshagent.Signature, error) {
-		k.refused(ctx, id, ref, attrs, reason)
-		return sshagent.Signature{}, agenttools.Errorf(agenttools.CodeDenied, "ssh signature refused: %s", reason)
-	}
-	signed, err := sshagent.ParseSigned(req.Data)
+	sc, err := k.parse(ctx, id, req)
 	if err != nil {
-		return refuse(stores.Ref{}, nil, err.Error())
-	}
-	attrs := map[string]string{"ssh_kind": signed.Kind}
-	if signed.User != "" {
-		attrs["ssh_user"] = signed.User
-	}
-	if signed.Namespace != "" {
-		attrs["ssh_namespace"] = signed.Namespace
-	}
-	host, err := sshagent.Check(signed, req.Key, req.Bindings)
-	if err != nil {
-		return refuse(stores.Ref{}, attrs, err.Error())
+		return sshagent.Signature{}, err
 	}
 	kk, err := k.find(ctx, req.Key)
 	if err != nil {
-		return refuse(stores.Ref{}, attrs, err.Error())
+		return sshagent.Signature{}, sc.refuse(ctx, k, id, err.Error())
 	}
 	defer kk.wipe()
-	hostName, hostFP := k.hostOf(host)
-	attrs["ssh_key"] = kk.fp
+	preq := k.request(id, kk.b)
+	if err := k.decide(ctx, sc, preq, kk.fp, policy.SSHSourceCatalog); err != nil {
+		return sshagent.Signature{}, err
+	}
+	signer := kk.signer
+	if kk.cert != nil && bytes.Equal(req.Key, kk.cert.PublicKey().Marshal()) {
+		signer = kk.cert
+	}
+	sig, err := SignWith(signer, req.Data, req.Flags)
+	if err != nil {
+		k.log().Error("ssh signature failed after it was allowed", "name", kk.b.Name, "error", err)
+		return sshagent.Signature{}, agenttools.Errorf(agenttools.CodeInternal, "signing failed")
+	}
+	return sshagent.Signature{Format: sig.Format, Blob: sig.Blob, Rest: sig.Rest}, nil
+}
+
+// signCheck is a signature request that parsed and whose bindings hold.
+type signCheck struct {
+	signed sshagent.Signed
+	host   ssh.PublicKey
+	attrs  map[string]string
+}
+
+func (sc *signCheck) refuse(ctx context.Context, k *Keyring, id identity.Identity, reason string) error {
+	k.refused(ctx, id, stores.Ref{}, sc.attrs, reason)
+	return agenttools.Errorf(agenttools.CodeDenied, "ssh signature refused: %s", reason)
+}
+
+// parse parses the data to sign and checks it against the key and the
+// connection's bindings. A refusal is audited.
+func (k *Keyring) parse(ctx context.Context, id identity.Identity, req sshagent.SignRequest) (*signCheck, error) {
+	sc := &signCheck{}
+	signed, err := sshagent.ParseSigned(req.Data)
+	if err != nil {
+		return nil, sc.refuse(ctx, k, id, err.Error())
+	}
+	sc.signed = signed
+	sc.attrs = map[string]string{"ssh_kind": signed.Kind}
+	if signed.User != "" {
+		sc.attrs["ssh_user"] = signed.User
+	}
+	if signed.Namespace != "" {
+		sc.attrs["ssh_namespace"] = signed.Namespace
+	}
+	if sc.host, err = sshagent.Check(signed, req.Key, req.Bindings); err != nil {
+		return nil, sc.refuse(ctx, k, id, err.Error())
+	}
+	return sc, nil
+}
+
+// decide asks the gate about one signature with the key whose fingerprint
+// is fp; the gate audits the decision.
+func (k *Keyring) decide(ctx context.Context, sc *signCheck, preq policy.Request, fp, source string) error {
+	hostName, hostFP := k.hostOf(sc.host)
+	attrs := maps.Clone(sc.attrs)
+	attrs["ssh_key"] = fp
+	attrs["ssh_source"] = source
 	if hostFP != "" {
 		attrs["ssh_host_key"] = hostFP
 	}
-	preq := k.request(id, kk.b)
 	preq.Host = hostName
-	preq.SSH = policy.SSHRequest{Kind: signed.Kind, User: signed.User, Namespace: signed.Namespace, Key: kk.fp, HostKey: hostFP}
+	preq.SSH = policy.SSHRequest{Kind: sc.signed.Kind, User: sc.signed.User, Namespace: sc.signed.Namespace, Key: fp,
+		HostKey: hostFP, Source: source}
 	v := k.Gate.Check(ctx, preq, gate.Options{Wait: true, Attrs: attrs})
 	if !v.Allowed() {
 		reason := v.Reason
 		if reason == "" {
 			reason = "denied by policy"
 		}
-		return sshagent.Signature{}, agenttools.Errorf(agenttools.CodeDenied, "ssh signature refused: %s", reason)
+		return agenttools.Errorf(agenttools.CodeDenied, "ssh signature refused: %s", reason)
 	}
-	signer := kk.signer
-	if kk.cert != nil && bytes.Equal(req.Key, kk.cert.PublicKey().Marshal()) {
-		signer = kk.cert
-	}
-	sig, err := sign(signer, req.Data, req.Flags)
-	if err != nil {
-		k.log().Error("ssh signature failed after it was allowed", "name", kk.b.Name, "error", err)
-		return sshagent.Signature{}, agenttools.Errorf(agenttools.CodeInternal, "signing failed")
-	}
-	return sshagent.Signature{Format: sig.Format, Blob: sig.Blob, Rest: sig.Rest}, nil
+	return nil
 }
 
 // find loads the catalog key whose public key or certificate is blob.
@@ -440,8 +500,9 @@ func lookupKnownHosts(file string, want []byte) string {
 	return ""
 }
 
-// sign signs with the algorithm the flags ask for (RSA SHA-2).
-func sign(s ssh.Signer, data []byte, flags uint32) (*ssh.Signature, error) {
+// SignWith signs data with s, with the algorithm the agent protocol's flags
+// ask for (RSA SHA-2).
+func SignWith(s ssh.Signer, data []byte, flags uint32) (*ssh.Signature, error) {
 	if flags&(sshagent.FlagRSASHA256|sshagent.FlagRSASHA512) == 0 {
 		return s.Sign(rand.Reader, data)
 	}

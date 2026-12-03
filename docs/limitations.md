@@ -124,9 +124,9 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   socket at a path not on the list, or one created after the session starts, is still reachable.
   Because of the masks, tools that talk over the buses (`nmcli`, `resolvectl`, `timedatectl`,
   desktop notifications, the Secret Service keyring), GUI programs, the clipboard, and signing
-  with your own ssh or gpg keys do not work inside the session. ssh and git over ssh cannot
-  connect, and scrim's database proxies and chained upstreams are not reachable from the session
-  ([run.md](run.md#agent-network)).
+  with gpg do not work inside the session (ssh keys sign through scrim's agent). ssh and git over
+  ssh cannot connect, and scrim's database proxies and chained upstreams are not reachable from
+  the session ([run.md](run.md#agent-network)).
 - **MCP-only use intercepts nothing.** The agent's model requests go straight to the provider.
 - **WebSocket restore covers the Realtime and Gemini Live protocols.** Client messages on every
   provider route are redacted and guarded like request bodies. Placeholders in provider messages
@@ -334,7 +334,9 @@ These pages list their own limits in more detail:
   sign-in and Vertex AI are not served), custom model providers and trust stores.
 - [interception.md](interception.md#what-it-does-not-protect): what hooks-only mode leaves uncovered.
 - [ssh-agent.md](ssh-agent.md#limitations): `IdentityAgent` in `~/.ssh/config`, RSA and ECDSA keys
-  that cannot be wiped, encrypted and security keys.
+  that cannot be wiped, encrypted and security keys (your own work only through your own agent),
+  key files created after the session started, and `IdentitiesOnly` without a `.pub` next to a
+  hidden key.
 - The store guides, each under "Limitations": for example [openbao.md](stores/openbao.md#limitations),
   [infisical.md](stores/infisical.md#limitations), [gcp.md](stores/gcp.md#limitations),
   [doppler.md](stores/doppler.md#limitations) and [local.md](stores/local.md#limitations).

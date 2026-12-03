@@ -6,12 +6,16 @@ import (
 	"context"
 
 	"github.com/heliopsy/scrim/internal/audit"
+	"github.com/heliopsy/scrim/internal/localapi"
 	"github.com/heliopsy/scrim/internal/obs"
 	"github.com/heliopsy/scrim/internal/secret"
 	"github.com/heliopsy/scrim/internal/sshkeys"
 	"github.com/heliopsy/scrim/internal/state"
 	"github.com/heliopsy/scrim/internal/stores"
 )
+
+// The keyring also decides about the user's own keys for scrim run.
+var _ localapi.SSHUserAgent = (*sshkeys.Keyring)(nil)
 
 // sshKeyring is the control plane's side of scrim's ssh-agent: the
 // catalog's ssh_key entries, read through the store refreshers, decided by

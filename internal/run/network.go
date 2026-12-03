@@ -73,7 +73,7 @@ var (
 		"ssh and git over ssh cannot connect (no route, no DNS): use HTTPS remotes, which go through scrim's forward proxy",
 		"scrim's database proxies and chained local upstreams are not reachable from the session",
 		"the system and session buses, X11 and Wayland are masked: GUI programs, the clipboard, notifications, the Secret Service keyring and NetworkManager's CLI do not work in the session",
-		"your ssh-agent and gpg-agent are masked: signing with your own keys (ssh, git commit -S) does not work in the session; run.ssh-agent gives ssh scrim's agent instead",
+		"your ssh-agent and gpg-agent are masked: gpg signing does not work in the session; with run.ssh-agent, ssh and SSH commit signing use your keys through scrim's agent",
 	}
 )
 

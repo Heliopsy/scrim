@@ -30,6 +30,29 @@ var BuiltinInject = config.Register(config.Spec[string]{
 		"Deny rules in the rules file still win.",
 })
 
+// BuiltinUserSSHRule is the name of the built-in rule for the user's own
+// ssh keys in a `scrim run` session.
+const BuiltinUserSSHRule = BuiltinPrefix + "user-ssh-keys"
+
+// BuiltinUserSSH is the built-in rule for signing with the user's own ssh
+// keys. `scrim run` serves the private keys its filesystem view hides, and
+// the keys in the user's own ssh-agent, through scrim's ssh-agent; without
+// the rule the shipped default (deny) would leave ssh and git over ssh in
+// the session with no key at all, where plain ssh outside it has them.
+var BuiltinUserSSH = config.Register(config.Spec[string]{
+	Key:     "policy.builtin.user-ssh-keys",
+	Default: "allow",
+	Enum:    []string{"allow", "ask", "off"},
+	Description: "Built-in rule `builtin.user-ssh-keys` for signing with your own ssh keys in a scrim run session " +
+		"(private keys the filesystem view hides, and the keys in your own ssh-agent; ssh.source == \"user\"), for any " +
+		"host, as plain ssh would: allow, ask, or off (such signatures are then decided by your rules and policy.default). " +
+		"Deny rules in the rules file still win.",
+})
+
+// userSSHWhen is the built-in user-key rule's condition: a signature with
+// the user's own key, asked for by a `scrim run` session.
+const userSSHWhen = `op == "ssh.sign" && ssh.source == "user" && agent.kind == "session"`
+
 // injectWhen is the built-in rule's condition: an injection (only ever asked
 // after the binding matched) for an identified caller. Unknown callers get
 // no injection (specs/agent-identity "Process without a session").
@@ -49,6 +72,13 @@ func WithBuiltins(cfg *config.Config, c Config) (Config, error) {
 			Name: BuiltinInjectRule, When: injectWhen, Decision: d,
 			Description: "built-in (policy.builtin.inject): a credential may be injected toward a host its binding names",
 			Reason:      "credential bound to this destination",
+		})
+	}
+	if d := BuiltinUserSSH.Get(cfg); d != "off" {
+		rules = append(rules, RuleSpec{
+			Name: BuiltinUserSSHRule, When: userSSHWhen, Decision: d,
+			Description: "built-in (policy.builtin.user-ssh-keys): a scrim run session may sign with your own ssh keys",
+			Reason:      "your own ssh key, served to your session",
 		})
 	}
 	c.Rules = rules
