@@ -65,11 +65,11 @@ stores:
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `stores.<name>.kind` | string | | `sops` |
-| `stores.<name>.root` | path | | Absolute directory every reference resolves under. Opened at start-up; a missing root stops start-up. Set `root` or `files`, not both. |
+| `stores.<name>.root` | path | | Absolute directory every reference resolves under (`~/` and `${NAME}` are expanded, see [Paths and variables](../configuration.md#paths-and-variables)). Opened at start-up; a missing root stops start-up. Set `root` or `files`, not both. Hidden from `scrim run` sessions, see [Inside scrim run sessions](#inside-scrim-run-sessions). |
 | `stores.<name>.files` | list | | The files of the store, each an absolute path or one starting with `~/` (the home directory of the user scrim runs as), or a map with `path` and `name`. A file is referenced by its base name (`mine://app.enc.env`) or by its `name` (`mine://x-creds`); two files with the same base name need a `name`. A listed file's directory must exist at start-up; the file itself may not exist until it is first written. From the environment, a comma-separated list of paths. |
 | `stores.<name>.writable` | bool | `false` | Declare write: captures, generated secrets and `scrim project move` write into the files ([Writing](#writing)). |
 | `stores.<name>.recipients` | list | required with `writable` | The age recipients (`age1...`) scrim encrypts the files to, scrim's own among them. A new file is encrypted to exactly these, and scrim does not write into a file encrypted to any other key ([Who can read what scrim writes](#who-can-read-what-scrim-writes)). From the environment, a comma-separated list. |
-| `stores.<name>.age-identity` | reference | required | The age identities that decrypt the files, in age's identity file format (one `AGE-SECRET-KEY-1...` per line, `#` comments allowed): `file:/path`, `env:NAME`, `cred:NAME` or a reference into another store. |
+| `stores.<name>.age-identity` | reference | required | The age identities that decrypt the files, in age's identity file format (one `AGE-SECRET-KEY-1...` per line, `#` comments allowed): `file:/path`, `env:NAME`, `cred:NAME` or a reference into another store. The path of `file:` may use `~/` and `${NAME}` (`file:${XDG_CONFIG_HOME}/sops/age/keys.txt`). |
 | `stores.<name>.format` | string | `auto` | `auto`, `yaml`, `json`, `dotenv` or `ini`. |
 | `stores.<name>.max-size` | size | `1MiB` | Larger files are refused. Accepts bytes or `KiB`, `MiB`, `GiB`, `KB`, `MB`, `GB`. |
 | `stores.<name>.watch.interval` | duration | `10s` | How often watched files are checked. Each poll is offset by up to 10% of random jitter. |
@@ -82,8 +82,9 @@ keys fail validation and name the closest known key.
 
 - scrim uses only the identity `age-identity` names. It never reads `SOPS_AGE_KEY`,
   `SOPS_AGE_KEY_FILE`, `~/.config/sops/age/keys.txt` or SSH keys on its own. To use one of those,
-  point `age-identity` at it explicitly (`file:/home/scrim/.config/sops/age/keys.txt`,
-  `env:SOPS_AGE_KEY`).
+  point `age-identity` at it explicitly (`file:~/.config/sops/age/keys.txt`,
+  `env:SOPS_AGE_KEY`). `~/` is the home of the user scrim runs as, which for the system service is
+  `/var/lib/scrim`.
 - `age-identity` is a credential field: it is resolved when the configuration loads (an `env:`,
   `file:` or `cred:` reference that does not resolve stops start-up), masked in
   `scrim config show`, and a literal key in the config file is warned about. An identity that
@@ -337,6 +338,45 @@ rules:
         secret.labels["sops.path"].startsWith("/srv/app/secrets/prod/") ||
         "sops.age-recipient.age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqs3290gq" in secret.labels)
 ```
+
+## Inside scrim run sessions
+
+The store's `root` and the file behind a `file:` `age-identity` are scrim's own files
+([run.md](../run.md#scrims-own-files)). When the agent's user can read them, `scrim run` hides them
+from the whole session, the agent and every process it starts:
+
+- With the namespace view (Linux), an empty directory or file with mode 0000 is mounted over each
+  one. `ls`, `cat`, `sops -d`, `sops edit` and anything else that opens a path under `root` fail
+  with "Permission denied", and so does reading the age key file.
+- With the home mirror (macOS, hosts without user namespaces), a `root` under `$HOME` is left out of
+  the session home. A `root` outside `$HOME` cannot be hidden, and `scrim run` refuses to start the
+  agent (exit 125) unless `run.fs-view-allow-readable-own-files` is set.
+
+So any tool the agent runs that reads the same files fails inside a session: `sops` itself, a
+deploy script that decrypts them, a test that loads `secrets/dev.yaml`. scrim does not tell these
+reads apart from an agent reading the secrets, which is what the view is for.
+
+What to do instead:
+
+- Keep the store's `root` separate from the files the project needs. Point it at a directory that
+  holds only the SOPS files scrim loads (`secrets/` rather than the checkout), and keep anything a
+  build or deploy step reads outside it. Read the values through scrim: tool profiles and the exec
+  broker give a command the decrypted value without the agent holding it.
+- Run scrim as its own user (`sudo scrim install --system --agent-user $USER`) with the SOPS files
+  readable only by that user. Files the agent's user cannot read are not hidden (they need no
+  cover), and the agent cannot decrypt them either.
+- Set `run.fs-view-allow-readable-own-files: true` to start sessions that leave readable own files
+  in place. This is a weakening setting: it only applies to files the view cannot hide (outside
+  `$HOME` with the home mirror, or a directory that holds the session directory, the agent API socket
+  or the scrim executable). The namespace view still hides every other one. Whatever stays readable,
+  the agent can read, including the age key, and from there every value in the files. `scrim run`
+  prints each such file, and `scrim status` lists them.
+- `scrim run --run-fs-view off` turns the whole view off for one session: nothing is hidden, neither
+  scrim's own files nor the credential files of tool profiles. The agent can then read the age key
+  and decrypt every file itself, so use it only for a session you would trust with the values.
+
+`scrim run --print-env` shows what the view hides, each own file marked `scrim's own:` with the
+setting or store field that points at it.
 
 ## Least privilege
 

@@ -688,6 +688,13 @@ cover and is skipped. The namespace view mounts the empty 0000 file or directory
 inside or outside the home. The home mirror can only leave out paths under `$HOME`; it does not hide
 them from a process that opens the absolute path (see its gaps below).
 
+Hiding applies to the whole session, not to the agent alone: every process it starts gets the same
+view. A tool that reads one of these files fails there like the agent would, with "Permission
+denied" under the namespace view. A file or sops store whose `root` is a project's secrets directory
+therefore breaks `sops -d`, a deploy script that decrypts those files, or a test that loads them,
+inside the session. Keep the store's `root` apart from files the project needs, or see
+[sops.md](stores/sops.md#inside-scrim-run-sessions) for the other options and their risk.
+
 `scrim run` refuses to start the agent (exit 125), naming the files, when the agent's user can read
 one of scrim's own files and the view cannot hide it: outside `$HOME` with the home mirror, or a
 directory that holds the session directory, the agent API socket or the scrim executable. The
