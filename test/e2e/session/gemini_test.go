@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/heliopsy/scrim/internal/leak"
 	"github.com/heliopsy/scrim/internal/leak/scenario"
 	fp "github.com/heliopsy/scrim/internal/testing/fakeprovider"
 	"github.com/heliopsy/scrim/test/e2e/harness"
@@ -43,7 +44,10 @@ func geminiModel(t fp.Turn) fp.Reply {
 // TestGeminiSession is TestClaudeCodeSession for Gemini CLI: `gemini -p`
 // under `scrim run`, which the gemini preset points at scrim's Gemini route
 // with the session header, a Gemini API key auth type and scrim mcp in the
-// session's copy of its settings. A policy rule denies every provider
+// session's copy of its settings. scrim holds the Gemini API key
+// (proxy.credentials.gemini-api-key, a file reference) while the launcher
+// still exports it: Gemini CLI gets a placeholder in GEMINI_API_KEY and the
+// provider receives the real key in x-goog-api-key on every request. A policy rule denies every provider
 // request that does not come from the session, so the run only completes
 // when Gemini CLI sends the header, and the fake model is reachable only as
 // scrim's upstream. SCRIM_E2E_GEMINI names the gemini executable (the
@@ -59,10 +63,15 @@ func TestGeminiSession(t *testing.T) {
 	if filepath.Base(gemini) != "gemini" {
 		t.Fatalf("SCRIM_E2E_GEMINI must name an executable called gemini, not %s", gemini)
 	}
-	s := newSessionRules(t, bin, geminiModel, nil, `  - name: only-the-session-reaches-the-model
+	apiKey := leak.Generate(leak.KindAPIKey).Value()
+	keyFile := filepath.Join(t.TempDir(), "gemini-api-key")
+	if err := os.WriteFile(keyFile, []byte(apiKey+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := newSessionProxy(t, bin, geminiModel, nil, `  - name: only-the-session-reaches-the-model
     decision: deny
     when: op == "llm.forward" && agent.kind != "session"
-`)
+`, "  credentials: {gemini-api-key: \"file:"+keyFile+"\"}\n")
 	// The user's own settings, which the session's copy keeps: no usage
 	// statistics, and Google account sign-in selected, which the session
 	// replaces with the API key.
@@ -77,7 +86,8 @@ func TestGeminiSession(t *testing.T) {
 
 	r := s.d.Run(t, s.work, []string{
 		"PATH=" + filepath.Dir(gemini) + string(os.PathListSeparator) + os.Getenv("PATH"),
-		"GEMINI_API_KEY=fake-provider-key-not-a-seed",
+		// The launcher exports the key, as before scrim held it.
+		"GEMINI_API_KEY=" + apiKey,
 		// Gemini CLI starts stdio MCP servers only in a trusted folder.
 		"GEMINI_CLI_TRUST_WORKSPACE=true",
 	}, "gemini", "-p", "Check the deploy setup and list the secrets scrim offers.",
@@ -102,6 +112,15 @@ func TestGeminiSession(t *testing.T) {
 		}
 		if e.Header.Get("X-Scrim-Session") != "" {
 			t.Errorf("the session header reached the provider")
+		}
+		if got := e.Header.Get("X-Goog-Api-Key"); got != apiKey {
+			t.Errorf("request %d: the provider did not receive the real key in x-goog-api-key (%d bytes)", e.Seq, len(got))
+		}
+		if strings.Contains(e.Header.Get("Authorization"), apiKey) || strings.Contains(e.Path, "key=") {
+			t.Errorf("request %d: the key travelled outside x-goog-api-key", e.Seq)
+		}
+		if strings.Contains(string(e.Body), apiKey) {
+			t.Errorf("request %d: the key is in the body", e.Seq)
 		}
 		if len(scenario.ToolNames(decode(t, e.Body))) > 0 {
 			main = append(main, e)
@@ -129,6 +148,9 @@ func TestGeminiSession(t *testing.T) {
 		t.Errorf("the MCP result did not reach the model: %.300s", results[len(steps)])
 	}
 	s.checkAPI(t)
+	if strings.Contains(r.Output(), apiKey) || strings.Contains(s.d.Log.String(), apiKey) {
+		t.Error("the key is in scrim's output or log")
+	}
 }
 
 // geminiToolResults returns every functionResponse of a Gemini request, in

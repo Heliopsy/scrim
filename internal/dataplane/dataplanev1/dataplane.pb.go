@@ -914,6 +914,13 @@ type Snapshot struct {
 	// plane connects directly, as a data plane that does not know the field
 	// does.
 	UpstreamProxy *UpstreamProxy `protobuf:"bytes,16,opt,name=upstream_proxy,json=upstreamProxy,proto3" json:"upstream_proxy,omitempty"`
+	// sessions are the `scrim run` sessions that are live (minted, not ended,
+	// not expired), with what each chose at mint (llm-proxy spec, "Per-session
+	// chain" and "Provider credentials by reference"). A request is a
+	// session's only when it carried that session's token, checked against the
+	// token of that id among the values of store `scrim-sessions`. Empty, every
+	// request takes its route's chain and no credential placeholder matches.
+	Sessions      []*SessionRoute `protobuf:"bytes,17,rep,name=sessions,proto3" json:"sessions,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1060,6 +1067,82 @@ func (x *Snapshot) GetUpstreamProxy() *UpstreamProxy {
 	return nil
 }
 
+func (x *Snapshot) GetSessions() []*SessionRoute {
+	if x != nil {
+		return x.Sessions
+	}
+	return nil
+}
+
+// SessionRoute is what one live session chose for its provider requests.
+// Nothing in it is secret.
+type SessionRoute struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// session_id is the session's public id.
+	SessionId string `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// no_chain sends the session's requests to the provider directly, skipping
+	// the routes' chain.
+	NoChain bool `protobuf:"varint,2,opt,name=no_chain,json=noChain,proto3" json:"no_chain,omitempty"`
+	// chain, when set (and no_chain is false), sends the session's requests to
+	// this chained upstream in place of the routes' own. The control plane only
+	// writes a URL its configuration allows (`proxy.chain.url` or
+	// `proxy.chain.allowed`). Unset: the route's chain.
+	Chain         *RouteChain `protobuf:"bytes,3,opt,name=chain,proto3" json:"chain,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionRoute) Reset() {
+	*x = SessionRoute{}
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionRoute) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionRoute) ProtoMessage() {}
+
+func (x *SessionRoute) ProtoReflect() protoreflect.Message {
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionRoute.ProtoReflect.Descriptor instead.
+func (*SessionRoute) Descriptor() ([]byte, []int) {
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *SessionRoute) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *SessionRoute) GetNoChain() bool {
+	if x != nil {
+		return x.NoChain
+	}
+	return false
+}
+
+func (x *SessionRoute) GetChain() *RouteChain {
+	if x != nil {
+		return x.Chain
+	}
+	return nil
+}
+
 // ClientCertificateTrust says which client certificates a TLS listener
 // accepts, and which certificate the listener presents. Everything in it is
 // public except listener_key_pem.
@@ -1101,7 +1184,7 @@ type ClientCertificateTrust struct {
 
 func (x *ClientCertificateTrust) Reset() {
 	*x = ClientCertificateTrust{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[3]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1113,7 +1196,7 @@ func (x *ClientCertificateTrust) String() string {
 func (*ClientCertificateTrust) ProtoMessage() {}
 
 func (x *ClientCertificateTrust) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[3]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1126,7 +1209,7 @@ func (x *ClientCertificateTrust) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClientCertificateTrust.ProtoReflect.Descriptor instead.
 func (*ClientCertificateTrust) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{3}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *ClientCertificateTrust) GetTrustAnchorsPem() string {
@@ -1201,7 +1284,7 @@ type UpstreamProxy struct {
 
 func (x *UpstreamProxy) Reset() {
 	*x = UpstreamProxy{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[4]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1213,7 +1296,7 @@ func (x *UpstreamProxy) String() string {
 func (*UpstreamProxy) ProtoMessage() {}
 
 func (x *UpstreamProxy) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[4]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1226,7 +1309,7 @@ func (x *UpstreamProxy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpstreamProxy.ProtoReflect.Descriptor instead.
 func (*UpstreamProxy) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{4}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *UpstreamProxy) GetUrl() string {
@@ -1280,7 +1363,7 @@ type RedactionScope struct {
 
 func (x *RedactionScope) Reset() {
 	*x = RedactionScope{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[5]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1292,7 +1375,7 @@ func (x *RedactionScope) String() string {
 func (*RedactionScope) ProtoMessage() {}
 
 func (x *RedactionScope) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[5]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1305,7 +1388,7 @@ func (x *RedactionScope) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RedactionScope.ProtoReflect.Descriptor instead.
 func (*RedactionScope) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{5}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *RedactionScope) GetAgent() string {
@@ -1345,7 +1428,7 @@ type CaCertificate struct {
 
 func (x *CaCertificate) Reset() {
 	*x = CaCertificate{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[6]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1357,7 +1440,7 @@ func (x *CaCertificate) String() string {
 func (*CaCertificate) ProtoMessage() {}
 
 func (x *CaCertificate) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[6]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1370,7 +1453,7 @@ func (x *CaCertificate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaCertificate.ProtoReflect.Descriptor instead.
 func (*CaCertificate) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{6}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *CaCertificate) GetCertPem() string {
@@ -1417,7 +1500,7 @@ type ToolAlias struct {
 
 func (x *ToolAlias) Reset() {
 	*x = ToolAlias{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[7]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1429,7 +1512,7 @@ func (x *ToolAlias) String() string {
 func (*ToolAlias) ProtoMessage() {}
 
 func (x *ToolAlias) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[7]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1442,7 +1525,7 @@ func (x *ToolAlias) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolAlias.ProtoReflect.Descriptor instead.
 func (*ToolAlias) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{7}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ToolAlias) GetName() string {
@@ -1504,7 +1587,7 @@ type RestoreSettings struct {
 
 func (x *RestoreSettings) Reset() {
 	*x = RestoreSettings{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[8]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1516,7 +1599,7 @@ func (x *RestoreSettings) String() string {
 func (*RestoreSettings) ProtoMessage() {}
 
 func (x *RestoreSettings) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[8]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1529,7 +1612,7 @@ func (x *RestoreSettings) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreSettings.ProtoReflect.Descriptor instead.
 func (*RestoreSettings) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{8}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *RestoreSettings) GetDisplayMode() DisplayMode {
@@ -1629,7 +1712,7 @@ type ValueEntry struct {
 
 func (x *ValueEntry) Reset() {
 	*x = ValueEntry{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[9]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1641,7 +1724,7 @@ func (x *ValueEntry) String() string {
 func (*ValueEntry) ProtoMessage() {}
 
 func (x *ValueEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[9]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1654,7 +1737,7 @@ func (x *ValueEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValueEntry.ProtoReflect.Descriptor instead.
 func (*ValueEntry) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{9}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ValueEntry) GetRef() string {
@@ -1786,7 +1869,7 @@ type AwsSigV4 struct {
 
 func (x *AwsSigV4) Reset() {
 	*x = AwsSigV4{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[10]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1798,7 +1881,7 @@ func (x *AwsSigV4) String() string {
 func (*AwsSigV4) ProtoMessage() {}
 
 func (x *AwsSigV4) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[10]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1811,7 +1894,7 @@ func (x *AwsSigV4) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AwsSigV4.ProtoReflect.Descriptor instead.
 func (*AwsSigV4) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{10}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *AwsSigV4) GetAccessKeyIdRef() string {
@@ -1859,7 +1942,7 @@ type CaptureRule struct {
 
 func (x *CaptureRule) Reset() {
 	*x = CaptureRule{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[11]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1871,7 +1954,7 @@ func (x *CaptureRule) String() string {
 func (*CaptureRule) ProtoMessage() {}
 
 func (x *CaptureRule) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[11]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1884,7 +1967,7 @@ func (x *CaptureRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaptureRule.ProtoReflect.Descriptor instead.
 func (*CaptureRule) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{11}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *CaptureRule) GetName() string {
@@ -1957,7 +2040,7 @@ type PlaceholderKey struct {
 
 func (x *PlaceholderKey) Reset() {
 	*x = PlaceholderKey{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[12]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1969,7 +2052,7 @@ func (x *PlaceholderKey) String() string {
 func (*PlaceholderKey) ProtoMessage() {}
 
 func (x *PlaceholderKey) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[12]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1982,7 +2065,7 @@ func (x *PlaceholderKey) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlaceholderKey.ProtoReflect.Descriptor instead.
 func (*PlaceholderKey) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{12}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *PlaceholderKey) GetVersion() uint32 {
@@ -2043,7 +2126,7 @@ type Policy struct {
 
 func (x *Policy) Reset() {
 	*x = Policy{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[13]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2055,7 +2138,7 @@ func (x *Policy) String() string {
 func (*Policy) ProtoMessage() {}
 
 func (x *Policy) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[13]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2068,7 +2151,7 @@ func (x *Policy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Policy.ProtoReflect.Descriptor instead.
 func (*Policy) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{13}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *Policy) GetVersion() uint64 {
@@ -2158,7 +2241,7 @@ type TableRule struct {
 
 func (x *TableRule) Reset() {
 	*x = TableRule{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[14]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2170,7 +2253,7 @@ func (x *TableRule) String() string {
 func (*TableRule) ProtoMessage() {}
 
 func (x *TableRule) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[14]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2183,7 +2266,7 @@ func (x *TableRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TableRule.ProtoReflect.Descriptor instead.
 func (*TableRule) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{14}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *TableRule) GetName() string {
@@ -2238,7 +2321,7 @@ type Clause struct {
 
 func (x *Clause) Reset() {
 	*x = Clause{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[15]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2250,7 +2333,7 @@ func (x *Clause) String() string {
 func (*Clause) ProtoMessage() {}
 
 func (x *Clause) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[15]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2263,7 +2346,7 @@ func (x *Clause) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Clause.ProtoReflect.Descriptor instead.
 func (*Clause) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{15}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Clause) GetConditions() []*Condition {
@@ -2301,7 +2384,7 @@ type Condition struct {
 
 func (x *Condition) Reset() {
 	*x = Condition{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[16]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2313,7 +2396,7 @@ func (x *Condition) String() string {
 func (*Condition) ProtoMessage() {}
 
 func (x *Condition) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[16]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2326,7 +2409,7 @@ func (x *Condition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Condition.ProtoReflect.Descriptor instead.
 func (*Condition) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{16}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *Condition) GetField() string {
@@ -2385,7 +2468,7 @@ type PolicyRule struct {
 
 func (x *PolicyRule) Reset() {
 	*x = PolicyRule{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[17]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2397,7 +2480,7 @@ func (x *PolicyRule) String() string {
 func (*PolicyRule) ProtoMessage() {}
 
 func (x *PolicyRule) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[17]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2410,7 +2493,7 @@ func (x *PolicyRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PolicyRule.ProtoReflect.Descriptor instead.
 func (*PolicyRule) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{17}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *PolicyRule) GetName() string {
@@ -2497,14 +2580,20 @@ type Route struct {
 	// toward `upstream`, with credentials from this snapshot's values looked up
 	// by reference, and drop whatever authentication the agent sent. A route
 	// with auth has no chain. Unset: the agent's own credentials pass through.
-	Auth          *RouteAuth `protobuf:"bytes,7,opt,name=auth,proto3" json:"auth,omitempty"`
+	Auth *RouteAuth `protobuf:"bytes,7,opt,name=auth,proto3" json:"auth,omitempty"`
+	// credentials are provider credentials scrim holds for agents (llm-proxy
+	// spec, "Provider credentials by reference"). A request whose header
+	// carries the placeholder a live session (Snapshot.sessions) derives for a
+	// credential's kind gets the credential's value in that header instead,
+	// toward the route's upstream or chain. A route with auth has none.
+	Credentials   []*RouteCredential `protobuf:"bytes,8,rep,name=credentials,proto3" json:"credentials,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Route) Reset() {
 	*x = Route{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[18]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2516,7 +2605,7 @@ func (x *Route) String() string {
 func (*Route) ProtoMessage() {}
 
 func (x *Route) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[18]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2529,7 +2618,7 @@ func (x *Route) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Route.ProtoReflect.Descriptor instead.
 func (*Route) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{18}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Route) GetName() string {
@@ -2581,6 +2670,72 @@ func (x *Route) GetAuth() *RouteAuth {
 	return nil
 }
 
+func (x *Route) GetCredentials() []*RouteCredential {
+	if x != nil {
+		return x.Credentials
+	}
+	return nil
+}
+
+// RouteCredential is one provider credential a route puts in place of its
+// placeholder. It holds a reference, never a value.
+type RouteCredential struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// kind selects the placeholder's shape and where it is read:
+	// `anthropic-api-key` (x-api-key), `anthropic-oauth` (authorization,
+	// `Bearer `), `openai-api-key` (authorization, `Bearer `) or
+	// `gemini-api-key` (x-goog-api-key).
+	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	// value_ref is the reference of the value among this snapshot's values.
+	ValueRef      string `protobuf:"bytes,2,opt,name=value_ref,json=valueRef,proto3" json:"value_ref,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RouteCredential) Reset() {
+	*x = RouteCredential{}
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RouteCredential) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RouteCredential) ProtoMessage() {}
+
+func (x *RouteCredential) ProtoReflect() protoreflect.Message {
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RouteCredential.ProtoReflect.Descriptor instead.
+func (*RouteCredential) Descriptor() ([]byte, []int) {
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *RouteCredential) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *RouteCredential) GetValueRef() string {
+	if x != nil {
+		return x.ValueRef
+	}
+	return ""
+}
+
 // RouteAuth is how a cloud provider route authenticates. It holds references,
 // never values.
 type RouteAuth struct {
@@ -2599,7 +2754,7 @@ type RouteAuth struct {
 
 func (x *RouteAuth) Reset() {
 	*x = RouteAuth{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[19]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2611,7 +2766,7 @@ func (x *RouteAuth) String() string {
 func (*RouteAuth) ProtoMessage() {}
 
 func (x *RouteAuth) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[19]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2624,7 +2779,7 @@ func (x *RouteAuth) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RouteAuth.ProtoReflect.Descriptor instead.
 func (*RouteAuth) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{19}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *RouteAuth) GetKind() isRouteAuth_Kind {
@@ -2730,7 +2885,7 @@ type AwsSigV4Auth struct {
 
 func (x *AwsSigV4Auth) Reset() {
 	*x = AwsSigV4Auth{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[20]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2742,7 +2897,7 @@ func (x *AwsSigV4Auth) String() string {
 func (*AwsSigV4Auth) ProtoMessage() {}
 
 func (x *AwsSigV4Auth) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[20]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2755,7 +2910,7 @@ func (x *AwsSigV4Auth) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AwsSigV4Auth.ProtoReflect.Descriptor instead.
 func (*AwsSigV4Auth) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{20}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *AwsSigV4Auth) GetRegion() string {
@@ -2805,7 +2960,7 @@ type HeaderAuth struct {
 
 func (x *HeaderAuth) Reset() {
 	*x = HeaderAuth{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[21]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2817,7 +2972,7 @@ func (x *HeaderAuth) String() string {
 func (*HeaderAuth) ProtoMessage() {}
 
 func (x *HeaderAuth) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[21]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2830,7 +2985,7 @@ func (x *HeaderAuth) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HeaderAuth.ProtoReflect.Descriptor instead.
 func (*HeaderAuth) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{21}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *HeaderAuth) GetName() string {
@@ -2869,7 +3024,7 @@ type GoogleServiceAccountAuth struct {
 
 func (x *GoogleServiceAccountAuth) Reset() {
 	*x = GoogleServiceAccountAuth{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[22]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2881,7 +3036,7 @@ func (x *GoogleServiceAccountAuth) String() string {
 func (*GoogleServiceAccountAuth) ProtoMessage() {}
 
 func (x *GoogleServiceAccountAuth) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[22]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2894,7 +3049,7 @@ func (x *GoogleServiceAccountAuth) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GoogleServiceAccountAuth.ProtoReflect.Descriptor instead.
 func (*GoogleServiceAccountAuth) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{22}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *GoogleServiceAccountAuth) GetKeyRef() string {
@@ -2931,7 +3086,7 @@ type GoogleMetadataAuth struct {
 
 func (x *GoogleMetadataAuth) Reset() {
 	*x = GoogleMetadataAuth{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[23]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2943,7 +3098,7 @@ func (x *GoogleMetadataAuth) String() string {
 func (*GoogleMetadataAuth) ProtoMessage() {}
 
 func (x *GoogleMetadataAuth) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[23]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2956,7 +3111,7 @@ func (x *GoogleMetadataAuth) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GoogleMetadataAuth.ProtoReflect.Descriptor instead.
 func (*GoogleMetadataAuth) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{23}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *GoogleMetadataAuth) GetUrl() string {
@@ -2988,7 +3143,7 @@ type EntraClientSecretAuth struct {
 
 func (x *EntraClientSecretAuth) Reset() {
 	*x = EntraClientSecretAuth{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[24]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3000,7 +3155,7 @@ func (x *EntraClientSecretAuth) String() string {
 func (*EntraClientSecretAuth) ProtoMessage() {}
 
 func (x *EntraClientSecretAuth) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[24]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3013,7 +3168,7 @@ func (x *EntraClientSecretAuth) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EntraClientSecretAuth.ProtoReflect.Descriptor instead.
 func (*EntraClientSecretAuth) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{24}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *EntraClientSecretAuth) GetTokenUrl() string {
@@ -3059,7 +3214,7 @@ type RouteChain struct {
 
 func (x *RouteChain) Reset() {
 	*x = RouteChain{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[25]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3071,7 +3226,7 @@ func (x *RouteChain) String() string {
 func (*RouteChain) ProtoMessage() {}
 
 func (x *RouteChain) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[25]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3084,7 +3239,7 @@ func (x *RouteChain) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RouteChain.ProtoReflect.Descriptor instead.
 func (*RouteChain) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{25}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *RouteChain) GetUrl() string {
@@ -3126,7 +3281,7 @@ type Listener struct {
 
 func (x *Listener) Reset() {
 	*x = Listener{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[26]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3138,7 +3293,7 @@ func (x *Listener) String() string {
 func (*Listener) ProtoMessage() {}
 
 func (x *Listener) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[26]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3151,7 +3306,7 @@ func (x *Listener) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Listener.ProtoReflect.Descriptor instead.
 func (*Listener) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{26}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *Listener) GetName() string {
@@ -3237,7 +3392,7 @@ type RedactionSettings struct {
 
 func (x *RedactionSettings) Reset() {
 	*x = RedactionSettings{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[27]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3249,7 +3404,7 @@ func (x *RedactionSettings) String() string {
 func (*RedactionSettings) ProtoMessage() {}
 
 func (x *RedactionSettings) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[27]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3262,7 +3417,7 @@ func (x *RedactionSettings) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RedactionSettings.ProtoReflect.Descriptor instead.
 func (*RedactionSettings) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{27}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *RedactionSettings) GetMinValueLength() uint32 {
@@ -3377,7 +3532,7 @@ type EntropySettings struct {
 
 func (x *EntropySettings) Reset() {
 	*x = EntropySettings{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[28]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3389,7 +3544,7 @@ func (x *EntropySettings) String() string {
 func (*EntropySettings) ProtoMessage() {}
 
 func (x *EntropySettings) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[28]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3402,7 +3557,7 @@ func (x *EntropySettings) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EntropySettings.ProtoReflect.Descriptor instead.
 func (*EntropySettings) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{28}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *EntropySettings) GetEnabled() bool {
@@ -3460,7 +3615,7 @@ type ApplySnapshotResponse struct {
 
 func (x *ApplySnapshotResponse) Reset() {
 	*x = ApplySnapshotResponse{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[29]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3472,7 +3627,7 @@ func (x *ApplySnapshotResponse) String() string {
 func (*ApplySnapshotResponse) ProtoMessage() {}
 
 func (x *ApplySnapshotResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[29]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3485,7 +3640,7 @@ func (x *ApplySnapshotResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplySnapshotResponse.ProtoReflect.Descriptor instead.
 func (*ApplySnapshotResponse) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{29}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *ApplySnapshotResponse) GetProtocol() uint32 {
@@ -3518,7 +3673,7 @@ type EventsRequest struct {
 
 func (x *EventsRequest) Reset() {
 	*x = EventsRequest{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[30]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3530,7 +3685,7 @@ func (x *EventsRequest) String() string {
 func (*EventsRequest) ProtoMessage() {}
 
 func (x *EventsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[30]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3543,7 +3698,7 @@ func (x *EventsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventsRequest.ProtoReflect.Descriptor instead.
 func (*EventsRequest) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{30}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *EventsRequest) GetProtocol() uint32 {
@@ -3566,7 +3721,7 @@ type EventBatch struct {
 
 func (x *EventBatch) Reset() {
 	*x = EventBatch{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[31]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3578,7 +3733,7 @@ func (x *EventBatch) String() string {
 func (*EventBatch) ProtoMessage() {}
 
 func (x *EventBatch) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[31]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3591,7 +3746,7 @@ func (x *EventBatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventBatch.ProtoReflect.Descriptor instead.
 func (*EventBatch) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{31}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *EventBatch) GetProtocol() uint32 {
@@ -3644,7 +3799,7 @@ type Event struct {
 
 func (x *Event) Reset() {
 	*x = Event{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[32]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3656,7 +3811,7 @@ func (x *Event) String() string {
 func (*Event) ProtoMessage() {}
 
 func (x *Event) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[32]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3669,7 +3824,7 @@ func (x *Event) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Event.ProtoReflect.Descriptor instead.
 func (*Event) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{32}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *Event) GetSeq() uint64 {
@@ -3796,7 +3951,7 @@ type PolicyRequest struct {
 
 func (x *PolicyRequest) Reset() {
 	*x = PolicyRequest{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[33]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3808,7 +3963,7 @@ func (x *PolicyRequest) String() string {
 func (*PolicyRequest) ProtoMessage() {}
 
 func (x *PolicyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[33]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3821,7 +3976,7 @@ func (x *PolicyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PolicyRequest.ProtoReflect.Descriptor instead.
 func (*PolicyRequest) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{33}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *PolicyRequest) GetAgentId() string {
@@ -3958,7 +4113,7 @@ type AskRequest struct {
 
 func (x *AskRequest) Reset() {
 	*x = AskRequest{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[34]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3970,7 +4125,7 @@ func (x *AskRequest) String() string {
 func (*AskRequest) ProtoMessage() {}
 
 func (x *AskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[34]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3983,7 +4138,7 @@ func (x *AskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AskRequest.ProtoReflect.Descriptor instead.
 func (*AskRequest) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{34}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *AskRequest) GetProtocol() uint32 {
@@ -4090,7 +4245,7 @@ type AskCaller struct {
 
 func (x *AskCaller) Reset() {
 	*x = AskCaller{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[35]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4102,7 +4257,7 @@ func (x *AskCaller) String() string {
 func (*AskCaller) ProtoMessage() {}
 
 func (x *AskCaller) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[35]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4115,7 +4270,7 @@ func (x *AskCaller) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AskCaller.ProtoReflect.Descriptor instead.
 func (*AskCaller) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{35}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *AskCaller) GetSessionId() string {
@@ -4193,7 +4348,7 @@ type AskAnswer struct {
 
 func (x *AskAnswer) Reset() {
 	*x = AskAnswer{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[36]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4205,7 +4360,7 @@ func (x *AskAnswer) String() string {
 func (*AskAnswer) ProtoMessage() {}
 
 func (x *AskAnswer) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[36]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4218,7 +4373,7 @@ func (x *AskAnswer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AskAnswer.ProtoReflect.Descriptor instead.
 func (*AskAnswer) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{36}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *AskAnswer) GetProtocol() uint32 {
@@ -4283,7 +4438,7 @@ type CertificateCheckRequest struct {
 
 func (x *CertificateCheckRequest) Reset() {
 	*x = CertificateCheckRequest{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[37]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4295,7 +4450,7 @@ func (x *CertificateCheckRequest) String() string {
 func (*CertificateCheckRequest) ProtoMessage() {}
 
 func (x *CertificateCheckRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[37]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4308,7 +4463,7 @@ func (x *CertificateCheckRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CertificateCheckRequest.ProtoReflect.Descriptor instead.
 func (*CertificateCheckRequest) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{37}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *CertificateCheckRequest) GetProtocol() uint32 {
@@ -4363,7 +4518,7 @@ type CertificateCheckResult struct {
 
 func (x *CertificateCheckResult) Reset() {
 	*x = CertificateCheckResult{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[38]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4375,7 +4530,7 @@ func (x *CertificateCheckResult) String() string {
 func (*CertificateCheckResult) ProtoMessage() {}
 
 func (x *CertificateCheckResult) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[38]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4388,7 +4543,7 @@ func (x *CertificateCheckResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CertificateCheckResult.ProtoReflect.Descriptor instead.
 func (*CertificateCheckResult) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{38}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *CertificateCheckResult) GetProtocol() uint32 {
@@ -4428,7 +4583,7 @@ type StatusRequest struct {
 
 func (x *StatusRequest) Reset() {
 	*x = StatusRequest{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[39]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4440,7 +4595,7 @@ func (x *StatusRequest) String() string {
 func (*StatusRequest) ProtoMessage() {}
 
 func (x *StatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[39]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4453,7 +4608,7 @@ func (x *StatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatusRequest.ProtoReflect.Descriptor instead.
 func (*StatusRequest) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{39}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *StatusRequest) GetProtocol() uint32 {
@@ -4493,7 +4648,7 @@ type StatusResponse struct {
 
 func (x *StatusResponse) Reset() {
 	*x = StatusResponse{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[40]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4505,7 +4660,7 @@ func (x *StatusResponse) String() string {
 func (*StatusResponse) ProtoMessage() {}
 
 func (x *StatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[40]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4518,7 +4673,7 @@ func (x *StatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatusResponse.ProtoReflect.Descriptor instead.
 func (*StatusResponse) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{40}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *StatusResponse) GetProtocol() uint32 {
@@ -4626,7 +4781,7 @@ type RedactionStatus struct {
 
 func (x *RedactionStatus) Reset() {
 	*x = RedactionStatus{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[41]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4638,7 +4793,7 @@ func (x *RedactionStatus) String() string {
 func (*RedactionStatus) ProtoMessage() {}
 
 func (x *RedactionStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[41]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4651,7 +4806,7 @@ func (x *RedactionStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RedactionStatus.ProtoReflect.Descriptor instead.
 func (*RedactionStatus) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{41}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *RedactionStatus) GetEngine() string {
@@ -4704,7 +4859,7 @@ type ToolProxyStatus struct {
 
 func (x *ToolProxyStatus) Reset() {
 	*x = ToolProxyStatus{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[42]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4716,7 +4871,7 @@ func (x *ToolProxyStatus) String() string {
 func (*ToolProxyStatus) ProtoMessage() {}
 
 func (x *ToolProxyStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[42]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4729,7 +4884,7 @@ func (x *ToolProxyStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolProxyStatus.ProtoReflect.Descriptor instead.
 func (*ToolProxyStatus) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{42}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *ToolProxyStatus) GetReady() bool {
@@ -4781,7 +4936,7 @@ type CaptureRequest struct {
 
 func (x *CaptureRequest) Reset() {
 	*x = CaptureRequest{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[43]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4793,7 +4948,7 @@ func (x *CaptureRequest) String() string {
 func (*CaptureRequest) ProtoMessage() {}
 
 func (x *CaptureRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[43]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4806,7 +4961,7 @@ func (x *CaptureRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaptureRequest.ProtoReflect.Descriptor instead.
 func (*CaptureRequest) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{43}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *CaptureRequest) GetProtocol() uint32 {
@@ -4873,7 +5028,7 @@ type CaptureResult struct {
 
 func (x *CaptureResult) Reset() {
 	*x = CaptureResult{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[44]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4885,7 +5040,7 @@ func (x *CaptureResult) String() string {
 func (*CaptureResult) ProtoMessage() {}
 
 func (x *CaptureResult) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[44]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4898,7 +5053,7 @@ func (x *CaptureResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaptureResult.ProtoReflect.Descriptor instead.
 func (*CaptureResult) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{44}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *CaptureResult) GetProtocol() uint32 {
@@ -4943,7 +5098,7 @@ type ListenerStatus struct {
 
 func (x *ListenerStatus) Reset() {
 	*x = ListenerStatus{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[45]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4955,7 +5110,7 @@ func (x *ListenerStatus) String() string {
 func (*ListenerStatus) ProtoMessage() {}
 
 func (x *ListenerStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[45]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4968,7 +5123,7 @@ func (x *ListenerStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListenerStatus.ProtoReflect.Descriptor instead.
 func (*ListenerStatus) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{45}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *ListenerStatus) GetName() string {
@@ -5015,7 +5170,7 @@ type MetricsRequest struct {
 
 func (x *MetricsRequest) Reset() {
 	*x = MetricsRequest{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[46]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5027,7 +5182,7 @@ func (x *MetricsRequest) String() string {
 func (*MetricsRequest) ProtoMessage() {}
 
 func (x *MetricsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[46]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5040,7 +5195,7 @@ func (x *MetricsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetricsRequest.ProtoReflect.Descriptor instead.
 func (*MetricsRequest) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{46}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *MetricsRequest) GetProtocol() uint32 {
@@ -5066,7 +5221,7 @@ type MetricsResponse struct {
 
 func (x *MetricsResponse) Reset() {
 	*x = MetricsResponse{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[47]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5078,7 +5233,7 @@ func (x *MetricsResponse) String() string {
 func (*MetricsResponse) ProtoMessage() {}
 
 func (x *MetricsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[47]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5091,7 +5246,7 @@ func (x *MetricsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetricsResponse.ProtoReflect.Descriptor instead.
 func (*MetricsResponse) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{47}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *MetricsResponse) GetProtocol() uint32 {
@@ -5131,7 +5286,7 @@ type MetricFamily struct {
 
 func (x *MetricFamily) Reset() {
 	*x = MetricFamily{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[48]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5143,7 +5298,7 @@ func (x *MetricFamily) String() string {
 func (*MetricFamily) ProtoMessage() {}
 
 func (x *MetricFamily) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[48]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5156,7 +5311,7 @@ func (x *MetricFamily) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetricFamily.ProtoReflect.Descriptor instead.
 func (*MetricFamily) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{48}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *MetricFamily) GetName() string {
@@ -5218,7 +5373,7 @@ type MetricSample struct {
 
 func (x *MetricSample) Reset() {
 	*x = MetricSample{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[49]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5230,7 +5385,7 @@ func (x *MetricSample) String() string {
 func (*MetricSample) ProtoMessage() {}
 
 func (x *MetricSample) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[49]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5243,7 +5398,7 @@ func (x *MetricSample) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetricSample.ProtoReflect.Descriptor instead.
 func (*MetricSample) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{49}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *MetricSample) GetLabelValues() []string {
@@ -5293,7 +5448,7 @@ type RedactRequest struct {
 
 func (x *RedactRequest) Reset() {
 	*x = RedactRequest{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[50]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5305,7 +5460,7 @@ func (x *RedactRequest) String() string {
 func (*RedactRequest) ProtoMessage() {}
 
 func (x *RedactRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[50]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5318,7 +5473,7 @@ func (x *RedactRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RedactRequest.ProtoReflect.Descriptor instead.
 func (*RedactRequest) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{50}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *RedactRequest) GetProtocol() uint32 {
@@ -5354,7 +5509,7 @@ type RedactResponse struct {
 
 func (x *RedactResponse) Reset() {
 	*x = RedactResponse{}
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[51]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5366,7 +5521,7 @@ func (x *RedactResponse) String() string {
 func (*RedactResponse) ProtoMessage() {}
 
 func (x *RedactResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[51]
+	mi := &file_scrim_dataplane_v1_dataplane_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5379,7 +5534,7 @@ func (x *RedactResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RedactResponse.ProtoReflect.Descriptor instead.
 func (*RedactResponse) Descriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{51}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *RedactResponse) GetProtocol() uint32 {
@@ -5431,7 +5586,7 @@ const file_scrim_dataplane_v1_dataplane_proto_rawDesc = "" +
 	"\x03pid\x18\x03 \x01(\rR\x03pid\x128\n" +
 	"\x18applied_snapshot_version\x18\x04 \x01(\x04R\x16appliedSnapshotVersion\x12#\n" +
 	"\rmemory_locked\x18\x05 \x01(\bR\fmemoryLocked\x12\x1a\n" +
-	"\bdumpable\x18\x06 \x01(\bR\bdumpable\"\xd6\a\n" +
+	"\bdumpable\x18\x06 \x01(\bR\bdumpable\"\x94\b\n" +
 	"\bSnapshot\x12\x1a\n" +
 	"\bprotocol\x18\x01 \x01(\rR\bprotocol\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x04R\aversion\x126\n" +
@@ -5449,7 +5604,13 @@ const file_scrim_dataplane_v1_dataplane_proto_rawDesc = "" +
 	"\fvalue_labels\x18\r \x01(\bR\vvalueLabels\x12M\n" +
 	"\x10redaction_scopes\x18\x0e \x03(\v2\".scrim.dataplane.v1.RedactionScopeR\x0fredactionScopes\x12[\n" +
 	"\x13client_certificates\x18\x0f \x01(\v2*.scrim.dataplane.v1.ClientCertificateTrustR\x12clientCertificates\x12H\n" +
-	"\x0eupstream_proxy\x18\x10 \x01(\v2!.scrim.dataplane.v1.UpstreamProxyR\rupstreamProxy\"\x99\x02\n" +
+	"\x0eupstream_proxy\x18\x10 \x01(\v2!.scrim.dataplane.v1.UpstreamProxyR\rupstreamProxy\x12<\n" +
+	"\bsessions\x18\x11 \x03(\v2 .scrim.dataplane.v1.SessionRouteR\bsessions\"~\n" +
+	"\fSessionRoute\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x19\n" +
+	"\bno_chain\x18\x02 \x01(\bR\anoChain\x124\n" +
+	"\x05chain\x18\x03 \x01(\v2\x1e.scrim.dataplane.v1.RouteChainR\x05chain\"\x99\x02\n" +
 	"\x16ClientCertificateTrust\x12*\n" +
 	"\x11trust_anchors_pem\x18\x01 \x01(\tR\x0ftrustAnchorsPem\x12\x19\n" +
 	"\bcrls_der\x18\x02 \x03(\fR\acrlsDer\x12!\n" +
@@ -5565,7 +5726,7 @@ const file_scrim_dataplane_v1_dataplane_proto_rawDesc = "" +
 	"\tproviders\x18\x06 \x03(\tR\tproviders\x12\x14\n" +
 	"\x05hosts\x18\a \x03(\tR\x05hosts\x12\x14\n" +
 	"\x05tools\x18\b \x03(\tR\x05tools\x12\x16\n" +
-	"\x06reason\x18\t \x01(\tR\x06reason\"\xf3\x01\n" +
+	"\x06reason\x18\t \x01(\tR\x06reason\"\xba\x02\n" +
 	"\x05Route\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1a\n" +
 	"\bprovider\x18\x02 \x01(\tR\bprovider\x12\x1a\n" +
@@ -5574,7 +5735,11 @@ const file_scrim_dataplane_v1_dataplane_proto_rawDesc = "" +
 	"\vpath_prefix\x18\x05 \x01(\tR\n" +
 	"pathPrefix\x124\n" +
 	"\x05chain\x18\x06 \x01(\v2\x1e.scrim.dataplane.v1.RouteChainR\x05chain\x121\n" +
-	"\x04auth\x18\a \x01(\v2\x1d.scrim.dataplane.v1.RouteAuthR\x04auth\"\xa4\x03\n" +
+	"\x04auth\x18\a \x01(\v2\x1d.scrim.dataplane.v1.RouteAuthR\x04auth\x12E\n" +
+	"\vcredentials\x18\b \x03(\v2#.scrim.dataplane.v1.RouteCredentialR\vcredentials\"B\n" +
+	"\x0fRouteCredential\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x1b\n" +
+	"\tvalue_ref\x18\x02 \x01(\tR\bvalueRef\"\xa4\x03\n" +
 	"\tRouteAuth\x12?\n" +
 	"\taws_sigv4\x18\x01 \x01(\v2 .scrim.dataplane.v1.AwsSigV4AuthH\x00R\bawsSigv4\x128\n" +
 	"\x06header\x18\x02 \x01(\v2\x1e.scrim.dataplane.v1.HeaderAuthH\x00R\x06header\x12d\n" +
@@ -5915,7 +6080,7 @@ func file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP() []byte {
 }
 
 var file_scrim_dataplane_v1_dataplane_proto_enumTypes = make([]protoimpl.EnumInfo, 11)
-var file_scrim_dataplane_v1_dataplane_proto_msgTypes = make([]protoimpl.MessageInfo, 57)
+var file_scrim_dataplane_v1_dataplane_proto_msgTypes = make([]protoimpl.MessageInfo, 59)
 var file_scrim_dataplane_v1_dataplane_proto_goTypes = []any{
 	(ProtocolVersion)(0),             // 0: scrim.dataplane.v1.ProtocolVersion
 	(DisplayMode)(0),                 // 1: scrim.dataplane.v1.DisplayMode
@@ -5931,140 +6096,145 @@ var file_scrim_dataplane_v1_dataplane_proto_goTypes = []any{
 	(*HelloRequest)(nil),             // 11: scrim.dataplane.v1.HelloRequest
 	(*HelloResponse)(nil),            // 12: scrim.dataplane.v1.HelloResponse
 	(*Snapshot)(nil),                 // 13: scrim.dataplane.v1.Snapshot
-	(*ClientCertificateTrust)(nil),   // 14: scrim.dataplane.v1.ClientCertificateTrust
-	(*UpstreamProxy)(nil),            // 15: scrim.dataplane.v1.UpstreamProxy
-	(*RedactionScope)(nil),           // 16: scrim.dataplane.v1.RedactionScope
-	(*CaCertificate)(nil),            // 17: scrim.dataplane.v1.CaCertificate
-	(*ToolAlias)(nil),                // 18: scrim.dataplane.v1.ToolAlias
-	(*RestoreSettings)(nil),          // 19: scrim.dataplane.v1.RestoreSettings
-	(*ValueEntry)(nil),               // 20: scrim.dataplane.v1.ValueEntry
-	(*AwsSigV4)(nil),                 // 21: scrim.dataplane.v1.AwsSigV4
-	(*CaptureRule)(nil),              // 22: scrim.dataplane.v1.CaptureRule
-	(*PlaceholderKey)(nil),           // 23: scrim.dataplane.v1.PlaceholderKey
-	(*Policy)(nil),                   // 24: scrim.dataplane.v1.Policy
-	(*TableRule)(nil),                // 25: scrim.dataplane.v1.TableRule
-	(*Clause)(nil),                   // 26: scrim.dataplane.v1.Clause
-	(*Condition)(nil),                // 27: scrim.dataplane.v1.Condition
-	(*PolicyRule)(nil),               // 28: scrim.dataplane.v1.PolicyRule
-	(*Route)(nil),                    // 29: scrim.dataplane.v1.Route
-	(*RouteAuth)(nil),                // 30: scrim.dataplane.v1.RouteAuth
-	(*AwsSigV4Auth)(nil),             // 31: scrim.dataplane.v1.AwsSigV4Auth
-	(*HeaderAuth)(nil),               // 32: scrim.dataplane.v1.HeaderAuth
-	(*GoogleServiceAccountAuth)(nil), // 33: scrim.dataplane.v1.GoogleServiceAccountAuth
-	(*GoogleMetadataAuth)(nil),       // 34: scrim.dataplane.v1.GoogleMetadataAuth
-	(*EntraClientSecretAuth)(nil),    // 35: scrim.dataplane.v1.EntraClientSecretAuth
-	(*RouteChain)(nil),               // 36: scrim.dataplane.v1.RouteChain
-	(*Listener)(nil),                 // 37: scrim.dataplane.v1.Listener
-	(*RedactionSettings)(nil),        // 38: scrim.dataplane.v1.RedactionSettings
-	(*EntropySettings)(nil),          // 39: scrim.dataplane.v1.EntropySettings
-	(*ApplySnapshotResponse)(nil),    // 40: scrim.dataplane.v1.ApplySnapshotResponse
-	(*EventsRequest)(nil),            // 41: scrim.dataplane.v1.EventsRequest
-	(*EventBatch)(nil),               // 42: scrim.dataplane.v1.EventBatch
-	(*Event)(nil),                    // 43: scrim.dataplane.v1.Event
-	(*PolicyRequest)(nil),            // 44: scrim.dataplane.v1.PolicyRequest
-	(*AskRequest)(nil),               // 45: scrim.dataplane.v1.AskRequest
-	(*AskCaller)(nil),                // 46: scrim.dataplane.v1.AskCaller
-	(*AskAnswer)(nil),                // 47: scrim.dataplane.v1.AskAnswer
-	(*CertificateCheckRequest)(nil),  // 48: scrim.dataplane.v1.CertificateCheckRequest
-	(*CertificateCheckResult)(nil),   // 49: scrim.dataplane.v1.CertificateCheckResult
-	(*StatusRequest)(nil),            // 50: scrim.dataplane.v1.StatusRequest
-	(*StatusResponse)(nil),           // 51: scrim.dataplane.v1.StatusResponse
-	(*RedactionStatus)(nil),          // 52: scrim.dataplane.v1.RedactionStatus
-	(*ToolProxyStatus)(nil),          // 53: scrim.dataplane.v1.ToolProxyStatus
-	(*CaptureRequest)(nil),           // 54: scrim.dataplane.v1.CaptureRequest
-	(*CaptureResult)(nil),            // 55: scrim.dataplane.v1.CaptureResult
-	(*ListenerStatus)(nil),           // 56: scrim.dataplane.v1.ListenerStatus
-	(*MetricsRequest)(nil),           // 57: scrim.dataplane.v1.MetricsRequest
-	(*MetricsResponse)(nil),          // 58: scrim.dataplane.v1.MetricsResponse
-	(*MetricFamily)(nil),             // 59: scrim.dataplane.v1.MetricFamily
-	(*MetricSample)(nil),             // 60: scrim.dataplane.v1.MetricSample
-	(*RedactRequest)(nil),            // 61: scrim.dataplane.v1.RedactRequest
-	(*RedactResponse)(nil),           // 62: scrim.dataplane.v1.RedactResponse
-	nil,                              // 63: scrim.dataplane.v1.ValueEntry.LabelsEntry
-	nil,                              // 64: scrim.dataplane.v1.Event.AttrsEntry
-	nil,                              // 65: scrim.dataplane.v1.PolicyRequest.AgentLabelsEntry
-	nil,                              // 66: scrim.dataplane.v1.PolicyRequest.SecretLabelsEntry
-	nil,                              // 67: scrim.dataplane.v1.ToolProxyStatus.UnsupportedDestinationsEntry
+	(*SessionRoute)(nil),             // 14: scrim.dataplane.v1.SessionRoute
+	(*ClientCertificateTrust)(nil),   // 15: scrim.dataplane.v1.ClientCertificateTrust
+	(*UpstreamProxy)(nil),            // 16: scrim.dataplane.v1.UpstreamProxy
+	(*RedactionScope)(nil),           // 17: scrim.dataplane.v1.RedactionScope
+	(*CaCertificate)(nil),            // 18: scrim.dataplane.v1.CaCertificate
+	(*ToolAlias)(nil),                // 19: scrim.dataplane.v1.ToolAlias
+	(*RestoreSettings)(nil),          // 20: scrim.dataplane.v1.RestoreSettings
+	(*ValueEntry)(nil),               // 21: scrim.dataplane.v1.ValueEntry
+	(*AwsSigV4)(nil),                 // 22: scrim.dataplane.v1.AwsSigV4
+	(*CaptureRule)(nil),              // 23: scrim.dataplane.v1.CaptureRule
+	(*PlaceholderKey)(nil),           // 24: scrim.dataplane.v1.PlaceholderKey
+	(*Policy)(nil),                   // 25: scrim.dataplane.v1.Policy
+	(*TableRule)(nil),                // 26: scrim.dataplane.v1.TableRule
+	(*Clause)(nil),                   // 27: scrim.dataplane.v1.Clause
+	(*Condition)(nil),                // 28: scrim.dataplane.v1.Condition
+	(*PolicyRule)(nil),               // 29: scrim.dataplane.v1.PolicyRule
+	(*Route)(nil),                    // 30: scrim.dataplane.v1.Route
+	(*RouteCredential)(nil),          // 31: scrim.dataplane.v1.RouteCredential
+	(*RouteAuth)(nil),                // 32: scrim.dataplane.v1.RouteAuth
+	(*AwsSigV4Auth)(nil),             // 33: scrim.dataplane.v1.AwsSigV4Auth
+	(*HeaderAuth)(nil),               // 34: scrim.dataplane.v1.HeaderAuth
+	(*GoogleServiceAccountAuth)(nil), // 35: scrim.dataplane.v1.GoogleServiceAccountAuth
+	(*GoogleMetadataAuth)(nil),       // 36: scrim.dataplane.v1.GoogleMetadataAuth
+	(*EntraClientSecretAuth)(nil),    // 37: scrim.dataplane.v1.EntraClientSecretAuth
+	(*RouteChain)(nil),               // 38: scrim.dataplane.v1.RouteChain
+	(*Listener)(nil),                 // 39: scrim.dataplane.v1.Listener
+	(*RedactionSettings)(nil),        // 40: scrim.dataplane.v1.RedactionSettings
+	(*EntropySettings)(nil),          // 41: scrim.dataplane.v1.EntropySettings
+	(*ApplySnapshotResponse)(nil),    // 42: scrim.dataplane.v1.ApplySnapshotResponse
+	(*EventsRequest)(nil),            // 43: scrim.dataplane.v1.EventsRequest
+	(*EventBatch)(nil),               // 44: scrim.dataplane.v1.EventBatch
+	(*Event)(nil),                    // 45: scrim.dataplane.v1.Event
+	(*PolicyRequest)(nil),            // 46: scrim.dataplane.v1.PolicyRequest
+	(*AskRequest)(nil),               // 47: scrim.dataplane.v1.AskRequest
+	(*AskCaller)(nil),                // 48: scrim.dataplane.v1.AskCaller
+	(*AskAnswer)(nil),                // 49: scrim.dataplane.v1.AskAnswer
+	(*CertificateCheckRequest)(nil),  // 50: scrim.dataplane.v1.CertificateCheckRequest
+	(*CertificateCheckResult)(nil),   // 51: scrim.dataplane.v1.CertificateCheckResult
+	(*StatusRequest)(nil),            // 52: scrim.dataplane.v1.StatusRequest
+	(*StatusResponse)(nil),           // 53: scrim.dataplane.v1.StatusResponse
+	(*RedactionStatus)(nil),          // 54: scrim.dataplane.v1.RedactionStatus
+	(*ToolProxyStatus)(nil),          // 55: scrim.dataplane.v1.ToolProxyStatus
+	(*CaptureRequest)(nil),           // 56: scrim.dataplane.v1.CaptureRequest
+	(*CaptureResult)(nil),            // 57: scrim.dataplane.v1.CaptureResult
+	(*ListenerStatus)(nil),           // 58: scrim.dataplane.v1.ListenerStatus
+	(*MetricsRequest)(nil),           // 59: scrim.dataplane.v1.MetricsRequest
+	(*MetricsResponse)(nil),          // 60: scrim.dataplane.v1.MetricsResponse
+	(*MetricFamily)(nil),             // 61: scrim.dataplane.v1.MetricFamily
+	(*MetricSample)(nil),             // 62: scrim.dataplane.v1.MetricSample
+	(*RedactRequest)(nil),            // 63: scrim.dataplane.v1.RedactRequest
+	(*RedactResponse)(nil),           // 64: scrim.dataplane.v1.RedactResponse
+	nil,                              // 65: scrim.dataplane.v1.ValueEntry.LabelsEntry
+	nil,                              // 66: scrim.dataplane.v1.Event.AttrsEntry
+	nil,                              // 67: scrim.dataplane.v1.PolicyRequest.AgentLabelsEntry
+	nil,                              // 68: scrim.dataplane.v1.PolicyRequest.SecretLabelsEntry
+	nil,                              // 69: scrim.dataplane.v1.ToolProxyStatus.UnsupportedDestinationsEntry
 }
 var file_scrim_dataplane_v1_dataplane_proto_depIdxs = []int32{
-	20, // 0: scrim.dataplane.v1.Snapshot.values:type_name -> scrim.dataplane.v1.ValueEntry
-	23, // 1: scrim.dataplane.v1.Snapshot.placeholder_keys:type_name -> scrim.dataplane.v1.PlaceholderKey
-	24, // 2: scrim.dataplane.v1.Snapshot.policy:type_name -> scrim.dataplane.v1.Policy
-	29, // 3: scrim.dataplane.v1.Snapshot.routes:type_name -> scrim.dataplane.v1.Route
-	37, // 4: scrim.dataplane.v1.Snapshot.listeners:type_name -> scrim.dataplane.v1.Listener
-	38, // 5: scrim.dataplane.v1.Snapshot.redaction:type_name -> scrim.dataplane.v1.RedactionSettings
-	22, // 6: scrim.dataplane.v1.Snapshot.capture_rules:type_name -> scrim.dataplane.v1.CaptureRule
-	19, // 7: scrim.dataplane.v1.Snapshot.restore:type_name -> scrim.dataplane.v1.RestoreSettings
-	17, // 8: scrim.dataplane.v1.Snapshot.tool_proxy_ca:type_name -> scrim.dataplane.v1.CaCertificate
-	20, // 9: scrim.dataplane.v1.Snapshot.unavailable:type_name -> scrim.dataplane.v1.ValueEntry
-	16, // 10: scrim.dataplane.v1.Snapshot.redaction_scopes:type_name -> scrim.dataplane.v1.RedactionScope
-	14, // 11: scrim.dataplane.v1.Snapshot.client_certificates:type_name -> scrim.dataplane.v1.ClientCertificateTrust
-	15, // 12: scrim.dataplane.v1.Snapshot.upstream_proxy:type_name -> scrim.dataplane.v1.UpstreamProxy
-	2,  // 13: scrim.dataplane.v1.ToolAlias.role:type_name -> scrim.dataplane.v1.ToolRole
-	1,  // 14: scrim.dataplane.v1.RestoreSettings.display_mode:type_name -> scrim.dataplane.v1.DisplayMode
-	18, // 15: scrim.dataplane.v1.RestoreSettings.tools:type_name -> scrim.dataplane.v1.ToolAlias
-	3,  // 16: scrim.dataplane.v1.ValueEntry.class:type_name -> scrim.dataplane.v1.ValueClass
-	21, // 17: scrim.dataplane.v1.ValueEntry.aws_sigv4:type_name -> scrim.dataplane.v1.AwsSigV4
-	63, // 18: scrim.dataplane.v1.ValueEntry.labels:type_name -> scrim.dataplane.v1.ValueEntry.LabelsEntry
-	28, // 19: scrim.dataplane.v1.Policy.rules:type_name -> scrim.dataplane.v1.PolicyRule
-	4,  // 20: scrim.dataplane.v1.Policy.default_effect:type_name -> scrim.dataplane.v1.Effect
-	25, // 21: scrim.dataplane.v1.Policy.table:type_name -> scrim.dataplane.v1.TableRule
-	4,  // 22: scrim.dataplane.v1.TableRule.effect:type_name -> scrim.dataplane.v1.Effect
-	26, // 23: scrim.dataplane.v1.TableRule.clauses:type_name -> scrim.dataplane.v1.Clause
-	27, // 24: scrim.dataplane.v1.Clause.conditions:type_name -> scrim.dataplane.v1.Condition
-	5,  // 25: scrim.dataplane.v1.Condition.op:type_name -> scrim.dataplane.v1.ConditionOp
-	4,  // 26: scrim.dataplane.v1.PolicyRule.effect:type_name -> scrim.dataplane.v1.Effect
-	36, // 27: scrim.dataplane.v1.Route.chain:type_name -> scrim.dataplane.v1.RouteChain
-	30, // 28: scrim.dataplane.v1.Route.auth:type_name -> scrim.dataplane.v1.RouteAuth
-	31, // 29: scrim.dataplane.v1.RouteAuth.aws_sigv4:type_name -> scrim.dataplane.v1.AwsSigV4Auth
-	32, // 30: scrim.dataplane.v1.RouteAuth.header:type_name -> scrim.dataplane.v1.HeaderAuth
-	33, // 31: scrim.dataplane.v1.RouteAuth.google_service_account:type_name -> scrim.dataplane.v1.GoogleServiceAccountAuth
-	34, // 32: scrim.dataplane.v1.RouteAuth.google_metadata:type_name -> scrim.dataplane.v1.GoogleMetadataAuth
-	35, // 33: scrim.dataplane.v1.RouteAuth.entra_client_secret:type_name -> scrim.dataplane.v1.EntraClientSecretAuth
-	6,  // 34: scrim.dataplane.v1.Listener.kind:type_name -> scrim.dataplane.v1.ListenerKind
-	7,  // 35: scrim.dataplane.v1.RedactionSettings.binary:type_name -> scrim.dataplane.v1.BinaryPolicy
-	39, // 36: scrim.dataplane.v1.RedactionSettings.entropy:type_name -> scrim.dataplane.v1.EntropySettings
-	8,  // 37: scrim.dataplane.v1.RedactionSettings.remote_attachments:type_name -> scrim.dataplane.v1.RemoteAttachments
-	43, // 38: scrim.dataplane.v1.EventBatch.events:type_name -> scrim.dataplane.v1.Event
-	9,  // 39: scrim.dataplane.v1.Event.kind:type_name -> scrim.dataplane.v1.EventKind
-	4,  // 40: scrim.dataplane.v1.Event.effect:type_name -> scrim.dataplane.v1.Effect
-	64, // 41: scrim.dataplane.v1.Event.attrs:type_name -> scrim.dataplane.v1.Event.AttrsEntry
-	65, // 42: scrim.dataplane.v1.PolicyRequest.agent_labels:type_name -> scrim.dataplane.v1.PolicyRequest.AgentLabelsEntry
-	66, // 43: scrim.dataplane.v1.PolicyRequest.secret_labels:type_name -> scrim.dataplane.v1.PolicyRequest.SecretLabelsEntry
-	44, // 44: scrim.dataplane.v1.AskRequest.request:type_name -> scrim.dataplane.v1.PolicyRequest
-	46, // 45: scrim.dataplane.v1.AskRequest.caller:type_name -> scrim.dataplane.v1.AskCaller
-	4,  // 46: scrim.dataplane.v1.AskAnswer.effect:type_name -> scrim.dataplane.v1.Effect
-	56, // 47: scrim.dataplane.v1.StatusResponse.listeners:type_name -> scrim.dataplane.v1.ListenerStatus
-	53, // 48: scrim.dataplane.v1.StatusResponse.tool_proxy:type_name -> scrim.dataplane.v1.ToolProxyStatus
-	52, // 49: scrim.dataplane.v1.StatusResponse.redaction:type_name -> scrim.dataplane.v1.RedactionStatus
-	67, // 50: scrim.dataplane.v1.ToolProxyStatus.unsupported_destinations:type_name -> scrim.dataplane.v1.ToolProxyStatus.UnsupportedDestinationsEntry
-	6,  // 51: scrim.dataplane.v1.ListenerStatus.kind:type_name -> scrim.dataplane.v1.ListenerKind
-	59, // 52: scrim.dataplane.v1.MetricsResponse.families:type_name -> scrim.dataplane.v1.MetricFamily
-	10, // 53: scrim.dataplane.v1.MetricFamily.type:type_name -> scrim.dataplane.v1.MetricType
-	60, // 54: scrim.dataplane.v1.MetricFamily.samples:type_name -> scrim.dataplane.v1.MetricSample
-	11, // 55: scrim.dataplane.v1.DataPlane.Hello:input_type -> scrim.dataplane.v1.HelloRequest
-	13, // 56: scrim.dataplane.v1.DataPlane.ApplySnapshot:input_type -> scrim.dataplane.v1.Snapshot
-	41, // 57: scrim.dataplane.v1.DataPlane.Events:input_type -> scrim.dataplane.v1.EventsRequest
-	47, // 58: scrim.dataplane.v1.DataPlane.Asks:input_type -> scrim.dataplane.v1.AskAnswer
-	50, // 59: scrim.dataplane.v1.DataPlane.Status:input_type -> scrim.dataplane.v1.StatusRequest
-	55, // 60: scrim.dataplane.v1.DataPlane.Captures:input_type -> scrim.dataplane.v1.CaptureResult
-	57, // 61: scrim.dataplane.v1.DataPlane.Metrics:input_type -> scrim.dataplane.v1.MetricsRequest
-	61, // 62: scrim.dataplane.v1.DataPlane.Redact:input_type -> scrim.dataplane.v1.RedactRequest
-	49, // 63: scrim.dataplane.v1.DataPlane.CertificateChecks:input_type -> scrim.dataplane.v1.CertificateCheckResult
-	12, // 64: scrim.dataplane.v1.DataPlane.Hello:output_type -> scrim.dataplane.v1.HelloResponse
-	40, // 65: scrim.dataplane.v1.DataPlane.ApplySnapshot:output_type -> scrim.dataplane.v1.ApplySnapshotResponse
-	42, // 66: scrim.dataplane.v1.DataPlane.Events:output_type -> scrim.dataplane.v1.EventBatch
-	45, // 67: scrim.dataplane.v1.DataPlane.Asks:output_type -> scrim.dataplane.v1.AskRequest
-	51, // 68: scrim.dataplane.v1.DataPlane.Status:output_type -> scrim.dataplane.v1.StatusResponse
-	54, // 69: scrim.dataplane.v1.DataPlane.Captures:output_type -> scrim.dataplane.v1.CaptureRequest
-	58, // 70: scrim.dataplane.v1.DataPlane.Metrics:output_type -> scrim.dataplane.v1.MetricsResponse
-	62, // 71: scrim.dataplane.v1.DataPlane.Redact:output_type -> scrim.dataplane.v1.RedactResponse
-	48, // 72: scrim.dataplane.v1.DataPlane.CertificateChecks:output_type -> scrim.dataplane.v1.CertificateCheckRequest
-	64, // [64:73] is the sub-list for method output_type
-	55, // [55:64] is the sub-list for method input_type
-	55, // [55:55] is the sub-list for extension type_name
-	55, // [55:55] is the sub-list for extension extendee
-	0,  // [0:55] is the sub-list for field type_name
+	21, // 0: scrim.dataplane.v1.Snapshot.values:type_name -> scrim.dataplane.v1.ValueEntry
+	24, // 1: scrim.dataplane.v1.Snapshot.placeholder_keys:type_name -> scrim.dataplane.v1.PlaceholderKey
+	25, // 2: scrim.dataplane.v1.Snapshot.policy:type_name -> scrim.dataplane.v1.Policy
+	30, // 3: scrim.dataplane.v1.Snapshot.routes:type_name -> scrim.dataplane.v1.Route
+	39, // 4: scrim.dataplane.v1.Snapshot.listeners:type_name -> scrim.dataplane.v1.Listener
+	40, // 5: scrim.dataplane.v1.Snapshot.redaction:type_name -> scrim.dataplane.v1.RedactionSettings
+	23, // 6: scrim.dataplane.v1.Snapshot.capture_rules:type_name -> scrim.dataplane.v1.CaptureRule
+	20, // 7: scrim.dataplane.v1.Snapshot.restore:type_name -> scrim.dataplane.v1.RestoreSettings
+	18, // 8: scrim.dataplane.v1.Snapshot.tool_proxy_ca:type_name -> scrim.dataplane.v1.CaCertificate
+	21, // 9: scrim.dataplane.v1.Snapshot.unavailable:type_name -> scrim.dataplane.v1.ValueEntry
+	17, // 10: scrim.dataplane.v1.Snapshot.redaction_scopes:type_name -> scrim.dataplane.v1.RedactionScope
+	15, // 11: scrim.dataplane.v1.Snapshot.client_certificates:type_name -> scrim.dataplane.v1.ClientCertificateTrust
+	16, // 12: scrim.dataplane.v1.Snapshot.upstream_proxy:type_name -> scrim.dataplane.v1.UpstreamProxy
+	14, // 13: scrim.dataplane.v1.Snapshot.sessions:type_name -> scrim.dataplane.v1.SessionRoute
+	38, // 14: scrim.dataplane.v1.SessionRoute.chain:type_name -> scrim.dataplane.v1.RouteChain
+	2,  // 15: scrim.dataplane.v1.ToolAlias.role:type_name -> scrim.dataplane.v1.ToolRole
+	1,  // 16: scrim.dataplane.v1.RestoreSettings.display_mode:type_name -> scrim.dataplane.v1.DisplayMode
+	19, // 17: scrim.dataplane.v1.RestoreSettings.tools:type_name -> scrim.dataplane.v1.ToolAlias
+	3,  // 18: scrim.dataplane.v1.ValueEntry.class:type_name -> scrim.dataplane.v1.ValueClass
+	22, // 19: scrim.dataplane.v1.ValueEntry.aws_sigv4:type_name -> scrim.dataplane.v1.AwsSigV4
+	65, // 20: scrim.dataplane.v1.ValueEntry.labels:type_name -> scrim.dataplane.v1.ValueEntry.LabelsEntry
+	29, // 21: scrim.dataplane.v1.Policy.rules:type_name -> scrim.dataplane.v1.PolicyRule
+	4,  // 22: scrim.dataplane.v1.Policy.default_effect:type_name -> scrim.dataplane.v1.Effect
+	26, // 23: scrim.dataplane.v1.Policy.table:type_name -> scrim.dataplane.v1.TableRule
+	4,  // 24: scrim.dataplane.v1.TableRule.effect:type_name -> scrim.dataplane.v1.Effect
+	27, // 25: scrim.dataplane.v1.TableRule.clauses:type_name -> scrim.dataplane.v1.Clause
+	28, // 26: scrim.dataplane.v1.Clause.conditions:type_name -> scrim.dataplane.v1.Condition
+	5,  // 27: scrim.dataplane.v1.Condition.op:type_name -> scrim.dataplane.v1.ConditionOp
+	4,  // 28: scrim.dataplane.v1.PolicyRule.effect:type_name -> scrim.dataplane.v1.Effect
+	38, // 29: scrim.dataplane.v1.Route.chain:type_name -> scrim.dataplane.v1.RouteChain
+	32, // 30: scrim.dataplane.v1.Route.auth:type_name -> scrim.dataplane.v1.RouteAuth
+	31, // 31: scrim.dataplane.v1.Route.credentials:type_name -> scrim.dataplane.v1.RouteCredential
+	33, // 32: scrim.dataplane.v1.RouteAuth.aws_sigv4:type_name -> scrim.dataplane.v1.AwsSigV4Auth
+	34, // 33: scrim.dataplane.v1.RouteAuth.header:type_name -> scrim.dataplane.v1.HeaderAuth
+	35, // 34: scrim.dataplane.v1.RouteAuth.google_service_account:type_name -> scrim.dataplane.v1.GoogleServiceAccountAuth
+	36, // 35: scrim.dataplane.v1.RouteAuth.google_metadata:type_name -> scrim.dataplane.v1.GoogleMetadataAuth
+	37, // 36: scrim.dataplane.v1.RouteAuth.entra_client_secret:type_name -> scrim.dataplane.v1.EntraClientSecretAuth
+	6,  // 37: scrim.dataplane.v1.Listener.kind:type_name -> scrim.dataplane.v1.ListenerKind
+	7,  // 38: scrim.dataplane.v1.RedactionSettings.binary:type_name -> scrim.dataplane.v1.BinaryPolicy
+	41, // 39: scrim.dataplane.v1.RedactionSettings.entropy:type_name -> scrim.dataplane.v1.EntropySettings
+	8,  // 40: scrim.dataplane.v1.RedactionSettings.remote_attachments:type_name -> scrim.dataplane.v1.RemoteAttachments
+	45, // 41: scrim.dataplane.v1.EventBatch.events:type_name -> scrim.dataplane.v1.Event
+	9,  // 42: scrim.dataplane.v1.Event.kind:type_name -> scrim.dataplane.v1.EventKind
+	4,  // 43: scrim.dataplane.v1.Event.effect:type_name -> scrim.dataplane.v1.Effect
+	66, // 44: scrim.dataplane.v1.Event.attrs:type_name -> scrim.dataplane.v1.Event.AttrsEntry
+	67, // 45: scrim.dataplane.v1.PolicyRequest.agent_labels:type_name -> scrim.dataplane.v1.PolicyRequest.AgentLabelsEntry
+	68, // 46: scrim.dataplane.v1.PolicyRequest.secret_labels:type_name -> scrim.dataplane.v1.PolicyRequest.SecretLabelsEntry
+	46, // 47: scrim.dataplane.v1.AskRequest.request:type_name -> scrim.dataplane.v1.PolicyRequest
+	48, // 48: scrim.dataplane.v1.AskRequest.caller:type_name -> scrim.dataplane.v1.AskCaller
+	4,  // 49: scrim.dataplane.v1.AskAnswer.effect:type_name -> scrim.dataplane.v1.Effect
+	58, // 50: scrim.dataplane.v1.StatusResponse.listeners:type_name -> scrim.dataplane.v1.ListenerStatus
+	55, // 51: scrim.dataplane.v1.StatusResponse.tool_proxy:type_name -> scrim.dataplane.v1.ToolProxyStatus
+	54, // 52: scrim.dataplane.v1.StatusResponse.redaction:type_name -> scrim.dataplane.v1.RedactionStatus
+	69, // 53: scrim.dataplane.v1.ToolProxyStatus.unsupported_destinations:type_name -> scrim.dataplane.v1.ToolProxyStatus.UnsupportedDestinationsEntry
+	6,  // 54: scrim.dataplane.v1.ListenerStatus.kind:type_name -> scrim.dataplane.v1.ListenerKind
+	61, // 55: scrim.dataplane.v1.MetricsResponse.families:type_name -> scrim.dataplane.v1.MetricFamily
+	10, // 56: scrim.dataplane.v1.MetricFamily.type:type_name -> scrim.dataplane.v1.MetricType
+	62, // 57: scrim.dataplane.v1.MetricFamily.samples:type_name -> scrim.dataplane.v1.MetricSample
+	11, // 58: scrim.dataplane.v1.DataPlane.Hello:input_type -> scrim.dataplane.v1.HelloRequest
+	13, // 59: scrim.dataplane.v1.DataPlane.ApplySnapshot:input_type -> scrim.dataplane.v1.Snapshot
+	43, // 60: scrim.dataplane.v1.DataPlane.Events:input_type -> scrim.dataplane.v1.EventsRequest
+	49, // 61: scrim.dataplane.v1.DataPlane.Asks:input_type -> scrim.dataplane.v1.AskAnswer
+	52, // 62: scrim.dataplane.v1.DataPlane.Status:input_type -> scrim.dataplane.v1.StatusRequest
+	57, // 63: scrim.dataplane.v1.DataPlane.Captures:input_type -> scrim.dataplane.v1.CaptureResult
+	59, // 64: scrim.dataplane.v1.DataPlane.Metrics:input_type -> scrim.dataplane.v1.MetricsRequest
+	63, // 65: scrim.dataplane.v1.DataPlane.Redact:input_type -> scrim.dataplane.v1.RedactRequest
+	51, // 66: scrim.dataplane.v1.DataPlane.CertificateChecks:input_type -> scrim.dataplane.v1.CertificateCheckResult
+	12, // 67: scrim.dataplane.v1.DataPlane.Hello:output_type -> scrim.dataplane.v1.HelloResponse
+	42, // 68: scrim.dataplane.v1.DataPlane.ApplySnapshot:output_type -> scrim.dataplane.v1.ApplySnapshotResponse
+	44, // 69: scrim.dataplane.v1.DataPlane.Events:output_type -> scrim.dataplane.v1.EventBatch
+	47, // 70: scrim.dataplane.v1.DataPlane.Asks:output_type -> scrim.dataplane.v1.AskRequest
+	53, // 71: scrim.dataplane.v1.DataPlane.Status:output_type -> scrim.dataplane.v1.StatusResponse
+	56, // 72: scrim.dataplane.v1.DataPlane.Captures:output_type -> scrim.dataplane.v1.CaptureRequest
+	60, // 73: scrim.dataplane.v1.DataPlane.Metrics:output_type -> scrim.dataplane.v1.MetricsResponse
+	64, // 74: scrim.dataplane.v1.DataPlane.Redact:output_type -> scrim.dataplane.v1.RedactResponse
+	50, // 75: scrim.dataplane.v1.DataPlane.CertificateChecks:output_type -> scrim.dataplane.v1.CertificateCheckRequest
+	67, // [67:76] is the sub-list for method output_type
+	58, // [58:67] is the sub-list for method input_type
+	58, // [58:58] is the sub-list for extension type_name
+	58, // [58:58] is the sub-list for extension extendee
+	0,  // [0:58] is the sub-list for field type_name
 }
 
 func init() { file_scrim_dataplane_v1_dataplane_proto_init() }
@@ -6072,7 +6242,7 @@ func file_scrim_dataplane_v1_dataplane_proto_init() {
 	if File_scrim_dataplane_v1_dataplane_proto != nil {
 		return
 	}
-	file_scrim_dataplane_v1_dataplane_proto_msgTypes[19].OneofWrappers = []any{
+	file_scrim_dataplane_v1_dataplane_proto_msgTypes[21].OneofWrappers = []any{
 		(*RouteAuth_AwsSigv4)(nil),
 		(*RouteAuth_Header)(nil),
 		(*RouteAuth_GoogleServiceAccount)(nil),
@@ -6085,7 +6255,7 @@ func file_scrim_dataplane_v1_dataplane_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_scrim_dataplane_v1_dataplane_proto_rawDesc), len(file_scrim_dataplane_v1_dataplane_proto_rawDesc)),
 			NumEnums:      11,
-			NumMessages:   57,
+			NumMessages:   59,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

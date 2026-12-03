@@ -16,6 +16,7 @@ import (
 	"github.com/heliopsy/scrim/internal/fsview"
 	"github.com/heliopsy/scrim/internal/localapi"
 	"github.com/heliopsy/scrim/internal/profiles"
+	"github.com/heliopsy/scrim/internal/providercred"
 	"github.com/heliopsy/scrim/internal/secret"
 )
 
@@ -167,6 +168,10 @@ type Input struct {
 	// SSHAgent points SSH_AUTH_SOCK at scrim's ssh-agent in the session
 	// directory (run.ssh-agent).
 	SSHAgent bool
+	// CredentialEnv names variables the provider credentials scrim holds
+	// are read from (env: references of proxy.credentials.<kind>); they are
+	// removed from the agent's environment.
+	CredentialEnv []string
 }
 
 type builder struct {
@@ -288,6 +293,7 @@ func Build(in Input) (*Plan, error) {
 	}
 
 	b.proxy()
+	b.credentials()
 
 	if p.Apply != nil {
 		if err := p.Apply(b); err != nil {
@@ -460,6 +466,39 @@ func (b *builder) sshAgent() {
 	b.unsetVar("SSH_AGENT_PID")
 }
 
+// credentialMarker stands for the placeholder of a provider credential kind
+// in a variable's template; Environ derives it from the session token.
+func credentialMarker(kind string) string { return "<credential-placeholder:" + kind + ">" }
+
+// credentials gives the agent a placeholder for every provider credential
+// scrim holds (proxy.credentials.<kind>), in the variables the provider's
+// clients read its key from, and removes the inherited variables that would
+// be sent instead. The placeholder is derived from the session token, so it
+// is set when the agent starts and never printed. The real key is in none of
+// them: the LLM proxy puts it in place of the placeholder on the way out.
+func (b *builder) credentials() {
+	for _, v := range b.in.CredentialEnv {
+		b.unsetVar(v)
+	}
+	if !b.in.Token {
+		return
+	}
+	for _, name := range b.in.Endpoints.Credentials {
+		k, ok := providercred.Lookup(name)
+		if !ok {
+			// A kind of a newer scrim: its agents keep their own key.
+			continue
+		}
+		for _, v := range k.Clear {
+			b.unsetVar(v)
+		}
+		for _, v := range k.Env {
+			b.setWithToken(v, credentialMarker(name), "<"+name+" placeholder>",
+				"placeholder for the "+name+" credential scrim holds; its LLM proxy sends the real one to the provider")
+		}
+	}
+}
+
 func (b *builder) placeholders() {
 	for _, ph := range b.in.Placeholders {
 		if _, taken := b.set[ph]; taken || (b.in.Reserved != nil && b.in.Reserved(ph)) {
@@ -591,10 +630,22 @@ func (p *Plan) Environ(inherited []string, token secret.Value) ([]string, error)
 			if v.template == "" {
 				out = append(out, v.Name+"="+string(t))
 			} else {
-				out = append(out, v.Name+"="+strings.ReplaceAll(v.template, TokenMarker, string(t)))
+				out = append(out, v.Name+"="+expandToken(v.template, t))
 			}
 			return nil
 		})
 	}
 	return out, nil
+}
+
+// expandToken puts the session token, and the credential placeholders
+// derived from it, in place of their markers in template.
+func expandToken(template string, token []byte) string {
+	out := strings.ReplaceAll(template, TokenMarker, string(token))
+	for _, k := range providercred.Kinds {
+		if m := credentialMarker(k.Name); strings.Contains(out, m) {
+			out = strings.ReplaceAll(out, m, k.Placeholder(token))
+		}
+	}
+	return out
 }

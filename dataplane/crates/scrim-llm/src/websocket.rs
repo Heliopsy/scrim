@@ -66,11 +66,12 @@ use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 use tokio_tungstenite::tungstenite::{Error as WsError, Message, Utf8Bytes};
 
 use crate::audit::{AuditEvent, AuditSink, RefusalReason};
-use crate::auth::{AGENT_AUTH_HEADERS, RouteAuth};
+use crate::auth::AGENT_AUTH_HEADERS;
 use crate::body::{BoxError, ProxyBody, Restoring, full};
 use crate::capture::Capture;
 use crate::codec::{self, Api, Plan, PlanError, StreamCodec, StreamLimits};
-use crate::config::{Limits, OnUnavailable, Provider};
+use crate::config::{ChainConfig, Limits, OnUnavailable, Provider};
+use crate::credential::Credentials;
 use crate::engine::{Snapshot, SnapshotCell};
 use crate::error::Refusal;
 use crate::json::Doc;
@@ -311,7 +312,7 @@ impl Proxy {
             Ok(s) => s,
             Err(r) => return self.refuse(Some(route), api, &r),
         };
-        if let Some(Err(r)) = route.auth.as_deref().map(RouteAuth::check) {
+        if let Err(r) = crate::proxy::credentials_loaded(&snap, route, &parts.headers) {
             return self.refuse(Some(route), api, &r);
         }
         let Some(client_key) = parts.headers.get(header::SEC_WEBSOCKET_KEY).cloned() else {
@@ -342,6 +343,8 @@ impl Proxy {
         let (dialed, uri, chain_skipped) = match self
             .dial_route(
                 route,
+                snap.chain.pick(route),
+                snap.credentials.as_deref(),
                 &head.path,
                 head.query.as_deref(),
                 &headers,
@@ -389,9 +392,12 @@ impl Proxy {
 
     /// Opens the provider WebSocket for `route`: through the chained upstream first when one is
     /// configured, as HTTP requests are sent.
+    #[allow(clippy::too_many_arguments)]
     async fn dial_route(
         &self,
         route: &Route,
+        chain: Option<&(ChainConfig, http::Uri)>,
+        creds: Option<&Credentials>,
         path: &str,
         query: Option<&str>,
         headers: &HeaderMap,
@@ -404,8 +410,8 @@ impl Proxy {
                 "websocket handshake failed",
             )
         };
-        let Some((chain, base)) = &route.chain else {
-            return match self.dial(route, direct.clone(), headers, rm).await {
+        let Some((chain, base)) = chain else {
+            return match self.dial(route, creds, direct.clone(), headers, rm).await {
                 Ok(d) => Ok((d, direct, false)),
                 Err(DialError::Refused(r)) => Err(r),
                 Err(DialError::Connect) => {
@@ -415,11 +421,11 @@ impl Proxy {
             };
         };
         let via = Route::target(base, path, query);
-        match self.dial(route, via.clone(), headers, rm).await {
+        match self.dial(route, creds, via.clone(), headers, rm).await {
             Ok(d) => Ok((d, via, false)),
             Err(DialError::Connect) if chain.on_unavailable == OnUnavailable::Direct => {
                 tracing::warn!(route = %route.name, "chained upstream unavailable, opening the websocket directly to the provider");
-                match self.dial(route, direct.clone(), headers, rm).await {
+                match self.dial(route, creds, direct.clone(), headers, rm).await {
                     Ok(d) => Ok((d, direct, true)),
                     Err(DialError::Refused(r)) => Err(r),
                     Err(DialError::Connect) => {
@@ -438,6 +444,7 @@ impl Proxy {
     async fn dial(
         &self,
         route: &Route,
+        creds: Option<&Credentials>,
         uri: http::Uri,
         headers: &HeaderMap,
         rm: Option<&RouteMetrics>,
@@ -479,6 +486,10 @@ impl Proxy {
             )
             .map_err(DialError::Refused)?;
             up = Request::from_parts(parts, body);
+        }
+        if let Some(c) = creds {
+            c.apply(&route.name, up.headers_mut())
+                .map_err(DialError::Refused)?;
         }
         if let Some(cap) = &self.capture {
             let shown = mask_query(up.uri(), route.provider.query_credentials());

@@ -198,7 +198,7 @@ func toRow(s identity.Session) state.Session {
 		ID: s.ID, Agent: agentOf(s), Name: s.Name, TokenHash: hex.EncodeToString(s.Hash),
 		UID: s.UID, RootPID: s.Root.PID, RootPPID: s.Root.PPID, RootStart: s.Root.Start, Scopes: scopes,
 		CreatedAt: s.CreatedAt, ExpiresAt: s.ExpiresAt, EndedAt: s.RevokedAt, EndReason: s.RevokeReason,
-		Labels: maps.Clone(s.Labels),
+		Labels: maps.Clone(s.Labels), Chain: s.Chain,
 	}
 }
 
@@ -215,6 +215,6 @@ func fromRow(r state.Session) (identity.Session, error) {
 	return identity.Session{
 		ID: r.ID, Agent: r.Agent.ID, Name: r.Name, Hash: hash, UID: r.UID,
 		Root: identity.Proc{PID: r.RootPID, PPID: r.RootPPID, Start: r.RootStart}, Scopes: scopes, Labels: r.Labels,
-		CreatedAt: r.CreatedAt, ExpiresAt: r.ExpiresAt, RevokedAt: r.EndedAt, RevokeReason: r.EndReason,
+		CreatedAt: r.CreatedAt, ExpiresAt: r.ExpiresAt, RevokedAt: r.EndedAt, RevokeReason: r.EndReason, Chain: r.Chain,
 	}, nil
 }

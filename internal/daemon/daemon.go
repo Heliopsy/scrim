@@ -167,6 +167,10 @@ type Info struct {
 	// upstream proxy's URL (never its credentials) or "direct". Empty from a
 	// daemon that predates the setting.
 	UpstreamProxy string `json:"upstream_proxy,omitempty"`
+	// Credentials are the kinds of provider credential the daemon holds for
+	// agents (proxy.credentials.<kind>); `scrim run` gives the agent a
+	// placeholder for each. Kinds only, never values.
+	Credentials []string `json:"credentials,omitempty"`
 }
 
 // DataPlaneInfo summarises the data plane's status. Counts and references,
@@ -482,6 +486,7 @@ func Start(ctx context.Context, o Options) (_ *Daemon, err error) {
 		d.builder.RedactionScopes = redactionScopes(d.scopes, d.tokens.sessionsByAgent)
 		warnLimitedRedaction(log, access, governed)
 	}
+	d.builder.Sessions = d.tokens.sessionRoutes
 
 	a.SnapshotSource = d.builder.Build
 	d.sup, err = a.DataPlane()
@@ -515,6 +520,12 @@ func Start(ctx context.Context, o Options) (_ *Daemon, err error) {
 		notices = logw
 	}
 	d.runtime, err = agentapi.New(a, agentapi.Options{Stderr: notices, Placeholders: placeholders{d.builder}, OnMint: d.tokens.add,
+		CheckChain: func(url string) error {
+			if !ChainAllowedURL(a.Config.Current(), url) {
+				return fmt.Errorf("%s is neither proxy.chain.url nor in proxy.chain.allowed", url)
+			}
+			return nil
+		},
 		OnKubeToken: d.kubeTokens.addKube, CertTrust: certTrust})
 	if err != nil {
 		return nil, err
@@ -1124,6 +1135,7 @@ func (d *Daemon) Info() Info {
 	in.Stores = d.storeStatus()
 	in.AuditSinks = status.FromFanout(d.app.AuditSinks.Status())
 	in.UpstreamProxy = upstreamProxyName(d.app.Config.Current())
+	in.Credentials = CredentialKinds(d.app.Config.Current())
 	for k, v := range rep.Checks {
 		if v != "ok" {
 			if in.Problems == nil {
@@ -1152,7 +1164,7 @@ func upstreamProxyName(cfg *config.Config) string {
 func (d *Daemon) agentEndpoints() localapi.Endpoints {
 	in := d.Info()
 	ep := localapi.Endpoints{Ready: in.Ready, Problems: in.Problems, BaseURL: in.Addrs.BaseURL,
-		ForwardProxy: in.Addrs.ForwardProxy, Bypass: in.Bypass, UpstreamProxy: in.UpstreamProxy}
+		ForwardProxy: in.Addrs.ForwardProxy, Bypass: in.Bypass, UpstreamProxy: in.UpstreamProxy, Credentials: in.Credentials}
 	if d.trust != nil {
 		ep.CAPEM = d.trust()
 	}

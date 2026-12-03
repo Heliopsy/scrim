@@ -91,6 +91,14 @@ func newSessionWith(t *testing.T, bin harness.Binaries, responder fp.Responder,
 func newSessionRules(t *testing.T, bin harness.Binaries, responder fp.Responder,
 	extra func(secrets map[string]string, fake *fp.Server) string, rules string) *session {
 	t.Helper()
+	return newSessionProxy(t, bin, responder, extra, rules, "")
+}
+
+// newSessionProxy is newSessionRules with YAML added to the proxy block
+// (harness.Options.Proxy).
+func newSessionProxy(t *testing.T, bin harness.Binaries, responder fp.Responder,
+	extra func(secrets map[string]string, fake *fp.Server) string, rules, proxy string) *session {
+	t.Helper()
 	s := &session{}
 	harness.LookPath(t, "git")
 	harness.LookPath(t, "curl")
@@ -143,6 +151,7 @@ rules:
     when: op == "mcp.tool" && tool.name == "secrets_list" && agent.kind == "session"
 ` + rules,
 		Extra: cfgExtra,
+		Proxy: proxy,
 	})
 
 	// A project with secrets where agents find them.

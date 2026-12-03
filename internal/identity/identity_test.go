@@ -473,6 +473,34 @@ func TestMintRefusals(t *testing.T) {
 	}
 }
 
+// TestMintChain: a session's chain is fixed at mint. The configured chain and
+// none are always allowed; a URL only when the daemon's check passes, and
+// none without a check.
+func TestMintChain(t *testing.T) {
+	ctx := context.Background()
+	who := peerID("dev", 1000, 200)
+	plain, _ := newManager(t, machine())
+	if _, err := plain.Mint(ctx, who, MintRequest{Chain: "http://127.0.0.1:8787"}); !errors.Is(err, ErrMintRefused) {
+		t.Errorf("chain without a check: %v", err)
+	}
+	mgr := NewManager(NewMemorySessions(), ManagerOptions{Procs: machine(), CheckChain: func(u string) error {
+		if u != "http://127.0.0.1:8787" {
+			return errors.New("not allowed")
+		}
+		return nil
+	}})
+	for _, c := range []string{"", ChainNone, "http://127.0.0.1:8787"} {
+		m, err := mgr.Mint(ctx, who, MintRequest{Chain: c})
+		if err != nil || m.Session.Chain != c {
+			t.Errorf("chain %q: %+v, %v", c, m.Session, err)
+		}
+		m.Token.Wipe()
+	}
+	if _, err := mgr.Mint(ctx, who, MintRequest{Chain: "http://attacker.example"}); !errors.Is(err, ErrMintRefused) {
+		t.Errorf("chain not allowed: %v", err)
+	}
+}
+
 func TestSweepRevokesSessionsWhoseRootExited(t *testing.T) {
 	procs := machine()
 	mgr, _ := newManager(t, procs)

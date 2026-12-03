@@ -66,11 +66,15 @@ type ManagerOptions struct {
 	// and must wipe. The daemon adds it to the redaction set, so a token
 	// an agent echoes never reaches a model provider.
 	OnMint func(s Session, token secret.Value)
+	// CheckChain says whether a session may choose the chained upstream
+	// url. Without it no session may choose one.
+	CheckChain func(url string) error
 }
 
 // Manager mints, verifies and revokes session tokens.
 type Manager struct {
 	onMint     func(Session, secret.Value)
+	checkChain func(string) error
 	store      SessionStore
 	procs      ProcInfo
 	now        func() time.Time
@@ -82,7 +86,7 @@ type Manager struct {
 // NewManager returns a Manager over store.
 func NewManager(store SessionStore, o ManagerOptions) *Manager {
 	m := &Manager{store: store, procs: o.Procs, now: o.Now, rand: o.Rand,
-		defaultTTL: o.DefaultTTL, maxTTL: o.MaxTTL, onMint: o.OnMint}
+		defaultTTL: o.DefaultTTL, maxTTL: o.MaxTTL, onMint: o.OnMint, checkChain: o.CheckChain}
 	if m.procs == nil {
 		m.procs = OSProcs{}
 	}
@@ -111,6 +115,10 @@ type MintRequest struct {
 	// Scopes narrow the session below the minter's. Empty takes the minter's
 	// agent scopes.
 	Scopes []Scope
+	// Chain picks the chained upstream of the session's provider requests:
+	// empty for the configured one, [ChainNone] for none, else a URL the
+	// daemon allows. Fixed for the session's life.
+	Chain string
 }
 
 // Minted is a new session and its token. The token is shown to the minter
@@ -141,6 +149,9 @@ func (m *Manager) Mint(ctx context.Context, minter Identity, req MintRequest) (M
 	if err != nil {
 		return Minted{}, err
 	}
+	if err := m.chain(req.Chain); err != nil {
+		return Minted{}, err
+	}
 	ttl := req.TTL
 	if ttl <= 0 {
 		ttl = m.defaultTTL
@@ -155,7 +166,7 @@ func (m *Manager) Mint(ctx context.Context, minter Identity, req MintRequest) (M
 	s := Session{
 		ID: id, Agent: minter.Agent, Name: req.Name, Hash: hash,
 		UID: minter.Peer.UID, Root: root, Scopes: scopes,
-		Labels: maps.Clone(minter.Labels), CreatedAt: now, ExpiresAt: now.Add(ttl),
+		Labels: maps.Clone(minter.Labels), CreatedAt: now, ExpiresAt: now.Add(ttl), Chain: req.Chain,
 	}
 	if err := m.store.CreateSession(ctx, s); err != nil {
 		tok.Wipe()
@@ -167,6 +178,22 @@ func (m *Manager) Mint(ctx context.Context, minter Identity, req MintRequest) (M
 		m.onMint(s, cp)
 	}
 	return Minted{Token: tok, Session: s}, nil
+}
+
+// chain checks a session's chain choice. The configured chain and no chain
+// are always allowed; any other must pass CheckChain, so a minter cannot
+// point a session's provider traffic at a host the daemon does not allow.
+func (m *Manager) chain(c string) error {
+	if c == "" || c == ChainNone {
+		return nil
+	}
+	if m.checkChain == nil {
+		return fmt.Errorf("%w: this scrim lets no session choose a chained upstream", ErrMintRefused)
+	}
+	if err := m.checkChain(c); err != nil {
+		return fmt.Errorf("%w: chained upstream: %w", ErrMintRefused, err)
+	}
+	return nil
 }
 
 // narrow returns the requested scopes, refusing any the minter lacks and the

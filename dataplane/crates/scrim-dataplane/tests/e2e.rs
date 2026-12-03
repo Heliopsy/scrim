@@ -731,6 +731,7 @@ fn snapshot(
             path_prefix: "/anthropic".into(),
             chain: None,
             auth: None,
+            credentials: vec![],
         }],
         listeners: vec![
             listener("base", v1::ListenerKind::BaseUrl, "127.0.0.1:0"),

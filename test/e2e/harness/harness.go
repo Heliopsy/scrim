@@ -258,6 +258,10 @@ type Options struct {
 	Upstream string
 	// Chain is proxy.chain.url, empty for none.
 	Chain string
+	// ChainAllowed is proxy.chain.allowed.
+	ChainAllowed []string
+	// Proxy is YAML appended to the proxy block, indented by two spaces.
+	Proxy string
 	// UpstreamCA is trusted by the data plane for upstream TLS.
 	UpstreamCA []byte
 	// Capture turns capture mode on into Dir/capture.
@@ -395,9 +399,11 @@ dataplane:
 // proxyExtra is the chain and capture part of the proxy block.
 func proxyExtra(dir string, o Options) string {
 	var s string
-	if o.Chain != "" {
-		s += fmt.Sprintf("  chain: {url: %q}\n", o.Chain)
+	if o.Chain != "" || len(o.ChainAllowed) > 0 {
+		allowed, _ := json.Marshal(append([]string{}, o.ChainAllowed...))
+		s += fmt.Sprintf("  chain: {url: %q, allowed: %s}\n", o.Chain, allowed)
 	}
+	s += o.Proxy
 	if o.Capture {
 		s += fmt.Sprintf("  capture: {dir: %s/capture}\n", dir)
 	}

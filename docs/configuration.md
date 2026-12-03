@@ -508,8 +508,13 @@ is out of date.
 | [`profile`](#profile) | string | `local` | hot |
 | [`proxy.capture.dir`](#proxycapturedir) | string | `""` | restart required |
 | [`proxy.capture.retention`](#proxycaptureretention) | duration | `168h0m0s` | restart required |
+| [`proxy.chain.allowed`](#proxychainallowed) | list | `[]` | hot |
 | [`proxy.chain.on-unavailable`](#proxychainon-unavailable) | string | `fail` | hot |
 | [`proxy.chain.url`](#proxychainurl) | string | `""` | hot |
+| [`proxy.credentials.anthropic-api-key`](#proxycredentialsanthropic-api-key) | secret-ref | empty | hot |
+| [`proxy.credentials.anthropic-oauth`](#proxycredentialsanthropic-oauth) | secret-ref | empty | hot |
+| [`proxy.credentials.gemini-api-key`](#proxycredentialsgemini-api-key) | secret-ref | empty | hot |
+| [`proxy.credentials.openai-api-key`](#proxycredentialsopenai-api-key) | secret-ref | empty | hot |
 | [`proxy.forward-listen`](#proxyforward-listen) | string | `127.0.0.1:9791` | restart required |
 | [`proxy.forward-tls-listen`](#proxyforward-tls-listen) | string | `""` | restart required |
 | [`proxy.listen`](#proxylisten) | string | `127.0.0.1:9790` | restart required |
@@ -559,6 +564,7 @@ is out of date.
 | [`restore.builtin-tools`](#restorebuiltin-tools) | bool | `true` | hot |
 | [`restore.display-mode`](#restoredisplay-mode) | string | `values` | hot |
 | [`run.allow-unredacted-start`](#runallow-unredacted-start) | bool | `false` | hot |
+| [`run.chain`](#runchain) | string | `""` | hot |
 | [`run.fs-view`](#runfs-view) | string | `auto` | hot |
 | [`run.fs-view-allow-readable-own-files`](#runfs-view-allow-readable-own-files) | bool | `false` | hot |
 | [`run.fs-view-hide`](#runfs-view-hide) | list | `[".ssh/id_*","!.ssh/id_*.pub"]` | hot |
@@ -2688,6 +2694,18 @@ Captured files older than this are deleted.
 | Flag | none |
 | Reload | restart required |
 
+#### `proxy.chain.allowed`
+
+Chained upstreams a `scrim run` session may choose instead of proxy.chain.url (scrim run --chain, run.chain). A session may also choose proxy.chain.url itself or no chain (--no-chain). The choice is fixed when the session is minted; a URL in neither setting is refused, so an agent cannot send its own traffic to a host of its choosing.
+
+| | |
+|---|---|
+| Type | list of strings (env: JSON array or comma-separated, `\,` for a comma) |
+| Default | `[]` |
+| Environment | `SCRIM_PROXY_CHAIN_ALLOWED` |
+| Flag | none |
+| Reload | hot |
+
 #### `proxy.chain.on-unavailable`
 
 When the chained upstream cannot be reached: fail refuses the request, direct sends the already redacted request to the provider and audits the skip.
@@ -2710,6 +2728,54 @@ Base URL of a chained upstream (for example a context compression proxy) that re
 | Type | string |
 | Default | `""` |
 | Environment | `SCRIM_PROXY_CHAIN_URL` |
+| Flag | none |
+| Reload | hot |
+
+#### `proxy.credentials.anthropic-api-key`
+
+Reference (env:, file:, cred: or a store reference) to an Anthropic API key, sent as x-api-key; agents get a placeholder in ANTHROPIC_API_KEY. scrim run gives the agent a placeholder derived from its session token instead of the value, and the LLM proxy puts the value in place of the placeholder on the way out (to the provider, or to the chained upstream). The value is never in the agent's environment or files. A request with any other key passes through unchanged.
+
+| | |
+|---|---|
+| Type | secret reference (`env:`, `file:`, `cred:` or a store reference; literals rejected) |
+| Default | empty |
+| Environment | `SCRIM_PROXY_CREDENTIALS_ANTHROPIC_API_KEY` |
+| Flag | none |
+| Reload | hot |
+
+#### `proxy.credentials.anthropic-oauth`
+
+Reference (env:, file:, cred: or a store reference) to a Claude OAuth token from `claude setup-token`, sent as Authorization: Bearer; agents get a placeholder in CLAUDE_CODE_OAUTH_TOKEN. Claude Code's subscription login in ~/.claude/.credentials.json refreshes its tokens and cannot be held this way. scrim run gives the agent a placeholder derived from its session token instead of the value, and the LLM proxy puts the value in place of the placeholder on the way out (to the provider, or to the chained upstream). The value is never in the agent's environment or files. A request with any other key passes through unchanged.
+
+| | |
+|---|---|
+| Type | secret reference (`env:`, `file:`, `cred:` or a store reference; literals rejected) |
+| Default | empty |
+| Environment | `SCRIM_PROXY_CREDENTIALS_ANTHROPIC_OAUTH` |
+| Flag | none |
+| Reload | hot |
+
+#### `proxy.credentials.gemini-api-key`
+
+Reference (env:, file:, cred: or a store reference) to a Gemini API key, sent as x-goog-api-key; agents get a placeholder in GEMINI_API_KEY, GOOGLE_API_KEY and GOOGLE_GENERATIVE_AI_API_KEY. scrim run gives the agent a placeholder derived from its session token instead of the value, and the LLM proxy puts the value in place of the placeholder on the way out (to the provider, or to the chained upstream). The value is never in the agent's environment or files. A request with any other key passes through unchanged.
+
+| | |
+|---|---|
+| Type | secret reference (`env:`, `file:`, `cred:` or a store reference; literals rejected) |
+| Default | empty |
+| Environment | `SCRIM_PROXY_CREDENTIALS_GEMINI_API_KEY` |
+| Flag | none |
+| Reload | hot |
+
+#### `proxy.credentials.openai-api-key`
+
+Reference (env:, file:, cred: or a store reference) to an OpenAI API key, sent as Authorization: Bearer; agents get a placeholder in OPENAI_API_KEY and CODEX_API_KEY. scrim run gives the agent a placeholder derived from its session token instead of the value, and the LLM proxy puts the value in place of the placeholder on the way out (to the provider, or to the chained upstream). The value is never in the agent's environment or files. A request with any other key passes through unchanged.
+
+| | |
+|---|---|
+| Type | secret reference (`env:`, `file:`, `cred:` or a store reference; literals rejected) |
+| Default | empty |
+| Environment | `SCRIM_PROXY_CREDENTIALS_OPENAI_API_KEY` |
 | Flag | none |
 | Reload | hot |
 
@@ -3323,6 +3389,18 @@ Start the agent anyway when scrim cannot start, its data plane is not ready or n
 | Flag | `--run-allow-unredacted-start` |
 | Reload | hot |
 | Weakening | **yes**: logged at start-up and on reload while active, listed in `scrim status` |
+
+#### `run.chain`
+
+The chained upstream (for example caveman) of the session's provider requests: empty for scrim's proxy.chain.url, none for no chain, or a URL scrim allows (proxy.chain.url or proxy.chain.allowed). scrim run --chain URL and --no-chain set it. The choice is fixed when the session is minted and redaction stays before the chain.
+
+| | |
+|---|---|
+| Type | string |
+| Default | `""` |
+| Environment | `SCRIM_RUN_CHAIN` |
+| Flag | none |
+| Reload | hot |
 
 #### `run.fs-view`
 

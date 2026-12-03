@@ -130,6 +130,8 @@ impl CoreEngine {
             remote: RemotePolicy::default(),
             routes: None,
             gate: None,
+            chain: crate::engine::ChainChoice::Route,
+            credentials: None,
         }
     }
 }

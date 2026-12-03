@@ -45,6 +45,7 @@ name could be read as a flag. `scrim run` flags go before it:
 | `--print-env` | Print what would be set and exit. Mints no session and writes no session files; when no scrim is running it starts one for the command, as a run would. `-o json` for JSON. |
 | `--name NAME` | Session name shown in `scrim api whoami` and audit (default: the command name). |
 | `--ttl 2h` | Session token lifetime (default `session.ttl`). The session ends earlier when the agent exits. |
+| `--chain URL`, `--no-chain` | This session's chained upstream: another one scrim allows, or none (setting `run.chain`). See [Chained proxies](#chained-proxies). |
 | `--run-mcp=false` | Do not register `scrim mcp`, nor the [brokered MCP servers](#brokered-mcp-servers), with the agent (setting `run.mcp`). |
 | `--run-placeholder-env=false` | Do not export declared placeholders (setting `run.placeholder-env`). |
 | `--run-scan-project=false` | Do not scan the working directory for secret values (setting `run.scan-project`). |
@@ -74,6 +75,7 @@ name could be read as a flag. `scrim run` flags go before it:
 | `SCRIM_SESSION_TOKEN` | the session token | Presented by `scrim mcp` and `scrim secret`. Never printed by `scrim run`. |
 | `SCRIM_SESSION_ID` | the session's public ID | For logs and scripts. |
 | declared placeholders | for example `SCRIM_GITHUB_TOKEN=SCRIM_GITHUB_TOKEN` | See [Declared placeholders](#declared-placeholders). |
+| provider key variables | a placeholder for each provider credential scrim holds | See [Provider keys by reference](#provider-keys-by-reference). The variables of the agent's own key for that provider are removed. |
 | `SSH_AUTH_SOCK` | `<session>/ssh-agent.sock` | ssh and git over SSH sign through scrim's ssh-agent, with keys from scrim's stores and with your own keys (the key files the filesystem view hides, the keys in your own agent), a policy decision per signature and an audit entry each ([ssh-agent.md](ssh-agent.md)). An inherited agent is replaced (`scrim run` still reaches it from outside the session) and `SSH_AGENT_PID` removed. Not set with `run.ssh-agent: false`, nor on Windows, where your own `SSH_AUTH_SOCK` is left as it is. |
 
 `ALL_PROXY` and `all_proxy` are removed, so nothing skips the forward proxy through them.
@@ -109,7 +111,8 @@ start the agent, because Claude Code would reach the provider directly.
 
 Claude Code honours `ANTHROPIC_BASE_URL`, `HTTPS_PROXY`, `NO_PROXY` and `NODE_EXTRA_CA_CERTS`, and
 sends its own authentication (API key or subscription login) to the base URL; scrim passes it
-through to the provider.
+through to the provider, unless scrim holds the key for it
+([Provider keys by reference](#provider-keys-by-reference)).
 
 ### Codex (`codex`)
 
@@ -171,7 +174,10 @@ Your own `OPENCODE_CONFIG_CONTENT` is kept with scrim's settings merged over it 
 key, other values replaced); it must be plain JSON, and `--print-env` shows it as
 `<inherited OPENCODE_CONFIG_CONTENT>` because it may hold your keys. Keys come from
 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY` or `opencode auth login` as
-usual, and are passed through to the provider.
+usual, and are passed through to the provider. For a provider whose API key scrim holds
+([Provider keys by reference](#provider-keys-by-reference)), the configuration sets
+`options.apiKey` to `{env:...}` of the placeholder's variable, so the placeholder wins over a key
+from `opencode auth login`.
 
 OpenCode is a Bun binary. Its own HTTPS (its `webfetch` tool, for one) goes through `HTTPS_PROXY`
 with the session in the proxy URL and trusts scrim's CA through `NODE_EXTRA_CA_CERTS`. Nobody can
@@ -184,7 +190,7 @@ Anthropic, OpenAI (Responses API) and Gemini routes, against a fake model.
 | Addition | Why |
 | --- | --- |
 | `GEMINI_CLI_HOME=<session>/gemini` | Gemini CLI reads its settings, credentials and transcripts from `~/.gemini`, with `~` taken from `GEMINI_CLI_HOME`. It has no option or variable for an MCP server, and it skips system settings files that root does not own, so the session gets a home of its own: `.gemini` there holds a link to every entry of your `~/.gemini` (credentials, `tmp/` with the transcripts, `trustedFolders.json`, extensions), and a `settings.json` that is your settings with scrim's merged over them. Your `~/.env` and `~/.agents` are linked too. Your `settings.json` is not changed. |
-| `security.auth.selectedType` and `enforcedType`: `gemini-api-key` | The Gemini API with a key, the only Gemini CLI auth type scrim serves. The key comes from `GEMINI_API_KEY` or the key Gemini CLI stored, and is passed through to the provider. |
+| `security.auth.selectedType` and `enforcedType`: `gemini-api-key` | The Gemini API with a key, the only Gemini CLI auth type scrim serves. The key comes from `GEMINI_API_KEY` or the key Gemini CLI stored, and is passed through to the provider, unless scrim holds it ([Provider keys by reference](#provider-keys-by-reference)): then `GEMINI_API_KEY` is the session's placeholder, which Gemini CLI prefers over a key it stored. |
 | `mcpServers.scrim` in the same settings | Registers `scrim mcp`. Gemini CLI starts stdio MCP servers with an environment that drops names holding `TOKEN`, so `SCRIM_API_SOCKET`, `SCRIM_SESSION_TOKEN` and `SCRIM_SESSION_ID` are set in the server's `env` as `$SCRIM_...` references, which Gemini CLI resolves from its own environment when it loads the settings; the token is never written to the file. An `allowed` list under `mcp` in your settings gets `scrim` added, and an `excluded` list there loses it. Each [brokered MCP server](#brokered-mcp-servers) gets an entry of its own name the same way, running `scrim mcp bridge <name>`; it replaces a server of that name from your settings whole. Not set with `run.mcp: false`. |
 | `GEMINI_CLI_CUSTOM_HEADERS` gets `x-scrim-session: <token>` | Gemini CLI adds these headers to every Gemini API request, so the base-URL listener can identify the session. The listener strips the header before the provider. Headers you set there yourself are kept. `--print-env` has no session, so it does not list this variable. |
 | `CODE_ASSIST_ENDPOINT`, `GOOGLE_VERTEX_BASE_URL` | Set to a path on the LLM base URL that is not a route, so scrim answers `404` and forwards nothing. See below. |
@@ -192,7 +198,13 @@ Anthropic, OpenAI (Responses API) and Gemini routes, against a fake model.
 Gemini CLI sends Gemini API requests (`streamGenerateContent`, `generateContent`, and `countTokens`
 for prompts with images or files) to `GOOGLE_GEMINI_BASE_URL`, which every session sets to scrim's
 `/gemini` route. The key goes in `x-goog-api-key`, or as a bearer token with
-`GEMINI_API_KEY_AUTH_MECHANISM=bearer`, and is passed through.
+`GEMINI_API_KEY_AUTH_MECHANISM=bearer`, and is passed through. With
+`proxy.credentials.gemini-api-key`, the placeholder goes in `x-goog-api-key` and scrim's LLM proxy
+puts the real key there; `scrim run` removes `GEMINI_API_KEY_AUTH_MECHANISM`, so the placeholder is
+not also sent as a bearer token. Gemini CLI's model requests never carry the key as a `key=` query
+parameter. Its voice transcription does (a WebSocket straight to
+`generativelanguage.googleapis.com`, not through the base URL), so with the key held by scrim
+voice input fails with an invalid key.
 
 **Google account sign-in is not served.** With a Google account (`oauth-personal`), Compute or Cloud
 Shell credentials, Gemini CLI talks to Code Assist (`cloudcode-pa.googleapis.com`), whose requests
@@ -650,9 +662,89 @@ then the provider. Configure it as the chained upstream of scrim's LLM route (ll
 "Upstream chaining"); caveman then receives redacted requests only. Chained upstreams on loopback
 are added to the agent's `NO_PROXY`, so the forward proxy never loops through them.
 
+`proxy.chain.url` is the chain of every session. One session can choose differently when it starts:
+
+<!-- docs-test: skip: needs a chained upstream on 127.0.0.1:8788 that the docs sandbox does not run -->
+
+```sh
+scrim run --no-chain -- codex exec "fix the failing test"      # straight to the provider
+scrim run --chain http://127.0.0.1:8788 -- claude               # another chain scrim allows
+```
+
+`--no-chain` is always allowed. `--chain URL` (or `run.chain`) takes `proxy.chain.url` or a URL
+listed in `proxy.chain.allowed` in scrim's configuration; anything else is refused and the agent is
+not started, so a process cannot point a session's provider traffic at a host of its choosing:
+
+```yaml
+proxy:
+  chain:
+    url: http://127.0.0.1:8787          # caveman, for every session by default
+    allowed: [http://127.0.0.1:8788]    # a second caveman a session may pick
+```
+
+The choice is stored with the session when `scrim run` mints it, and no API changes it afterwards,
+so the agent cannot switch its own chain with its session token. Redaction is before the chain and
+placeholder resolution after it either way. A session's choice applies to the requests that carry
+its token: Claude Code's and OpenCode's base-URL requests and everything through the forward proxy.
+Codex's base-URL requests carry no session (see [Codex](#codex-codex)) and take
+`proxy.chain.url`. When a reload removes a URL a live session chose from `proxy.chain.allowed`, the
+session takes `proxy.chain.url`.
+
 Running `scrim run -- caveman claude` is refused: caveman would set the agent's base URL to itself
 and see every request before scrim redacts it. If your shell exports `ANTHROPIC_BASE_URL` pointing
 at caveman, `scrim run` replaces it for the session and warns.
+
+## Provider keys by reference
+
+Without configuration the agent holds its own provider key (`ANTHROPIC_API_KEY`,
+`CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, ...) and scrim passes it through, so the agent can print
+it or send it anywhere. scrim can hold the key instead, from a store or a file:
+
+```yaml
+proxy:
+  credentials:
+    anthropic-oauth: file:/home/me/.config/scrim/claude-oauth-token   # from `claude setup-token`
+    openai-api-key: bao://kv/agents/openai#key
+```
+
+| Setting | The agent gets a placeholder in | scrim sends the key as |
+| --- | --- | --- |
+| `proxy.credentials.anthropic-api-key` | `ANTHROPIC_API_KEY` | `x-api-key` |
+| `proxy.credentials.anthropic-oauth` | `CLAUDE_CODE_OAUTH_TOKEN` | `Authorization: Bearer` |
+| `proxy.credentials.openai-api-key` | `OPENAI_API_KEY`, `CODEX_API_KEY` | `Authorization: Bearer` |
+| `proxy.credentials.gemini-api-key` | `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY` | `x-goog-api-key` |
+
+Each takes an `env:`, `file:`, `cred:` or store reference. With one set, `scrim run` gives every
+agent a placeholder in those variables: a string shaped like the provider's keys (`sk-ant-oat01-...`
+for the OAuth token) derived from the session token with HMAC, so it differs per session, reveals
+nothing about the token, and stops working when the session ends. The LLM proxy puts the real key in
+the header in place of the placeholder after redaction and the guard, on the copy of the request that
+leaves for the provider or the chained upstream; the chain receives the key, as it received the
+agent's own key before. The key is in the redaction set, so it never reaches a model in a body.
+
+`scrim run` also removes the variables the agent would send instead (`ANTHROPIC_API_KEY` and
+`ANTHROPIC_AUTH_TOKEN` when scrim holds the OAuth token, the other two when it holds the API key) and
+every variable an `env:` reference names. A launcher that exports `CLAUDE_CODE_OAUTH_TOKEN` can keep
+doing so with `proxy.credentials.anthropic-oauth: env:CLAUDE_CODE_OAUTH_TOKEN`: a scrim that
+`scrim run` starts reads it from the same environment, and the agent sees only the placeholder. A
+scrim that already runs as a service reads its own environment, so give it a `file:`, `cred:` or
+store reference instead. `--print-env` lists the variables with `<anthropic-oauth placeholder>`; the
+placeholder itself is never printed.
+
+A request whose key is not a live session's placeholder passes through unchanged, so an agent with a
+key of its own keeps working. A placeholder whose credential scrim cannot read is refused with
+`credential_unavailable`. A key rotated in its store is read again when scrim's configuration is
+reloaded.
+
+Claude Code sends `CLAUDE_CODE_OAUTH_TOKEN` as `Authorization: Bearer` with the OAuth beta header,
+checks neither its format nor its validity, and never refreshes it (checked with Claude Code
+2.1.335). Its subscription login in `~/.claude/.credentials.json` is different: the access token
+expires within hours and Claude Code refreshes it with a refresh token that changes on every use, so
+scrim would have to run the refresh itself and keep the new tokens from the agent. That is not
+supported. Run `claude setup-token` once and give scrim the long-lived token it prints. Codex signed
+in with ChatGPT (`~/.codex/auth.json`) refreshes the same way; give scrim an API key for it instead.
+Both files stay readable by the agent unless the [filesystem view](#filesystem-view) hides them
+(`run.fs-view-hide`).
 
 ## Corporate proxies
 
@@ -877,3 +969,10 @@ backend only one of them can hold the state file, so a second concurrent `scrim 
   cloud provider routes (Bedrock, Vertex, Foundry) are not wired to OpenCode's providers for them.
 - Runtimes with their own trust stores that read none of the variables above (Java, for one) do not
   trust scrim's CA inside the session.
+- Provider keys by reference cover API keys and the token of `claude setup-token`, not Claude Code's
+  subscription login or Codex's ChatGPT sign-in, which refresh their tokens. A Gemini key sent as
+  the `key=` query parameter is not replaced; Gemini clients that send `x-goog-api-key` work,
+  Gemini CLI's model requests among them. Gemini CLI's voice transcription sends its key as `key=`
+  directly to Google and does not work with the key held by scrim.
+- A session's chain choice reaches only requests that carry its token; Codex's base-URL requests
+  take `proxy.chain.url`.

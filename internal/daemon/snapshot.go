@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,9 +19,11 @@ import (
 	"github.com/heliopsy/scrim/internal/catalog"
 	"github.com/heliopsy/scrim/internal/config"
 	pb "github.com/heliopsy/scrim/internal/dataplane/dataplanev1"
+	"github.com/heliopsy/scrim/internal/identity"
 	"github.com/heliopsy/scrim/internal/netproxy"
 	"github.com/heliopsy/scrim/internal/placeholder"
 	"github.com/heliopsy/scrim/internal/policy"
+	"github.com/heliopsy/scrim/internal/providercred"
 	"github.com/heliopsy/scrim/internal/secret"
 	"github.com/heliopsy/scrim/internal/stores"
 	"github.com/heliopsy/scrim/internal/stores/refresh"
@@ -71,6 +74,9 @@ type SnapshotBuilder struct {
 	// entries of the snapshot being built; nil (the default, and always
 	// unless redaction.limit-to-agent-identity is on) sends none.
 	RedactionScopes func(values []*pb.ValueEntry) []*pb.RedactionScope
+	// Sessions lists the live `scrim run` sessions with the chain each chose
+	// at mint (empty for the configured one, identity.ChainNone, or a URL).
+	Sessions func() []SessionChain
 	// ClientCertificates returns the trust of the TLS listeners; nil (or a
 	// nil result) sends none, and the data plane refuses every connection to
 	// a TLS listener.
@@ -261,6 +267,9 @@ func (b *SnapshotBuilder) Build(context.Context) (*pb.Snapshot, error) {
 	}
 	if b.RedactionScopes != nil {
 		snap.RedactionScopes = b.RedactionScopes(snap.Values)
+	}
+	if b.Sessions != nil {
+		snap.Sessions = sessionRoutes(cfg, b.Sessions())
 	}
 	snap.Unavailable = unavailable(cat, snap.Values)
 	for _, u := range snap.Unavailable {
@@ -496,6 +505,30 @@ func unavailable(cat *catalog.Catalog, values []*pb.ValueEntry) []*pb.ValueEntry
 	return out
 }
 
+// SessionChain is one live session and the chain it chose at mint.
+type SessionChain struct {
+	ID, Chain string
+}
+
+// sessionRoutes tells the data plane what each live session chose. A chosen
+// URL the configuration no longer allows (a reload removed it) is not sent:
+// the session takes the configured chain.
+func sessionRoutes(cfg *config.Config, live []SessionChain) []*pb.SessionRoute {
+	out := make([]*pb.SessionRoute, 0, len(live))
+	for _, s := range live {
+		r := &pb.SessionRoute{SessionId: s.ID}
+		switch {
+		case s.Chain == identity.ChainNone:
+			r.NoChain = true
+		case s.Chain != "" && ChainAllowedURL(cfg, s.Chain):
+			r.Chain = &pb.RouteChain{Url: s.Chain, DirectOnUnavailable: ChainOnUnavailable.Get(cfg) == "direct"}
+		}
+		out = append(out, r)
+	}
+	slices.SortFunc(out, func(a, b *pb.SessionRoute) int { return strings.Compare(a.GetSessionId(), b.GetSessionId()) })
+	return out
+}
+
 // routes are the provider routes, with the optional chain.
 func routes(cfg *config.Config) []*pb.Route {
 	var chain *pb.RouteChain
@@ -527,6 +560,16 @@ func routes(cfg *config.Config) []*pb.Route {
 		{Name: "chatgpt-ab", Provider: "openai", Upstream: UpstreamChatGPTAB.Get(cfg), PathPrefix: "/chatgpt-ab",
 			Hosts: []string{"ab.chatgpt.com"}, Chain: clone()},
 	}
+	// Provider credentials scrim holds for agents travel on the built-in
+	// routes, toward the upstream or the chain.
+	for _, kind := range CredentialKinds(cfg) {
+		k, _ := providercred.Lookup(kind)
+		for _, r := range out {
+			if r.GetName() == k.Route {
+				r.Credentials = append(r.Credentials, &pb.RouteCredential{Kind: kind, ValueRef: credentialRef(kind).String()})
+			}
+		}
+	}
 	// Cloud provider routes authenticate the redacted request themselves and
 	// are never chained: the chain would receive their credentials. A host
 	// goes to the first route that names it.
@@ -552,7 +595,9 @@ func routes(cfg *config.Config) []*pb.Route {
 // not intercepted").
 func bypass(cfg *config.Config) []string {
 	var out []string
-	raws := []string{ChainURL.Get(cfg), UpstreamAnthropic.Get(cfg), UpstreamOpenAI.Get(cfg), UpstreamGemini.Get(cfg), UpstreamChatGPT.Get(cfg), UpstreamChatGPTAB.Get(cfg)}
+	raws := []string{ChainURL.Get(cfg)}
+	raws = append(raws, ChainAllowed.Get(cfg)...)
+	raws = append(raws, UpstreamAnthropic.Get(cfg), UpstreamOpenAI.Get(cfg), UpstreamGemini.Get(cfg), UpstreamChatGPT.Get(cfg), UpstreamChatGPTAB.Get(cfg))
 	for _, p := range CloudProviders(cfg) {
 		raws = append(raws, p.Upstream)
 	}

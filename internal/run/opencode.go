@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/heliopsy/scrim/internal/localapi"
+	"github.com/heliopsy/scrim/internal/providercred"
 )
 
 // EnvOpenCodeConfig is OpenCode's inline configuration. OpenCode merges it
@@ -24,10 +25,12 @@ const EnvOpenCodeConfig = "OPENCODE_CONFIG_CONTENT"
 // openCodeProviders are OpenCode's built-in providers scrim serves: its
 // provider id, scrim's provider route, and the API version path its AI SDK
 // package expects at the end of the base URL.
-var openCodeProviders = []struct{ id, route, suffix string }{
-	{"anthropic", ProviderAnthropic, "/v1"},
-	{"openai", ProviderOpenAI, "/v1"},
-	{"google", ProviderGemini, "/v1beta"},
+// key names the provider credential kind whose placeholder the provider
+// sends as its API key, and the variable it is in.
+var openCodeProviders = []struct{ id, route, suffix, key, keyEnv string }{
+	{"anthropic", ProviderAnthropic, "/v1", providercred.AnthropicAPIKey, "ANTHROPIC_API_KEY"},
+	{"openai", ProviderOpenAI, "/v1", providercred.OpenAIAPIKey, "OPENAI_API_KEY"},
+	{"google", ProviderGemini, "/v1beta", providercred.GeminiAPIKey, "GOOGLE_GENERATIVE_AI_API_KEY"},
 }
 
 // OpenCodePreset is OpenCode (sst/opencode).
@@ -51,6 +54,11 @@ var OpenCodePreset = &Preset{
 				// configuration, so the token is read from the environment
 				// and never written into the configuration itself.
 				opts["headers"] = map[string]any{SessionHeader: "{env:" + localapi.EnvToken + "}"}
+			}
+			if _, set := b.set[p.keyEnv]; set && slices.Contains(b.in.Endpoints.Credentials, p.key) {
+				// scrim holds the key: the placeholder in the environment
+				// wins over a key from `opencode auth login`.
+				opts["apiKey"] = "{env:" + p.keyEnv + "}"
 			}
 			providers[p.id] = map[string]any{"options": opts}
 		}

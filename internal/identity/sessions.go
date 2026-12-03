@@ -31,7 +31,15 @@ type Session struct {
 	RevokedAt time.Time         `json:"revoked_at,omitzero"`
 	// RevokeReason says why: "ended", "operator", "root exited", "agent".
 	RevokeReason string `json:"revoke_reason,omitempty"`
+	// Chain is the chained upstream the session's provider requests take,
+	// fixed at mint: empty for the configured one, [ChainNone] for none,
+	// else its URL.
+	Chain string `json:"chain,omitempty"`
 }
+
+// ChainNone is the [Session.Chain] of a session whose provider requests go
+// to the provider directly.
+const ChainNone = "none"
 
 // Revoked reports whether the session was revoked.
 func (s Session) Revoked() bool { return !s.RevokedAt.IsZero() }

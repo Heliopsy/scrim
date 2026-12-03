@@ -57,6 +57,16 @@ fn parse_base(name: &str, url: &str, what: &'static str) -> Result<http::Uri, Ro
     }
 }
 
+/// A chained upstream for one session ([`crate::ChainChoice::Via`]), its URL checked like a
+/// route's chain URL.
+pub fn session_chain(
+    session: &str,
+    chain: ChainConfig,
+) -> Result<(ChainConfig, http::Uri), RouteError> {
+    let uri = parse_base(session, &chain.url, "chain url")?;
+    Ok((chain, uri))
+}
+
 impl Route {
     /// The upstream URI for a request path (after the prefix) and query.
     pub fn target(base: &http::Uri, rest: &str, query: Option<&str>) -> http::Uri {

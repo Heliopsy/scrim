@@ -42,6 +42,10 @@ type Endpoints struct {
 	// upstream proxy's URL without credentials, "direct", or empty when the
 	// daemon does not say (an older one).
 	UpstreamProxy string
+	// Credentials are the kinds of provider credential scrim holds for the
+	// agent (package providercred): the agent gets a placeholder for each
+	// in place of its own key.
+	Credentials []string
 }
 
 // route returns the prefix for provider.

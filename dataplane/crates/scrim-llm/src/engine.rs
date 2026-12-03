@@ -337,6 +337,36 @@ impl fmt::Debug for ScopedRedaction {
     }
 }
 
+/// Which chained upstream a request takes (llm-proxy spec, "Per-session chain"). A route that
+/// authenticates itself is never chained, whatever the choice.
+#[derive(Clone, Debug, Default)]
+pub enum ChainChoice {
+    /// The route's own chain, if it has one.
+    #[default]
+    Route,
+    /// No chain: straight to the provider.
+    Direct,
+    /// This chained upstream in place of the route's.
+    Via(Arc<(crate::config::ChainConfig, http::Uri)>),
+}
+
+impl ChainChoice {
+    /// The chain `route` takes under this choice.
+    pub fn pick<'a>(
+        &'a self,
+        route: &'a crate::route::Route,
+    ) -> Option<&'a (crate::config::ChainConfig, http::Uri)> {
+        if route.auth.is_some() {
+            return None;
+        }
+        match self {
+            Self::Route => route.chain.as_ref(),
+            Self::Direct => None,
+            Self::Via(c) => Some(c),
+        }
+    }
+}
+
 /// A [`RequestGate`]'s answer.
 pub enum Admission {
     /// Forward the request; restore its response under `policy` (the snapshot's restore policy
@@ -347,6 +377,8 @@ pub enum Admission {
         /// Redactor and guard for this request in place of the snapshot's, `None` for the
         /// snapshot's (the whole dictionary).
         redaction: Option<ScopedRedaction>,
+        /// The chain this request takes: its session's choice, or the route's.
+        chain: ChainChoice,
     },
     /// Refuse with `policy_denied`. `detail` names the rule and never contains a value.
     Deny {
@@ -452,6 +484,11 @@ pub struct Snapshot {
     /// Per-request admission and restore policy. `None` forwards every request and restores
     /// under [`Snapshot::policy`].
     pub gate: Option<Arc<dyn RequestGate>>,
+    /// The chain of the request this snapshot was bound to by the gate; [`ChainChoice::Route`]
+    /// on the snapshot itself.
+    pub chain: ChainChoice,
+    /// Provider credentials scrim puts in place of the live sessions' placeholders.
+    pub credentials: Option<Arc<crate::credential::Credentials>>,
 }
 
 impl fmt::Debug for Snapshot {
@@ -461,6 +498,8 @@ impl fmt::Debug for Snapshot {
             .field("binary", &self.binary)
             .field("remote", &self.remote)
             .field("routes", &self.routes)
+            .field("chain", &self.chain)
+            .field("credentials", &self.credentials)
             .finish_non_exhaustive()
     }
 }

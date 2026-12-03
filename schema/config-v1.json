@@ -1997,6 +1997,17 @@
         "chain": {
           "additionalProperties": false,
           "properties": {
+            "allowed": {
+              "default": [],
+              "description": "Chained upstreams a `scrim run` session may choose instead of proxy.chain.url (scrim run --chain, run.chain). A session may also choose proxy.chain.url itself or no chain (--no-chain). The choice is fixed when the session is minted; a URL in neither setting is refused, so an agent cannot send its own traffic to a host of its choosing.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array",
+              "x-scrim-env": "SCRIM_PROXY_CHAIN_ALLOWED",
+              "x-scrim-restart-required": false,
+              "x-scrim-weakening": false
+            },
             "on-unavailable": {
               "default": "fail",
               "description": "When the chained upstream cannot be reached: fail refuses the request, direct sends the already redacted request to the provider and audits the skip.",
@@ -2015,6 +2026,52 @@
               "type": "string",
               "x-scrim-env": "SCRIM_PROXY_CHAIN_URL",
               "x-scrim-restart-required": false,
+              "x-scrim-weakening": false
+            }
+          },
+          "type": "object"
+        },
+        "credentials": {
+          "additionalProperties": false,
+          "properties": {
+            "anthropic-api-key": {
+              "default": "",
+              "description": "Reference (env:, file:, cred: or a store reference) to an Anthropic API key, sent as x-api-key; agents get a placeholder in ANTHROPIC_API_KEY. scrim run gives the agent a placeholder derived from its session token instead of the value, and the LLM proxy puts the value in place of the placeholder on the way out (to the provider, or to the chained upstream). The value is never in the agent's environment or files. A request with any other key passes through unchanged.",
+              "pattern": "^$|^(env:[A-Za-z_][A-Za-z0-9_]*|file:/.*|cred:[A-Za-z0-9_@.:-]+|[a-z][a-z0-9+.-]*://[^#].*)$",
+              "type": "string",
+              "x-scrim-env": "SCRIM_PROXY_CREDENTIALS_ANTHROPIC_API_KEY",
+              "x-scrim-restart-required": false,
+              "x-scrim-secret-ref": true,
+              "x-scrim-weakening": false
+            },
+            "anthropic-oauth": {
+              "default": "",
+              "description": "Reference (env:, file:, cred: or a store reference) to a Claude OAuth token from `claude setup-token`, sent as Authorization: Bearer; agents get a placeholder in CLAUDE_CODE_OAUTH_TOKEN. Claude Code's subscription login in ~/.claude/.credentials.json refreshes its tokens and cannot be held this way. scrim run gives the agent a placeholder derived from its session token instead of the value, and the LLM proxy puts the value in place of the placeholder on the way out (to the provider, or to the chained upstream). The value is never in the agent's environment or files. A request with any other key passes through unchanged.",
+              "pattern": "^$|^(env:[A-Za-z_][A-Za-z0-9_]*|file:/.*|cred:[A-Za-z0-9_@.:-]+|[a-z][a-z0-9+.-]*://[^#].*)$",
+              "type": "string",
+              "x-scrim-env": "SCRIM_PROXY_CREDENTIALS_ANTHROPIC_OAUTH",
+              "x-scrim-restart-required": false,
+              "x-scrim-secret-ref": true,
+              "x-scrim-weakening": false
+            },
+            "gemini-api-key": {
+              "default": "",
+              "description": "Reference (env:, file:, cred: or a store reference) to a Gemini API key, sent as x-goog-api-key; agents get a placeholder in GEMINI_API_KEY, GOOGLE_API_KEY and GOOGLE_GENERATIVE_AI_API_KEY. scrim run gives the agent a placeholder derived from its session token instead of the value, and the LLM proxy puts the value in place of the placeholder on the way out (to the provider, or to the chained upstream). The value is never in the agent's environment or files. A request with any other key passes through unchanged.",
+              "pattern": "^$|^(env:[A-Za-z_][A-Za-z0-9_]*|file:/.*|cred:[A-Za-z0-9_@.:-]+|[a-z][a-z0-9+.-]*://[^#].*)$",
+              "type": "string",
+              "x-scrim-env": "SCRIM_PROXY_CREDENTIALS_GEMINI_API_KEY",
+              "x-scrim-restart-required": false,
+              "x-scrim-secret-ref": true,
+              "x-scrim-weakening": false
+            },
+            "openai-api-key": {
+              "default": "",
+              "description": "Reference (env:, file:, cred: or a store reference) to an OpenAI API key, sent as Authorization: Bearer; agents get a placeholder in OPENAI_API_KEY and CODEX_API_KEY. scrim run gives the agent a placeholder derived from its session token instead of the value, and the LLM proxy puts the value in place of the placeholder on the way out (to the provider, or to the chained upstream). The value is never in the agent's environment or files. A request with any other key passes through unchanged.",
+              "pattern": "^$|^(env:[A-Za-z_][A-Za-z0-9_]*|file:/.*|cred:[A-Za-z0-9_@.:-]+|[a-z][a-z0-9+.-]*://[^#].*)$",
+              "type": "string",
+              "x-scrim-env": "SCRIM_PROXY_CREDENTIALS_OPENAI_API_KEY",
+              "x-scrim-restart-required": false,
+              "x-scrim-secret-ref": true,
               "x-scrim-weakening": false
             }
           },
@@ -2612,6 +2669,14 @@
           "x-scrim-flag": "--run-allow-unredacted-start",
           "x-scrim-restart-required": false,
           "x-scrim-weakening": true
+        },
+        "chain": {
+          "default": "",
+          "description": "The chained upstream (for example caveman) of the session's provider requests: empty for scrim's proxy.chain.url, none for no chain, or a URL scrim allows (proxy.chain.url or proxy.chain.allowed). scrim run --chain URL and --no-chain set it. The choice is fixed when the session is minted and redaction stays before the chain.",
+          "type": "string",
+          "x-scrim-env": "SCRIM_RUN_CHAIN",
+          "x-scrim-restart-required": false,
+          "x-scrim-weakening": false
         },
         "fs-view": {
           "default": "auto",

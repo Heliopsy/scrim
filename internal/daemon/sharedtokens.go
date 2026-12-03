@@ -209,6 +209,7 @@ func (s *sharedTokens) flush(ctx context.Context) error {
 type sharedRow struct {
 	state.RedactionToken
 	agent string
+	chain string
 	ended bool
 }
 
@@ -231,7 +232,7 @@ func (s *sharedTokens) read(ctx context.Context, list func(tx state.Tx) ([]state
 				if err != nil {
 					return err
 				}
-				sr.agent, sr.ended = sess.Agent.ID, !sess.EndedAt.IsZero()
+				sr.agent, sr.ended, sr.chain = sess.Agent.ID, !sess.EndedAt.IsZero(), sess.Chain
 			}
 			out = append(out, sr)
 		}
@@ -260,7 +261,7 @@ func (s *sharedTokens) add(rows []sharedRow) {
 		if r.Kind == state.TokenSession {
 			sid = r.ID
 		}
-		set.addShared(sid, r.agent, r.ended, v, r.ExpiresAt)
+		set.addShared(sid, r.agent, r.chain, r.ended, v, r.ExpiresAt)
 	}
 }
 
