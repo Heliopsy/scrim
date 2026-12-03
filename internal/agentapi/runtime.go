@@ -215,7 +215,7 @@ func (r *Runtime) SetRedactor(fn func(ctx context.Context, text []byte) (localap
 // SetSessionValues serves PUT /v1/sessions/self/values with fn, which adds a
 // session's project values to the redaction set, and calls ended for every
 // session the API revokes or sweeps. Call it before Serve.
-func (r *Runtime) SetSessionValues(fn func(ctx context.Context, sessionID string, values []localapi.NamedValue) error, ended func(id string)) {
+func (r *Runtime) SetSessionValues(fn func(ctx context.Context, sessionID string, values []localapi.NamedValue) ([]localapi.RegisteredValue, error), ended func(id string)) {
 	r.api.SessionValues = fn
 	r.api.SessionEnded = ended
 }

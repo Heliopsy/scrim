@@ -20,7 +20,9 @@ import (
 // and ProjectScheme the scheme of their references
 // (project://<file>#<key>). Neither is a configured store: the references
 // only name where a value was found, so placeholders and audit entries say
-// so. They are redacted and never injected.
+// so. A project value is injected only toward the hosts its binding names
+// (projectbind.go): a catalog entry for its reference or its value, or the
+// hosts scrim run inferred from the project.
 const (
 	projectValueStore = "scrim-project"
 	ProjectScheme     = "project"
@@ -36,11 +38,18 @@ type projectValues struct {
 	// apply pushes a snapshot holding the current set and returns once the
 	// data plane applied it.
 	apply func(ctx context.Context) error
+	// report describes a session's values once they are applied; nil
+	// reports nothing.
+	report func(values []projectValue) []localapi.RegisteredValue
 }
 
 type projectValue struct {
 	ref stores.Ref
 	v   secret.Value
+	// hints are the hosts scrim run inferred for the value, used when the
+	// catalog binds it to none; via says how it inferred them.
+	hints []string
+	via   string
 }
 
 func newProjectValues(apply func(ctx context.Context) error) *projectValues {
@@ -66,19 +75,36 @@ func (p *projectValues) EachValue(fn func(refresh.Source, secret.Value)) {
 	}
 }
 
+// eachProject calls fn for every project value with its hints, under the
+// lock; fn must not keep v.
+func (p *projectValues) eachProject(fn func(pv projectValue)) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	ids := make([]string, 0, len(p.sessions))
+	for id := range p.sessions {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		for _, v := range p.sessions[id] {
+			fn(v)
+		}
+	}
+}
+
 // set replaces a session's values (taking ownership of them) and applies
 // the new snapshot before returning, so the agent's first request is
-// already redacted.
-func (p *projectValues) set(ctx context.Context, session string, values []localapi.NamedValue) error {
+// already redacted. It returns each value's placeholders and binding.
+func (p *projectValues) set(ctx context.Context, session string, values []localapi.NamedValue) ([]localapi.RegisteredValue, error) {
 	if session == "" {
 		for _, v := range values {
 			v.Value.Wipe()
 		}
-		return errors.New("project values need a session")
+		return nil, errors.New("project values need a session")
 	}
 	vs := make([]projectValue, 0, len(values))
 	for _, v := range values {
-		vs = append(vs, projectValue{ref: projectRef(v.Name), v: v.Value})
+		vs = append(vs, projectValue{ref: projectRef(v.Name), v: v.Value, hints: v.Hosts, via: v.Via})
 	}
 	p.mu.Lock()
 	for _, old := range p.sessions[session] {
@@ -90,12 +116,19 @@ func (p *projectValues) set(ctx context.Context, session string, values []locala
 		p.sessions[session] = vs
 	}
 	p.mu.Unlock()
-	if p.apply == nil {
-		return nil
+	if p.apply != nil {
+		actx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		if err := p.apply(actx); err != nil {
+			return nil, err
+		}
 	}
-	actx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	return p.apply(actx)
+	if p.report == nil {
+		return nil, nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.report(p.sessions[session]), nil
 }
 
 // projectRef is project://<file>#<key>; a name without a file or key falls

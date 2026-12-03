@@ -67,6 +67,8 @@ func (Commands) Run(e *Env) *cobra.Command {
 				Reserved:        agentrun.ReservedBy(e.Registry),
 				ScanProject:     agentrun.ScanProject.Get(cfg),
 				ScanInterval:    agentrun.ScanInterval.Get(cfg),
+				ProjectOverlay:  agentrun.ProjectOverlay.Get(cfg),
+				ProjectFiles:    agentrun.ParseProjectFiles(agentrun.ProjectFiles.Get(cfg)),
 				FSView: agentrun.FSViewOptions{Mode: fsview.Setting.Get(cfg), Hide: fsview.Hide.Get(cfg),
 					AllowReadableOwn: fsview.AllowReadableOwn.Get(cfg)},
 				SSHAgent: agentrun.SSHAgent.Get(cfg),

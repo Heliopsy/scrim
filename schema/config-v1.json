@@ -2705,9 +2705,19 @@
         "fs-view-hide": {
           "default": [
             ".ssh/id_*",
-            "!.ssh/id_*.pub"
+            "!.ssh/id_*.pub",
+            "**/.env",
+            "**/.env.*",
+            "**/*.env",
+            "!**/*.example",
+            "!**/*.sample",
+            "!**/*.template",
+            "!**/*.dist",
+            "!**/*.defaults",
+            "!**/*.tmpl",
+            "!**/*.tpl"
           ],
-          "description": "Home-relative paths or glob patterns hidden by the session filesystem view in addition to the fixed paths of the applied tool profiles; a leading ! takes matches out again.",
+          "description": "Home-relative paths or glob patterns hidden by the session filesystem view in addition to the fixed paths of the applied tool profiles; a leading ! takes matches out again. A ** segment matches any number of directories (**/.env hides the .env file of every project under the home directory): such a pattern matches regular files only, found by a walk of the home directory bounded in depth, entries and time that skips dependency and cache directories. See docs/run.md.",
           "items": {
             "type": "string"
           },
@@ -2758,6 +2768,26 @@
           "type": "array",
           "x-scrim-env": "SCRIM_RUN_PROFILES",
           "x-scrim-flag": "--run-profiles",
+          "x-scrim-restart-required": false,
+          "x-scrim-weakening": false
+        },
+        "project-files": {
+          "default": [],
+          "description": "More project files run.scan-project reads and run.project-overlay shows with placeholders, on top of the built-in names: project-relative glob patterns where ** matches any number of directories, for example config/*.secrets or **/.env.shared. An entry starting with all-keys: treats every value in matching files as secret whatever its key's name (all-keys:**/.envrc). As an environment variable: a JSON array or a comma-separated list. Read when scrim run starts. See docs/run.md.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-scrim-env": "SCRIM_RUN_PROJECT_FILES",
+          "x-scrim-restart-required": false,
+          "x-scrim-weakening": false
+        },
+        "project-overlay": {
+          "default": true,
+          "description": "Show the agent each project file holding secret values (the files run.scan-project reads) as a read-only copy in which every value is replaced by its placeholder, so the agent never reads the real value; programs it starts send the placeholder, and scrim's forward proxy injects the value toward the hosts it is bound to. Needs the namespace filesystem view (Linux); elsewhere the values are only redacted. Off, project values are only redacted, as before. Read when scrim run starts. See docs/run.md.",
+          "type": "boolean",
+          "x-scrim-env": "SCRIM_RUN_PROJECT_OVERLAY",
+          "x-scrim-flag": "--run-project-overlay",
           "x-scrim-restart-required": false,
           "x-scrim-weakening": false
         },

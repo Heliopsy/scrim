@@ -478,6 +478,7 @@ func Start(ctx context.Context, o Options) (_ *Daemon, err error) {
 	}
 	d.builder.SetKeys(ring)
 	d.cleanup = append(d.cleanup, func() { d.builder.SetKeys(nil) })
+	d.project.report = d.builder.projectReport
 	// The redaction set is loaded with each store's own credentials; only
 	// the weakening setting narrows it per agent.
 	if redactscope.LimitToAgentIdentity.Get(cfg) {

@@ -49,9 +49,31 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   by the agent unless the filesystem view hides them. A placeholder works through this scrim while
   its session lives, so a process that copies it can spend the key through scrim until then.
 - **The agent's own disk.** Transcripts, memory and history files hold whatever the agent read, in
-  clear: a `cat .env` is in the local transcript even though the provider only saw placeholders.
-  scrim protects the wire to the provider, not the agent's files. Keep agent state on an encrypted
-  disk.
+  clear. Under `scrim run` on Linux with the namespace view, the agent reads project files with
+  placeholders and other projects' `.env` files are hidden ([run.md](run.md#the-overlay)), so a
+  `cat .env` shows placeholders. Not covered: an agent started outside `scrim run`; macOS, Windows
+  and Linux hosts without unprivileged user namespaces, where project files stay readable and are
+  only redacted on the wire; values the project scan does not find (a key whose name does not say
+  secret, unless its file is listed with `all-keys:` in `run.project-files`); files other than
+  those the scan, `run.project-files` and `run.fs-view-hide` name; with `run.network: open` (the
+  default), a service outside the session (a container engine, `systemd --user`) reading the files
+  for a command in it;
+  a project file in the short time between its creation or replacement outside the session and the
+  next check; and anything the agent gets another way (a command's output, a file it is shown).
+  Keep agent state on an encrypted disk.
+- **Values a program in the session uses itself.** The overlay gives programs the agent starts a
+  placeholder in place of each project value, and scrim injects the value only on HTTPS requests
+  to its bound hosts. A value used inside the program (a JWT signing secret, an encryption key) or
+  over another protocol (a database password) stays a placeholder and does not work; a value with
+  no catalog entry and no inferred host is refused everywhere. `scrim run` lists each value's
+  hosts, or "unbound", before the agent starts ([run.md](run.md#injection-toward-bound-hosts)).
+- **An agent that can ptrace `scrim run`.** Registering project values is refused to every process
+  but the `scrim run` that started the session. Without the namespace view and with
+  `kernel.yama.ptrace_scope=0`, an agent of the same user can attach to `scrim run` and act as it,
+  for this as for everything else `scrim run` holds. In the namespace view it cannot.
+- **setuid programs and sockets not on the list.** In the namespace view setuid programs gain no
+  privileges, and the network masks cover Unix sockets by a list: a service listening at a path
+  not on it, or started after the session, can still read files for the agent outside the view.
 - **Every data plane replica and sidecar holds the whole redaction set.** In Kubernetes sidecar
   mode, every agent pod has every value in memory. Prefer the central deployment
   ([kubernetes.md](kubernetes.md)).

@@ -16,6 +16,7 @@ import (
 	"github.com/heliopsy/scrim/internal/agenttools"
 	"github.com/heliopsy/scrim/internal/catalog"
 	"github.com/heliopsy/scrim/internal/projectscan"
+	agentrun "github.com/heliopsy/scrim/internal/run"
 	"github.com/heliopsy/scrim/internal/secret"
 	"github.com/heliopsy/scrim/internal/status"
 	"github.com/heliopsy/scrim/internal/stores"
@@ -54,7 +55,11 @@ func projectScan(e *Env) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			r, err := projectscan.Scan(dir, projectscan.Options{})
+			cfg, err := e.Config()
+			if err != nil {
+				return err
+			}
+			r, err := projectscan.Scan(dir, projectscan.Options{Extra: agentrun.ParseProjectFiles(agentrun.ProjectFiles.Get(cfg))})
 			if err != nil {
 				return err
 			}
@@ -65,10 +70,14 @@ func projectScan(e *Env) *cobra.Command {
 				enc := json.NewEncoder(w)
 				enc.SetIndent("", "  ")
 				return enc.Encode(struct {
-					Dir      string                `json:"dir"`
-					Findings []projectscan.Finding `json:"findings"`
-					Skipped  []string              `json:"skipped,omitempty"`
-				}{r.Dir, m, r.Skipped})
+					Dir      string                 `json:"dir"`
+					Findings []projectscan.Finding  `json:"findings"`
+					Skipped  []string               `json:"skipped,omitempty"`
+					Unparsed []projectscan.Unparsed `json:"unparsed,omitempty"`
+				}{r.Dir, m, r.Skipped, r.Unparsed})
+			}
+			for _, u := range r.Unparsed {
+				_, _ = fmt.Fprintf(w, "not parsed, hidden from scrim run sessions: %s (%s)\n", u.File, u.Reason)
 			}
 			if len(m) == 0 {
 				_, _ = fmt.Fprintf(w, "no secret values in the project files of %s (%d files scanned)\n", r.Dir, len(r.Files))

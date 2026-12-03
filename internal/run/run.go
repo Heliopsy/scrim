@@ -28,6 +28,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/heliopsy/scrim/internal/agenttools"
@@ -97,6 +98,12 @@ type Options struct {
 	// ScanInterval is how often the project files are rescanned while the
 	// agent runs; zero or negative scans once.
 	ScanInterval time.Duration
+	// ProjectOverlay shows the agent copies of project files with
+	// placeholders in place of their values (run.project-overlay; needs
+	// ScanProject and the namespace view).
+	ProjectOverlay bool
+	// ProjectFiles are more project files to scan (run.project-files).
+	ProjectFiles []projectscan.Pattern
 	// FSView configures the session filesystem view; the zero value is
 	// off.
 	FSView FSViewOptions
@@ -197,6 +204,13 @@ type Prepared struct {
 	project  *projectscan.Result
 	stopSSH  func()
 	sshUser  *sshuser.Backend
+	// registered are the placeholders and bindings of project's findings.
+	registered []localapi.RegisteredValue
+	// overlay are the copies of project files, with run.project-overlay.
+	overlay *overlaySet
+	// viewSeen are the covered files as they were when the view was
+	// planned.
+	viewSeen map[string]os.FileInfo
 }
 
 // Prepare ensures scrim runs, mints the session, writes the session
@@ -333,6 +347,7 @@ func (p *Prepared) build(ctx context.Context, ep Endpoints) error {
 		return err
 	}
 	p.warnSameUser(sameUser)
+	p.Plan.Protections = p.protections()
 	return nil
 }
 
@@ -389,7 +404,24 @@ func (p *Prepared) buildView(ctx context.Context, ep Endpoints, dir, scrimPath s
 	env := o.environ()
 	in := fsview.Input{Mode: o.FSView.Mode, Home: envMap(env)["HOME"], PasswdHome: o.FSView.PasswdHome,
 		Hide: o.FSView.Hide, SessionDir: dir, Paths: viewPaths(rendered, filepath.Join(dir, ProfilesDir)),
-		Keep: []string{ep.APISocket, scrimPath, o.FSView.helper()}, AllowReadableOwn: o.FSView.AllowReadableOwn}
+		Keep: []string{ep.APISocket, scrimPath, o.FSView.helper()}, AllowReadableOwn: o.FSView.AllowReadableOwn,
+		Overlay: p.overlay.overlays(), WorkDir: o.Dir}
+	if in.WorkDir == "" {
+		in.WorkDir, _ = os.Getwd()
+	}
+	if p.project != nil {
+		// Project files without a value stay visible: programs read them.
+		// One the scan could not parse is hidden instead.
+		for _, rel := range p.project.Files {
+			unparsed := slices.ContainsFunc(p.project.Unparsed, func(u projectscan.Unparsed) bool { return u.File == rel })
+			switch {
+			case unparsed && p.overlay != nil:
+				in.HideFiles = append(in.HideFiles, fileIn(p.project.Dir, rel))
+			case !unparsed && (p.overlay == nil || p.overlay.files[rel] == nil):
+				in.Visible = append(in.Visible, fileIn(p.project.Dir, rel))
+			}
+		}
+	}
 	if !o.dry() {
 		in.Keep = append(in.Keep, dir)
 	}
@@ -415,6 +447,17 @@ func (p *Prepared) buildView(ctx context.Context, ep Endpoints, dir, scrimPath s
 		return refused("session filesystem view: %v", err)
 	}
 	p.Plan.FSView = v
+	if v.OverlaySkipped != "" {
+		p.Plan.Warnings = append(p.Plan.Warnings, "project files are NOT hidden from the agent: "+v.OverlaySkipped+"; their values are only redacted")
+		p.Plan.Overlay = nil
+	}
+	if len(v.Uncovered) > 0 {
+		p.Plan.Warnings = append(p.Plan.Warnings, fmt.Sprintf("filesystem view: %d files that should be hidden are outside $HOME and the home mirror cannot hide them: %s",
+			len(v.Uncovered), strings.Join(v.Uncovered, ", ")))
+	}
+	if v.HideBound != "" {
+		p.Plan.Warnings = append(p.Plan.Warnings, "filesystem view: the walk for "+fsview.HideOrigin+" ** patterns stopped early ("+v.HideBound+"); files beyond it are not hidden")
+	}
 	for _, x := range v.Exposed {
 		p.Plan.Warnings = append(p.Plan.Warnings, "filesystem view: NOT hidden ("+fsview.AllowReadableOwn.Name()+" is set): "+x)
 	}
@@ -454,6 +497,7 @@ func (p *Prepared) buildView(ctx context.Context, ep Endpoints, dir, scrimPath s
 	if err := v.Prepare(); err != nil {
 		return refused("preparing the session filesystem view failed: %v", err)
 	}
+	p.viewSeen = statEntries(v.Entries)
 	return nil
 }
 
@@ -567,6 +611,15 @@ func (p *Prepared) Start(ctx context.Context) error {
 	for _, w := range p.Plan.Warnings {
 		o.say("%s", w)
 	}
+	for _, f := range p.Plan.Overlay {
+		o.say("%s: shown with placeholders, read-only", f.File)
+		for _, k := range f.Keys {
+			o.say("  %s", k)
+		}
+	}
+	for _, l := range p.Plan.Protections {
+		o.say("%s", l)
+	}
 	env := o.environ()
 	if !p.Unprotected {
 		var err error
@@ -584,6 +637,7 @@ func (p *Prepared) Start(ctx context.Context) error {
 	cmd := &exec.Cmd{Path: path, Args: p.Plan.Args, Env: env, Dir: o.Dir,
 		Stdin: o.Stdin, Stdout: o.Stdout, Stderr: o.Stderr}
 	started := func() error { return nil }
+	var keeper *fsview.Launch
 	v := p.Plan.FSView
 	view := !p.Unprotected && v.Active() && v.Mode == fsview.ModeNamespace
 	netPlan := p.Plan.Network
@@ -606,6 +660,9 @@ func (p *Prepared) Start(ctx context.Context) error {
 			return refused("%s: %v", what, err)
 		}
 		defer launch.Close()
+		if view {
+			keeper = launch
+		}
 		started = func() error {
 			if err := launch.Started(); err != nil {
 				return refused("%s: %v", what, err)
@@ -622,10 +679,83 @@ func (p *Prepared) Start(ctx context.Context) error {
 		}
 	}
 	wctx, stop := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() { defer close(done); p.watchProject(wctx) }()
-	defer func() { stop(); <-done }()
+	var wg sync.WaitGroup
+	watch := func(view *viewWatch) {
+		wg.Go(func() { p.watchProject(wctx, view) })
+	}
+	defer func() { stop(); wg.Wait() }()
+	if keeper == nil {
+		watch(nil)
+	} else {
+		inner := started
+		started = func() error {
+			if err := inner(); err != nil {
+				return err
+			}
+			watch(newViewWatch(keeper, v.Entries, p.viewSeen, p.projectDir(), o.say, func() {
+				if cmd.Process != nil {
+					_ = cmd.Process.Kill()
+				}
+			}))
+			return nil
+		}
+	}
 	return supervise(cmd, o.Signals, o.stderr(), started)
+}
+
+// protections says, one line each, what protects the session and what does
+// not: the project file overlay, the home-wide hide and the network.
+func (p *Prepared) protections() []string {
+	var out []string
+	v, n := p.Plan.FSView, p.Plan.Network
+	switch {
+	case !p.opts.ScanProject:
+		out = append(out, "protections: project files NOT scanned (run.scan-project is off)")
+	case !p.opts.ProjectOverlay:
+		out = append(out, "protections: project files NOT hidden (run.project-overlay is off): their values are only redacted")
+	case v != nil && v.OverlaySkipped != "":
+		out = append(out, "protections: project files NOT hidden: "+v.OverlaySkipped)
+	case v != nil && v.Overlaid > 0:
+		out = append(out, fmt.Sprintf("protections: %d project files shown with placeholders, read-only", v.Overlaid))
+	case len(p.Plan.Overlay) > 0:
+		out = append(out, fmt.Sprintf("protections: %d project files would be shown with placeholders", len(p.Plan.Overlay)))
+	default:
+		out = append(out, "protections: no project file holds a secret value")
+	}
+	switch {
+	case v == nil || v.Mode == fsview.ModeOff:
+		out = append(out, "protections: no session view: credential files and other projects' .env files are readable")
+	case v.Mode == fsview.ModeHome:
+		out = append(out, "protections: home mirror only (no namespace): files stay readable at their real paths")
+	default:
+		hidden := 0
+		for _, e := range v.Entries {
+			if e.Hidden() {
+				hidden++
+			}
+		}
+		out = append(out, fmt.Sprintf("protections: namespace view, %d paths hidden", hidden))
+	}
+	if n != nil {
+		switch {
+		case n.ProxyOnly():
+			out = append(out, "protections: network proxy-only: outside services' sockets are masked")
+		case v != nil && v.Overlaid > 0:
+			out = append(out, "protections: network open: commands in the session can still read the real project files "+
+				"through services outside it (container engines, systemd --user, D-Bus); run.network: proxy-only closes this")
+		default:
+			out = append(out, "protections: network open: a program that ignores HTTPS_PROXY reaches hosts directly")
+		}
+	}
+	return out
+}
+
+// projectDir is the scanned project directory, or "".
+func (p *Prepared) projectDir() string {
+	if p.project == nil {
+		return ""
+	}
+	return p.project.Dir
 }
 
 // lookPath resolves name against the agent's own PATH. On Windows a name

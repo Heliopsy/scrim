@@ -246,9 +246,7 @@ func Suggest(ctx context.Context, o SuggestOptions) ([]Suggestion, []string, err
 	}
 	urlHost := map[string]string{} // provider prefix -> host from a URL variable
 	for _, v := range vars {
-		if v.host != "" && urlWords.MatchString(v.key) {
-			pfx := urlWords.ReplaceAllString(v.key, "")
-			pfx = strings.TrimSuffix(strings.TrimSuffix(pfx, "_API"), "_")
+		if pfx, ok := URLPrefix(v.key); ok && v.host != "" {
 			urlHost[pfx] = v.host
 		}
 	}
@@ -286,12 +284,9 @@ func Suggest(ctx context.Context, o SuggestOptions) ([]Suggestion, []string, err
 			if v.userinfo && v.host != "" {
 				e.Hosts = []string{v.host}
 				s.Notes = append(s.Notes, "host from the URL")
-			} else if h := hostForKey(v.key, urlHost); h != "" {
+			} else if h, via := InferHost(v.key, urlHost); h != "" {
 				e.Hosts = []string{h}
-				s.Notes = append(s.Notes, "host from a URL variable in the project")
-			} else if h := providerHost(v.key); h != "" {
-				e.Hosts = []string{h}
-				s.Notes = append(s.Notes, "host from the provider name")
+				s.Notes = append(s.Notes, "host from "+via)
 			} else {
 				s.Notes = append(s.Notes, "no host found; add the hosts this credential may be sent to")
 			}
@@ -382,6 +377,42 @@ func Suggest(ctx context.Context, o SuggestOptions) ([]Suggestion, []string, err
 		}
 	}
 	return out, warnings, nil
+}
+
+// Host inference, shared by `scrim catalog suggest` and the project file
+// overlay of `scrim run` (specs/credential-injection "Project values are
+// injected toward inferred hosts"). Keys are setting names in the
+// upper-case underscore form (projectscan.NormKey).
+const (
+	// ViaURL says a host came from a URL setting with the same prefix.
+	ViaURL = "a URL variable in the project"
+	// ViaProvider says a host came from the provider name in the key.
+	ViaProvider = "the provider name"
+)
+
+// URLPrefix returns the prefix a URL setting names, "ACME" for
+// ACME_API_URL or ACME_BASE_URL, and whether key names a URL setting at
+// all.
+func URLPrefix(key string) (string, bool) {
+	if !urlWords.MatchString(key) {
+		return "", false
+	}
+	pfx := urlWords.ReplaceAllString(key, "")
+	return strings.TrimSuffix(strings.TrimSuffix(pfx, "_API"), "_"), true
+}
+
+// InferHost returns the host a secret setting is most likely sent to: the
+// host of a URL setting sharing its prefix (urlHosts, by URLPrefix), else
+// the API host of a known provider named in the key. via says which, empty
+// with no host.
+func InferHost(key string, urlHosts map[string]string) (host, via string) {
+	if h := hostForKey(key, urlHosts); h != "" {
+		return h, ViaURL
+	}
+	if h := providerHost(key); h != "" {
+		return h, ViaProvider
+	}
+	return "", ""
 }
 
 func hostForKey(key string, urlHost map[string]string) string {

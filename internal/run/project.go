@@ -6,16 +6,52 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
+	"github.com/heliopsy/scrim/internal/catalog"
+	"github.com/heliopsy/scrim/internal/fsview"
 	"github.com/heliopsy/scrim/internal/localapi"
 	"github.com/heliopsy/scrim/internal/projectscan"
 )
 
+// OverlayFile is one project file shown to the agent with placeholders.
+type OverlayFile struct {
+	// File is relative to the project directory.
+	File string       `json:"file"`
+	Keys []OverlayKey `json:"keys"`
+}
+
+// OverlayKey is one value in an overlaid file: its key and where its
+// placeholder is injected. It never holds the value.
+type OverlayKey struct {
+	Key   string   `json:"key"`
+	Line  int      `json:"line"`
+	Hosts []string `json:"hosts,omitempty"`
+	Via   string   `json:"via,omitempty"`
+	// Masked is set for a value too short to register: shown as asterisks.
+	Masked bool `json:"masked,omitempty"`
+}
+
+// String is the line scrim run prints for the key.
+func (k OverlayKey) String() string {
+	if k.Masked {
+		return fmt.Sprintf("%s (line %d): shorter than %d characters, shown as asterisks, injected nowhere", k.Key, k.Line, projectscan.DefaultMinLength)
+	}
+	if len(k.Hosts) == 0 {
+		return fmt.Sprintf("%s (line %d): unbound, injected nowhere", k.Key, k.Line)
+	}
+	return fmt.Sprintf("%s (line %d): injected toward %s (from %s)", k.Key, k.Line, strings.Join(k.Hosts, ", "), k.Via)
+}
+
 // scanProject scans the agent's working directory and, for a real run,
 // registers what it found with scrim before the agent starts
 // (specs/credential-injection "Secrets in project files"). A failed
-// registration refuses the run: those values would reach the provider.
+// registration refuses the run: those values would reach the provider. With
+// run.project-overlay it then writes each file's copy with placeholders,
+// which the namespace view mounts over the real file.
 func (p *Prepared) scanProject(ctx context.Context) error {
 	dir := p.opts.Dir
 	if dir == "" {
@@ -29,7 +65,8 @@ func (p *Prepared) scanProject(ctx context.Context) error {
 		p.Plan.Warnings = append(p.Plan.Warnings, "project files are not scanned: the working directory is "+dir+", not a project")
 		return nil
 	}
-	res, err := projectscan.Scan(dir, projectscan.Options{})
+	keep := p.opts.ProjectOverlay && !p.opts.dry() && p.client != nil
+	res, err := projectscan.Scan(dir, projectscan.Options{KeepContent: keep, Extra: p.opts.ProjectFiles})
 	if err != nil {
 		return refused("scanning the project %s failed: %v (run.scan-project=false skips the scan)", dir, err)
 	}
@@ -39,19 +76,39 @@ func (p *Prepared) scanProject(ctx context.Context) error {
 	for _, s := range res.Skipped {
 		p.Plan.Warnings = append(p.Plan.Warnings, "project file not scanned: "+s)
 	}
+	for _, u := range res.Unparsed {
+		p.Plan.Warnings = append(p.Plan.Warnings, fmt.Sprintf("%s could not be parsed confidently (%s): it is hidden from the session, not shown with placeholders", u.File, u.Reason))
+	}
 	if p.opts.dry() || p.client == nil {
+		if p.opts.ProjectOverlay {
+			p.Plan.Overlay = describe(res, nil)
+		}
 		res.Wipe()
 		return nil
+	}
+	if keep {
+		p.overlay = newOverlaySet(p.Dir, res.Dir)
 	}
 	if len(res.Findings) == 0 {
 		p.project = res // watched: values written later are registered then
 		return nil
 	}
-	if err := p.register(ctx, res); err != nil {
+	reg, err := p.register(ctx, res)
+	if err != nil {
 		res.Wipe()
 		return refused("registering the secret values found in project files failed: %v (run.scan-project=false skips the scan)", err)
 	}
-	p.project = res
+	p.project, p.registered = res, reg
+	if keep && reg == nil {
+		p.Plan.Warnings = append(p.Plan.Warnings, "project files are not overlaid: this scrim does not return placeholders for them (an older version); restart it")
+		p.overlay = nil
+	}
+	if p.overlay != nil {
+		if _, err := p.overlay.update(res, reg); err != nil {
+			return refused("writing the copies of project files failed: %v (run.project-overlay=false turns the overlay off)", err)
+		}
+		p.Plan.Overlay = describe(res, reg)
+	}
 	if n := len(p.Plan.Project); n > 0 {
 		p.Plan.Warnings = append(p.Plan.Warnings, fmt.Sprintf(
 			"%d secret values in project files are redacted for this session; `scrim project move` moves them into a store", n))
@@ -59,48 +116,178 @@ func (p *Prepared) scanProject(ctx context.Context) error {
 	return nil
 }
 
-func (p *Prepared) register(ctx context.Context, res *projectscan.Result) error {
-	values := make([]localapi.NamedValue, 0, len(res.Findings))
-	for _, f := range res.Findings {
-		values = append(values, localapi.NamedValue{Name: f.Name(), Value: f.Value})
+// register sends the findings with the hosts inferred for each and returns
+// what the daemon did with them, in the findings' order; nil from a daemon
+// too old to say.
+func (p *Prepared) register(ctx context.Context, res *projectscan.Result) ([]localapi.RegisteredValue, error) {
+	fs := registrable(res)
+	values := make([]localapi.NamedValue, 0, len(fs))
+	for _, f := range fs {
+		hosts, via := hintHosts(res, f)
+		values = append(values, localapi.NamedValue{Name: f.Name(), Value: f.Value, Hosts: hosts, Via: via})
 	}
-	_, err := p.client.RegisterValues(ctx, values)
-	return err
+	out, err := p.client.RegisterValues(ctx, values)
+	if err != nil {
+		return nil, err
+	}
+	if len(out.Values) != len(values) {
+		return nil, nil
+	}
+	return out.Values, nil
+}
+
+// hintHosts infers the host a finding's value is sent to, as `scrim catalog
+// suggest` does: the host of the URL a password is part of, the host of a
+// URL setting with the same prefix in the same file, or the API host of a
+// known provider named in the key. The daemon uses it only when no catalog
+// entry binds the value.
+func hintHosts(res *projectscan.Result, f projectscan.Finding) ([]string, string) {
+	if f.InURL() {
+		key := strings.TrimSuffix(f.Key, ".password")
+		for _, u := range res.URLs {
+			if u.File == f.File && u.Key == key {
+				return []string{u.Host}, "the URL it is part of"
+			}
+		}
+		return nil, ""
+	}
+	urls := map[string]string{}
+	for _, u := range res.URLs {
+		if u.File != f.File {
+			continue
+		}
+		if pfx, ok := catalog.URLPrefix(projectscan.NormKey(u.Key)); ok {
+			urls[pfx] = u.Host
+		}
+	}
+	if h, via := catalog.InferHost(projectscan.NormKey(f.Key), urls); h != "" {
+		return []string{h}, via + " (" + f.File + ")"
+	}
+	return nil, ""
+}
+
+// describe lists the files with findings and each key's binding; reg is nil
+// in a dry run.
+func describe(res *projectscan.Result, reg []localapi.RegisteredValue) []OverlayFile {
+	var out []OverlayFile
+	i := -1
+	for _, f := range res.Findings {
+		if !f.Masked() {
+			i++
+		}
+		if f.Decoded() || slices.ContainsFunc(res.Unparsed, func(u projectscan.Unparsed) bool { return u.File == f.File }) {
+			continue
+		}
+		if len(out) == 0 || out[len(out)-1].File != f.File {
+			out = append(out, OverlayFile{File: f.File})
+		}
+		k := OverlayKey{Key: f.Key, Line: f.Line, Masked: f.Masked()}
+		if !f.Masked() && i < len(reg) {
+			k.Hosts, k.Via = reg[i].Hosts, reg[i].Via
+		}
+		last := &out[len(out)-1]
+		last.Keys = append(last.Keys, k)
+	}
+	return out
 }
 
 // watchProject rescans the project every ScanInterval while the agent runs
-// and registers the new set when anything changed.
-func (p *Prepared) watchProject(ctx context.Context) {
-	if p.project == nil || p.opts.ScanInterval <= 0 || p.client == nil {
+// and registers the new set when anything changed. With a namespace view it
+// also checks twice a second whether a covered path was replaced outside
+// the session (an editor's save renames a new file over it, which removes
+// the view's mount there) or a new project file appeared, and has the
+// view's keeper cover it again.
+func (p *Prepared) watchProject(ctx context.Context, view *viewWatch) {
+	interval := p.opts.ScanInterval
+	scanning := p.project != nil && interval > 0 && p.client != nil
+	if !scanning && view == nil {
 		return
 	}
-	t := time.NewTicker(p.opts.ScanInterval)
+	tick := interval
+	if view != nil {
+		tick = viewTick
+	}
+	t := time.NewTicker(tick)
 	defer t.Stop()
+	last := time.Now()
+	first := true
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		}
-		res, err := projectscan.Scan(p.project.Dir, projectscan.Options{})
+		var changed []string
+		if view != nil {
+			changed = view.changed()
+		}
+		due := scanning && time.Since(last) >= interval
+		if p.project != nil && p.client != nil && (len(changed) > 0 || view != nil && (first || view.newProjectFiles(p.project))) {
+			// The first check rescans too: a file changed between the
+			// scan and the start would otherwise keep a stale copy.
+			due = true
+		}
+		first = false
+		if due {
+			last = time.Now()
+			p.rescan(ctx, view)
+		}
+		if view != nil {
+			view.ensure(changed)
+		}
+	}
+}
+
+// rescan scans the project again; when its values changed it registers
+// them. With the overlay it rewrites every copy and covers files that hold
+// values for the first time.
+func (p *Prepared) rescan(ctx context.Context, view *viewWatch) {
+	res, err := projectscan.Scan(p.project.Dir, projectscan.Options{KeepContent: p.overlay != nil, Extra: p.opts.ProjectFiles})
+	if err != nil {
+		return
+	}
+	reg := p.registered
+	if !res.Same(p.project) {
+		r, err := p.register(ctx, res)
 		if err != nil {
-			continue
-		}
-		if res.Same(p.project) {
-			res.Wipe()
-			continue
-		}
-		if err := p.register(ctx, res); err != nil {
 			res.Wipe()
 			p.opts.say("WARNING: project files changed but their values could not be registered for redaction: %v", err)
-			continue
+			return
 		}
-		p.project.Wipe()
-		p.project = res
+		reg = r
 		if p.opts.Log != nil {
 			p.opts.Log.Info("project files changed; their secret values were registered again", "values", len(res.Findings))
 		}
 	}
+	if p.overlay != nil && reg != nil {
+		added, err := p.overlay.update(res, reg)
+		if err != nil {
+			p.opts.say("WARNING: the copies of project files could not be rewritten: %v", err)
+		}
+		for _, f := range added {
+			p.opts.say("%s now holds secret values: the session sees it with placeholders, read-only", f)
+		}
+		if view != nil && len(added) > 0 {
+			view.add(p.overlay.entries(added))
+		}
+		if view != nil {
+			// A file the scan cannot parse now is hidden, also over its
+			// earlier copy: no copy of it is trusted to hold no value.
+			var hide []fsview.Entry
+			for _, u := range res.Unparsed {
+				t := fileIn(res.Dir, u.File)
+				if view.hidden(t) {
+					continue
+				}
+				hide = append(hide, fsview.Entry{Target: t, Origin: fsview.UnparsedOrigin})
+				p.opts.say("%s could not be parsed confidently (%s): it is hidden from the session", u.File, u.Reason)
+			}
+			view.add(hide)
+		}
+	}
+	p.registered = reg
+	p.project.Wipe()
+	p.project = res
 }
 
 func sameDir(a, b string) bool {
@@ -108,3 +295,6 @@ func sameDir(a, b string) bool {
 	sb, err2 := os.Stat(b)
 	return err1 == nil && err2 == nil && os.SameFile(sa, sb)
 }
+
+// fileIn returns the absolute path of a project-relative file.
+func fileIn(dir, rel string) string { return filepath.Join(dir, filepath.FromSlash(rel)) }

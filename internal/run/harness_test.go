@@ -28,11 +28,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/heliopsy/scrim/internal/agenttools"
 	"github.com/heliopsy/scrim/internal/fsview"
 	"github.com/heliopsy/scrim/internal/leak"
 	"github.com/heliopsy/scrim/internal/leak/stub"
 	"github.com/heliopsy/scrim/internal/localapi"
 	"github.com/heliopsy/scrim/internal/localapi/localapitest"
+	"github.com/heliopsy/scrim/internal/secret"
 	fp "github.com/heliopsy/scrim/internal/testing/fakeprovider"
 )
 
@@ -62,6 +64,15 @@ func testAgent(mode string) int {
 			return 2
 		}
 		time.Sleep(1500 * time.Millisecond)
+		return 0
+	case "register":
+		// The agent tries to register a value of its own with the session
+		// token in its environment: a guess at a catalog credential.
+		c := localapi.FromEnv()
+		defer c.Close()
+		_, err := c.RegisterValues(context.Background(), []localapi.NamedValue{
+			{Name: ".env#GUESSED_PASSWORD", Value: secret.FromString(os.Getenv("TEST_GUESS"))}})
+		_, _ = fmt.Fprintf(os.Stdout, "register=%s\n", agenttools.CodeOf(err))
 		return 0
 	case "fsview":
 		return agentFSView()

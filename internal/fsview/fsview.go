@@ -87,7 +87,10 @@ var (
 		Key:     "run.fs-view-hide",
 		Default: DefaultHide,
 		Description: "Home-relative paths or glob patterns hidden by the session filesystem view in addition to the " +
-			"fixed paths of the applied tool profiles; a leading ! takes matches out again.",
+			"fixed paths of the applied tool profiles; a leading ! takes matches out again. A ** segment matches any " +
+			"number of directories (**/.env hides the .env file of every project under the home directory): such a " +
+			"pattern matches regular files only, found by a walk of the home directory bounded in depth, entries and " +
+			"time that skips dependency and cache directories. See docs/run.md.",
 		Validate: func(v []string) error {
 			for _, p := range v {
 				if err := checkPattern(strings.TrimPrefix(p, "!")); err != nil {
@@ -111,8 +114,13 @@ var AllowReadableOwn = config.Register(config.Spec[bool]{
 })
 
 // DefaultHide is run.fs-view-hide's default: ssh private keys, not their
-// public halves.
-var DefaultHide = []string{".ssh/id_*", "!.ssh/id_*.pub"}
+// public halves, and the .env files of every project under the home
+// directory (the names the project scan reads), not their examples.
+var DefaultHide = []string{
+	".ssh/id_*", "!.ssh/id_*.pub",
+	"**/.env", "**/.env.*", "**/*.env",
+	"!**/*.example", "!**/*.sample", "!**/*.template", "!**/*.dist", "!**/*.defaults", "!**/*.tmpl", "!**/*.tpl",
+}
 
 // HideOrigin names run.fs-view-hide as the origin of an entry.
 const HideOrigin = "run.fs-view-hide"
@@ -148,6 +156,27 @@ type Entry struct {
 	Origin string `json:"origin"`
 	// Own is set for one of scrim's own files, hidden wherever it is.
 	Own bool `json:"own,omitempty"`
+	// ReadOnly mounts a replacement read-only (project file overlays). A
+	// hidden path is always read-only.
+	ReadOnly bool `json:"read_only,omitempty"`
+}
+
+// Origins of entries.
+const (
+	// OverlayOrigin names the project file overlay.
+	OverlayOrigin = "project file"
+	// AncestorOrigin names a dotenv or hidden file in the working directory
+	// or a directory above it.
+	AncestorOrigin = "working directory or above"
+	// UnparsedOrigin names a project file the scan could not parse.
+	UnparsedOrigin = "project file, not parsed"
+)
+
+// Overlay is a project file shown with placeholders: Source, a copy in the
+// session directory, is mounted read-only over Target, the real file.
+type Overlay struct {
+	Target string
+	Source string
 }
 
 // Hidden reports whether the entry hides its target.
@@ -192,6 +221,21 @@ type Input struct {
 	// cannot be hidden (run.fs-view-allow-readable-own-files, weakening);
 	// they are listed in Plan.Exposed.
 	AllowReadableOwn bool
+	// Overlay are project files shown with placeholders (namespace view
+	// only). An overlay wins over a hide pattern for the same file.
+	Overlay []Overlay
+	// Visible are files a hide pattern must not hide: project files the
+	// scan read and found no secret value in, which the session's programs
+	// may need.
+	Visible []string
+	// WorkDir is the agent's working directory. Every directory from it up
+	// to / is checked directly, whatever the walk's bounds: a dotenv file
+	// (projectscan.DotenvName) or a file matching a hide pattern in one of
+	// them is hidden.
+	WorkDir string
+	// HideFiles are absolute files to hide: project files the scan could
+	// not parse confidently.
+	HideFiles []string
 }
 
 // Plan is the view for one session. It holds paths only.
@@ -217,6 +261,17 @@ type Plan struct {
 	// Exposed are scrim's own files the agent's user can read and the view
 	// does not hide, each with the reason; only with AllowReadableOwn.
 	Exposed []string `json:"exposed,omitempty"`
+	// Overlaid counts the project files shown with placeholders.
+	Overlaid int `json:"overlaid,omitempty"`
+	// OverlaySkipped says why project files are not overlaid: the view is
+	// not the namespace view.
+	OverlaySkipped string `json:"overlay_skipped,omitempty"`
+	// HideBound is set when the walk for ** patterns stopped at a bound;
+	// files beyond it are not hidden.
+	HideBound string `json:"hide_bound,omitempty"`
+	// Uncovered are files the view should hide but cannot: outside $HOME
+	// in the home mirror.
+	Uncovered []string `json:"uncovered,omitempty"`
 
 	dir  string
 	home string
@@ -230,7 +285,7 @@ var (
 	gapsNamespace = []string{
 		"setuid programs (sudo, newuidmap and so rootless podman) gain no privileges inside the view's user namespace; use run.fs-view: home for such sessions",
 		"services outside the session (systemd --user, D-Bus, ssh to localhost, a container engine's daemon) can still read the real files on the agent's behalf",
-		"a covered path created after the session started is not covered",
+		"a covered path created after the session started is not covered, nor (for ** patterns) a file beyond the walk's bounds",
 	}
 	gapsHome = []string{
 		"tools that find the home directory through the password database instead of HOME (ssh, scp, sftp, git over ssh) read the real files",
@@ -324,13 +379,22 @@ func Build(in Input) (*Plan, error) {
 	// Probe only when there is something to cover: a probe starts a
 	// process, and a session with nothing to hide needs no namespace.
 	homes := uniqueHomes(in.Home, pw)
-	nsEntries, err := entries(homes, in.Paths, in.Hide, false)
+	nsEntries, bound, err := entries(homes, in.Paths, in.Hide, false)
 	if err != nil {
 		return nil, err
 	}
+	abs, absBound, err := absoluteEntries(in.Hide, in.WorkDir, homes, in.HideFiles)
+	if err != nil {
+		return nil, err
+	}
+	if bound == "" {
+		bound = absBound
+	}
+	p.HideBound = bound
+	nsEntries = unhide(mergeAbsolute(nsEntries, abs), in.Visible, in.Overlay)
 	own, blocked := ownEntries(in.Own, in.Keep)
 	avail := Availability{Reason: "not checked"}
-	if in.Mode == ModeNamespace || (in.Mode == ModeAuto && len(nsEntries)+len(own)+len(blocked) > 0) {
+	if in.Mode == ModeNamespace || (in.Mode == ModeAuto && len(nsEntries)+len(own)+len(blocked)+len(in.Overlay) > 0) {
 		if in.Available != nil {
 			avail = in.Available()
 		} else {
@@ -347,12 +411,31 @@ func Build(in Input) (*Plan, error) {
 	}
 	switch mode {
 	case ModeNamespace:
-		p.Homes, p.Entries = homes, mergeOwn(nsEntries, own)
+		p.Homes, p.Entries = homes, mergeOwn(mergeOverlay(nsEntries, in.Overlay), own)
+		for _, e := range p.Entries {
+			if e.Origin == OverlayOrigin {
+				p.Overlaid++
+			}
+		}
 	case ModeHome:
 		p.Homes = []string{p.home}
-		if p.Entries, err = entries(p.Homes, in.Paths, in.Hide, true); err != nil {
+		if p.Entries, _, err = entries(p.Homes, in.Paths, in.Hide, true); err != nil {
 			return nil, err
 		}
+		var inHome []Entry
+		for _, e := range abs {
+			rel, err := filepath.Rel(p.home, e.Target)
+			if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				p.Uncovered = append(p.Uncovered, e.Target)
+				continue
+			}
+			e.Home = filepath.ToSlash(rel)
+			inHome = append(inHome, e)
+		}
+		p.Entries = unhide(mergeAbsolute(p.Entries, inHome), in.Visible, in.Overlay)
+		p.Uncovered = slices.DeleteFunc(p.Uncovered, func(t string) bool {
+			return slices.ContainsFunc(in.Visible, func(v string) bool { return realPath(v) == realPath(t) })
+		})
 		var under []Entry
 		for _, e := range own {
 			rel, err := filepath.Rel(p.home, e.Target)
@@ -377,7 +460,60 @@ func Build(in Input) (*Plan, error) {
 		p.Exposed = blocked
 	}
 	p.Gaps = Gaps(mode)
+	if mode != ModeNamespace && len(in.Overlay) > 0 {
+		p.OverlaySkipped = "project files are overlaid only in the namespace view; this session's view is " + mode
+		if p.Fallback != "" {
+			p.OverlaySkipped += " (" + p.Fallback + ")"
+		}
+	}
 	return p, nil
+}
+
+// realPath is path with symbolic links resolved, or path itself.
+func realPath(path string) string {
+	if r, err := filepath.EvalSymlinks(path); err == nil {
+		return r
+	}
+	return filepath.Clean(path)
+}
+
+// unhide drops the hide-pattern entries for files that are visible or
+// overlaid, compared by their real paths.
+func unhide(entries []Entry, visible []string, overlay []Overlay) []Entry {
+	if len(visible)+len(overlay) == 0 {
+		return entries
+	}
+	keep := map[string]bool{}
+	for _, v := range visible {
+		keep[realPath(v)] = true
+	}
+	for _, o := range overlay {
+		keep[realPath(o.Target)] = true
+	}
+	return slices.DeleteFunc(entries, func(e Entry) bool {
+		return (e.Origin == HideOrigin || e.Origin == AncestorOrigin) && !e.Dir && keep[realPath(e.Target)]
+	})
+}
+
+// mergeOverlay adds an entry per overlaid project file that exists and is a
+// regular file, mounted read-only from its copy. A profile's replacement
+// for the same file wins: the profile's generated file holds placeholders
+// already.
+func mergeOverlay(entries []Entry, overlay []Overlay) []Entry {
+	out := slices.Clone(entries)
+	for _, o := range overlay {
+		st, err := os.Stat(o.Target)
+		if err != nil || !st.Mode().IsRegular() || !filepath.IsAbs(o.Target) || !filepath.IsAbs(o.Source) {
+			continue
+		}
+		real := realPath(o.Target)
+		if slices.ContainsFunc(out, func(e Entry) bool { return realPath(e.Target) == real }) {
+			continue
+		}
+		out = append(out, Entry{Target: filepath.Clean(o.Target), Source: o.Source, Origin: OverlayOrigin, ReadOnly: true})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Target < out[j].Target })
+	return out
 }
 
 // ownEntries turns scrim's own files into hidden entries with absolute
@@ -487,8 +623,9 @@ func uniqueHomes(homes ...string) []string {
 // over a hide for the same path, the first replacement over a later one.
 // keepMissing keeps replacements whose target does not exist (the home
 // mirror can show them; a mount cannot).
-func entries(homes []string, paths []Path, hide []string, keepMissing bool) ([]Entry, error) {
+func entries(homes []string, paths []Path, hide []string, keepMissing bool) ([]Entry, string, error) {
 	var out []Entry
+	var bound string
 	for _, home := range homes {
 		byRel := map[string]int{}
 		add := func(e Entry) {
@@ -502,8 +639,8 @@ func entries(homes []string, paths []Path, hide []string, keepMissing bool) ([]E
 			out = append(out, e)
 		}
 		for _, pth := range paths {
-			if err := checkPattern(pth.Home); err != nil {
-				return nil, fmt.Errorf("tool profile %s: path %q: %w", pth.Origin, pth.Home, err)
+			if err := checkRelative(pth.Home); err != nil {
+				return nil, "", fmt.Errorf("tool profile %s: path %q: %w", pth.Origin, pth.Home, err)
 			}
 			e := Entry{Home: pth.Home, Target: filepath.Join(home, filepath.FromSlash(pth.Home)), Source: pth.Source, Origin: pth.Origin}
 			st, err := os.Stat(e.Target)
@@ -517,7 +654,7 @@ func entries(homes []string, paths []Path, hide []string, keepMissing bool) ([]E
 				src, err := os.Stat(e.Source)
 				switch {
 				case err != nil && !errors.Is(err, os.ErrNotExist):
-					return nil, fmt.Errorf("tool profile %s: %w", pth.Origin, err)
+					return nil, "", fmt.Errorf("tool profile %s: %w", pth.Origin, err)
 				case err != nil:
 				case exists && src.IsDir() != e.Dir:
 					// A file where the real path is a directory, or the
@@ -532,9 +669,12 @@ func entries(homes []string, paths []Path, hide []string, keepMissing bool) ([]E
 			}
 			add(e)
 		}
-		matched, err := expandHide(home, hide)
+		matched, b, err := expandHide(home, hide)
 		if err != nil {
-			return nil, err
+			return nil, "", err
+		}
+		if b != "" && bound == "" {
+			bound = b
 		}
 		for _, rel := range matched {
 			target := filepath.Join(home, filepath.FromSlash(rel))
@@ -546,29 +686,55 @@ func entries(homes []string, paths []Path, hide []string, keepMissing bool) ([]E
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Target < out[j].Target })
-	return out, nil
+	return out, bound, nil
 }
 
 // expandHide matches the hide patterns in home, applying ! exclusions in
-// order.
-func expandHide(home string, patterns []string) ([]string, error) {
+// order. Patterns with a ** segment are matched against one bounded walk of
+// home (walkHome); bound says where that walk stopped early, if it did.
+func expandHide(home string, patterns []string) ([]string, string, error) {
 	var out []string
+	var deep []string
+	for _, pat := range patterns {
+		if strings.HasPrefix(pat, "!") {
+			continue
+		}
+		if err := checkPattern(pat); err != nil {
+			return nil, "", fmt.Errorf("%s %q: %w", HideOrigin, pat, err)
+		}
+		if hasDoubleStar(pat) && !filepath.IsAbs(pat) {
+			deep = append(deep, pat)
+		}
+	}
+	var walked []string
+	var bound string
+	if len(deep) > 0 {
+		walked, bound = walkHome(home, deep)
+	}
 	for _, pat := range patterns {
 		neg := strings.HasPrefix(pat, "!")
 		pat = strings.TrimPrefix(pat, "!")
 		if err := checkPattern(pat); err != nil {
-			return nil, fmt.Errorf("%s %q: %w", HideOrigin, pat, err)
+			return nil, "", fmt.Errorf("%s %q: %w", HideOrigin, pat, err)
 		}
 		if neg {
-			out = slices.DeleteFunc(out, func(rel string) bool {
-				ok, _ := filepath.Match(pat, rel)
-				return ok
-			})
+			out = slices.DeleteFunc(out, func(rel string) bool { return matchPath(pat, rel) })
+			continue
+		}
+		if strings.HasPrefix(pat, "/") {
+			continue // absoluteEntries
+		}
+		if hasDoubleStar(pat) {
+			for _, rel := range walked {
+				if matchPath(pat, rel) && !slices.Contains(out, rel) {
+					out = append(out, rel)
+				}
+			}
 			continue
 		}
 		matches, err := filepath.Glob(filepath.Join(home, filepath.FromSlash(pat)))
 		if err != nil {
-			return nil, fmt.Errorf("%s %q: %w", HideOrigin, pat, err)
+			return nil, "", fmt.Errorf("%s %q: %w", HideOrigin, pat, err)
 		}
 		for _, m := range matches {
 			rel, err := filepath.Rel(home, m)
@@ -581,13 +747,27 @@ func expandHide(home string, patterns []string) ([]string, error) {
 			}
 		}
 	}
-	return out, nil
+	return out, bound, nil
 }
 
+// checkPattern validates a run.fs-view-hide pattern: home-relative or
+// absolute.
 func checkPattern(p string) error {
+	if strings.HasPrefix(p, "/") {
+		return checkAbsolute(p)
+	}
+	return checkRelative(p)
+}
+
+// checkRelative validates a home-relative path or pattern.
+func checkRelative(p string) error {
 	switch {
-	case p == "" || p == "." || p == "*":
+	case p == "" || p == "." || p == "*" || p == "**" || strings.Trim(p, "*/") == "":
 		return errors.New("must name a path below the home directory")
+	case strings.Contains(p, "**") && slices.ContainsFunc(strings.Split(p, "/"), func(seg string) bool {
+		return strings.Contains(seg, "**") && seg != "**"
+	}):
+		return errors.New("** must be a whole path segment")
 	case filepath.IsAbs(p) || strings.HasPrefix(p, "/"):
 		return errors.New("must be relative to the home directory")
 	case slices.Contains(strings.Split(p, "/"), ".."):

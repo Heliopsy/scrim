@@ -88,6 +88,10 @@ type Identity struct {
 	SessionName string `json:"session_name,omitempty"`
 	// ExpiresAt is when the session token expires, zero for peer identities.
 	ExpiresAt time.Time `json:"expires_at,omitzero"`
+	// SessionRoot is set when the caller is the session's root process
+	// itself (the `scrim run` that minted it, same PID and start time), not
+	// one of its descendants such as the agent.
+	SessionRoot bool `json:"session_root,omitempty"`
 	// Scopes are what the caller may do.
 	Scopes []Scope `json:"scopes,omitempty"`
 	// Labels are configured attributes policy can match on.

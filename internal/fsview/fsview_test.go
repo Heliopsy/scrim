@@ -179,12 +179,19 @@ func TestBuildProbesOnlyWhenNeeded(t *testing.T) {
 }
 
 func TestBuildRejectsPaths(t *testing.T) {
-	for _, bad := range []string{"../etc/passwd", "/etc/passwd", ".ssh/../../x", "", "*", "["} {
+	for _, bad := range []string{"../etc/passwd", ".ssh/../../x", "", "*", "[", "/**", "/**/.env", "/*/**/.env", "/opt/../**/.env", "/"} {
 		if _, err := Build(Input{Mode: ModeHome, Home: t.TempDir(), SessionDir: t.TempDir(), Hide: []string{bad}}); err == nil {
 			t.Errorf("hide pattern %q accepted", bad)
 		}
+	}
+	for _, bad := range []string{"../etc/passwd", "/etc/passwd", ".ssh/../../x", "", "*", "["} {
 		if _, err := Build(Input{Mode: ModeHome, Home: t.TempDir(), SessionDir: t.TempDir(), Paths: []Path{{Home: bad}}}); err == nil {
 			t.Errorf("profile path %q accepted", bad)
+		}
+	}
+	for _, ok := range []string{"/srv/app/.env", "/opt/**/.env", "!/opt/x/**/.env.example"} {
+		if err := checkPattern(strings.TrimPrefix(ok, "!")); err != nil {
+			t.Errorf("hide pattern %q refused: %v", ok, err)
 		}
 	}
 	if _, err := Build(Input{Mode: ModeHome, Home: "relative", SessionDir: t.TempDir()}); err == nil {

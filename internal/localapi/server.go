@@ -70,8 +70,10 @@ type Server struct {
 	// values `scrim run` found in the session's project files, added to the
 	// redaction set for that session only and applied before the call
 	// returns. It owns the values and wipes them. A later call replaces the
-	// session's set; the set goes when the session ends.
-	SessionValues func(ctx context.Context, sessionID string, values []NamedValue) error
+	// session's set; the set goes when the session ends. It returns, for
+	// each value in order, its placeholders and the hosts it is injected
+	// toward.
+	SessionValues func(ctx context.Context, sessionID string, values []NamedValue) ([]RegisteredValue, error)
 	// SessionEnded, when set, is called with the ID of every session this
 	// API revokes or sweeps.
 	SessionEnded func(id string)
@@ -165,10 +167,33 @@ type SSHKeysOutput struct {
 }
 
 // NamedValue is one value registered for redaction. Name says where it was
-// found (`<file>#<key>`); it is not secret.
+// found (`<file>#<key>`); it is not secret. Hosts are the hosts scrim run
+// inferred from the project for it (a URL in the same file, a known
+// provider), used when the catalog binds it to none; Via says how.
 type NamedValue struct {
 	Name  string
 	Value secret.Value
+	Hosts []string
+	Via   string
+}
+
+// RegisteredValue is what the daemon did with one registered value. It holds
+// no value: placeholders are public.
+type RegisteredValue struct {
+	Name string `json:"name"`
+	// Placeholder is the generated bracket placeholder.
+	Placeholder string `json:"placeholder"`
+	// Shaped is the format-preserving placeholder, empty when the value
+	// has no shape or its binding does not ask for one.
+	Shaped string `json:"shaped,omitempty"`
+	// Declared is the catalog's declared placeholder for the value, if its
+	// binding has one.
+	Declared string `json:"declared,omitempty"`
+	// Hosts are the hosts the value is injected toward; empty means it is
+	// injected nowhere.
+	Hosts []string `json:"hosts,omitempty"`
+	// Via says where the binding came from.
+	Via string `json:"via,omitempty"`
 }
 
 // Redacted is what the redactor returns: text with every known value

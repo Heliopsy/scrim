@@ -94,7 +94,9 @@ func TestProjectFileValues(t *testing.T) {
 	defer provider.Close()
 	// The store holds an unrelated value; the .env key is in no store.
 	d := harness.Start(t, bin, harness.Options{Upstream: provider.URL, Secrets: map[string]string{"other": leak.Generate(leak.KindAPIKey).Value()},
-		Extra: "run:\n  scan-interval: 200ms\n"})
+		// The redaction of project values without the overlay; the overlay
+		// is TestProjectOverlay in test/e2e/tools.
+		Extra: "run:\n  scan-interval: 200ms\n  project-overlay: false\n"})
 
 	viewHome(t, d.Home)
 	work := t.TempDir()
@@ -132,7 +134,9 @@ ask "$LATER_API_TOKEN"`
 		if f := checker.Check(x.Capture); len(f) > 0 {
 			t.Errorf("request %d holds a project value: %d findings", i+1, len(f))
 		}
-		if !strings.Contains(string(x.Body), "scrim:project-env-") {
+		// Project values have format-preserving placeholders (the
+		// value's prefix and length), so look for text where the value was.
+		if !strings.Contains(string(x.Body), "the key is ") || strings.Contains(string(x.Body), "the key is \"") {
 			t.Errorf("request %d does not carry a placeholder where the value was", i+1)
 		}
 	}
