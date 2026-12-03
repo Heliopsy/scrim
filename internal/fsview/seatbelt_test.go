@@ -204,7 +204,11 @@ func socketDenied(rules []sbRule, p string) bool {
 // patterns, never scrim's own files or a hidden directory's contents, and
 // the admin socket cannot be connected to.
 func TestSeatbeltProfile(t *testing.T) {
-	root := t.TempDir()
+	// The kernel checks resolved paths: /var/folders is /private/var/folders.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	realHome := filepath.Join(root, "real-home")
 	write(t, filepath.Join(realHome, ".ssh/id_ed25519"), "key")
 	write(t, filepath.Join(realHome, ".ssh/id_ed25519.pub"), "pub")

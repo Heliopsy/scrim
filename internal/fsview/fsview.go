@@ -307,7 +307,8 @@ var (
 	gapsSeatbelt = []string{
 		"a tool that reads a credential file at its fixed path, ignoring the variable its tool profile sets, gets an error instead of the placeholder version: Seatbelt cannot show another file at a path",
 		"services outside the session (launchd agents, ssh to localhost, a container engine's daemon) can still read the real files on the agent's behalf",
-		"an agent that sandboxes itself with Seatbelt (Codex's sandbox, Claude Code's sandbox mode) cannot start its own sandbox inside the session; see docs/run.md for the setting to use",
+		"a directory that holds a hidden path cannot be renamed or removed from the session",
+		"Seatbelt does not nest: an agent that sandboxes its commands with Seatbelt (Codex's --sandbox, Claude Code's sandbox mode) cannot inside the session; run Codex with --sandbox danger-full-access and Claude Code with its sandbox off (docs/run.md)",
 	}
 	gapsDarwin = "credentials kept in the macOS Keychain (git-credential-osxkeychain, docker-credential-osxkeychain, gh's keyring) are not files and are not covered"
 	gapsOff    = []string{"the real credential files in the home directory are readable from the session"}

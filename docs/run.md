@@ -625,15 +625,29 @@ ssh-agent holds it ([ssh-agent.md](ssh-agent.md#your-own-keys)).
 
 Spec: `specs/credential-injection` ("Session filesystem view for fixed paths", "Filesystem view
 integrity", "Filesystem view selection", "Filesystem view fallback without namespaces", "Session home
-mirror"), and "Session filesystem view hides scrim's own files" in the unarchived change
-`openspec/changes/hide-own-files`. Code: `internal/fsview`.
+mirror"), "Session filesystem view hides scrim's own files" in the unarchived change
+`openspec/changes/hide-own-files`, and "Seatbelt view on macOS" in the unarchived change
+`openspec/changes/macos-seatbelt-view`. Code: `internal/fsview`.
 
 | `run.fs-view` | What the agent gets |
 | --- | --- |
-| `auto` (default) | The namespace view where the host allows unprivileged user namespaces, the home mirror elsewhere. |
+| `auto` (default) | The namespace view where the host allows unprivileged user namespaces, the Seatbelt view on macOS, the home mirror elsewhere. |
 | `namespace` | The namespace view, or no agent: `scrim run` exits 125 on a host without user namespaces. |
+| `seatbelt` | The Seatbelt view, or no agent: `scrim run` exits 125 where `sandbox-exec` does not work (not macOS, or inside another Seatbelt sandbox). |
 | `home` | The home mirror. |
 | `off` | The home directory as it is. |
+
+What each view protects:
+
+| | [Namespace view](#namespace-view-linux) (Linux) | [Seatbelt view](#seatbelt-view-macos) (macOS) | [Home mirror](#home-mirror-fallback) |
+| --- | --- | --- | --- |
+| Covered path read through `$HOME` | placeholder version or hidden | hidden | placeholder version or hidden |
+| Covered path read by its absolute path or the password-database home | placeholder version or hidden | hidden | the real file |
+| A path a tool profile replaces | its generated file is shown | hidden; the tool reads the profile's variable | its generated file is shown through `HOME` |
+| [scrim's own files](#scrims-own-files) | hidden wherever they are | hidden wherever they are | under `$HOME` only; one outside refuses the start |
+| scrim's admin socket and daemon info file | not hidden | hidden; the socket cannot be connected to | not hidden |
+| A file a pattern matches that appears after the start | not covered | hidden | not covered |
+| Who is covered | the agent and everything it starts | the agent and everything it starts | programs that find the home directory through `HOME` |
 
 Windows has no filesystem view: `auto` gives `off` and says so, and `namespace` or `home` refuses to
 start the agent (Windows tools find the profile directory through `USERPROFILE`, not `HOME`).
@@ -691,18 +705,102 @@ under `$XDG_RUNTIME_DIR`, outside the covered paths. `just e2e-profiles` (TestCr
 TestProjectFileValues) runs git, skopeo, kubectl and aws through scrim's helpers, and the project
 scan, inside the namespace view.
 
+### Seatbelt view (macOS)
+
+macOS has no mount namespaces, so scrim cannot put another file at a path. It starts the agent under
+`sandbox-exec` with a Seatbelt profile it generates for the session instead, the kernel sandbox
+Claude Code and Codex use for their own commands. The profile allows everything except reading or
+writing the covered paths and connecting to scrim's admin socket. `sandbox-exec` applies it and
+executes the agent in place, and every process the agent starts inherits it; no process can remove
+it. The profile lives in `<session-dir>/fsview/seatbelt.sb` and is removed with the session.
+
+What the profile denies:
+
+- every `run.fs-view-hide` pattern, existing files and files created later alike. Each segment is
+  matched like a shell glob (`*` and `?` stay within a directory), a `**` segment matches any number
+  of directories and only regular files (so a virtualenv directory named `.env` stays usable), and a
+  pattern that starts with `**/` matches anywhere on the machine, not only under the home directory.
+  A `!` pattern takes back what earlier patterns matched exactly, never the contents of a hidden
+  directory;
+- the tool profiles' fixed paths, in `$HOME` and the password-database home, whether they exist or
+  not;
+- [scrim's own files](#scrims-own-files), wherever they are;
+- scrim's admin socket and daemon info file (`admin.url`'s socket, or when it is unset your own and
+  the system service's), so a process in the session cannot connect to the admin API.
+
+Paths are matched in either letter case (APFS ignores case by default), with their symbolic links
+resolved as well as given (`/tmp` is `/private/tmp` and `/var` is `/private/var` to the kernel), and
+under `/System/Volumes/Data` as well. The directories above a hidden path cannot be renamed or
+removed, so a hidden file cannot be moved out from under its rule.
+
+Seatbelt cannot show the generated file at a path, so a path a tool profile replaces (aws
+`credentials`, `.npmrc`, ...) is hidden rather than shown. The tool reads the generated file through
+the variable the profile sets (`AWS_SHARED_CREDENTIALS_FILE`, `NPM_CONFIG_USERCONFIG`, ...). A
+project file that a hide pattern matches, such as a `.env`, is denied outright, never shown with
+placeholders: showing project files with placeholders needs the namespace view.
+
+A pattern scrim cannot translate into an exact rule (a character class with characters other than
+letters, digits, space and `._~@+,=%#!:`, a range across kinds such as `[a-Z]`, a backslash or a
+double quote in a path) stops `scrim run` with exit 125 naming the pattern; it is never loosened. The
+generated profile is applied once to `/usr/bin/true` before the agent starts, so a profile
+`sandbox-exec` rejects stops `scrim run` as well.
+
+`scrim run` prints one line before the agent starts that names the view, how many paths and patterns
+it covers, and its gaps:
+
+```text
+scrim run: filesystem view: seatbelt (sandbox-exec profile): 7 paths and 2 run.fs-view-hide patterns cannot be read, written or connected to by the agent or anything it starts, by any path; not covered: ...
+```
+
+`sandbox-exec` is marked deprecated by Apple but ships with every current macOS release, and Claude
+Code and Codex depend on it. `scrim run` checks it each time: when `/usr/bin/sandbox-exec` is missing
+or cannot apply a profile, `auto` falls back to the [home mirror](#home-mirror-fallback) and prints a
+warning that hidden files stay readable by their absolute paths, and `seatbelt` refuses to start the
+agent.
+
+Seatbelt does not nest. A process under a Seatbelt profile cannot apply another one: `sandbox-exec`
+inside the session fails with `sandbox_apply: Operation not permitted` (exit 71; the macOS CI job
+checks this). Agents that sandbox their own commands with Seatbelt therefore cannot do so inside a
+Seatbelt session, and their sandboxed commands fail:
+
+- Codex: run it with `--sandbox danger-full-access` (or `sandbox_mode = "danger-full-access"` in
+  `~/.codex/config.toml`), so it runs commands without its own sandbox: `scrim run -- codex --sandbox
+  danger-full-access`. Its approval policy (`--ask-for-approval`) still applies.
+- Claude Code: leave its sandbox mode off (`"sandbox": {"enabled": false}` in its settings, the
+  default); its permission rules still apply.
+- Gemini CLI: leave its sandbox off (no `--sandbox`, no `GEMINI_SANDBOX`), the default.
+
+The Seatbelt view then hides scrim's set of files, and the agent's own sandbox no longer limits what
+its commands may write. To keep an agent's own sandbox instead, set `run.fs-view: home`, which gives
+up the protection of absolute paths. For the same reason `scrim run` started from inside another
+sandbox (a command an agent runs under its own Seatbelt profile) falls back to the home mirror with a
+warning, or refuses under `run.fs-view: seatbelt`.
+
+Not covered by the Seatbelt view:
+
+- A tool that reads a credential file at its fixed path, ignoring the variable its profile sets,
+  gets an error instead of the placeholder version.
+- Services outside the session (launchd agents, ssh to localhost, a container engine's daemon) can
+  still read the real files on the agent's behalf.
+- A directory that holds a hidden path (`~/.ssh`, a project with a hidden `.env` found at the start)
+  cannot be renamed or removed from the session.
+- Credentials kept in the macOS Keychain are not files and are not covered.
+- A path with characters outside ASCII is matched in the Unicode form scrim sees; APFS also opens
+  the same name written in another normalisation form.
+- `run.network: proxy-only` is not available on macOS ([Agent network](#agent-network)).
+
 ### Home mirror (fallback)
 
-On macOS, and on Linux hosts that forbid unprivileged user namespaces (Ubuntu 24.04's default
-AppArmor policy, `kernel.apparmor_restrict_unprivileged_userns=1`, until the scrim binary has its
-profile; `user.max_user_namespaces=0`; many containers), `HOME` points at
-`<session-dir>/fsview/home`: every entry of your home directory is
-a symbolic link to the real one, except along the way to a covered path, where the directory is
-recreated with links to its other entries, the covered path links to the generated file (or, for a
-hidden ssh key scrim's agent serves, to its public half), and a hidden path is left out.
-`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` move with `HOME` when they
-pointed into it. `scrim run` prints the fallback, its reason and its gaps before the
-agent starts.
+On macOS where `sandbox-exec` does not work, and on Linux hosts that forbid unprivileged user
+namespaces (Ubuntu 24.04's default AppArmor policy, `kernel.apparmor_restrict_unprivileged_userns=1`,
+until the scrim binary has its profile; `user.max_user_namespaces=0`; many containers), `HOME` points
+at `<session-dir>/fsview/home`: every entry of your home directory is a symbolic link to the real
+one, except along the way to a covered path, where the directory is recreated with links to its
+other entries, the covered path links to the generated file (or, for a hidden ssh key scrim's agent
+serves, to its public half), and a hidden path is left out. `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
+`XDG_STATE_HOME` and `XDG_CACHE_HOME` move with `HOME` when they pointed into it. `scrim run` prints
+the fallback, its reason and its gaps before the agent starts; on macOS it adds a warning that the
+agent can read every hidden file by its absolute path.
 
 Not covered by the home mirror:
 
@@ -748,8 +846,9 @@ account token is not hidden, and does not make `scrim run` refuse, unless scrim 
 
 A file the agent's user cannot read, such as a system service's files under its own user, needs no
 cover and is skipped. The namespace view mounts the empty 0000 file or directory over each one,
-inside or outside the home. The home mirror can only leave out paths under `$HOME`; it does not hide
-them from a process that opens the absolute path (see its gaps below).
+inside or outside the home, and the Seatbelt view denies each one by its path. The home mirror can
+only leave out paths under `$HOME`; it does not hide them from a process that opens the absolute path
+(see its gaps below).
 
 `scrim run` refuses to start the agent (exit 125), naming the files, when the agent's user can read
 one of scrim's own files and the view cannot hide it: outside `$HOME` with the home mirror, or a
@@ -782,13 +881,16 @@ filesystem view: namespace (user and mount namespace)
 ```
 
 `--print-env` starts no ssh-agent, so it lists every ssh key as hidden; in the session each key
-scrim's agent serves shows its public half (origin `ssh key, public half`).
+scrim's agent serves shows its public half (origin `ssh key, public half`). On macOS the heading
+reads `filesystem view: seatbelt (sandbox-exec profile)` and every entry is `hidden`, replaced paths
+and ssh keys included.
 
 `scrim status` shows the view sessions get on this host under "Filesystem view (scrim run)", with
 the fallback reason and its gaps, and `scrim doctor` checks it (`run-fs-view`): a warning for the
-fallback, `home` or `off`, a failure when `run.fs-view` is `namespace` and the host has none. When
-Ubuntu's AppArmor restriction is the cause, both print the one-time fix for the binary you ran,
-`sudo <path of scrim> install --apparmor` ([install.md](install.md#ubuntu-apparmor-and-the-namespace-view)).
+fallback, `home` or `off`, a failure when `run.fs-view` is `namespace` or `seatbelt` and the host
+cannot give it. When Ubuntu's AppArmor restriction is the cause, both print the one-time fix for the
+binary you ran, `sudo <path of scrim> install --apparmor`
+([install.md](install.md#ubuntu-apparmor-and-the-namespace-view)).
 
 ## Agent network
 
@@ -900,7 +1002,10 @@ What fails under `proxy-only`, by design:
 - scrim's LLM base URL or forward proxy listens on an address that is not loopback;
 - the platform is not Linux. macOS has no unprivileged network namespaces: `proxy-only` is not
   supported there, and `open` with [managed agent settings](interception.md#managed-agent-settings-enforcement-add-on)
-  is the closest thing;
+  is the closest thing. The [Seatbelt view](#seatbelt-view-macos) could deny connections other than
+  to scrim's listeners, but names would still resolve through mDNSResponder, and launchd and XPC
+  services reached over Mach would still act outside the session for the agent, so it would not
+  keep `proxy-only`'s promise and is not offered as it;
 - scrim is unavailable, even with `run.allow-unredacted-start`: that setting would start the agent
   with no way out, or an open one, and `proxy-only` promises neither.
 
@@ -949,8 +1054,11 @@ starts: a command in the session can still have a service outside it (a containe
 - the preset refuses the environment (Claude Code in a cloud provider mode scrim has no route for,
   see [providers](providers/README.md#claude-code-under-scrim-run));
 - the command is `caveman` (see below) or cannot be found;
-- the [filesystem view](#filesystem-view) cannot be set up, or `run.fs-view` is `namespace` and the
-  host has no unprivileged user namespaces;
+- the [filesystem view](#filesystem-view) cannot be set up, `run.fs-view` is `namespace` and the
+  host has no unprivileged user namespaces, or `run.fs-view` is `seatbelt` and `sandbox-exec` does
+  not work;
+- a `run.fs-view-hide` pattern cannot be translated into an exact [Seatbelt](#seatbelt-view-macos)
+  rule, or `sandbox-exec` rejects the generated profile;
 - the agent's user can read one of [scrim's own files](#scrims-own-files) that the view cannot hide,
   unless `run.fs-view-allow-readable-own-files` is set;
 - `run.network` is `proxy-only` and the [agent network](#agent-network) cannot be set up.

@@ -6,7 +6,9 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/heliopsy/scrim/internal/fsview"
@@ -48,9 +50,21 @@ func (p *Prepared) seatbeltView(ctx context.Context, rendered *profiles.Rendered
 	if err != nil {
 		return refused("session filesystem view: %v", err)
 	}
+	covered := map[string]bool{}
+	for _, e := range v.Entries {
+		covered[e.Target] = true
+	}
+	for _, h := range v.Homes {
+		for _, rel := range paths {
+			covered[filepath.Join(h, filepath.FromSlash(rel))] = true
+		}
+	}
+	for _, c := range append(slices.Clone(o.FSView.ControlSockets), o.FSView.ControlFiles...) {
+		covered[c] = true
+	}
 	p.Plan.Warnings = append(p.Plan.Warnings, fmt.Sprintf("filesystem view: seatbelt (sandbox-exec profile): %d paths and %d run.fs-view-hide patterns "+
 		"cannot be read, written or connected to by the agent or anything it starts, by any path; not covered: %s",
-		len(v.Entries)+len(paths)+len(o.FSView.ControlSockets)+len(o.FSView.ControlFiles), len(o.FSView.Hide), strings.Join(v.Gaps, "; ")))
+		len(covered), len(o.FSView.Hide), strings.Join(v.Gaps, "; ")))
 	if o.dry() {
 		return nil
 	}

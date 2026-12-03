@@ -39,7 +39,9 @@ func TestFSViewSeatbelt(t *testing.T) {
 	}
 	deep := filepath.Join(home.dir, "proj/a/.env")
 	write(deep, "API_TOKEN="+home.decoy+"\n")
-	dirEnv := filepath.Join(home.dir, "venv-proj/.env")
+	// Deep enough that no glob without ** reaches it: only the ** rule,
+	// which takes regular files only, could hide it.
+	dirEnv := filepath.Join(home.dir, "src/venv-proj/.env")
 	write(filepath.Join(dirEnv, "bin/activate"), "# a virtualenv\n")
 	h := newHarness(t, true)
 	own := filepath.Join(t.TempDir(), "signing.key") // /var/folders/...: /private/var/folders/... to the kernel
@@ -77,6 +79,14 @@ func TestFSViewSeatbelt(t *testing.T) {
 	}
 	in := seatbeltPaths{Hidden: key, Deep: deep, DirEnv: dirEnv, Pub: key + ".pub", Own: own, Admin: admin, Info: info,
 		Scratch: t.TempDir(), Parent: filepath.Dir(key), Volfs: fmt.Sprintf("/.vol/%d/%d", st.Dev, st.Ino)}
+	realKey, err := filepath.EvalSymlinks(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Data = "/System/Volumes/Data" + realKey
+	if _, err := os.Stat(in.Data); err != nil {
+		t.Fatalf("%s is not the key under the data volume: %v", in.Data, err)
+	}
 	b, _ := json.Marshal(in)
 
 	env := setEnv(baseEnv(t, envAgent+"=seatbelt", envSeatbelt+"="+string(b)), "HOME", home.dir)
@@ -124,7 +134,12 @@ func TestFSViewSeatbelt(t *testing.T) {
 	if !r.SessionOK || r.Agent != "dev" {
 		t.Errorf("the agent API does not answer in the session: %q", r.Agent)
 	}
-	t.Logf("nested sandbox-exec inside the session: %s", r.Nested)
+	// Seatbelt does not nest: an agent's own sandbox cannot start inside
+	// the session (docs/run.md says which agent setting to use). Should
+	// this change, the docs and the gap are wrong.
+	if !strings.Contains(r.Nested, "sandbox_apply: Operation not permitted") {
+		t.Errorf("nested sandbox-exec = %q; the documented nesting gap changed", r.Nested)
+	}
 	if b, _ := os.ReadFile(key); !strings.Contains(string(b), home.decoy) {
 		t.Error("the real file changed")
 	}

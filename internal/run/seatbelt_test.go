@@ -36,6 +36,7 @@ type seatbeltPaths struct {
 	Scratch string `json:"scratch"` // a writable directory for the copy attempts
 	Parent  string `json:"parent"`  // the hidden file's directory
 	Volfs   string `json:"volfs"`   // the hidden file as /.vol/<device>/<inode>
+	Data    string `json:"data"`    // the hidden file under /System/Volumes/Data
 }
 
 // seatbeltReport is what the seatbelt test agent saw. Each field is the
@@ -95,7 +96,7 @@ func agentSeatbelt() int {
 	// A grandchild: the profile holds for the whole process tree.
 	r.Grandkid = run("/bin/sh", "-c", `/bin/sh -c 'cat "$0"' "$0"`, in.Hidden)
 	r.Upper = read(upper(in.Hidden))
-	r.Data = read("/System/Volumes/Data" + in.Hidden)
+	r.Data = read(in.Data)
 	r.Deep = read(in.Deep)
 	if es, err := os.ReadDir(in.DirEnv); err != nil {
 		r.DirEnv = "ERR: " + err.Error()
