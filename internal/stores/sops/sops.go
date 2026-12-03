@@ -110,6 +110,12 @@ type Config struct {
 	Files []FileEntry
 	// Writable declares write (option `writable`, default false).
 	Writable bool
+	// Recipients are the age X25519 recipients a writable store encrypts
+	// to (option `recipients`, required with writable). A new file is
+	// encrypted to exactly these; a file encrypted to anyone else is not
+	// written to. They come from scrim's configuration, never from a
+	// `.sops.yaml` or a file a session could change.
+	Recipients []string
 	// Format is the document format (option `format`, default auto).
 	Format Format
 	// AgeIdentity names the age identities, in age's identity file format,
@@ -128,6 +134,7 @@ func ParseOptions(store string, raw map[string]any) (Config, error) {
 	cfg := Config{
 		Root:          d.String("root", ""),
 		Writable:      d.Bool("writable", false),
+		Recipients:    d.Strings("recipients"),
 		Format:        Format(d.String("format", string(FormatAuto))),
 		AgeIdentity:   d.SecretRef("age-identity"),
 		MaxSize:       d.Size("max-size", DefaultMaxSize),
@@ -151,6 +158,14 @@ func ParseOptions(store string, raw map[string]any) (Config, error) {
 	}
 	if cfg.AgeIdentity == "" {
 		d.Errorf("option age-identity is required (a reference such as file:/path or env:NAME)")
+	}
+	if err := checkRecipients(cfg.Writable, cfg.Recipients); err != nil {
+		d.Errorf("%s", err)
+	}
+	for i, r := range cfg.Recipients {
+		if x, err := age.ParseX25519Recipient(r); err == nil {
+			cfg.Recipients[i] = x.String()
+		}
 	}
 	if cfg.MaxSize <= 0 {
 		d.Errorf("option max-size must be positive")
@@ -238,6 +253,20 @@ func parseFiles(d *options.Decoder, raw any) []FileEntry {
 	return out
 }
 
+// checkRecipients requires the recipients a writable store encrypts to, as
+// age X25519 recipients.
+func checkRecipients(writable bool, recipients []string) error {
+	if writable && len(recipients) == 0 {
+		return errors.New("option recipients is required with writable: true: the age recipients scrim encrypts the store's files to")
+	}
+	for i, r := range recipients {
+		if _, err := age.ParseX25519Recipient(strings.TrimSpace(r)); err != nil {
+			return fmt.Errorf("option recipients item %d is not an age X25519 recipient (age1...)", i)
+		}
+	}
+	return nil
+}
+
 // Resolver resolves the age identity reference (stores.Instance.Resolve).
 type Resolver func(ctx context.Context, ref config.SecretRef) (secret.Value, error)
 
@@ -280,6 +309,9 @@ func New(name string, cfg Config, resolve Resolver) (*Adapter, error) {
 	}
 	if cfg.WatchInterval <= 0 {
 		cfg.WatchInterval = DefaultWatchInterval
+	}
+	if err := checkRecipients(cfg.Writable, cfg.Recipients); err != nil {
+		return nil, fmt.Errorf("store %s: %w", name, err)
 	}
 	var b backend
 	if len(cfg.Files) > 0 {

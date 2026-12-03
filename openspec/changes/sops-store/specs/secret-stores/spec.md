@@ -35,32 +35,50 @@ names, and SHALL declare read, list, watch and glob, and write only with `writab
 ### Requirement: SOPS writes keep the rest of the file
 
 A `sops` store with `writable: true` SHALL write a secret's fields into its file and keep every other
-value, its ciphertext, the comments, the key order and the recipients. To change an existing file it
-SHALL decrypt the data key with its age identity, verify the MAC, encrypt each new value under that
-data key with its key path as additional data, and compute the MAC and `lastmodified` again. Every
-file it writes SHALL decrypt with the `sops` command, and it SHALL update files `sops` wrote.
+value, the comments, the key order and the recipients. To change an existing file it SHALL decrypt
+the data key with its age identity, verify the MAC, and encrypt the whole file again under a new data
+key encrypted to the file's recipients. Every file it writes SHALL decrypt with the `sops` command,
+and it SHALL update files `sops` wrote.
 
 #### Scenario: Update keeps the rest of the file
 
 - **WHEN** scrim captures a value into `team://prod/app.yaml#db/password` and the file, written by
   sops, holds other values, comments and an unencrypted key
 - **THEN** `sops decrypt prod/app.yaml` shows the new value and is otherwise unchanged
-- **AND** the other values keep their ciphertext and every recipient of the file can still decrypt it
+- **AND** every recipient of the file can still decrypt it
 
-### Requirement: SOPS new files follow the creation rule
+### Requirement: SOPS writes encrypt only to the configured recipients
 
-A new file SHALL get a new data key encrypted to the age recipients of the `.sops.yaml` creation rule
-sops would apply to it, with that rule's encryption rule. The recipients SHALL include scrim's own,
-and a rule with keys other than age recipients SHALL be refused.
+A writable `sops` store SHALL encrypt only to its configured age `recipients`, scrim's own among
+them. A new file SHALL be encrypted to exactly those; a `.sops.yaml` rule or an existing file naming
+any other key SHALL be refused. No secret scrim writes SHALL be protected by a data key scrim did not
+generate.
 
 #### Scenario: New file from the creation rule
 
-- **WHEN** scrim writes `team://prod/new.yaml#token` and the `.sops.yaml` above it has a creation rule
-  for `prod/` naming scrim's recipient and a person's
+- **WHEN** scrim writes `team://prod/new.yaml#token`, the store's recipients are scrim's and a
+  person's, and the `.sops.yaml` above it has a creation rule for `prod/` naming both
 - **THEN** the file is created for both recipients with the rule's encryption rule, and both scrim and
   `sops decrypt` read the value
-- **AND** when the matching rule does not name scrim's recipient, the write is refused and no file is
-  created
+
+#### Scenario: Recipient injected into .sops.yaml
+
+- **WHEN** a session adds its own age recipient to the `.sops.yaml` rule for a new file, or creates a
+  closer `.sops.yaml` in a subdirectory naming it
+- **THEN** the write is refused with a permission error naming that recipient, no file is created
+  and no secret is encrypted to that recipient
+
+#### Scenario: File planted with an extra recipient
+
+- **WHEN** a store file, or a listed file the session created before scrim first wrote it, is
+  encrypted to scrim's recipient and another
+- **THEN** a write into it is refused and the file is unchanged
+
+#### Scenario: File planted by someone who knows its data key
+
+- **WHEN** a store file is encrypted only to the store's recipients but was made by a session that
+  kept its data key
+- **THEN** after scrim writes into it, that data key decrypts nothing in the file
 
 ### Requirement: SOPS writes refuse unsafe targets
 

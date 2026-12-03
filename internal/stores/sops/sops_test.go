@@ -80,6 +80,9 @@ func newAdapter(t *testing.T, cfg Config, id *age.X25519Identity) (*Adapter, str
 		cfg.Root = t.TempDir()
 	}
 	cfg.AgeIdentity = "env:SOPS_TEST_IDENTITY"
+	if cfg.Writable && cfg.Recipients == nil {
+		cfg.Recipients = []string{id.Recipient().String()}
+	}
 	a, err := New("vault-files", cfg, resolverFor(id))
 	if err != nil {
 		t.Fatal(err)

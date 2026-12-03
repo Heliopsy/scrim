@@ -7,15 +7,22 @@ session, which breaks tools that read other files kept next to the secrets.
 
 ## What Changes
 
-- New: `writable: true` on a `sops` store declares write. A write sets fields in one file and keeps
-  every other value, its ciphertext, the comments, the key order and the recipients. An existing
-  file is decrypted with scrim's age identity and its MAC verified before it changes; new values are
-  encrypted under the file's data key with their key path as additional data, and the MAC and
-  `lastmodified` are computed again. A new file gets a fresh data key for the age recipients and
-  encryption rule of the `.sops.yaml` creation rule sops would use; scrim's own recipient must be
-  among them. A key the encryption rule leaves unencrypted is refused. A create-only write conflicts
-  when one of its fields exists. YAML, JSON, dotenv, INI and binary files are written as sops writes
-  them and decrypt with `sops decrypt`.
+- New: `writable: true` on a `sops` store declares write, with `recipients`, the age recipients the
+  store encrypts to (required, scrim's own among them). A write sets fields in one file and keeps
+  every other value, the comments, the key order and the recipients. An existing file is decrypted
+  with scrim's age identity and its MAC verified before it changes; then the whole file is encrypted
+  again under a new data key (every value and comment with its additional data), and the MAC and
+  `lastmodified` are computed again. A new file is encrypted to exactly `recipients`, with the
+  encryption rule of the `.sops.yaml` creation rule sops would use (or sops' default). A key the
+  encryption rule leaves unencrypted is refused. A create-only write conflicts when one of its fields
+  exists. YAML, JSON, dotenv, INI and binary files are written as sops writes them and decrypt with
+  `sops decrypt`.
+- New: scrim never encrypts a secret to a key it was not configured with, nor under a data key it did
+  not make. The `.sops.yaml` and listed files may be writable by an agent's session (`scrim run`
+  does not hide a `.sops.yaml`, or a listed file that did not exist when the session started), so a
+  creation rule naming a recipient outside `recipients` and a file encrypted to one are refused, and
+  every write replaces the file's data key so a planted file whose key the session knows leaks
+  nothing.
 - New: writes are atomic under `root` (temporary file, sync, rename); in a `files` store an existing
   file is rewritten in place after a synced staging copy, so the mount that hides it from running
   sessions stays. A file that changed between scrim's read and its replace is read again and the

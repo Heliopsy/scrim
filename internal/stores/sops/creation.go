@@ -2,12 +2,16 @@
 
 package sops
 
-// Creation rules: the recipients and encryption rule of a file scrim
-// creates come from the `.sops.yaml` sops itself would use, found the way
-// sops finds it (the nearest `.sops.yaml` in the file's directory or a
-// parent) and matched the way sops matches it (the first creation rule
-// whose path_regex matches the file's path relative to the config's
-// directory, or that has none).
+// Creation rules: the encryption rule of a file scrim creates comes from
+// the `.sops.yaml` sops itself would use, found the way sops finds it (the
+// nearest `.sops.yaml` in the file's directory or a parent) and matched the
+// way sops matches it (the first creation rule whose path_regex matches the
+// file's path relative to the config's directory, or that has none).
+//
+// The recipients do not come from it: a `.sops.yaml` next to the store's
+// files may be writable by the sessions scrim keeps secrets from. A new
+// file is encrypted to the store's configured recipients, and a rule that
+// names any other key is refused (write.go).
 
 import (
 	"errors"
@@ -135,7 +139,8 @@ func findSopsConfig(abs string) (cfg []byte, rel, where string, err error) {
 }
 
 // creationFor returns the age recipients and encryption rule sops would use
-// to create the file at rel (relative to the config at where).
+// to create the file at rel (relative to the config at where). errNoRule
+// means no rule applies.
 func creationFor(cfg []byte, rel, where string) ([]string, encRule, error) {
 	var f sopsConfigFile
 	if err := yaml.Unmarshal(cfg, &f); err != nil {
@@ -186,9 +191,6 @@ func creationFor(cfg []byte, rel, where string) ([]string, encRule, error) {
 		if recipients, ok = keyList(rule.Age); !ok {
 			return nil, encRule{}, fmt.Errorf("%s: the age key of the creation rule for %s is neither a string nor a list of strings", where, rel)
 		}
-	}
-	if len(recipients) == 0 {
-		return nil, encRule{}, errNoRule{fmt.Sprintf("the creation rule in %s for %s names no age recipient", where, rel)}
 	}
 	if rule.UnencryptedCommentRegex != "" || rule.EncryptedCommentRegex != "" {
 		return nil, encRule{}, errUnsupported{"encrypted_comment_regex and unencrypted_comment_regex are not supported"}

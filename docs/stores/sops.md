@@ -35,6 +35,8 @@ stores:
     root: /srv/app/secrets
     age-identity: file:/run/credentials/scrim/age-key.txt
     writable: true
+    recipients:
+      - age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqs3290gq
     format: auto
     max-size: 1MiB
     watch:
@@ -55,6 +57,7 @@ stores:
         name: x-creds
     age-identity: file:/home/me/.config/sops/age/keys.txt
     writable: true
+    recipients: [age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqs3290gq]
     redact:
       - mine://*
 ```
@@ -65,6 +68,7 @@ stores:
 | `stores.<name>.root` | path | | Absolute directory every reference resolves under. Opened at start-up; a missing root stops start-up. Set `root` or `files`, not both. |
 | `stores.<name>.files` | list | | The files of the store, each an absolute path or one starting with `~/` (the home directory of the user scrim runs as), or a map with `path` and `name`. A file is referenced by its base name (`mine://app.enc.env`) or by its `name` (`mine://x-creds`); two files with the same base name need a `name`. A listed file's directory must exist at start-up; the file itself may not exist until it is first written. From the environment, a comma-separated list of paths. |
 | `stores.<name>.writable` | bool | `false` | Declare write: captures, generated secrets and `scrim project move` write into the files ([Writing](#writing)). |
+| `stores.<name>.recipients` | list | required with `writable` | The age recipients (`age1...`) scrim encrypts the files to, scrim's own among them. A new file is encrypted to exactly these, and scrim does not write into a file encrypted to any other key ([Who can read what scrim writes](#who-can-read-what-scrim-writes)). From the environment, a comma-separated list. |
 | `stores.<name>.age-identity` | reference | required | The age identities that decrypt the files, in age's identity file format (one `AGE-SECRET-KEY-1...` per line, `#` comments allowed): `file:/path`, `env:NAME`, `cred:NAME` or a reference into another store. |
 | `stores.<name>.format` | string | `auto` | `auto`, `yaml`, `json`, `dotenv` or `ini`. |
 | `stores.<name>.max-size` | size | `1MiB` | Larger files are refused. Accepts bytes or `KiB`, `MiB`, `GiB`, `KB`, `MB`, `GB`. |
@@ -154,8 +158,8 @@ They go through scrim's policy, approvals and audit log like a write to any othe
 decides on the `write` action with the reference, the audit log records the reference, never the
 value.
 
-A write sets fields in one file and keeps everything else in it: the other values and their
-ciphertext, the comments sops encrypted, the order of the keys, unencrypted keys and the recipients.
+A write sets fields in one file and keeps everything else in it: the other values, the comments sops
+encrypted, the order of the keys, unencrypted keys and the recipients.
 A field that does not exist yet is added, creating the maps on its key path (`db/new/key`), the
 INI section (`section/key`) or the dotenv line; scrim does not add list items. Written values are
 encrypted as strings. A field the file's encryption rule leaves unencrypted (`password_unencrypted`,
@@ -165,29 +169,49 @@ exists in the file, not when the file exists.
 
 Updating a file needs scrim's age key to be one of its recipients. sops encrypts every value with one
 data key per file and protects the file with a MAC over all values, so a value cannot be replaced
-without that data key and every other value. scrim opens the data key with its identity, checks the
-file's MAC (a file someone tampered with is refused, not signed again), encrypts the new value under
-the same data key with its key path as additional data, computes the MAC again and records a new
-`lastmodified`. The data key and its encryptions to the recipients are not touched, so everyone who
-could decrypt the file still can.
+without that data key and every other value. scrim opens the data key with its identity and checks
+the file's MAC (a file someone tampered with is refused, not signed again). It then encrypts the
+whole file again under a new data key: every value and comment with the additional data it had, the
+new values with their key paths, a new MAC and `lastmodified`, and the new data key encrypted to the
+file's recipients. Everyone who could decrypt the file still can. Like `sops edit`, which encrypts
+every value again with new IVs, a write changes every encrypted line of the file.
 
-A new file gets a new data key, encrypted to the recipients of the `.sops.yaml` creation rule sops
-would use for it: the nearest `.sops.yaml` in the file's directory or above it, and in it the first
-creation rule whose `path_regex` matches the file's path relative to that directory (or that has no
-`path_regex`). The rule's `age` recipients (a comma-separated string or a list, or one key group's
-`age` list) and its encryption rule (`unencrypted_suffix`, `encrypted_regex` and the others,
-`mac_only_encrypted`) apply. scrim refuses to create a file when:
+A new file gets a new data key, encrypted to the store's `recipients`. Its encryption rule
+(`unencrypted_suffix`, `encrypted_regex` and the others, `mac_only_encrypted`) comes from the
+`.sops.yaml` creation rule sops would use for it: the nearest `.sops.yaml` in the file's directory or
+above it, and in it the first creation rule whose `path_regex` matches the file's path relative to
+that directory (or that has no `path_regex`). Without a `.sops.yaml` or a matching rule, the file gets
+sops' default rule (keys ending in `_unencrypted` stay in clear). The rule's recipients are not used:
+scrim refuses to create a file when the rule names
 
-- no `.sops.yaml` or no creation rule matches,
-- the rule names keys scrim cannot encrypt to (PGP, a cloud KMS, Vault transit, age plugins or SSH
-  recipients) or several key groups: create the file with `sops` once, scrim then writes to it,
-- scrim's own age key is not among the rule's recipients, since scrim could not read the file back.
+- an `age` recipient (a comma-separated string or a list, or one key group's `age` list) that is not
+  in the store's `recipients`,
+- keys scrim cannot encrypt to (PGP, a cloud KMS, Vault transit, age plugins or SSH recipients) or
+  several key groups.
 
-The `sops` command looks for `.sops.yaml` from the directory it runs in, so run it from the files'
-directory or below the `.sops.yaml` to get the same rule. A new file is created with mode `0600`
-(an updated file keeps its mode) and the format of its name; under `format: auto`, a file without a
-`.yaml`, `.yml`, `.json`, `.env` or `.ini` name is a binary file to sops and holds only the field
-`data`.
+scrim also refuses when its own age key is not among the store's `recipients`, since it could not
+read the file back. The `sops` command looks for `.sops.yaml` from the directory it runs in, so run
+it from the files' directory or below the `.sops.yaml` to get the same rule. A new file is created
+with mode `0600` (an updated file keeps its mode) and the format of its name; under `format: auto`,
+a file without a `.yaml`, `.yml`, `.json`, `.env` or `.ini` name is a binary file to sops and holds
+only the field `data`.
+
+### Who can read what scrim writes
+
+Only the store's `recipients`. They come from scrim's configuration, never from a file next to the
+store's files, because those may be writable by an agent scrim keeps secrets from: `scrim run` hides
+the store's files from the session, but not a `.sops.yaml` beside the listed files of a `files`
+store or above `root`, and not a listed file that did not exist when the session started. So:
+
+- A `.sops.yaml` rule that adds a recipient, or a closer `.sops.yaml` in a subdirectory, makes the
+  write fail with a permission error naming that recipient; nothing is created.
+- A file encrypted to any key outside `recipients` (age, PGP or a KMS) is not written to, so a file
+  planted or edited earlier with an extra recipient cannot receive a secret.
+- A file encrypted only to `recipients` but made by someone else, who therefore knows its data key,
+  gains them nothing: every write moves the file to a data key scrim made.
+
+A session that can write a listed file can still replace or delete it, losing what it held, and
+scrim reads whatever SOPS file is there.
 
 How the file is replaced:
 
@@ -210,15 +234,13 @@ that edit is saved. The watch then reports the file as changed.
 
 The files a write produces are sops files: `sops decrypt` reads them, and `sops edit` and
 `sops set` change them; scrim's tests check both directions against the sops release CI pins. YAML
-is written with sops' indentation of 4 and JSON indented by a tab, as sops writes them, so a file
-sops wrote changes only in the lines that hold the new values, `lastmodified` and the MAC. A file
-scrim creates records the sops version whose format scrim writes (`version: 3.13.3`); a file it
-updates keeps its version.
+is written with sops' indentation of 4 and JSON indented by a tab, as sops writes them. A file scrim
+creates records the sops version whose format scrim writes (`version: 3.13.3`); a file it updates
+keeps its version.
 
 ## Worked example: a writable store with age
 
-Make an age key for scrim, readable only by the user scrim runs as, and add its recipient to the
-creation rule of the directory:
+Make an age key for scrim, readable only by the user scrim runs as:
 
 <!-- docs-test: skip: needs the sops and age binaries -->
 ```sh
@@ -227,7 +249,7 @@ chmod 600 ~/.config/scrim/age-key.txt
 age-keygen -y ~/.config/scrim/age-key.txt   # prints scrim's recipient, age1...
 ```
 
-`~/secrets/.sops.yaml`, with your own recipient and scrim's:
+`~/secrets/.sops.yaml`, so `sops` uses the same two recipients, your own and scrim's:
 
 ```yaml
 creation_rules:
@@ -237,7 +259,8 @@ creation_rules:
       age1scrimsrecipient...
 ```
 
-Give scrim's recipient to the files that exist already, then configure the store:
+Give scrim's recipient to the files that exist already, then configure the store with the same two
+recipients:
 
 <!-- docs-test: skip: needs the sops binary -->
 ```sh
@@ -253,6 +276,9 @@ stores:
       - ~/secrets/captured.yaml
     age-identity: file:/home/me/.config/scrim/age-key.txt
     writable: true
+    recipients:
+      - age1yourownrecipient...
+      - age1scrimsrecipient...
     redact:
       - mine://*
 ```
@@ -260,7 +286,8 @@ stores:
 A rule that captures a token into `mine://captured.yaml#github/token` creates `captured.yaml` on
 its first capture, encrypted to both recipients; you read it with `sops decrypt captured.yaml` and
 scrim reads it with its own key. `~/secrets/.sops.yaml` and any other file in `~/secrets` stay
-visible to agents started with `scrim run`; only the two listed files are hidden.
+visible to agents started with `scrim run`; only the listed files that exist are hidden. An agent
+that edits `.sops.yaml` to add its own recipient only makes scrim's writes fail.
 
 ## Listing and watch
 
@@ -274,10 +301,10 @@ A trailing `*` right after part of a name is a glob over paths under `root`, as 
 [file source](local.md#file): `team://prod/app-*` covers `prod/app-db.yaml` and
 `prod/app-cache/token.json`.
 
-Watch polls (see `watch.interval`), each file on its own. It reports a file as changed when its size, modification time
-or content changes, and as deleted when it disappears. Content is compared through a keyed digest of
-the encrypted file held only in memory, with a random key per process; the digest is never shown or
-stored. A poll that fails reports nothing and keeps the previous state.
+Watch polls (see `watch.interval`), each file on its own. It reports a file as changed when its
+size, modification time or content changes, and as deleted when it disappears. Content is compared
+through a keyed digest of the encrypted file held only in memory, with a random key per process; the
+digest is never shown or stored. A poll that fails reports nothing and keeps the previous state.
 
 ## Labels
 
@@ -318,12 +345,10 @@ rules:
 - `scrim run` hides scrim's own files from the agent's session ([run.md](../run.md#scrims-own-files)):
   the whole `root` directory, or exactly the listed files of a `files` store, so other files next to
   them stay usable by the agent's tools.
-- A writable store trusts the files and the `.sops.yaml` it writes to. Someone who can write them can
-  name a recipient of their own in `.sops.yaml` before scrim creates a file, or replace a file with
-  one encrypted to their key before scrim writes a secret into it, and then decrypt what scrim
-  writes. Keep the files and their `.sops.yaml` writable only by you and scrim; a session started
-  with `scrim run` cannot change a hidden file, but can change a `.sops.yaml` next to the listed
-  files of a `files` store.
+- A writable store encrypts only to its configured `recipients`, so whoever can write the files or
+  the `.sops.yaml` next to them cannot add a reader ([Who can read what scrim
+  writes](#who-can-read-what-scrim-writes)). They can still replace or delete a file and what it
+  holds: keep the files writable only by you and scrim.
 - Agents never read these values back through scrim. They see references, key paths and labels only.
 
 ## Limitations
@@ -332,8 +357,9 @@ rules:
   items and store no labels; written values are strings.
 - A write made while a `sops edit` of the same file is open is lost when that edit is saved
   ([Writing](#writing)).
-- A writable store trusts the files and the `.sops.yaml` it writes to ([Least
-  privilege](#least-privilege)).
+- A session that can write a listed file (one that did not exist when it started) can replace or
+  delete it and the secrets in it, though it cannot read what scrim writes there ([Who can read what
+  scrim writes](#who-can-read-what-scrim-writes)).
 - Files are read whole into memory (up to `max-size`). The file buffer and the decrypted values are
   wiped once the fields are copied out. Encrypted floats and timestamps are re-formatted through a
   short-lived Go string to verify the MAC, and the unencrypted parts of a file pass through the YAML,

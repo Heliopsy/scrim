@@ -85,8 +85,8 @@ func wrapKey(key []byte, r age.Recipient) (string, error) {
 	return buf.String(), nil
 }
 
-// newMeta is the metadata tree of a new file, in sops' key order.
-func newMeta(recipients []string, encKeys []string, lastMod string, r encRule) *node {
+// newMeta is the metadata tree of a file, in sops' key order.
+func newMeta(recipients []string, encKeys []string, lastMod string, r encRule, version string) *node {
 	leaf := func(s string) *node { return &node{kind: kindLeaf, str: true, text: s} }
 	m := newMap()
 	ages := &node{kind: kindList}
@@ -105,7 +105,7 @@ func newMeta(recipients []string, encKeys []string, lastMod string, r encRule) *
 	if r.macOnly {
 		m.set("mac_only_encrypted", &node{kind: kindLeaf, text: "True"})
 	}
-	m.set("version", leaf(writerVersion))
+	m.set("version", leaf(version))
 	return m
 }
 

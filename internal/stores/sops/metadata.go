@@ -38,6 +38,24 @@ type metadata struct {
 	commentRules                                 bool
 
 	unencRe, encRe *regexp.Regexp
+
+	// node is the metadata tree, set only for metadata scrim made.
+	node *node
+}
+
+// rule is the file's encryption rule, to keep when scrim writes the file.
+func (md *metadata) rule() encRule {
+	r := encRule{macOnly: md.macOnly}
+	for _, c := range []struct{ name, value string }{
+		{"unencrypted_suffix", md.unencSuffix}, {"encrypted_suffix", md.encSuffix},
+		{"unencrypted_regex", md.unencRegex}, {"encrypted_regex", md.encRegex},
+	} {
+		if c.value != "" {
+			r.name, r.value = c.name, c.value
+			break
+		}
+	}
+	return r
 }
 
 // keySources are the master key lists of a key group, with their label

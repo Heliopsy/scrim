@@ -5,19 +5,33 @@ package sops
 // Writing. A write sets one or more fields of one file and keeps the rest
 // of it: every other value, the comments, the order and the recipients.
 //
-// An existing file is decrypted first: sops keeps one data key per file,
-// encrypted to each recipient, and the MAC covers every value, so a single
-// value cannot be replaced without the data key and the other values. The
-// file's MAC is verified before anything changes (a file someone tampered
-// with is refused, not re-signed), each new value is encrypted under the
-// file's data key with its key path as additional data, and the MAC is
-// computed again over the new document. The recipients and their
-// encrypted data keys are left as they are.
+// Only the store's configured recipients may read what scrim writes. The
+// files and the `.sops.yaml` next to them may be writable by a session
+// scrim keeps secrets from, which could otherwise add a recipient of its
+// own, or plant a file whose data key it knows, before scrim writes a
+// secret into it. So:
 //
-// A new file gets a fresh data key, encrypted to the age recipients of the
-// `.sops.yaml` creation rule sops would apply to it (creation.go), and that
-// rule's encryption rule. scrim's own age key must be one of them, or
-// scrim could not read the file back.
+//   - an existing file encrypted to any key that is not one of the store's
+//     recipients is refused;
+//   - every write encrypts the whole file under a new data key, so a data
+//     key someone else made never protects a value scrim writes;
+//   - a new file is encrypted to exactly the store's recipients, and a
+//     `.sops.yaml` rule that names any other key is refused.
+//
+// An existing file is decrypted first: sops keeps one data key per file,
+// encrypted to each recipient, and the MAC covers every value. The file's
+// MAC is verified before anything changes (a file someone tampered with is
+// refused, not re-signed). Every encrypted value and comment is then
+// encrypted again under a fresh data key, with the same additional data,
+// as `sops edit` re-encrypts every value; the new values are added, the
+// MAC is computed again and the new data key is encrypted to the file's
+// recipients.
+//
+// A new file gets a fresh data key, encrypted to the store's recipients,
+// and the encryption rule of the `.sops.yaml` creation rule sops would
+// apply to it (creation.go), or sops' default rule when there is none.
+// scrim's own age key must be one of the recipients, or scrim could not
+// read the file back.
 //
 // The new file is decrypted again and checked before it replaces the old
 // one. Just before the replacement the file is read again: if it changed
@@ -32,6 +46,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -50,6 +65,12 @@ const writeAttempts = 3
 
 // errRaced: the file changed between reading and replacing it.
 var errRaced = errors.New("the file changed while scrim was writing it")
+
+// errRecipients: the file or its creation rule names a key that is not one
+// of the store's recipients.
+type errRecipients struct{ what string }
+
+func (e errRecipients) Error() string { return e.what }
 
 // errField: a field cannot be written to this file.
 type errField struct{ what string }
@@ -185,6 +206,9 @@ func (a *Adapter) writeOnce(ctx context.Context, ref stores.Ref, p string, f For
 		if md, err = parseMetadata(meta); err != nil {
 			return stores.Metadata{}, a.classifyDoc(op, ref, err)
 		}
+		if err := a.onlyRecipients(&md); err != nil {
+			return stores.Metadata{}, a.classifyNew(ref, err)
+		}
 		if key, err = dataKey(&md, ids); err != nil {
 			return stores.Metadata{}, a.classifyDoc(op, ref, err)
 		}
@@ -204,9 +228,21 @@ func (a *Adapter) writeOnce(ctx context.Context, ref stores.Ref, p string, f For
 				}
 			}
 		}
-		if ed, err = openEditor(f, buf, data, meta); err != nil {
+		// A new data key for the whole file.
+		fresh, rekeyed, newMD, err := a.rekey(f, buf, data, &md, key)
+		if err != nil {
 			return stores.Metadata{}, a.classifyDoc(op, ref, err)
 		}
+		defer secret.WipeBytes(rekeyed)
+		secret.WipeBytes(key)
+		key, md = fresh, newMD
+		if data, meta, err = parseDoc(f, rekeyed); err != nil {
+			return stores.Metadata{}, a.classifyDoc(op, ref, err)
+		}
+		if ed, err = openEditor(f, rekeyed, data, meta); err != nil {
+			return stores.Metadata{}, a.classifyDoc(op, ref, err)
+		}
+		ed.replaceMeta(md.node)
 	} else {
 		if a.cfg.Format == FormatAuto {
 			if _, known := detectKnown(filepath.ToSlash(a.b.abs(p))); !known && (len(names) != 1 || names[0] != "data") {
@@ -298,25 +334,42 @@ func (a *Adapter) writeOnce(ctx context.Context, ref stores.Ref, p string, f For
 	return m, nil
 }
 
-// newFile makes the data key and metadata of a new file from the creation
-// rule sops would apply to it.
+// newFile makes the data key and metadata of a new file: the store's
+// recipients, and the encryption rule of the creation rule sops would apply
+// to it, which may name no recipient but the store's.
 func (a *Adapter) newFile(p string, ids []age.Identity) ([]byte, *node, error) {
+	rule := encRule{name: "unencrypted_suffix", value: defaultUnencryptedSuffix}
+	var noRule errNoRule
 	cfg, rel, where, err := findSopsConfig(a.b.abs(p))
-	if err != nil {
+	switch {
+	case errors.As(err, &noRule):
+		// No .sops.yaml: sops' default encryption rule.
+	case err != nil:
 		return nil, nil, err
-	}
-	recipients, rule, err := creationFor(cfg, rel, where)
-	if err != nil {
-		return nil, nil, err
-	}
-	own := false
-	parsed := make([]age.Recipient, 0, len(recipients))
-	for _, r := range recipients {
-		x, err := age.ParseX25519Recipient(r)
-		if err != nil {
-			return nil, nil, errUnsupported{fmt.Sprintf("the creation rule in %s names a recipient that is not an age X25519 recipient; scrim encrypts only to those", where)}
+	default:
+		recipients, r, err := creationFor(cfg, rel, where)
+		switch {
+		case errors.As(err, &noRule):
+		case err != nil:
+			return nil, nil, err
+		default:
+			for _, rc := range recipients {
+				if !a.allowed(rc) {
+					return nil, nil, errRecipients{fmt.Sprintf("the creation rule in %s for %s names the recipient %s, which is not one of the store's recipients; scrim encrypts only to those, so remove it from the rule or add it to the store's recipients", where, rel, rc)}
+				}
+			}
+			rule = r
 		}
-		parsed = append(parsed, x)
+	}
+	parsed := make([]age.Recipient, 0, len(a.cfg.Recipients))
+	names := make([]string, 0, len(a.cfg.Recipients))
+	own := false
+	for _, r := range a.cfg.Recipients {
+		x, err := age.ParseX25519Recipient(strings.TrimSpace(r))
+		if err != nil {
+			return nil, nil, err
+		}
+		parsed, names = append(parsed, x), append(names, x.String())
 		for _, id := range ids {
 			if xi, ok := id.(*age.X25519Identity); ok && xi.Recipient().String() == x.String() {
 				own = true
@@ -324,26 +377,185 @@ func (a *Adapter) newFile(p string, ids []age.Identity) ([]byte, *node, error) {
 		}
 	}
 	if !own {
-		return nil, nil, errNoRule{fmt.Sprintf("none of the recipients the creation rule in %s gives is scrim's age key; scrim could not read the file back", where)}
+		return nil, nil, errRecipients{"none of the store's recipients is scrim's age key; scrim could not read the file back"}
 	}
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
 		return nil, nil, err
 	}
-	encKeys := make([]string, len(parsed))
-	for i, r := range parsed {
-		if encKeys[i], err = wrapKey(key, r); err != nil {
-			secret.WipeBytes(key)
-			return nil, nil, err
-		}
+	encKeys, err := wrapAll(key, parsed)
+	if err != nil {
+		secret.WipeBytes(key)
+		return nil, nil, err
 	}
 	lastMod := time.Now().UTC().Truncate(time.Second).Format(time.RFC3339)
-	return key, newMeta(recipients, encKeys, lastMod, rule), nil
+	return key, newMeta(names, encKeys, lastMod, rule, writerVersion), nil
+}
+
+func wrapAll(key []byte, recipients []age.Recipient) ([]string, error) {
+	out := make([]string, len(recipients))
+	for i, r := range recipients {
+		var err error
+		if out[i], err = wrapKey(key, r); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// allowed reports whether r is one of the store's recipients.
+func (a *Adapter) allowed(r string) bool {
+	x, err := age.ParseX25519Recipient(strings.TrimSpace(r))
+	if err != nil {
+		return false
+	}
+	for _, c := range a.cfg.Recipients {
+		if y, err := age.ParseX25519Recipient(strings.TrimSpace(c)); err == nil && y.String() == x.String() {
+			return true
+		}
+	}
+	return false
+}
+
+// onlyRecipients refuses a file encrypted to any key that is not one of the
+// store's recipients: whoever holds it could read what scrim writes.
+func (a *Adapter) onlyRecipients(md *metadata) error {
+	for _, t := range md.keyTypes {
+		if t != "age" {
+			return errRecipients{fmt.Sprintf("the file is also encrypted to %s keys, which are not the store's recipients; scrim writes only to files encrypted to them", t)}
+		}
+	}
+	if md.groups > 1 {
+		return errUnsupported{"the file has several key groups (Shamir secret sharing), which scrim does not write"}
+	}
+	for _, k := range md.age {
+		if !a.allowed(k.recipient) {
+			return errRecipients{fmt.Sprintf("the file is encrypted to the recipient %s, which is not one of the store's recipients; scrim does not write a secret someone else could decrypt", k.recipient)}
+		}
+	}
+	return nil
+}
+
+// encToken is one value or comment sops encrypted, in a document's text.
+var encToken = regexp.MustCompile(`ENC\[AES256_GCM,data:[A-Za-z0-9+/=]*,iv:[A-Za-z0-9+/=]+,tag:[A-Za-z0-9+/=]+,type:[a-z]+\]`)
+
+// rekey encrypts every value and comment of an existing file again under a
+// new data key, with the additional data it had, and returns the key, the
+// new text and the file's metadata for it (the new data key encrypted to
+// the file's recipients; the MAC is set when the file is signed). A value's
+// additional data is its key path; a comment's is the path of the map or
+// list it is in, found by trying those paths.
+func (a *Adapter) rekey(f Format, buf []byte, data *node, md *metadata, old []byte) ([]byte, []byte, metadata, error) {
+	ads := map[string]string{}
+	skip := map[string]bool{}
+	var branches []string
+	seen := map[string]bool{}
+	branch := func(path []string) {
+		ad := strings.Join(path, ":") + ":"
+		if !seen[ad] {
+			seen[ad] = true
+			branches = append(branches, ad)
+		}
+	}
+	var visit func(n *node, path []string)
+	visit = func(n *node, path []string) {
+		switch n.kind {
+		case kindMap:
+			branch(path)
+			for i, k := range n.keys {
+				visit(n.vals[i], slices.Concat(path, []string{k}))
+			}
+		case kindList:
+			branch(path)
+			for _, it := range n.items {
+				visit(it, path)
+			}
+		}
+	}
+	visit(data, nil)
+	err := walk(data, nil, "", func(n *node, path []string, _ string) error {
+		if md.encrypted(path) {
+			ads[n.text] = strings.Join(path, ":") + ":"
+		} else {
+			skip[n.text] = true
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, metadata{}, err
+	}
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return nil, nil, metadata{}, err
+	}
+	var failed error
+	out := encToken.ReplaceAllFunc(buf, func(tok []byte) []byte {
+		s := string(tok)
+		if failed != nil || skip[s] || s == md.mac {
+			return tok
+		}
+		ev, ok := parseEnc(s)
+		if !ok {
+			return tok
+		}
+		cands := branches
+		if ad, ok := ads[s]; ok {
+			cands = []string{ad}
+		}
+		for _, ad := range cands {
+			pt, err := open(old, ev, ad)
+			if err != nil {
+				continue
+			}
+			enc, err := seal(key, pt, ad, ev.typ)
+			secret.WipeBytes(pt)
+			if err != nil {
+				failed = err
+				return tok
+			}
+			return []byte(enc)
+		}
+		failed = fmt.Errorf("%w: an encrypted value or comment does not decrypt with the file's data key", errIntegrity)
+		return tok
+	})
+	fail := func(err error) ([]byte, []byte, metadata, error) {
+		secret.WipeBytes(key)
+		secret.WipeBytes(out)
+		return nil, nil, metadata{}, err
+	}
+	if failed != nil {
+		return fail(failed)
+	}
+	recipients := make([]age.Recipient, 0, len(md.age))
+	names := make([]string, 0, len(md.age))
+	for _, k := range md.age {
+		x, err := age.ParseX25519Recipient(k.recipient)
+		if err != nil {
+			return fail(err)
+		}
+		recipients, names = append(recipients, x), append(names, x.String())
+	}
+	encKeys, err := wrapAll(key, recipients)
+	if err != nil {
+		return fail(err)
+	}
+	version := md.version
+	if version == "" {
+		version = writerVersion
+	}
+	m := newMeta(names, encKeys, md.lastModRaw, md.rule(), version)
+	nmd, err := parseMetadata(m)
+	if err != nil {
+		return fail(err)
+	}
+	nmd.node = m
+	return key, out, nmd, nil
 }
 
 func (a *Adapter) classifyNew(ref stores.Ref, err error) error {
 	var noRule errNoRule
-	if errors.As(err, &noRule) {
+	var rcp errRecipients
+	if errors.As(err, &noRule) || errors.As(err, &rcp) {
 		return a.err(stores.OpWrite, ref, stores.ErrPermission, err.Error(), nil)
 	}
 	return a.classifyDoc(stores.OpWrite, ref, err)
@@ -421,6 +633,8 @@ type editor interface {
 	prepare(segs []string) (path []string, assign func(enc string), err error)
 	// setMeta sets lastmodified and the encrypted MAC.
 	setMeta(lastMod, mac string)
+	// replaceMeta replaces the file's metadata.
+	replaceMeta(meta *node)
 	bytes() ([]byte, error)
 }
 
@@ -611,6 +825,12 @@ func (e *yamlEditor) setMeta(lastMod, mac string) {
 	set("mac", mac, 0)
 }
 
+func (e *yamlEditor) replaceMeta(meta *node) {
+	y := toYAML(meta)
+	e.root.Content[yamlKey(e.root, metadataKey)+1] = y
+	e.meta = y
+}
+
 func (e *yamlEditor) bytes() ([]byte, error) { return encodeYAML(e.doc) }
 
 // jsonEditor edits the parsed tree; JSON has no comments, and sops emits
@@ -684,6 +904,8 @@ func (e *jsonEditor) setMeta(lastMod, mac string) {
 		}
 	}
 }
+
+func (e *jsonEditor) replaceMeta(meta *node) { e.meta = meta }
 
 func (e *jsonEditor) bytes() ([]byte, error) { return encodeJSON(e.data, e.meta) }
 
@@ -839,6 +1061,50 @@ func (e *lineEditor) setMeta(lastMod, mac string) {
 			e.lines = append(e.lines, k+" = "+v)
 		}
 	}
+}
+
+// replaceMeta puts the metadata lines where the old ones were: the sops_
+// lines of a dotenv file, the [sops] section of an INI file.
+func (e *lineEditor) replaceMeta(meta *node) {
+	fresh := newEditor(e.f, meta).(*lineEditor).lines
+	fresh = fresh[:len(fresh)-1] // newEditor ends with the final newline
+	from, to := -1, -1
+	if e.f == FormatDotenv {
+		var kept []string
+		for _, l := range e.lines {
+			if strings.HasPrefix(l, metadataKey+"_") {
+				if from < 0 {
+					from = len(kept)
+				}
+				continue
+			}
+			kept = append(kept, l)
+		}
+		e.lines, to = kept, from
+	} else {
+		for i, l := range e.lines {
+			s, ok := iniSection(l)
+			switch {
+			case ok && from >= 0 && to < 0:
+				to = i
+			case ok && s == metadataKey && from < 0:
+				from = i
+			}
+		}
+		if from >= 0 && to < 0 {
+			to = len(e.lines)
+		}
+		for to > from && from >= 0 && e.lines[to-1] == "" {
+			to--
+		}
+	}
+	if from < 0 {
+		from, to = len(e.lines), len(e.lines)
+		if from > 0 && e.lines[from-1] == "" {
+			from, to = from-1, from-1
+		}
+	}
+	e.lines = slices.Concat(e.lines[:from], fresh, e.lines[to:])
 }
 
 func (e *lineEditor) bytes() ([]byte, error) { return []byte(strings.Join(e.lines, "\n")), nil }
