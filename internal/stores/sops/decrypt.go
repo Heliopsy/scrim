@@ -211,14 +211,41 @@ func (e fieldError) Unwrap() error { return e.err }
 // the MAC matches. Unencrypted leaves count toward the MAC but are not
 // fields.
 func decrypt(data *node, md *metadata, key []byte, want string) (map[string]secret.Value, error) {
-	if md.commentRules {
-		return nil, errUnsupported{"encrypted_comment_regex and unencrypted_comment_regex are not supported"}
-	}
 	fields := map[string]secret.Value{}
 	wipe := func() {
 		for _, v := range fields {
 			v.Wipe()
 		}
+	}
+	sum, err := digest(data, md, key, func(field string, pt []byte) bool {
+		if want != "" && want != field {
+			return false
+		}
+		if old, dup := fields[field]; dup {
+			old.Wipe()
+		}
+		fields[field] = secret.Adopt(pt)
+		return true
+	})
+	if err != nil {
+		wipe()
+		return nil, err
+	}
+	if err := verifyMAC(md, key, sum); err != nil {
+		wipe()
+		return nil, err
+	}
+	return fields, nil
+}
+
+// digest decrypts every encrypted leaf of data and returns the SHA-512 sops
+// stores, encrypted, as the file's MAC. keep, when set, is offered every
+// non-empty decrypted field value as the document shows it and reports
+// whether it took ownership of the bytes; values it does not take are
+// wiped.
+func digest(data *node, md *metadata, key []byte, keep func(field string, pt []byte) bool) ([]byte, error) {
+	if md.commentRules {
+		return nil, errUnsupported{"encrypted_comment_regex and unencrypted_comment_regex are not supported"}
 	}
 	h := sha512.New()
 	if md.macOnly {
@@ -269,25 +296,15 @@ func decrypt(data *node, md *metadata, key []byte, want string) (map[string]secr
 		if len(mt) > 0 && len(pt) > 0 && &mt[0] != &pt[0] {
 			secret.WipeBytes(mt)
 		}
-		if (want == "" || want == field) && len(pt) > 0 {
-			if old, dup := fields[field]; dup {
-				old.Wipe()
-			}
-			fields[field] = secret.Adopt(pt)
-		} else {
+		if len(pt) == 0 || keep == nil || !keep(field, pt) {
 			secret.WipeBytes(pt)
 		}
 		return nil
 	})
 	if err != nil {
-		wipe()
 		return nil, err
 	}
-	if err := verifyMAC(md, key, h.Sum(nil)); err != nil {
-		wipe()
-		return nil, err
-	}
-	return fields, nil
+	return h.Sum(nil), nil
 }
 
 // verifyMAC checks the file's MAC (encrypted with the data key, the

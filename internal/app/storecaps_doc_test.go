@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 
+	"filippo.io/age"
+
 	_ "github.com/heliopsy/scrim/internal/app" // every adapter compiled into scrim
 	"github.com/heliopsy/scrim/internal/config"
 	"github.com/heliopsy/scrim/internal/secret"
@@ -84,7 +86,7 @@ func storeCapsRows() []capsRow {
 		{kind: "kubernetes", opts: map[string]any{"namespace": "default"}, alt: map[string]any{"writable": true}},
 		{kind: "env"},
 		{kind: "file", opts: map[string]any{"root": os.TempDir()}},
-		{kind: "sops", opts: map[string]any{"root": os.TempDir(), "age-identity": ref}},
+		{kind: "sops", opts: map[string]any{"root": os.TempDir(), "age-identity": ref, "recipients": []any{ageRecipient()}}, alt: map[string]any{"writable": true}},
 		{kind: "keyring", label: "Secret Service (Linux)", opts: kr, open: keyringBackend(keyring.BackendSecretService)},
 		// The Windows Credential Manager backend cannot be built off Windows;
 		// like the Keychain it reads single items only (backend_windows.go).
@@ -92,6 +94,15 @@ func storeCapsRows() []capsRow {
 		{kind: "memory"},
 		{kind: "plugin"},
 	}
+}
+
+// ageRecipient is a fresh age recipient for a writable sops store.
+func ageRecipient() string {
+	id, err := age.GenerateX25519Identity()
+	if err != nil {
+		panic(err)
+	}
+	return id.Recipient().String()
 }
 
 func openStore(t *testing.T, r capsRow, extra map[string]any) stores.Adapter {

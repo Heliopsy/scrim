@@ -177,3 +177,110 @@ func TestSopsBinaryDecryptsOurFiles(t *testing.T) {
 		}
 	}
 }
+
+// Files scrim writes decrypt with sops, files sops writes take scrim's
+// writes, and sops can edit what scrim wrote: for every format, sops
+// encrypts a file with comments and an unencrypted key, scrim changes one
+// value and adds another, `sops decrypt` shows exactly that change, and
+// `sops set` on the result is read back by scrim.
+func TestSopsBinaryRoundTripWrites(t *testing.T) {
+	id := identity(t)
+	s := findSops(t, id)
+	a, root := newAdapter(t, Config{Writable: true}, id)
+	sopsConfig(t, root, "", id.Recipient().String())
+	old, nv, added, set := gen(t), gen(t), gen(t), gen(t)
+	cases := []struct {
+		name, file, plain        string
+		field, newField          string
+		setPath                  string
+		comment, keptUnencrypted string
+	}{
+		{
+			name: "yaml", file: "app.yaml",
+			plain: "# top comment\ndb:\n    # inner comment\n    password: " + old + "\n    host_unencrypted: localhost\nlist:\n    - one\n    # list comment\n    - two\n",
+			field: "db/password", newField: "db/added", setPath: `["db"]["set"]`,
+			comment: "inner comment", keptUnencrypted: "host_unencrypted: localhost",
+		},
+		{
+			name: "json", file: "app.json",
+			plain: `{"db": {"password": "` + old + `", "host_unencrypted": "localhost"}, "n": 5}`,
+			field: "db/password", newField: "db/added", setPath: `["db"]["set"]`,
+			keptUnencrypted: `"host_unencrypted": "localhost"`,
+		},
+		{
+			name: "dotenv", file: "app.env",
+			plain: "# a comment\nPASSWORD=" + old + "\nHOST_unencrypted=localhost\n",
+			field: "PASSWORD", newField: "ADDED", setPath: `["SET"]`,
+			comment: "a comment", keptUnencrypted: "HOST_unencrypted=localhost",
+		},
+		{
+			name: "ini", file: "app.ini",
+			plain: "[db]\n; a comment\npassword = " + old + "\nhost_unencrypted = localhost\n",
+			field: "db/password", newField: "other/added", setPath: `["db"]["set"]`,
+			comment: "a comment", keptUnencrypted: "host_unencrypted = localhost",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			src := filepath.Join(s.dir, c.file)
+			if err := os.WriteFile(src, []byte(c.plain), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			enc := s.run(t, "--config", filepath.Join(s.dir, "empty.yaml"), "encrypt", "--age", id.Recipient().String(), src)
+			put(t, root, c.file, enc)
+			p := filepath.Join(root, c.file)
+			before := string(s.run(t, "--config", filepath.Join(s.dir, "empty.yaml"), "decrypt", p))
+
+			// Changing a value changes exactly that value.
+			mustWrite(t, a, c.file, c.field, nv)
+			after := string(s.run(t, "--config", filepath.Join(s.dir, "empty.yaml"), "decrypt", p))
+			if want := strings.Replace(before, old, nv, 1); after != want {
+				t.Errorf("sops decrypt after scrim's write:\n%s\nwant:\n%s", after, want)
+			}
+
+			// A new key is added; comments and unencrypted keys stay.
+			mustWrite(t, a, c.file, c.newField, added)
+			after = string(s.run(t, "--config", filepath.Join(s.dir, "empty.yaml"), "decrypt", p))
+			for _, w := range []string{nv, added, c.keptUnencrypted, c.comment} {
+				if !strings.Contains(after, w) {
+					t.Errorf("sops decrypt lacks %q:\n%s", w, after)
+				}
+			}
+
+			// sops edits what scrim wrote, and scrim reads sops' edit.
+			s.run(t, "--config", filepath.Join(s.dir, "empty.yaml"), "set", p, c.setPath, `"`+set+`"`)
+			got := readAll(t, a, c.file)
+			setField := strings.NewReplacer(`"]["`, "/", `["`, "", `"]`, "").Replace(c.setPath)
+			if got[setField] != set || got[c.field] != nv || got[c.newField] != added {
+				t.Errorf("scrim read after sops set: fields %v", sortedKeys(got))
+			}
+		})
+	}
+
+	t.Run("created by scrim", func(t *testing.T) {
+		for _, name := range []string{"new.yaml", "new.json", "new.env", "new.ini"} {
+			field := "token"
+			if strings.HasSuffix(name, ".ini") {
+				field = "app/token"
+			}
+			mustWrite(t, a, "made/"+name, field, nv)
+			out := s.run(t, "--config", filepath.Join(s.dir, "empty.yaml"), "decrypt", filepath.Join(root, "made", name))
+			if !bytes.Contains(out, []byte(nv)) {
+				t.Errorf("%s: sops decrypt lacks the value:\n%s", name, out)
+			}
+		}
+	})
+
+	t.Run("binary", func(t *testing.T) {
+		src := filepath.Join(s.dir, "cert.pem")
+		if err := os.WriteFile(src, []byte("-----BEGIN TEST-ONLY-----\n"+old+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		put(t, root, "cert.pem", s.run(t, "--config", filepath.Join(s.dir, "empty.yaml"), "encrypt", "--age", id.Recipient().String(), src))
+		body := "-----BEGIN TEST-ONLY-----\n" + nv + "\n\x00\xff"
+		mustWrite(t, a, "cert.pem", "data", body)
+		if out := s.run(t, "--config", filepath.Join(s.dir, "empty.yaml"), "decrypt", filepath.Join(root, "cert.pem")); string(out) != body {
+			t.Error("sops decrypt of the binary file scrim wrote does not give its bytes back")
+		}
+	})
+}

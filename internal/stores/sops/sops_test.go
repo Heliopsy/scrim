@@ -80,6 +80,9 @@ func newAdapter(t *testing.T, cfg Config, id *age.X25519Identity) (*Adapter, str
 		cfg.Root = t.TempDir()
 	}
 	cfg.AgeIdentity = "env:SOPS_TEST_IDENTITY"
+	if cfg.Writable && cfg.Recipients == nil {
+		cfg.Recipients = []string{id.Recipient().String()}
+	}
 	a, err := New("vault-files", cfg, resolverFor(id))
 	if err != nil {
 		t.Fatal(err)
@@ -749,7 +752,13 @@ func TestParseOptions(t *testing.T) {
 		opts map[string]any
 		want string
 	}{
-		{map[string]any{"age-identity": "env:K"}, "root is required"},
+		{map[string]any{"age-identity": "env:K"}, "root or files is required"},
+		{map[string]any{"root": "/x", "files": []any{"/y/a.yaml"}, "age-identity": "env:K"}, "exclude each other"},
+		{map[string]any{"files": []any{"rel/a.yaml"}, "age-identity": "env:K"}, "absolute path or start with ~/"},
+		{map[string]any{"files": []any{"/a/app.yaml", "/b/app.yaml"}, "age-identity": "env:K"}, "both named app.yaml"},
+		{map[string]any{"files": []any{map[string]any{"path": "/a/app.yaml", "nam": "x"}}, "age-identity": "env:K"}, "unknown key nam"},
+		{map[string]any{"files": []any{map[string]any{"path": "/a/app.yaml", "name": "../x"}}, "age-identity": "env:K"}, "must be a relative reference path"},
+		{map[string]any{"files": []any{}, "age-identity": "env:K"}, "at least one file"},
 		{map[string]any{"root": "rel", "age-identity": "env:K"}, "absolute"},
 		{map[string]any{"root": "/x"}, "age-identity is required"},
 		{map[string]any{"root": "/x", "age-identity": "env:K", "format": "toml"}, "format must be"},

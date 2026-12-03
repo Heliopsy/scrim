@@ -4,6 +4,7 @@ package config
 
 import (
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -79,6 +80,14 @@ func (c *Config) OwnPaths() []OwnPath {
 					}
 					add(p, inst.Key(col.Key, f))
 				}
+				for _, f := range col.KeyMaterialLists {
+					v, _ := inst.Field(f)
+					for _, p := range pathList(v) {
+						if x, err := ExpandHome(p); err == nil {
+							add(x, inst.Key(col.Key, f))
+						}
+					}
+				}
 			}
 		}
 	}
@@ -90,4 +99,46 @@ func (c *Config) OwnPaths() []OwnPath {
 	}
 	slices.SortFunc(out, func(a, b OwnPath) int { return strings.Compare(a.Path, b.Path) })
 	return out
+}
+
+// pathList reads a key-material list field: a list of paths or of maps
+// with a `path` key, or a comma-separated string.
+func pathList(v any) []string {
+	var out []string
+	switch x := v.(type) {
+	case string:
+		for p := range strings.SplitSeq(x, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				out = append(out, p)
+			}
+		}
+	case []string:
+		out = append(out, x...)
+	case []any:
+		for _, it := range x {
+			switch e := it.(type) {
+			case string:
+				out = append(out, e)
+			case map[string]any:
+				if p, ok := e["path"].(string); ok {
+					out = append(out, p)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// ExpandHome replaces a leading `~` or `~/` in p with the home directory of
+// the user scrim runs as. Other paths are returned unchanged; `~user` is
+// not expanded.
+func ExpandHome(p string) (string, error) {
+	if p != "~" && !strings.HasPrefix(p, "~/") {
+		return p, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, p[1:]), nil
 }

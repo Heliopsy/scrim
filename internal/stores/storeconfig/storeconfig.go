@@ -61,6 +61,10 @@ var SecretFields = []string{"token", "role-id", "secret-id", "client-id", "clien
 // auth. An adapter that adds such an option adds it here.
 var KeyMaterialFields = []string{"root", "auth.kubeconfig", "auth.kubernetes.token-file", "auth.jwt.token-file", "auth.token-file"}
 
+// KeyMaterialLists are adapter options whose value is a list of such
+// paths: the sops store's `files`.
+var KeyMaterialLists = []string{"files"}
+
 // AllowEmptyTargets lets scrim start while a redact target loads no value.
 var AllowEmptyTargets = config.Register(config.Spec[bool]{
 	Key:             refresh.AllowEmptyTargetsKey,
@@ -85,6 +89,7 @@ var Collection = config.RegisterCollection(config.CollectionSpec{
 	// `scrim run` sessions (config.OwnPaths). Credentials given as file:
 	// references are listed through SecretFields.
 	KeyMaterialFields: KeyMaterialFields,
+	KeyMaterialLists:  KeyMaterialLists,
 	RequiredFields:    []string{FieldKind},
 	RestartRequired:   true,
 	Validate:          func(inst config.Instance) error { return Validate(stores.DefaultRegistry, inst) },
