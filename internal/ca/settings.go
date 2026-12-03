@@ -21,6 +21,7 @@ var (
 	})
 	CertFileSetting = config.Register(config.Spec[string]{
 		Key:     "tool-proxy.ca.cert-file",
+		Path:    true,
 		Default: "",
 		Description: "PEM certificate of an operator-supplied interception CA, used together with tool-proxy.ca.key. " +
 			"An operator-supplied CA is never rotated by scrim; a warning is logged once it is within tool-proxy.ca.rotate-before of expiry.",
@@ -98,6 +99,7 @@ var (
 	})
 	EdgeCertFileSetting = config.Register(config.Spec[string]{
 		Key:     "edge.ca.cert-file",
+		Path:    true,
 		Default: "",
 		Description: "PEM certificate of an operator-supplied edge CA, used together with edge.ca.key. It must have its own " +
 			"key, not the interception CA's, and its name constraints, if any, must allow edge.server-names. Never rotated by scrim.",

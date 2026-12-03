@@ -66,6 +66,15 @@ type CollectionSpec struct {
 	// or a comma-separated string as an environment variable carries it.
 	// A leading `~/` is the home directory ([ExpandHome]).
 	KeyMaterialLists []string
+	// PathFields are further dotted leaf paths whose value is a filesystem
+	// path or a list of them (`tls.ca-file`). They and KeyMaterialFields
+	// have a leading `~` and `${NAME}` expanded (see [ExpandPath]).
+	PathFields []string
+	// PathPrefixes, for path fields whose value is a path only in one form,
+	// map the field to the prefix a value must start with to be expanded,
+	// after it: `unix:` for a listen address that is unix:/path or
+	// host:port.
+	PathPrefixes map[string]string
 }
 
 // Collection is a handle to a registered collection.
@@ -132,6 +141,18 @@ func RegisterCollectionIn(r *Registry, spec CollectionSpec) (Collection, error) 
 	s.RequiredFields = slices.Clone(spec.RequiredFields)
 	s.KeyMaterialFields = slices.Clone(spec.KeyMaterialFields)
 	s.KeyMaterialLists = slices.Clone(spec.KeyMaterialLists)
+	s.PathFields = slices.Clone(spec.PathFields)
+	s.PathPrefixes = maps.Clone(spec.PathPrefixes)
+	for f := range s.PathPrefixes {
+		if !slices.Contains(s.pathFields(), f) {
+			return Collection{}, fmt.Errorf("config: collection %s: PathPrefixes names %s, which is not a path field", spec.Key, f)
+		}
+	}
+	for _, f := range s.pathFields() {
+		if slices.Contains(s.SecretFields, f) {
+			return Collection{}, fmt.Errorf("config: collection %s: field %s cannot be both a secret field and a path field", spec.Key, f)
+		}
+	}
 
 	r.mu.Lock()
 	defer r.mu.Unlock()

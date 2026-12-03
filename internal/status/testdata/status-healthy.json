@@ -79,6 +79,14 @@
       "trigger": "file",
       "applied": true,
       "version": 3
-    }
+    },
+    "expandedPaths": [
+      {
+        "key": "stores.sops.root",
+        "written": "~/secrets",
+        "value": "/home/u/secrets",
+        "source": "file:/home/u/.config/scrim/config.yaml:7"
+      }
+    ]
   }
 }

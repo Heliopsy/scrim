@@ -98,6 +98,9 @@ type Status struct {
 	Weakened       []WeakenedSetting `json:"weakened"`
 	Warnings       []string          `json:"warnings,omitempty"`
 	LastReload     *ReloadResult     `json:"lastReload,omitempty"`
+	// ExpandedPaths are the paths written with ~ or ${NAME}, as expanded
+	// with the environment this Manager was started with.
+	ExpandedPaths []ExpandedPath `json:"expandedPaths,omitempty"`
 }
 
 // NewManager builds the initial configuration from opts and logs its
@@ -205,6 +208,7 @@ func (m *Manager) Status() Status {
 		LoadedAt:       m.loadedAt,
 		PendingRestart: c.PendingRestart(),
 		Weakened:       WeakenedSettings(c),
+		ExpandedPaths:  c.ExpandedPaths(),
 	}
 	for _, w := range c.warnings {
 		st.Warnings = append(st.Warnings, w.String())

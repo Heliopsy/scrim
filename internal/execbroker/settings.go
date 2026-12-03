@@ -84,6 +84,7 @@ var (
 			"`env` (fixed variables, not secret), `dirs` (globs of working directories the agent may choose; default none, a fresh empty directory), " +
 			"`args` (regular expressions; the shell-quoted argument list must match one in full) and `timeout`.",
 		RequiredFields: []string{"path", "secrets"},
+		PathFields:     []string{"path"},
 		Validate: func(inst config.Instance) error {
 			_, err := commandOf(inst)
 			return err

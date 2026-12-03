@@ -82,6 +82,7 @@ var (
 	// CAFile is the CA the central certificate must chain to.
 	CAFile = config.Register(config.Spec[string]{
 		Key:             "edge-forwarder.ca-file",
+		Path:            true,
 		RestartRequired: true,
 		Default:         "/etc/scrim/edge-trust/scrim-edge-ca.pem",
 		Description:     "PEM file of the edge CA the central scrim's certificate must chain to (never the interception CA). No system roots are used.",
@@ -105,6 +106,7 @@ var (
 	// the token.
 	ClientCertFile = config.Register(config.Spec[string]{
 		Key:             "edge-forwarder.client-cert-file",
+		Path:            true,
 		RestartRequired: true,
 		Description: "PEM client certificate (chain) the forwarder presents to the central scrim instead of a service account " +
 			"token, for a central scrim with identity.client-certificates. Read again for every connection, so a rotated " +
@@ -124,6 +126,7 @@ var (
 	// SSHAgentSocket is the local ssh-agent socket.
 	SSHAgentSocket = config.Register(config.Spec[string]{
 		Key:             "edge-forwarder.ssh-agent-socket",
+		Path:            true,
 		RestartRequired: true,
 		Description:     "Unix socket the forwarder serves the ssh-agent on (point SSH_AUTH_SOCK at it). Empty serves none.",
 		Flag:            true,
@@ -132,6 +135,7 @@ var (
 	// APISocket is the local agent API socket.
 	APISocket = config.Register(config.Spec[string]{
 		Key:             "edge-forwarder.api-socket",
+		Path:            true,
 		RestartRequired: true,
 		Description:     "Unix socket the forwarder serves the agent API on, the exec broker included (point SCRIM_API_SOCKET at it). Empty serves none.",
 		Flag:            true,

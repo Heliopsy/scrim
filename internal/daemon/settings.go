@@ -33,6 +33,7 @@ var (
 	// ProxySocket is the LLM proxy's base URL on a Unix socket.
 	ProxySocket = config.Register(config.Spec[string]{
 		Key:             "proxy.socket",
+		Path:            true,
 		Description:     "Unix socket path for the LLM proxy base URL, for agents that can connect to one. Empty disables it.",
 		Flag:            true,
 		RestartRequired: true,

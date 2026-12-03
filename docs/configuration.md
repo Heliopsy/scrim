@@ -140,6 +140,62 @@ Instance names are lower-case words separated by dashes. A field is addressed as
 A variable under a collection's prefix that matches no known instance is reported as a warning,
 since the instance name cannot be recovered from it.
 
+## Paths and variables
+
+Settings and collection fields that hold a file or directory path, and the path of a `file:`
+reference, can be written relative to the home directory or with environment variables, so one
+config file works for several users and machines. The [reference](#settings-reference) marks these
+settings with a "Path" row and each collection's "Path fields".
+
+| Written | Becomes |
+|---|---|
+| `~` or a leading `~/` | `$HOME` |
+| `${NAME}` | the environment variable `NAME` |
+| `${XDG_CONFIG_HOME}`, `${XDG_DATA_HOME}`, `${XDG_STATE_HOME}`, `${XDG_CACHE_HOME}` | the variable, or when it is unset, empty or not absolute, `~/.config`, `~/.local/share`, `~/.local/state` and `~/.cache` |
+
+```yaml
+apiVersion: scrim.dev/v1
+kind: Config
+stores:
+  infra:
+    kind: sops
+    root: ~/src/infra/secrets
+    age-identity: file:${XDG_CONFIG_HOME}/sops/age/keys.txt
+policy:
+  rules-file: ${HOME}/.config/scrim/rules.yaml
+```
+
+The same forms work in the environment (`SCRIM_STORES_INFRA_ROOT='~/src/infra/secrets'`) and in
+flags; quote them so the shell passes them on unchanged.
+
+The variables are scrim's own environment. A variable that is unset or empty, `~` without an
+absolute `HOME`, and a value that expands to a relative path are errors naming the setting and
+where it was set: start-up stops, `scrim config validate` reports them and a reload is rejected.
+scrim never substitutes an empty string. `$NAME` without braces, `~user` and a `~` that does not
+start the value are kept as written, and `${XDG_RUNTIME_DIR}` has no default.
+
+Only paths are expanded. Other strings, `env:`, `cred:` and store references, literal secrets and
+the values any reference resolves to are used as written. `admin.url` and
+`databases.<name>.listen` are expanded only in their `unix:/path` form. Config file locations
+(`--config`, `SCRIM_CONFIG`) and `include` paths are not settings and are not expanded.
+
+The form is `${NAME}`, not `${env:NAME}`: `env:NAME` is a secret reference, whose value scrim
+redacts and never shows. A variable in a path is not secret; the expanded path appears in
+`scrim config show`, in `scrim status` (as `path <key> = <expanded> (written <form>)` under
+Configuration) and in error messages. `${env:NAME}` in a path is an error that names the right
+form.
+
+When the environment differs:
+
+- A running daemon expands with the environment it was started with. A reload reads the config
+  files again but not the environment, so changing a variable takes a restart.
+- `scrim status`, `scrim config show` and the other commands expand with the environment of the
+  command you run, which can differ from the daemon's.
+- The system service (`scrim install --system`) runs as the `scrim` user with
+  `HOME=/var/lib/scrim`, `XDG_STATE_HOME=/var/lib` and `XDG_RUNTIME_DIR=/run`, so `~/` and
+  `${XDG_CONFIG_HOME}` there point below `/var/lib/scrim`, not into your home. Use absolute paths
+  in `/etc/scrim/config.yaml`.
+
 ## Secret-valued settings
 
 Settings that hold credentials take a reference, which scrim resolves at start-up and on every
@@ -148,7 +204,7 @@ reload:
 | Reference | Reads |
 |---|---|
 | `env:NAME` | the environment variable `NAME` |
-| `file:/absolute/path` | the file, without one trailing newline |
+| `file:/absolute/path` | the file, without one trailing newline; the path may use `~/` and `${NAME}` ([Paths and variables](#paths-and-variables)) |
 | `cred:NAME` | the systemd credential `$CREDENTIALS_DIRECTORY/NAME` (`LoadCredential=`) |
 | `<scheme>://<path>[#field]` | a secret store instance, for example `bao://kv/scrim#token` |
 
@@ -638,6 +694,7 @@ Databases the auth proxies and the read-only database tool reach, by name: `kind
 | Environment | `SCRIM_DATABASES` (JSON object of instances, replaces the collection); `SCRIM_DATABASES_<NAME>_<FIELD>` for one field |
 | Required fields | `kind`, `address`, `user`, `password` |
 | Secret fields | `password` (references; a literal is warned about) |
+| Path fields | `listen`, `tls-ca` (a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables); `listen` only in a `unix:/path` value) |
 | Reload | restart required |
 
 ### `exec.commands.<name>`
@@ -649,6 +706,7 @@ Commands the exec broker may run with secrets, by the name agents call them: `pa
 | Type | collection of named instances (names: lower-case words with dashes) |
 | Environment | `SCRIM_EXEC_COMMANDS` (JSON object of instances, replaces the collection); `SCRIM_EXEC_COMMANDS_<NAME>_<FIELD>` for one field |
 | Required fields | `path`, `secrets` |
+| Path fields | `path` (a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables)) |
 | Reload | hot |
 
 ### `mcp.servers.<name>`
@@ -672,6 +730,7 @@ Notifier plugins by name (docs/plugins.md): `command` (absolute path of the plug
 | Environment | `SCRIM_NOTIFY_PLUGINS` (JSON object of instances, replaces the collection); `SCRIM_NOTIFY_PLUGINS_<NAME>_<FIELD>` for one field |
 | Required fields | `command` |
 | Secret fields | `token`, `password`, `secret`, `credentials` (references; a literal is warned about) |
+| Path fields | `command` (a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables)) |
 | Reload | restart required |
 
 ### `providers.<name>`
@@ -718,6 +777,7 @@ Secret store instances by name. The name is the instance's reference scheme (`ba
 | Environment | `SCRIM_STORES` (JSON object of instances, replaces the collection); `SCRIM_STORES_<NAME>_<FIELD>` for one field |
 | Required fields | `kind` |
 | Secret fields | `token`, `role-id`, `secret-id`, `client-id`, `client-secret`, `password`, `unlock`, `age-identity`, `credentials`, `certificate`, `access-key-id`, `secret-access-key`, `jwt` (references; a literal is warned about) |
+| Path fields | `auth.jwt.token-file`, `auth.kubeconfig`, `auth.kubernetes.token-file`, `auth.token-file`, `ca-file`, `root`, `tls.ca-file` (a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables)) |
 | Reload | restart required |
 
 ### `tool-profiles.<name>`
@@ -766,6 +826,7 @@ Address of the scrim admin API for operator commands: unix:/path/to/socket or ht
 | Environment | `SCRIM_ADMIN_URL` |
 | Flag | `--admin-url` |
 | Reload | restart required |
+| Path | in a `unix:/path` value, a leading `~/` and `${NAME}` after `unix:` are expanded, see [Paths and variables](#paths-and-variables) |
 
 ### api
 
@@ -804,6 +865,7 @@ Unix socket of the local agent API. Empty uses $XDG_RUNTIME_DIR/scrim/api.sock, 
 | Environment | `SCRIM_API_SOCKET` |
 | Flag | `--api-socket` |
 | Reload | restart required |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 ### approvals
 
@@ -978,6 +1040,7 @@ PEM file of the certificate authorities that sign the Kafka broker certificates;
 | Environment | `SCRIM_AUDIT_KAFKA_TLS_CA_FILE` |
 | Flag | none |
 | Reload | restart required |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 #### `audit.kafka.topic`
 
@@ -1258,6 +1321,7 @@ Catalog files to load, in order. Each is a YAML document with `kind: Catalog` an
 | Environment | `SCRIM_CATALOG_FILES` |
 | Flag | none |
 | Reload | hot |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 #### `catalog.metadata-from`
 
@@ -1359,6 +1423,7 @@ Path of a scrim-dataplane binary to run instead of the embedded one. For develop
 | Environment | `SCRIM_DATAPLANE_PATH` |
 | Flag | none |
 | Reload | restart required |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 #### `dataplane.push-debounce`
 
@@ -1407,6 +1472,7 @@ PEM bundle of extra root certificates the data plane trusts for upstream TLS, in
 | Environment | `SCRIM_DATAPLANE_UPSTREAM_CA_FILE` |
 | Flag | none |
 | Reload | restart required |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 ### deployment
 
@@ -1435,6 +1501,7 @@ Unix socket the forwarder serves the agent API on, the exec broker included (poi
 | Environment | `SCRIM_EDGE_FORWARDER_API_SOCKET` |
 | Flag | `--edge-forwarder-api-socket` |
 | Reload | restart required |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 #### `edge-forwarder.ca-file`
 
@@ -1447,6 +1514,7 @@ PEM file of the edge CA the central scrim's certificate must chain to (never the
 | Environment | `SCRIM_EDGE_FORWARDER_CA_FILE` |
 | Flag | `--edge-forwarder-ca-file` |
 | Reload | restart required |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 #### `edge-forwarder.central`
 
@@ -1471,6 +1539,7 @@ PEM client certificate (chain) the forwarder presents to the central scrim inste
 | Environment | `SCRIM_EDGE_FORWARDER_CLIENT_CERT_FILE` |
 | Flag | `--edge-forwarder-client-cert-file` |
 | Reload | restart required |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 #### `edge-forwarder.client-key-file`
 
@@ -1483,6 +1552,7 @@ PEM private key of edge-forwarder.client-cert-file. It stays in the pod: the TLS
 | Environment | `SCRIM_EDGE_FORWARDER_CLIENT_KEY_FILE` |
 | Flag | `--edge-forwarder-client-key-file` |
 | Reload | restart required |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 #### `edge-forwarder.connect-timeout`
 
@@ -1543,6 +1613,7 @@ Unix socket the forwarder serves the ssh-agent on (point SSH_AUTH_SOCK at it). E
 | Environment | `SCRIM_EDGE_FORWARDER_SSH_AGENT_SOCKET` |
 | Flag | `--edge-forwarder-ssh-agent-socket` |
 | Reload | restart required |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 #### `edge-forwarder.token-file`
 
@@ -1555,6 +1626,7 @@ Projected service account token for scrim's audience, read again for every conne
 | Environment | `SCRIM_EDGE_FORWARDER_TOKEN_FILE` |
 | Flag | `--edge-forwarder-token-file` |
 | Reload | restart required |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 ### edge
 
@@ -1569,6 +1641,7 @@ PEM certificate of an operator-supplied edge CA, used together with edge.ca.key.
 | Environment | `SCRIM_EDGE_CA_CERT_FILE` |
 | Flag | none |
 | Reload | restart required |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 #### `edge.ca.dir`
 
@@ -1581,6 +1654,7 @@ Directory of the generated edge CA, which issues only the edge listener's certif
 | Environment | `SCRIM_EDGE_CA_DIR` |
 | Flag | none |
 | Reload | restart required |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 #### `edge.ca.key`
 
@@ -1822,6 +1896,7 @@ Certificate revocation lists (PEM or DER files) checked for every client certifi
 | Environment | `SCRIM_IDENTITY_CLIENT_CERTIFICATES_CRL_FILES` |
 | Flag | none |
 | Reload | restart required |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 #### `identity.client-certificates.enabled`
 
@@ -1846,6 +1921,7 @@ PEM certificate (end entity first, then intermediates) scrim's TLS proxy listene
 | Environment | `SCRIM_IDENTITY_CLIENT_CERTIFICATES_LISTENER_CERT_FILE` |
 | Flag | none |
 | Reload | restart required |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 #### `identity.client-certificates.listener-key`
 
@@ -1994,6 +2070,7 @@ Directory of the issuer's generated signing keys and their rotation state. Empty
 | Environment | `SCRIM_IDENTITY_ISSUER_KEY_DIR` |
 | Flag | none |
 | Reload | restart required |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 #### `identity.issuer.listen`
 
@@ -2102,6 +2179,7 @@ CA bundle that verifies the API server.
 | Environment | `SCRIM_IDENTITY_KUBERNETES_CA_FILE` |
 | Flag | none |
 | Reload | restart required |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 #### `identity.kubernetes.cache-ttl`
 
@@ -2139,6 +2217,7 @@ scrim's own service account token, which authorises TokenReview calls (RBAC: cre
 | Environment | `SCRIM_IDENTITY_KUBERNETES_TOKEN_FILE` |
 | Flag | none |
 | Reload | restart required |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 #### `identity.kubernetes.unmapped`
 
@@ -2344,6 +2423,7 @@ Path to a NATS credentials file (JWT and NKey seed), for decentralised authentic
 | Environment | `SCRIM_NATS_CREDENTIALS_FILE` |
 | Flag | none |
 | Reload | restart required |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 #### `nats.password`
 
@@ -2392,6 +2472,7 @@ PEM file of the certificate authorities that sign the NATS server certificate; e
 | Environment | `SCRIM_NATS_TLS_CA_FILE` |
 | Flag | none |
 | Reload | restart required |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 #### `nats.token`
 
@@ -2654,6 +2735,7 @@ Path of the policy rules file (YAML or JSON with default and rules). Empty means
 | Environment | `SCRIM_POLICY_RULES_FILE` |
 | Flag | `--policy-rules-file` |
 | Reload | hot |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 ### profile
 
@@ -2683,6 +2765,7 @@ Capture mode: write every provider request exactly as it left, and the response 
 | Environment | `SCRIM_PROXY_CAPTURE_DIR` |
 | Flag | `--proxy-capture-dir` |
 | Reload | restart required |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 #### `proxy.capture.retention`
 
@@ -2840,6 +2923,7 @@ Unix socket path for the LLM proxy base URL, for agents that can connect to one.
 | Environment | `SCRIM_PROXY_SOCKET` |
 | Flag | `--proxy-socket` |
 | Reload | restart required |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 #### `proxy.tls-listen`
 
@@ -3284,6 +3368,7 @@ Directory of the generated placeholder key, used when redaction.placeholder-keys
 | Environment | `SCRIM_REDACTION_PLACEHOLDER_KEY_DIR` |
 | Flag | none |
 | Reload | restart required |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 #### `redaction.redactor-cache`
 
@@ -3590,6 +3675,7 @@ known_hosts files (OpenSSH format) that name the hosts scrim's ssh-agent signs l
 | Environment | `SCRIM_SSH_AGENT_KNOWN_HOSTS` |
 | Flag | none |
 | Reload | hot |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 ### state
 
@@ -3667,6 +3753,7 @@ SQLite state file. Empty means $XDG_STATE_HOME/scrim/state.db (~/.local/state/sc
 | Environment | `SCRIM_STATE_SQLITE_PATH` |
 | Flag | `--state-sqlite-path` |
 | Reload | restart required |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 ### tool-proxy
 
@@ -3681,6 +3768,7 @@ PEM certificate of an operator-supplied interception CA, used together with tool
 | Environment | `SCRIM_TOOL_PROXY_CA_CERT_FILE` |
 | Flag | none |
 | Reload | restart required |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 #### `tool-proxy.ca.dir`
 
@@ -3693,6 +3781,7 @@ Directory of the generated interception CA (certificates, private keys, rotation
 | Environment | `SCRIM_TOOL_PROXY_CA_DIR` |
 | Flag | none |
 | Reload | restart required |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 #### `tool-proxy.ca.key`
 
@@ -3903,6 +3992,7 @@ PEM file of the certificate authorities that sign the Valkey server certificate;
 | Environment | `SCRIM_VALKEY_TLS_CA_FILE` |
 | Flag | none |
 | Reload | restart required |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 #### `valkey.username`
 

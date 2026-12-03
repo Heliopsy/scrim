@@ -20,6 +20,7 @@ import (
 // RulesFile names the rules file.
 var RulesFile = config.Register(config.Spec[string]{
 	Key:         "policy.rules-file",
+	Path:        true,
 	Default:     "",
 	Description: "Path of the policy rules file (YAML or JSON with default and rules). Empty means no rules: every request gets policy.default.",
 	Flag:        true,

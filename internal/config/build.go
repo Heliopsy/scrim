@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -114,6 +115,8 @@ type meta struct {
 	resolver refResolver
 	// stateHome and home are XDG_STATE_HOME and HOME as Build saw them.
 	stateHome, home string
+	// expanded are the paths written with ~ or ${NAME}.
+	expanded []ExpandedPath
 }
 
 // Build reads the whole configuration: built-in defaults, the selected
@@ -154,6 +157,15 @@ func Build(opts Options) (*Config, error) {
 	envRaws, _ := envLayer.Values(r)
 	flagRaws, _ := flagLayer.Values(r)
 
+	// Paths written with ~ or ${NAME} are expanded with this environment
+	// before parsing, so a setting's validation sees the path it will use.
+	expanded := map[string]ExpandedPath{}
+	for _, raws := range []*[]Raw{&files.Raws, &envRaws, &flagRaws} {
+		var expErrs []error
+		*raws, expErrs = expandRaws(r, *raws, env, expanded)
+		errs = append(errs, expErrs...)
+	}
+
 	// Strictness and the profile decide how the other layers apply, so they
 	// are read first from the layers above the profile.
 	strict := true
@@ -192,6 +204,7 @@ func Build(opts Options) (*Config, error) {
 	colWarns, colErrs := applyCollectionEnv(r, states, environ)
 	warnings = append(warnings, colWarns...)
 	errs = append(errs, colErrs...)
+	errs = append(errs, expandCollections(r, states, env, expanded)...)
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)
 	}
@@ -201,6 +214,9 @@ func Build(opts Options) (*Config, error) {
 	c.profile = profile
 	c.warnings = warnings
 	c.collections = states
+	for _, k := range slices.Sorted(maps.Keys(expanded)) {
+		c.expanded = append(c.expanded, expanded[k])
+	}
 	if err := errors.Join(c.checkCollections()...); err != nil {
 		return nil, err
 	}
@@ -299,11 +315,19 @@ func (c *Config) secretFields() []secretField {
 
 // ResolveRef resolves any secret reference with the environment the Config
 // was built from and its store resolver, for references that live outside
-// settings (catalog entries, store adapter options). Errors name the
-// reference form only.
+// settings (catalog entries, store adapter options). The path of a file:
+// reference has `~` and `${NAME}` expanded like a path setting's. Errors
+// name the reference form only.
 func (c *Config) ResolveRef(ctx context.Context, ref SecretRef) (secret.Value, error) {
 	if ref.Kind() == RefNone {
 		return secret.Value{}, errors.New("empty secret reference")
+	}
+	if p, ok := strings.CutPrefix(string(ref), "file:"); ok {
+		e, _, err := ExpandPath(p, c.resolver.env)
+		if err != nil {
+			return secret.Value{}, fmt.Errorf("reference %s: %w", ref.Display(), err)
+		}
+		ref = SecretRef("file:" + e)
 	}
 	return c.resolver.resolve(ctx, ref)
 }

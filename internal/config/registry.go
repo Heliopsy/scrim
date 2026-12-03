@@ -98,7 +98,17 @@ type Spec[T Type] struct {
 	// KeyMaterial, for string settings, marks a value that is the path of a
 	// file or directory scrim reads secrets or key material from. It is
 	// listed by [Config.OwnPaths], and `scrim run` hides it from sessions.
+	// It implies Path.
 	KeyMaterial bool
+	// Path, for string and list settings, marks a value that is a
+	// filesystem path, or a list of them: a leading `~` and `${NAME}` are
+	// expanded from scrim's environment when the configuration is built
+	// (see [ExpandPath]).
+	Path bool
+	// PathPrefix, for a Path string setting whose value is a path only in
+	// one form, expands only values that start with it, after it: `unix:`
+	// for an address that is either unix:/path or a URL.
+	PathPrefix string
 	// Companions, for a KeyMaterial file, are suffixes of files written
 	// next to it that hold the same data (a SQLite database's "-wal").
 	Companions []string
@@ -133,6 +143,11 @@ type Setting struct {
 	// with the suffixes of its companion files (see [Spec.KeyMaterial]).
 	KeyMaterial bool
 	Companions  []string
+	// Path marks a filesystem path (or list of paths) whose `~` and
+	// `${NAME}` are expanded, and PathPrefix limits that to values that
+	// start with it (see [Spec.Path]).
+	Path       bool
+	PathPrefix string
 
 	validate        func(any) error
 	keyMaterialWhen func(*Config) bool
@@ -244,6 +259,8 @@ func RegisterIn[T Type](r *Registry, spec Spec[T]) (Key[T], error) {
 		RestartRequired: spec.RestartRequired,
 		KeyMaterial:     spec.KeyMaterial,
 		Companions:      slices.Clone(spec.Companions),
+		Path:            spec.Path || spec.KeyMaterial,
+		PathPrefix:      spec.PathPrefix,
 	}
 	s.SecretRef = s.Kind == KindSecretRef
 	s.RequireReference = spec.RequireReference
@@ -301,6 +318,12 @@ func (r *Registry) add(s *Setting) error {
 	}
 	if s.keyMaterialWhen != nil && !s.KeyMaterial {
 		return fmt.Errorf("config: setting %s: KeyMaterialWhen needs KeyMaterial", s.Key)
+	}
+	if s.Path && s.Kind != KindString && s.Kind != KindList {
+		return fmt.Errorf("config: setting %s: Path is only valid for string and list settings", s.Key)
+	}
+	if s.PathPrefix != "" && (!s.Path || s.Kind != KindString) {
+		return fmt.Errorf("config: setting %s: PathPrefix needs a Path string setting", s.Key)
 	}
 	if s.RequireReference && s.Kind != KindSecretRef {
 		return fmt.Errorf("config: setting %s: RequireReference is only valid for secret-ref settings", s.Key)
