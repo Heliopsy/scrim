@@ -5,6 +5,7 @@ package mcpbroker
 import (
 	"errors"
 	"fmt"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -163,7 +164,11 @@ func serverOf(inst config.Instance) (*Server, error) {
 	case s.Command == "":
 		return nil, fmt.Errorf("%s: must be an absolute path or a program name", where("command"))
 	case strings.ContainsAny(s.Command, `/\`):
-		if !filepath.IsAbs(s.Command) || filepath.Clean(s.Command) != s.Command {
+		// A Unix path passes on Windows too, as for exec.path: the broker
+		// refuses to start servers there, but the configuration loads.
+		native := filepath.IsAbs(s.Command) && filepath.Clean(s.Command) == s.Command
+		unix := path.IsAbs(s.Command) && path.Clean(s.Command) == s.Command
+		if !native && !unix {
 			return nil, fmt.Errorf("%s: a path must be absolute and clean", where("command"))
 		}
 	}
