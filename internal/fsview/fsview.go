@@ -17,7 +17,12 @@
 //     of the filesystem is unchanged. The agent runs without capabilities,
 //     so it cannot unmount them, and the kernel locks the mounts against a
 //     nested namespace. The real files are not readable from the session.
-//   - home (fallback, macOS and hosts without user namespaces): HOME points
+//   - seatbelt (macOS): the agent starts under sandbox-exec with a generated
+//     Seatbelt profile that denies reading, writing and connecting to the
+//     covered paths wherever they are, for the agent's whole process tree
+//     (seatbelt.go). It cannot show a replacement at a path, so a replaced
+//     path is hidden too.
+//   - home (fallback, hosts without either): HOME points
 //     at a session home that mirrors the real one with symbolic links,
 //     except the covered paths, which link to the generated file or are
 //     left out. Tools that bypass HOME still reach the real files; [Gaps]
@@ -74,9 +79,10 @@ var (
 	Setting = config.Register(config.Spec[string]{
 		Key:     "run.fs-view",
 		Default: ModeAuto,
-		Enum:    []string{ModeAuto, ModeNamespace, ModeHome, ModeOff},
+		Enum:    []string{ModeAuto, ModeNamespace, ModeSeatbelt, ModeHome, ModeOff},
 		Description: "Session filesystem view for credential files at fixed home paths and scrim's own secret files: auto (a user and mount namespace " +
-			"where the host allows it, the home mirror elsewhere), namespace (refuse to start the agent without one), " +
+			"where the host allows it, a Seatbelt profile on macOS, the home mirror elsewhere), namespace (refuse to start the agent without one), " +
+			"seatbelt (macOS: refuse to start the agent without sandbox-exec), " +
 			"home (HOME points at a mirror of the home directory without the real credential files) or off. " +
 			"See docs/run.md.",
 		Flag: true,
@@ -188,8 +194,10 @@ func (e Entry) Hidden() bool { return e.Source == "" }
 
 // Availability says whether the namespace view works on this host.
 type Availability struct {
-	Namespace bool   `json:"namespace"`
-	Reason    string `json:"reason,omitempty"`
+	Namespace bool `json:"namespace"`
+	// Seatbelt is set on macOS when sandbox-exec can apply a profile.
+	Seatbelt bool   `json:"seatbelt,omitempty"`
+	Reason   string `json:"reason,omitempty"`
 	// Fix is the one-time step that makes the namespace view work, when
 	// the cause is known (Ubuntu's AppArmor restriction).
 	Fix string `json:"fix,omitempty"`
@@ -296,6 +304,11 @@ var (
 		"the real files stay readable at their absolute paths in the real home directory: the mirror only changes where HOME leads",
 		"new files at the top of the home directory or inside a mirrored credential directory stay in the session home and are removed with it",
 	}
+	gapsSeatbelt = []string{
+		"a tool that reads a credential file at its fixed path, ignoring the variable its tool profile sets, gets an error instead of the placeholder version: Seatbelt cannot show another file at a path",
+		"services outside the session (launchd agents, ssh to localhost, a container engine's daemon) can still read the real files on the agent's behalf",
+		"an agent that sandboxes itself with Seatbelt (Codex's sandbox, Claude Code's sandbox mode) cannot start its own sandbox inside the session; see docs/run.md for the setting to use",
+	}
 	gapsDarwin = "credentials kept in the macOS Keychain (git-credential-osxkeychain, docker-credential-osxkeychain, gh's keyring) are not files and are not covered"
 	gapsOff    = []string{"the real credential files in the home directory are readable from the session"}
 )
@@ -306,6 +319,9 @@ func Gaps(mode string) []string {
 	switch mode {
 	case ModeNamespace:
 		out = slices.Clone(gapsNamespace)
+	case ModeSeatbelt:
+		out = slices.Clone(gapsSeatbelt)
+		out = append(out, gapsDarwin)
 	case ModeHome:
 		out = slices.Clone(gapsHome)
 		if runtime.GOOS == "darwin" {
@@ -336,9 +352,17 @@ func Resolve(requested string, avail Availability) (mode, fallback string, err e
 			return "", "", fmt.Errorf("run.fs-view is namespace, but this host has no unprivileged user and mount namespaces: %s", avail.Reason)
 		}
 		return ModeNamespace, "", nil
+	case ModeSeatbelt:
+		if !avail.Seatbelt {
+			return "", "", fmt.Errorf("run.fs-view is seatbelt, but this host cannot apply a Seatbelt profile: %s", avail.Reason)
+		}
+		return ModeSeatbelt, "", nil
 	case ModeAuto:
 		if avail.Namespace {
 			return ModeNamespace, "", nil
+		}
+		if avail.Seatbelt {
+			return ModeSeatbelt, "", nil
 		}
 		if runtime.GOOS == "windows" {
 			// The home mirror only redirects HOME, which Windows tools do
@@ -347,7 +371,7 @@ func Resolve(requested string, avail Availability) (mode, fallback string, err e
 		}
 		return ModeHome, avail.Reason, nil
 	}
-	return "", "", fmt.Errorf("run.fs-view %q is not one of auto, namespace, home, off", requested)
+	return "", "", fmt.Errorf("run.fs-view %q is not one of auto, namespace, seatbelt, home, off", requested)
 }
 
 // Build resolves the covered paths in the home directories and picks the
@@ -398,7 +422,10 @@ func Build(in Input) (*Plan, error) {
 	nsEntries = unhide(mergeAbsolute(nsEntries, abs), in.Visible, in.Overlay)
 	own, blocked := ownEntries(in.Own, in.Keep)
 	avail := Availability{Reason: "not checked"}
-	if in.Mode == ModeNamespace || (in.Mode == ModeAuto && len(nsEntries)+len(own)+len(blocked)+len(in.Overlay) > 0) {
+	// On macOS auto always probes: the Seatbelt view also covers paths
+	// that do not exist yet and scrim's admin socket.
+	if in.Mode == ModeNamespace || in.Mode == ModeSeatbelt || (in.Mode == ModeAuto &&
+		(runtime.GOOS == "darwin" || len(nsEntries)+len(own)+len(blocked)+len(in.Overlay) > 0)) {
 		if in.Available != nil {
 			avail = in.Available()
 		} else {
@@ -414,8 +441,17 @@ func Build(in Input) (*Plan, error) {
 		p.FallbackFix = avail.Fix
 	}
 	switch mode {
-	case ModeNamespace:
+	case ModeNamespace, ModeSeatbelt:
 		p.Homes, p.Entries = homes, mergeOwn(mergeOverlay(nsEntries, in.Overlay), own)
+		if mode == ModeSeatbelt {
+			// Seatbelt cannot show another file at a path: a replaced or
+			// overlaid path is hidden, and the tool follows its profile's
+			// variable.
+			for i := range p.Entries {
+				p.Entries[i].Source = ""
+			}
+			break
+		}
 		for _, e := range p.Entries {
 			if e.Origin == OverlayOrigin {
 				p.Overlaid++

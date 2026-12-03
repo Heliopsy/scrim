@@ -100,11 +100,13 @@ func WriteHuman(w io.Writer, r Report) error {
 		p.section("Filesystem view (scrim run)")
 		switch {
 		case v.Mode == RunViewRefused:
-			p.line("  REFUSED: run.fs-view is namespace, but %s", v.Fallback)
+			p.line("  REFUSED: run.fs-view is %s, but %s", v.Requested, v.Fallback)
 		case v.Fallback != "":
 			p.line("  %s (fallback: %s)", v.Mode, v.Fallback)
 		case v.Mode == "namespace":
 			p.line("  namespace (user and mount namespace)")
+		case v.Mode == "seatbelt":
+			p.line("  seatbelt (sandbox-exec profile)")
 		default:
 			p.line("  %s (run.fs-view %s)", v.Mode, v.Requested)
 		}

@@ -21,9 +21,17 @@ const (
 // Main does nothing: there is no namespace helper on this platform.
 func Main() {}
 
-// Probe reports that this platform has no mount namespaces.
-func Probe(context.Context, string) Availability {
-	return Availability{Reason: runtime.GOOS + " has no user or mount namespaces"}
+// Probe reports that this platform has no mount namespaces, and on macOS
+// whether the Seatbelt view works.
+func Probe(ctx context.Context, _ string) Availability {
+	a := Availability{Reason: runtime.GOOS + " has no user or mount namespaces"}
+	if runtime.GOOS == "darwin" {
+		var why string
+		if a.Seatbelt, why = probeSeatbelt(ctx); !a.Seatbelt {
+			a.Reason += ", and " + why
+		}
+	}
+	return a
 }
 
 // ProbeNetwork reports that this platform has no network namespaces.

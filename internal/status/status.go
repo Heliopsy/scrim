@@ -462,7 +462,7 @@ func derive(r Report) []Component {
 		}
 	}
 	if v := r.RunView; v != nil && v.Mode == RunViewRefused {
-		out = append(out, Component{Name: "run-fs-view", Reason: "run.fs-view is namespace and this host has none, so scrim run refuses to start agents: " + v.Fallback})
+		out = append(out, Component{Name: "run-fs-view", Reason: "run.fs-view is " + v.Requested + " and this host has none, so scrim run refuses to start agents: " + v.Fallback})
 	}
 	if n := r.RunNetwork; n.Refused() {
 		out = append(out, Component{Name: "run-network", Reason: "run.network is proxy-only and this host cannot create the agent's network namespace, so scrim run refuses to start agents: " + n.Reason})
