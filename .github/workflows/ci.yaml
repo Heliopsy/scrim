@@ -807,6 +807,8 @@ jobs:
       CODEX_VERSION: 0.171.0
       # renovate: datasource=npm depName=opencode-ai
       OPENCODE_VERSION: 1.19.6
+      # renovate: datasource=npm depName=@google/gemini-cli
+      GEMINI_CLI_VERSION: 0.72.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -829,7 +831,7 @@ jobs:
           agents="$RUNNER_TEMP/agents"
           npm install --no-fund --no-audit --prefix "$agents" \
             "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_VERSION}" \
-            "opencode-ai@${OPENCODE_VERSION}"
+            "opencode-ai@${OPENCODE_VERSION}" "@google/gemini-cli@${GEMINI_CLI_VERSION}"
           echo "$agents/node_modules/.bin" >> "$GITHUB_PATH"
           # The native binaries, not the Node.js launchers: the sessions run
           # with an empty HOME.
@@ -839,10 +841,12 @@ jobs:
             echo "SCRIM_E2E_CLAUDE=$agents/node_modules/.bin/claude"
             echo "SCRIM_E2E_CODEX=$codex"
             echo "SCRIM_E2E_OPENCODE=$opencode"
+            echo "SCRIM_E2E_GEMINI=$agents/node_modules/.bin/gemini"
           } >> "$GITHUB_ENV"
           "$agents/node_modules/.bin/claude" --version
           "$codex" --version
           "$opencode" --version
+          "$agents/node_modules/.bin/gemini" --version
       - name: Allow unprivileged user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # SCRIM_E2E_REQUIRE_TOOLS turns a missing agent into a failure.
@@ -852,7 +856,7 @@ jobs:
       # The same sessions with run.network: proxy-only: the agents and their
       # tools reach nothing but scrim's listeners.
       - name: Agent sessions in the proxy-only network
-        run: test/e2e/run.sh session -test.run 'TestClaudeCodeSession$|TestCodexSession$|TestOpenCodeSession$'
+        run: test/e2e/run.sh session -test.run 'TestClaudeCodeSession$|TestCodexSession$|TestOpenCodeSession$|TestGeminiSession$'
         env:
           SCRIM_E2E_REQUIRE_TOOLS: "1"
           SCRIM_E2E_RUN_NETWORK: proxy-only

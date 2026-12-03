@@ -17,7 +17,7 @@
 // without being run or explained. Runnable blocks run with bash -euo pipefail
 // inside test/e2e/sandbox.sh (loopback only, no route out) with an empty HOME
 // and XDG directories of their own, the scrim binary under test first on PATH,
-// stub `claude`, `codex` and `opencode` agents that send one request to the base URL
+// stub `claude`, `codex`, `opencode` and `gemini` agents that send one request to the base URL
 // scrim gives them, and a fake model provider behind every provider route.
 // The configuration is the README quickstart's, plus a writable `bao` store
 // for the agent-tools examples and the sandbox's sockets and upstreams.
@@ -298,6 +298,21 @@ curl -sS --fail-with-body -H 'content-type: application/json' -H 'anthropic-vers
 echo
 `
 
+const geminiStub = `#!/bin/sh
+# A stand-in for Gemini CLI: one generateContent request to the base URL scrim
+# set, with the session header from GEMINI_CLI_CUSTOM_HEADERS, after checking
+# that the session's settings under GEMINI_CLI_HOME register scrim mcp.
+set -eu
+: "${GOOGLE_GEMINI_BASE_URL:?GOOGLE_GEMINI_BASE_URL is not set}"
+: "${GEMINI_CLI_HOME:?GEMINI_CLI_HOME is not set}"
+grep -q '"scrim"' "$GEMINI_CLI_HOME/.gemini/settings.json"
+session=$(printf '%s' "${GEMINI_CLI_CUSTOM_HEADERS:-}" | sed -n 's/.*x-scrim-session: *\([^,]*\).*/\1/p')
+curl -sS --fail-with-body -H 'content-type: application/json' -H 'x-goog-api-key: fake-provider-key-not-a-seed' \
+  -H "x-scrim-session: $session" "$GOOGLE_GEMINI_BASE_URL/v1beta/models/gemini-2.5-pro:generateContent" \
+  --data "{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"the token is ${SCRIM_SECRET_GITHUB_TOKEN:-unset}\"}]}]}"
+echo
+`
+
 func newEnv(t *testing.T, bin harness.Binaries, upstream string, blocks []Block) *env {
 	t.Helper()
 	// Unix socket paths are short: keep the directory out of t.TempDir().
@@ -317,7 +332,7 @@ func newEnv(t *testing.T, bin harness.Binaries, upstream string, blocks []Block)
 	if err := os.Symlink(bin.Scrim, filepath.Join(dir, "bin", "scrim")); err != nil {
 		t.Fatal(err)
 	}
-	for name, body := range map[string]string{"claude": claudeStub, "codex": codexStub, "opencode": opencodeStub} {
+	for name, body := range map[string]string{"claude": claudeStub, "codex": codexStub, "opencode": opencodeStub, "gemini": geminiStub} {
 		if err := os.WriteFile(filepath.Join(e.stubs, name), []byte(body), 0o700); err != nil { //nolint:gosec // test stub
 			t.Fatal(err)
 		}
@@ -375,7 +390,7 @@ func (e *env) writeConfig(upstream string, readme []Block) {
 		proxy = map[string]any{}
 		cfg["proxy"] = proxy
 	}
-	proxy["upstream"] = map[string]any{"anthropic": upstream, "openai": upstream}
+	proxy["upstream"] = map[string]any{"anthropic": upstream, "openai": upstream, "gemini": upstream}
 	rules := filepath.Join(e.dir, "rules.yaml")
 	// Agents may use their tools, write and generate secrets under
 	// bao://kv/agents/, and ask for grants, which a person approves.

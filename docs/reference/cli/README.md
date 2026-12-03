@@ -272,8 +272,10 @@ Every command accepts these.
                                                             agent. See docs/run.md.
       --run-mcp[=true|false]                                Register scrim mcp with the agent for this session
                                                             (Claude Code --mcp-config, Codex -c mcp_servers.scrim,
-                                                            OpenCode OPENCODE_CONFIG_CONTENT). Nothing is written
-                                                            to the agent's own configuration. (default true)
+                                                            OpenCode OPENCODE_CONFIG_CONTENT, Gemini CLI the
+                                                            session copy of its settings under GEMINI_CLI_HOME).
+                                                            Nothing is written to the agent's own configuration.
+                                                            (default true)
       --run-network string                                  The agent's network under scrim run: open (the host's
                                                             network; proxy and base URL settings steer clients
                                                             that honour them through scrim) or proxy-only (Linux:

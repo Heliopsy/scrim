@@ -221,8 +221,8 @@ and bulk prefix mapping.
 - `scrim secret put <ref> --stdin` stores a value from a pipe without echoing it.
 - Both talk to the local agent API, which the daemon serves (`scrim proxy`, a service from
   `scrim install`, or the daemon `scrim run` starts for its session). Register the MCP server with
-  `claude mcp add scrim -- scrim mcp`; [docs/agent-tools.md](docs/agent-tools.md) covers Codex and
-  OpenCode.
+  `claude mcp add scrim -- scrim mcp`; [docs/agent-tools.md](docs/agent-tools.md) covers Codex,
+  OpenCode and Gemini CLI.
 - The caller's identity comes from Unix socket peer credentials, the session token `scrim run`
   mints or a Kubernetes service account token, never from a tool argument. scrim can also issue
   its own identity tokens and log in to a store as each agent by token exchange, so a store's own
@@ -347,8 +347,9 @@ scrim run -- claude
 
 `scrim run` starts the agent with provider base URLs, MCP registration, CA trust and a session
 identity set for that process only. Running `claude` later without the wrapper finds its
-configuration unchanged. Codex and OpenCode work the same way: `scrim run -- codex`,
-`scrim run -- opencode`. If scrim cannot redact the session, the agent is not started.
+configuration unchanged. Codex, OpenCode and Gemini CLI work the same way: `scrim run -- codex`,
+`scrim run -- opencode`, `scrim run -- gemini`. If scrim cannot redact the session, the agent is not
+started.
 `scrim run --print-env -- claude` shows what would be set; [docs/run.md](docs/run.md) has the
 details per agent.
 
@@ -507,7 +508,7 @@ veil's per-tool policy.
 | --- | --- |
 | [docs/install.md](docs/install.md) | Release archives, signature and provenance checks, published results, images, reproducible builds |
 | [docs/deploy/README.md](docs/deploy/README.md) | Deployment examples for every target: workstation, systemd, cloud-init, Ansible, podman, Kubernetes, Helm, Flux, Argo CD |
-| [docs/run.md](docs/run.md) | `scrim run` for Claude Code, Codex, OpenCode and other agents |
+| [docs/run.md](docs/run.md) | `scrim run` for Claude Code, Codex, OpenCode, Gemini CLI and other agents |
 | [docs/interception.md](docs/interception.md) | Every way agent traffic reaches scrim, and how to choose |
 | [docs/configuration.md](docs/configuration.md) | Config files, environment, flags, precedence, reload and every setting |
 | [docs/stores/README.md](docs/stores/README.md) | Store adapters, capabilities, freshness and outages |

@@ -28,7 +28,7 @@ type Preset struct {
 }
 
 // Presets are the built-in agent presets, generic last.
-var Presets = []*Preset{ClaudePreset, CodexPreset, OpenCodePreset, GenericPreset}
+var Presets = []*Preset{ClaudePreset, CodexPreset, OpenCodePreset, GeminiPreset, GenericPreset}
 
 // GenericPreset sets the common environment only.
 var GenericPreset = &Preset{Name: "generic"}

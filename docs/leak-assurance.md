@@ -100,7 +100,8 @@ no driver but the synthetic one is replayed for byte-identical requests.
 proxy` inside `test/e2e/sandbox.sh` (loopback only). `SCRIM_E2E_CLAUDE`, `SCRIM_E2E_CODEX` and
 `SCRIM_E2E_OPENCODE` name the binaries. CI's `e2e-agents` job installs Claude Code, Codex and
 OpenCode at pinned versions (Claude Code 2.1.330, Codex 0.171.0 and OpenCode 1.19.6 when this was
-written; `CLAUDE_CODE_VERSION`, `CODEX_VERSION` and `OPENCODE_VERSION` in `ci.yaml`), runs
+written; `CLAUDE_CODE_VERSION`, `CODEX_VERSION` and `OPENCODE_VERSION` in `ci.yaml`), and Gemini CLI
+(`GEMINI_CLI_VERSION`) for the `scrim run` sessions only, as there is no Gemini CLI driver yet; runs
 `TestAgentDriversPassThrough` (each driver through the pass-through stand-in must complete its
 sessions and leak) and then this gate, with `SCRIM_E2E_REQUIRE_TOOLS=1` so a missing agent fails.
 

@@ -315,8 +315,8 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
 
 These pages list their own limits in more detail:
 
-- [run.md](run.md#limitations): `scrim run` with Codex and OpenCode, custom model providers and
-  trust stores.
+- [run.md](run.md#limitations): `scrim run` with Codex, OpenCode and Gemini CLI (Google account
+  sign-in and Vertex AI are not served), custom model providers and trust stores.
 - [interception.md](interception.md#what-it-does-not-protect): what hooks-only mode leaves uncovered.
 - [ssh-agent.md](ssh-agent.md#limitations): `IdentityAgent` in `~/.ssh/config`, RSA and ECDSA keys
   that cannot be wiped, encrypted and security keys.

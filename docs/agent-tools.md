@@ -115,6 +115,32 @@ OpenCode substitutes `{env:...}` when it loads the configuration, so the token s
 file. Its tools appear to the model as `scrim_secrets_list` and so on. `scrim run -- opencode` adds
 the same server for the session through `OPENCODE_CONFIG_CONTENT`; see [run.md](run.md).
 
+### Gemini CLI
+
+In `~/.gemini/settings.json`:
+
+```json
+{
+  "mcpServers": {
+    "scrim": {
+      "command": "scrim",
+      "args": ["mcp"],
+      "env": {
+        "SCRIM_API_SOCKET": "$SCRIM_API_SOCKET",
+        "SCRIM_SESSION_TOKEN": "$SCRIM_SESSION_TOKEN",
+        "SCRIM_SESSION_ID": "$SCRIM_SESSION_ID"
+      }
+    }
+  }
+}
+```
+
+Gemini CLI starts stdio MCP servers with an environment that drops names holding `TOKEN`, so the
+session variables are passed in `env`. It resolves `$...` from its own environment when it loads the
+settings, so the token stays out of the file. It starts stdio servers only in a trusted folder.
+`scrim run -- gemini` adds the same server to the session's copy of the settings; see
+[run.md](run.md#gemini-cli-gemini).
+
 ## Tools
 
 Each section shows the MCP call, the CLI equivalent and a result. Errors have the same shape on

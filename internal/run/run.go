@@ -336,6 +336,15 @@ func (p *Prepared) writeFiles() error {
 			return refused("linking %s failed: %v", name, err)
 		}
 	}
+	for name, target := range plan.Mirror {
+		l := filepath.Join(p.Dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(l), 0o700); err != nil {
+			return refused("creating the directory of %s failed: %v", name, err)
+		}
+		if err := os.Symlink(target, l); err != nil {
+			return refused("linking %s to %s failed: %v", name, target, err)
+		}
+	}
 	for name, data := range plan.Files {
 		f := filepath.Join(p.Dir, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
