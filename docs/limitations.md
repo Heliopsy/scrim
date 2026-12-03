@@ -31,8 +31,8 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   kernel refuses the read; with the home mirror or `run.fs-view: off` the session can read it, and
   `scrim run` warns. The Seatbelt view (macOS) does not separate processes either: `ps eww` shows
   the server's environment to the session. There is no PID namespace: the session sees the
-  server's process and can signal it. Its arguments are in `/proc/<pid>/cmdline`, which every user can read, so keep secrets in
-  `env`. Set `as: exec-user` with `exec.user` to run servers as another user
+  server's process and can signal it. Its arguments are in `/proc/<pid>/cmdline`, which every user
+  can read, so keep secrets in `env`. Set `as: exec-user` with `exec.user` to run servers as another user
   ([agent-tools.md](agent-tools.md#who-can-read-the-servers-environment)).
 - **What a brokered MCP server does with its secrets.** scrim starts the configured command with the
   configured arguments only, but the program itself runs with the values: one that sends them where
