@@ -416,6 +416,9 @@ These pages list their own limits in more detail:
   with `scrim run` session tokens. A peer is identified by the process ID Windows records when it
   connects; if that process exits and the ID is reused before scrim looks it up, the new process's
   account is the one checked.
+- **Read-only directories for brokered commands need Linux.** `exec.commands.<name>.read-only-dirs`
+  is enforced with a mount namespace; configuration validation refuses it on macOS
+  ([exec-broker.md](exec-broker.md#read-only-directories)).
 - **Not on Windows:** plugins, the ssh-agent in `scrim run` (`SSH_AUTH_SOCK` is left as it is, so
   the session can use your own agent's keys), the session filesystem view (credential files in your
   profile stay readable from the session), the docker credential helper when neither a symbolic nor a
