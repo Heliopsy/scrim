@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/heliopsy/scrim/internal/localapi"
+	"github.com/heliopsy/scrim/internal/providercred"
 )
 
 // Gemini CLI (google-gemini/gemini-cli) reads its user settings, credentials
@@ -84,10 +85,26 @@ var GeminiPreset = &Preset{
 		if t := geminiSelectedType(user); t != "" && t != geminiAPIKeyAuth && t != "gateway" {
 			chose = append(chose, "auth type "+t+" in "+filepath.Join("~", geminiDir, geminiSettings))
 		}
+		// scrim holds the key (proxy.credentials.gemini-api-key): the
+		// common environment put its placeholder in GEMINI_API_KEY, which
+		// Gemini CLI prefers over a key it stored (createContentGeneratorConfig
+		// in packages/core/src/core/contentGenerator.ts) and sends as
+		// x-goog-api-key, where scrim's LLM proxy puts the real key.
+		_, placeholder := b.set["GEMINI_API_KEY"]
+		held := placeholder && slices.Contains(b.in.Endpoints.Credentials, providercred.GeminiAPIKey)
+		keyFrom := "GEMINI_API_KEY or a key Gemini CLI stored"
+		if held {
+			keyFrom = "the one scrim holds"
+			if v := strings.TrimSpace(b.env["GEMINI_API_KEY_AUTH_MECHANISM"]); v != "" {
+				// bearer would also send the placeholder as Authorization,
+				// which scrim does not replace.
+				b.unsetVar("GEMINI_API_KEY_AUTH_MECHANISM")
+			}
+		}
 		if len(chose) > 0 {
-			b.warn("Gemini CLI is set to use %s; this session uses a Gemini API key instead (GEMINI_API_KEY or a key Gemini CLI stored): "+
+			b.warn("Gemini CLI is set to use %s; this session uses a Gemini API key instead (%s): "+
 				"Google account sign-in, Compute credentials and Vertex AI send model requests that scrim's LLM proxy does not serve "+
-				"(docs/run.md#gemini-cli-gemini)", strings.Join(chose, ", "))
+				"(docs/run.md#gemini-cli-gemini)", strings.Join(chose, ", "), keyFrom)
 		}
 
 		if b.identified() {

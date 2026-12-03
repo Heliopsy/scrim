@@ -32,6 +32,13 @@ environment or files or print the placeholder.
 - **THEN** Claude Code's `CLAUDE_CODE_OAUTH_TOKEN` is a placeholder starting with `sk-ant-oat01-`, the
   token is in no variable of its environment, and its requests reach the provider with the token
 
+#### Scenario: Gemini CLI with the key held by scrim
+
+- **WHEN** scrim holds `proxy.credentials.gemini-api-key`, the launcher exports `GEMINI_API_KEY` and
+  sets `GEMINI_API_KEY_AUTH_MECHANISM=bearer`, and the user runs `scrim run -- gemini -p "..."`
+- **THEN** Gemini CLI's `GEMINI_API_KEY` is the session's placeholder, `GEMINI_API_KEY_AUTH_MECHANISM`
+  is not in its environment, and the provider receives the real key in `x-goog-api-key`
+
 #### Scenario: OpenCode signed in
 
 - **WHEN** scrim holds `proxy.credentials.anthropic-api-key` and OpenCode has a key from

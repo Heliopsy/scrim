@@ -190,7 +190,7 @@ Anthropic, OpenAI (Responses API) and Gemini routes, against a fake model.
 | Addition | Why |
 | --- | --- |
 | `GEMINI_CLI_HOME=<session>/gemini` | Gemini CLI reads its settings, credentials and transcripts from `~/.gemini`, with `~` taken from `GEMINI_CLI_HOME`. It has no option or variable for an MCP server, and it skips system settings files that root does not own, so the session gets a home of its own: `.gemini` there holds a link to every entry of your `~/.gemini` (credentials, `tmp/` with the transcripts, `trustedFolders.json`, extensions), and a `settings.json` that is your settings with scrim's merged over them. Your `~/.env` and `~/.agents` are linked too. Your `settings.json` is not changed. |
-| `security.auth.selectedType` and `enforcedType`: `gemini-api-key` | The Gemini API with a key, the only Gemini CLI auth type scrim serves. The key comes from `GEMINI_API_KEY` or the key Gemini CLI stored, and is passed through to the provider. |
+| `security.auth.selectedType` and `enforcedType`: `gemini-api-key` | The Gemini API with a key, the only Gemini CLI auth type scrim serves. The key comes from `GEMINI_API_KEY` or the key Gemini CLI stored, and is passed through to the provider, unless scrim holds it ([Provider keys by reference](#provider-keys-by-reference)): then `GEMINI_API_KEY` is the session's placeholder, which Gemini CLI prefers over a key it stored. |
 | `mcpServers.scrim` in the same settings | Registers `scrim mcp`. Gemini CLI starts stdio MCP servers with an environment that drops names holding `TOKEN`, so `SCRIM_API_SOCKET`, `SCRIM_SESSION_TOKEN` and `SCRIM_SESSION_ID` are set in the server's `env` as `$SCRIM_...` references, which Gemini CLI resolves from its own environment when it loads the settings; the token is never written to the file. An `allowed` list under `mcp` in your settings gets `scrim` added, and an `excluded` list there loses it. Each [brokered MCP server](#brokered-mcp-servers) gets an entry of its own name the same way, running `scrim mcp bridge <name>`; it replaces a server of that name from your settings whole. Not set with `run.mcp: false`. |
 | `GEMINI_CLI_CUSTOM_HEADERS` gets `x-scrim-session: <token>` | Gemini CLI adds these headers to every Gemini API request, so the base-URL listener can identify the session. The listener strips the header before the provider. Headers you set there yourself are kept. `--print-env` has no session, so it does not list this variable. |
 | `CODE_ASSIST_ENDPOINT`, `GOOGLE_VERTEX_BASE_URL` | Set to a path on the LLM base URL that is not a route, so scrim answers `404` and forwards nothing. See below. |
@@ -198,7 +198,13 @@ Anthropic, OpenAI (Responses API) and Gemini routes, against a fake model.
 Gemini CLI sends Gemini API requests (`streamGenerateContent`, `generateContent`, and `countTokens`
 for prompts with images or files) to `GOOGLE_GEMINI_BASE_URL`, which every session sets to scrim's
 `/gemini` route. The key goes in `x-goog-api-key`, or as a bearer token with
-`GEMINI_API_KEY_AUTH_MECHANISM=bearer`, and is passed through.
+`GEMINI_API_KEY_AUTH_MECHANISM=bearer`, and is passed through. With
+`proxy.credentials.gemini-api-key`, the placeholder goes in `x-goog-api-key` and scrim's LLM proxy
+puts the real key there; `scrim run` removes `GEMINI_API_KEY_AUTH_MECHANISM`, so the placeholder is
+not also sent as a bearer token. Gemini CLI's model requests never carry the key as a `key=` query
+parameter. Its voice transcription does (a WebSocket straight to
+`generativelanguage.googleapis.com`, not through the base URL), so with the key held by scrim
+voice input fails with an invalid key.
 
 **Google account sign-in is not served.** With a Google account (`oauth-personal`), Compute or Cloud
 Shell credentials, Gemini CLI talks to Code Assist (`cloudcode-pa.googleapis.com`), whose requests
@@ -965,8 +971,8 @@ backend only one of them can hold the state file, so a second concurrent `scrim 
   trust scrim's CA inside the session.
 - Provider keys by reference cover API keys and the token of `claude setup-token`, not Claude Code's
   subscription login or Codex's ChatGPT sign-in, which refresh their tokens. A Gemini key sent as
-  the `key=` query parameter is not replaced; Gemini clients that send `x-goog-api-key` work. The
-  Gemini CLI preset is not part of this release; Gemini CLI reads the placeholder from
-  `GEMINI_API_KEY` like any agent.
+  the `key=` query parameter is not replaced; Gemini clients that send `x-goog-api-key` work,
+  Gemini CLI's model requests among them. Gemini CLI's voice transcription sends its key as `key=`
+  directly to Google and does not work with the key held by scrim.
 - A session's chain choice reaches only requests that carry its token; Codex's base-URL requests
   take `proxy.chain.url`.

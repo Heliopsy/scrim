@@ -14,10 +14,11 @@
 - [x] 2.4 Missing value refused with `credential_unavailable` before the body is read
 - [x] 2.5 `scrim run` sets the placeholders, removes competing variables and `env:` sources; OpenCode `apiKey`
 - [x] 2.6 Claude Code behaviour checked: `CLAUDE_CODE_OAUTH_TOKEN` sent as `Authorization: Bearer` with no refresh and no format check
+- [x] 2.7 Gemini CLI preset: placeholder in `GEMINI_API_KEY`, bearer mechanism removed; `key=` checked unused by model requests in 0.72.0
 
 ## 3. Tests and docs
 
 - [x] 3.1 Rust: credential module, sessions module, proxy test with a stand-in chain (watched fail)
 - [x] 3.2 Go: placeholders in the plan, mint chain check, snapshot routes and sessions
-- [x] 3.3 e2e: `--no-chain`, default and `--chain` sessions on one daemon, both redacted, real token at the provider, refused chain; real Claude Code with the OAuth token by reference
+- [x] 3.3 e2e: `--no-chain`, default and `--chain` sessions on one daemon, both redacted, real token at the provider, refused chain; real Claude Code with the OAuth token by reference; `TestGeminiSession` with the Gemini key by reference
 - [x] 3.4 docs/run.md, docs/running.md, docs/limitations.md, generated configuration and CLI docs

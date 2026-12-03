@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/heliopsy/scrim/internal/providercred"
 	"github.com/heliopsy/scrim/internal/secret"
 )
 
@@ -252,4 +253,55 @@ func agentGeminiHome() int {
 	}
 	_, _ = fmt.Fprintf(os.Stdout, "marker=%s\nsettings=%s\n", marker, bytes.ReplaceAll(settings, []byte("\n"), nil))
 	return 0
+}
+
+// TestGeminiPresetKeyByReference: with proxy.credentials.gemini-api-key,
+// Gemini CLI gets the session's placeholder in GEMINI_API_KEY (which it
+// prefers over a key it stored), the launcher's key is gone, and a bearer
+// auth mechanism, which would send the placeholder where scrim does not
+// replace it, is removed.
+func TestGeminiPresetKeyByReference(t *testing.T) {
+	in := input("gemini", "-p", "hi")
+	in.Environ = []string{"PATH=/usr/bin", "HOME=" + t.TempDir(), "GOOGLE_GENAI_USE_GCA=true",
+		"GEMINI_API_KEY=launcher-gemini-key-0123456789", "GEMINI_API_KEY_AUTH_MECHANISM=bearer"}
+	in.Endpoints.Credentials = []string{providercred.GeminiAPIKey}
+	p := mustBuild(t, in)
+	if v := vars(p)["GEMINI_API_KEY"]; !v.Secret || strings.Contains(v.Value, "launcher") {
+		t.Errorf("GEMINI_API_KEY = %+v", v)
+	}
+	if !slices.Contains(p.Unset, "GEMINI_API_KEY_AUTH_MECHANISM") {
+		t.Errorf("unset %v", p.Unset)
+	}
+	if len(p.Warnings) != 1 || !strings.Contains(p.Warnings[0], "the one scrim holds") {
+		t.Errorf("warnings %q", p.Warnings)
+	}
+	tok := "scrim_st_aaaaaaaaaaaaaaaa_" + strings.Repeat("c", 43)
+	env, err := p.Environ(in.Environ, secret.FromString(tok))
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, _ := providercred.Lookup(providercred.GeminiAPIKey)
+	got := envMap(env)
+	if got["GEMINI_API_KEY"] != k.Placeholder([]byte(tok)) || !strings.HasPrefix(got["GEMINI_API_KEY"], "AIza") || len(got["GEMINI_API_KEY"]) != 39 {
+		t.Errorf("GEMINI_API_KEY = %q", got["GEMINI_API_KEY"])
+	}
+	if _, ok := got["GEMINI_API_KEY_AUTH_MECHANISM"]; ok {
+		t.Error("the auth mechanism reaches Gemini CLI")
+	}
+
+	// Without the credential the user's key and mechanism stay.
+	in.Endpoints.Credentials = nil
+	got = envMap(mustEnviron(t, mustBuild(t, in), in.Environ, tok))
+	if got["GEMINI_API_KEY"] != "launcher-gemini-key-0123456789" || got["GEMINI_API_KEY_AUTH_MECHANISM"] != "bearer" {
+		t.Errorf("without the credential: %v", got)
+	}
+}
+
+func mustEnviron(t *testing.T, p *Plan, environ []string, tok string) []string {
+	t.Helper()
+	env, err := p.Environ(environ, secret.FromString(tok))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return env
 }

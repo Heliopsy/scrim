@@ -59,6 +59,9 @@ Two gaps showed up in a real setup running Claude Code, Codex, OpenCode and Gemi
   internal/run and internal/cli (`--chain`, `--no-chain`, placeholders), test/e2e/session.
 - Docs: docs/run.md, docs/running.md, docs/configuration.md (generated), docs/limitations.md,
   docs/reference/cli/run.md (generated).
-- Not done here: the Gemini CLI preset (PR #227, not merged) gets its variables from the common
-  environment like any agent; its preset-specific wiring is a follow-up. A Gemini `key=` query
-  parameter is not replaced.
+- Gemini CLI preset: with `proxy.credentials.gemini-api-key`, Gemini CLI gets the placeholder in
+  `GEMINI_API_KEY`, which it prefers over a key it stored, and sends it in `x-goog-api-key`.
+  `scrim run` removes `GEMINI_API_KEY_AUTH_MECHANISM`, so it is not also sent as a bearer token.
+  Gemini CLI 0.72.0 never sends a `key=` query parameter on its model requests (checked in its
+  bundle: the Gen AI SDK uses `x-goog-api-key`); only its voice transcription does, on a WebSocket
+  straight to Google, so `key=` is not replaced and voice input does not work with a held key.
