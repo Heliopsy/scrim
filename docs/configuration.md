@@ -706,7 +706,7 @@ Commands the exec broker may run with secrets, by the name agents call them: `pa
 | Type | collection of named instances (names: lower-case words with dashes) |
 | Environment | `SCRIM_EXEC_COMMANDS` (JSON object of instances, replaces the collection); `SCRIM_EXEC_COMMANDS_<NAME>_<FIELD>` for one field |
 | Required fields | `path`, `secrets` |
-| Path fields | `path` (a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables)) |
+| Path fields | `interpreter`, `path`, `read-only-dirs` (a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables)) |
 | Reload | hot |
 
 ### `mcp.servers.<name>`

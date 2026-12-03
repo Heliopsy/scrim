@@ -89,7 +89,7 @@ var (
 			"`read-only-dirs` (absolute directories the command and everything it starts can read but not write, " +
 			"bind-mounted read-only in a mount namespace of its own; Linux only, refused elsewhere).",
 		RequiredFields: []string{"path", "secrets"},
-		PathFields:     []string{"path"},
+		PathFields:     []string{"path", "interpreter", "read-only-dirs"},
 		Validate: func(inst config.Instance) error {
 			_, err := commandOf(inst)
 			return err
