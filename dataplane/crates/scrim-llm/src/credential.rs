@@ -257,13 +257,28 @@ impl Credentials {
 mod tests {
     use super::*;
 
-    fn token(n: u8) -> Vec<u8> {
-        format!("scrim_st_sess{n}_{}", "x".repeat(40)).into_bytes()
+    /// A session token, random per call: test keys are never literals.
+    fn token() -> Vec<u8> {
+        let mut b = [0u8; 32];
+        getrandom::fill(&mut b).unwrap();
+        format!("scrim_st_{}", URL_SAFE_NO_PAD.encode(b)).into_bytes()
+    }
+
+    /// The session token of the cross-language test vector: the hex SHA-256 of a fixed label,
+    /// derived the same way by `internal/providercred`.
+    fn vector_token() -> Vec<u8> {
+        use sha2::Digest as _;
+        let sum = Sha256::digest(b"scrim credential placeholder test vector");
+        let mut hex = String::with_capacity(64);
+        for b in sum {
+            std::fmt::Write::write_fmt(&mut hex, format_args!("{b:02x}")).unwrap();
+        }
+        hex.into_bytes()
     }
 
     #[test]
     fn placeholders_have_the_key_shape_and_differ_by_session_and_kind() {
-        let (a, b) = (token(1), token(2));
+        let (a, b) = (token(), token());
         for k in Kind::ALL {
             let (pre, len, post) = k.shape();
             let p = placeholder(&a, k);
@@ -288,35 +303,35 @@ mod tests {
     #[test]
     fn body_matches_the_control_plane() {
         assert_eq!(
-            placeholder_body(b"scrim_st_test_vector", "anthropic-oauth", 50),
-            "-qt0edAb_Oh4Ci4u1Q__p5tzutl2Q2FuaQS3GLRR3IQtqQTlAD"
+            placeholder_body(&vector_token(), "anthropic-oauth", 50),
+            "Shn9OlbOkgyx7JDS2PNwMVBrTDMDUpCuwA4WvHZD_DMTlkJpun"
         );
     }
 
-    fn creds(value: Option<&[u8]>) -> Credentials {
+    fn creds(value: Option<&[u8]>, t: &[u8]) -> Credentials {
         let mut c = Credentials::new();
-        let t = token(1);
         c.add(
             "anthropic",
             Kind::AnthropicOauth,
             "store:ref",
             value.map(|v| SecretValue::new(v.to_vec())),
-            [t.as_slice()],
+            [t],
         );
         c.add(
             "anthropic",
             Kind::AnthropicApiKey,
             "store:key",
             value.map(|v| SecretValue::new(v.to_vec())),
-            [t.as_slice()],
+            [t],
         );
         c
     }
 
     #[test]
     fn placeholder_is_replaced_other_values_pass() {
-        let c = creds(Some(b"real-value-1234"));
-        let ph = placeholder(&token(1), Kind::AnthropicOauth);
+        let t = token();
+        let c = creds(Some(b"real-value-1234"), &t);
+        let ph = placeholder(&t, Kind::AnthropicOauth);
         let mut h = HeaderMap::new();
         h.insert(
             header::AUTHORIZATION,
@@ -333,7 +348,7 @@ mod tests {
             (
                 "anthropic",
                 "authorization",
-                format!("Bearer {}", placeholder(&token(2), Kind::AnthropicOauth)),
+                format!("Bearer {}", placeholder(&token(), Kind::AnthropicOauth)),
             ),
             ("anthropic", "authorization", "Bearer own-key".to_owned()),
             ("openai", "authorization", format!("Bearer {ph}")),
@@ -347,7 +362,7 @@ mod tests {
         }
 
         let mut h = HeaderMap::new();
-        let key = placeholder(&token(1), Kind::AnthropicApiKey);
+        let key = placeholder(&t, Kind::AnthropicApiKey);
         h.insert("x-api-key", key.parse().unwrap());
         c.apply("anthropic", &mut h).unwrap();
         assert_eq!(h["x-api-key"], "real-value-1234");
@@ -355,11 +370,12 @@ mod tests {
 
     #[test]
     fn missing_value_refuses_naming_the_reference() {
-        let c = creds(None);
+        let t = token();
+        let c = creds(None, &t);
         let mut h = HeaderMap::new();
         h.insert(
             header::AUTHORIZATION,
-            format!("Bearer {}", placeholder(&token(1), Kind::AnthropicOauth))
+            format!("Bearer {}", placeholder(&t, Kind::AnthropicOauth))
                 .parse()
                 .unwrap(),
         );

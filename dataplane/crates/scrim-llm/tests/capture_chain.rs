@@ -321,7 +321,10 @@ async fn per_session_chain_and_provider_credential_by_reference() {
     })
     .await;
     let real = scrim_llm::testing::random_value("oauth_");
-    let (tok_a, tok_b) = ("scrim_st_a_token", "scrim_st_b_token");
+    let (tok_a, tok_b) = (
+        scrim_llm::testing::random_session_token(),
+        scrim_llm::testing::random_session_token(),
+    );
     let mut creds = Credentials::new();
     creds.add(
         "anthropic",
@@ -408,7 +411,8 @@ async fn per_session_chain_and_provider_credential_by_reference() {
     assert_eq!(r.status, 200, "{}", r.text());
     let got = h.upstream.received();
     assert_eq!(got[2].headers["authorization"], "Bearer the-agents-own-key");
-    let other = placeholder(b"scrim_st_ended_token", Kind::AnthropicOauth);
+    let ended = scrim_llm::testing::random_session_token();
+    let other = placeholder(ended.as_bytes(), Kind::AnthropicOauth);
     let r = send_as("direct", format!("Bearer {other}")).await;
     assert_eq!(r.status, 200, "{}", r.text());
     assert_eq!(

@@ -57,6 +57,20 @@ pub fn random_value(prefix: &str) -> String {
     format!("{prefix}{tail}")
 }
 
+/// A random session token (`scrim_st_` and 43 random characters), so a test key derived from it
+/// is never a literal.
+pub fn random_session_token() -> String {
+    let mut raw = [0u8; 32];
+    getrandom::fill(&mut raw).expect("getrandom");
+    let tail: String = raw
+        .iter()
+        .flat_map(|b| [b'a' + (b >> 4), b'A' + (b & 15)])
+        .take(43)
+        .map(char::from)
+        .collect();
+    format!("scrim_st_{tail}")
+}
+
 fn slug(name: &str) -> String {
     let s: String = name
         .chars()

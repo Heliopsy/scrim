@@ -3,6 +3,9 @@
 package providercred
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"testing"
 )
@@ -10,14 +13,18 @@ import (
 // TestCredentialPlaceholderMatchesDataPlane pins the derivation to the bytes
 // the data plane derives (body_matches_the_control_plane in
 // dataplane/crates/scrim-llm/src/credential.rs).
+// The vector's session token is the hex SHA-256 of a fixed label on both
+// sides (vector_token there), so no test key is written as a literal.
 func TestCredentialPlaceholderMatchesDataPlane(t *testing.T) {
-	if got := placeholderBody([]byte("scrim_st_test_vector"), AnthropicOAuth, 50); got != "-qt0edAb_Oh4Ci4u1Q__p5tzutl2Q2FuaQS3GLRR3IQtqQTlAD" {
+	sum := sha256.Sum256([]byte("scrim credential placeholder test vector"))
+	token := []byte(hex.EncodeToString(sum[:]))
+	if got := placeholderBody(token, AnthropicOAuth, 50); got != "Shn9OlbOkgyx7JDS2PNwMVBrTDMDUpCuwA4WvHZD_DMTlkJpun" {
 		t.Fatalf("placeholder body %q", got)
 	}
 }
 
 func TestPlaceholderShape(t *testing.T) {
-	a, b := []byte("scrim_st_aaaaaaaaaaaaaaaa_one"), []byte("scrim_st_bbbbbbbbbbbbbbbb_two")
+	a, b := []byte("scrim_st_"+rand.Text()), []byte("scrim_st_"+rand.Text())
 	seen := map[string]bool{}
 	for _, k := range Kinds {
 		p := k.Placeholder(a)

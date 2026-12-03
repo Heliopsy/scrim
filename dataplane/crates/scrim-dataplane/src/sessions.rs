@@ -167,6 +167,13 @@ mod tests {
     use super::*;
     use scrim_llm::credential::placeholder;
 
+    /// A random session id: neither ids nor tokens are literals, so no test key is one.
+    fn new_id() -> String {
+        let mut b = [0u8; 16];
+        getrandom::fill(&mut b).unwrap();
+        b.iter().map(|x| char::from(b'a' + x % 26)).collect()
+    }
+
     fn token(id: &str) -> String {
         let mut b = [0u8; 32];
         getrandom::fill(&mut b).unwrap();
@@ -209,10 +216,11 @@ mod tests {
 
     #[test]
     fn sessions_take_their_chain_only_with_their_token_and_get_credentials_while_live() {
-        let ids = ["directsessionaaa", "chainsessionbbbb", "defaultsessioncc"];
+        let ids = [new_id(), new_id(), new_id()];
         let toks: Vec<String> = ids.iter().map(|i| token(i)).collect();
-        let unlisted = token("unlistedsessiodd");
-        let planted = token("plantedsessionee");
+        let unlisted = token(&new_id());
+        let planted_id = new_id();
+        let planted = token(&planted_id);
         let mut snap = v1::Snapshot::default();
         for t in toks.iter().chain([&unlisted]) {
             snap.values
@@ -227,12 +235,12 @@ mod tests {
         ));
         snap.sessions = vec![
             v1::SessionRoute {
-                session_id: ids[0].into(),
+                session_id: ids[0].clone(),
                 no_chain: true,
                 chain: None,
             },
             v1::SessionRoute {
-                session_id: ids[1].into(),
+                session_id: ids[1].clone(),
                 no_chain: false,
                 chain: Some(v1::RouteChain {
                     url: "http://127.0.0.1:8787".into(),
@@ -240,11 +248,11 @@ mod tests {
                 }),
             },
             v1::SessionRoute {
-                session_id: ids[2].into(),
+                session_id: ids[2].clone(),
                 ..Default::default()
             },
             v1::SessionRoute {
-                session_id: "plantedsessionee".into(),
+                session_id: planted_id,
                 no_chain: true,
                 chain: None,
             },
@@ -264,10 +272,10 @@ mod tests {
             ChainChoice::Via(c) => assert_eq!(c.0.url, "http://127.0.0.1:8787"),
             other => panic!("{other:?}"),
         }
-        let forged = token(ids[0]);
+        let forged = token(&ids[0]);
         for (what, who) in [
             ("default", caller(&toks[2])),
-            ("bare id", caller(ids[0])),
+            ("bare id", caller(&ids[0])),
             ("forged secret", caller(&forged)),
             ("planted", caller(&planted)),
             ("unlisted", caller(&unlisted)),
@@ -304,12 +312,13 @@ mod tests {
 
     #[test]
     fn missing_values_and_bad_entries() {
-        let t = token("onlysessionfffff");
+        let id = new_id();
+        let t = token(&id);
         let mut snap = v1::Snapshot::default();
         snap.values
             .push(value(t.as_bytes(), SESSION_STORE, SESSION_REF));
         snap.sessions = vec![v1::SessionRoute {
-            session_id: "onlysessionfffff".into(),
+            session_id: id,
             ..Default::default()
         }];
         snap.routes = vec![route(vec![v1::RouteCredential {
