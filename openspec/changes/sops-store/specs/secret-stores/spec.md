@@ -2,13 +2,10 @@
 
 ### Requirement: SOPS file source
 
-The system SHALL provide a `sops` source for SOPS-encrypted YAML, JSON, dotenv and INI files, either
-every file under a configured root, addressed as `<instance>://<path under root>[#key-path]`, or a
-configured list of files, each addressed by its base name or configured name
-(`<instance>://<name>[#key-path]`), a key path joining map keys and list positions with `/`. It SHALL
-decrypt only with the age identities its configuration names, never with ambient sops key locations,
-and SHALL declare read, list, watch and glob. It SHALL declare write only when configured with
-`writable: true` and otherwise refuse writes as read-only.
+The system SHALL provide a `sops` source for SOPS-encrypted YAML, JSON, dotenv and INI files: every
+file under a root (`<instance>://<path under root>[#key-path]`) or a list of files, each addressed by
+its base name or configured name. It SHALL decrypt only with the age identities its configuration
+names, and SHALL declare read, list, watch and glob, and write only with `writable: true`.
 
 #### Scenario: Decrypt with the configured age key
 
