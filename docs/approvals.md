@@ -282,14 +282,15 @@ How a call is decided:
 
 | Rules | Call |
 | --- | --- |
-| no rule matches | runs: the default decision never stops a tool call, so installing the hook without tool rules changes nothing |
+| no tool rule matches | runs under the agent's own permissions, whatever `policy.default` says, so installing the hook without tool rules changes nothing |
 | an allow rule | runs |
 | a deny rule | refused; the agent shows the model the rule and its reason |
 | an ask rule | held until the approval settles: approved runs, denied or timed out is refused with the rule's reason |
 
-A rule without an `op` condition applies to tool calls too: `!agent.known` denying unknown callers
-also denies their tool calls. Start tool rules with `op == "tool.call"`, and other broad rules with
-`op != "tool.call"` where they should not reach tool calls.
+Only tool rules, whose condition contains `"tool.call"` (as in `op == "tool.call"`), decide tool
+calls ([policy.md](policy.md#tool-rules)). Rules written for secret use, including those without an
+`op` test such as a catch-all `!agent.known` deny or an `ask` on everything an agent does, never
+touch a tool call; give the same agent a tool rule of its own if its tool calls should be held too.
 
 Approving a tool call releases that one call. No grant is created, since a tool call names no
 secret, so the next matching call asks again. Break-glass deny-all leaves calls the rules let
@@ -306,7 +307,8 @@ Under `scrim run`, the hook inherits `SCRIM_SESSION_TOKEN` and `SCRIM_API_SOCKET
 so the call is decided as that session (`agent.kind == "session"`, `agent.session`). Outside a
 session the hook connects as the local user, who is decided as the agent identity the user is
 mapped to (`agent.kind == "peer"`), or as an unknown caller (`agent.known == false`) when the user
-is mapped to none. The tool call is decided either way, so a rule can single out unknown callers.
+is mapped to none. The tool call is decided either way, so a tool rule can single out unknown
+callers (`op == "tool.call" && !agent.known`).
 A session token scrim refuses (the session ended or was revoked) denies the call.
 
 The hook is the only route: it decides nothing itself and there is no route through the local API

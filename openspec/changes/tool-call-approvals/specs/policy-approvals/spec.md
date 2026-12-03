@@ -5,12 +5,36 @@
 scrim SHALL decide an agent's own tool call, sent by its PreToolUse hook before the tool runs, as
 the operation `tool.call`, with `tool.name`, `tool.server` (the MCP server of an
 `mcp__<server>__<tool>` name), `tool.input.command` (a shell tool's command) and `tool.input.path`
-(a file tool's path). When no rule matches, the call SHALL run whatever the default decision is.
+(a file tool's path).
+
+#### Scenario: MCP tool call attributes
+
+- **WHEN** Claude Code calls `mcp__github__create_issue`
+- **THEN** rules see `tool.name` `mcp__github__create_issue` and `tool.server` `github`
+
+### Requirement: Only tool rules decide tool calls
+
+A tool call SHALL be evaluated only against tool rules, the rules whose condition contains the
+string literal `"tool.call"`. Every other rule, including rules without an `op` test and the
+built-in rules, SHALL be skipped for a tool call and SHALL keep its meaning for other operations.
+When no tool rule matches, the call SHALL be allowed with rule `default`, whatever `default` and
+`policy.default` say, and the hook SHALL give no answer.
 
 #### Scenario: No tool rules
 
-- **WHEN** the hook is installed, `policy.default` is deny and no rule matches a tool call
-- **THEN** the call runs and the decision is audited with rule `default`
+- **WHEN** the hook is installed, `policy.default` is deny and no tool rule exists
+- **THEN** every tool call runs, the hook answers nothing, and the decision is audited with rule
+  `default`
+
+#### Scenario: Broad secret rule
+
+- **WHEN** an op-less rule denies the agent `claude`, or asks for everything it does
+- **THEN** its tool calls are not denied or held, and its secret use still is
+
+#### Scenario: Tool rule for the same agent
+
+- **WHEN** a rule `op == "tool.call" && agent.id == "claude"` asks
+- **THEN** that agent's tool calls are held for an approval
 
 ### Requirement: Tool rules deny, allow or ask
 

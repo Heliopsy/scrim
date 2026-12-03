@@ -158,3 +158,14 @@ func TestRedactionFailureDecidesNothing(t *testing.T) {
 		t.Fatalf("approvals %v", apps)
 	}
 }
+
+// TestNoToolRulesNoAnswer: with policy.default deny and only secret rules
+// (one denies the agent outright), a tool call is allowed by the default.
+func TestNoToolRulesNoAnswer(t *testing.T) {
+	r := newRig(t, "unused", policy.RuleSpec{Name: "deny-claude", Decision: "deny", When: `agent.id == "claude-laptop"`},
+		policy.RuleSpec{Name: "ask-all", Decision: "ask"})
+	out, err := r.d.Decide(context.Background(), session, localapi.ToolCallInput{Tool: "Edit", Path: "main.go"})
+	if err != nil || out.Decision != localapi.ToolCallAllow || out.Rule != policy.DefaultRule {
+		t.Fatalf("%+v %v", out, err)
+	}
+}

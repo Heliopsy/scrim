@@ -57,7 +57,7 @@ With no rules file and `policy.default: deny`, scrim does this:
 | credential injection (`inject`) | injected for an identified agent, toward a host the credential is bound to | the built-in rule `builtin.inject-bound` |
 | signing with your own ssh keys in a `scrim run` session (`ssh.sign`, `ssh.source == "user"`) | allowed, for any host | the built-in rule `builtin.user-ssh-keys` ([ssh-agent.md](ssh-agent.md#your-own-keys)) |
 | everything else (store writes, generation, grants, agent tools) | denied | `policy.default` |
-| an agent's own tool call, from scrim's PreToolUse hook (`tool.call`) | runs | the default decision never stops a tool call; only a deny rule, or an ask rule that is not approved, refuses it ([approvals.md](approvals.md#tool-call-approvals)) |
+| an agent's own tool call, from scrim's tool-call hook (`tool.call`) | runs, under the agent's own permissions | only tool rules decide tool calls, and neither the default nor any other rule does ([Tool rules](#tool-rules)) |
 
 ### The built-in injection rule
 
@@ -126,10 +126,30 @@ For `tool.call` (an agent's own tool call, sent by its PreToolUse hook before th
 `mcp__<server>__<tool>` name, `tool.input.command` the command of a shell tool and
 `tool.input.path` the file of a file tool. `tool.command` is empty. The data plane redacts all four
 before the rules see them, so a known value in a command is its placeholder, and a rule cannot test
-for a value. The data plane never decides `tool.call` itself; a rule that reads `tool.server` or
-`tool.input` without testing `op` is sent to the control plane for every operation it could match,
-so start tool rules with `op == "tool.call"`. Try one with
+for a value. Try a rule with
 `scrim policy eval --op tool.call --tool Bash --tool-input-command "git push origin main"`.
+
+### Tool rules
+
+**Only tool rules decide tool calls.** A tool rule is one whose `when` contains the string
+`"tool.call"`, normally as `op == "tool.call"` (or `op in [..., "tool.call"]`). For a tool call,
+every other rule is skipped: rules without an `op` test, rules on `tool.name` alone, catch-alls such
+as `!agent.known`, and the built-in rules. They keep the meaning they had before tool calls existed
+and never deny, ask or allow a tool call. When no tool rule matches, the call runs under the agent's
+own permissions whatever `default` and `policy.default` say, so installing the hook without tool
+rules changes nothing. Among tool rules the usual combination applies (deny over ask over allow).
+
+```yaml
+- name: deny-contractor            # a secret rule: no "tool.call", so it never sees tool calls
+  decision: deny
+  when: agent.id == "contractor"
+- name: contractor-tools           # the same agent's tool calls need a tool rule of their own
+  decision: ask
+  when: op == "tool.call" && agent.id == "contractor"
+```
+
+The data plane never decides `tool.call` itself; it skips tool rules for the operations it
+decides, since their `op` test fails.
 
 Agent attributes come from the transport (socket peer, session token, service account token,
 certificate), never from request content. Identity sources put what they know into `agent.labels`
@@ -164,6 +184,9 @@ dest.host.glob("*.github.com")            // api.github.com, not github.com
 3. Within the winning decision, the **first rule in the file** is the one reported in audit and
    whose `approval` and `grant` settings apply.
 4. When nothing matches, `default` applies; without one, `policy.default` (deny).
+
+Tool calls (`op == "tool.call"`) are decided by [tool rules](#tool-rules) only, and run when none
+matches.
 
 Order therefore never lets a later allow override an earlier deny, but it does choose which of
 several asks sets the timeout and grant.

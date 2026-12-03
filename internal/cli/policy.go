@@ -89,11 +89,17 @@ func (Commands) Policy(e *Env) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			snap := rs.Snapshot(0, false)
 			out := struct {
 				policy.Result
-				DataPlane policy.LocalResult `json:"data_plane"`
-			}{rs.Evaluate(req), snap.Evaluate(req)}
+				// DataPlane is left out for tool calls, which the data
+				// plane never decides.
+				DataPlane *policy.LocalResult `json:"data_plane,omitempty"`
+			}{Result: rs.Evaluate(req)}
+			if req.Action != policy.ActionToolCall {
+				snap := rs.Snapshot(0, false)
+				dp := snap.Evaluate(req)
+				out.DataPlane = &dp
+			}
 			enc := json.NewEncoder(e.Stdout)
 			enc.SetIndent("", "  ")
 			return enc.Encode(out)

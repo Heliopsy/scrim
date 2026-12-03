@@ -7,7 +7,11 @@
 - [x] 1.2 Gate: the default never stops a tool call, deny and ask rules do, break-glass refuses
   asks only; verify: `TestToolCallDefaultAllows`, `TestToolCallAskWaitsForApproval`,
   `TestToolCallBreakGlass`
-- [x] 1.3 `scrim policy eval --tool-server --tool-input-command --tool-input-path`
+- [x] 1.3 `scrim policy eval --tool-server --tool-input-command --tool-input-path`; no data plane
+  result for tool calls, which the data plane never decides
+- [x] 1.4 Only tool rules (condition contains `"tool.call"`) decide tool calls; no match allows
+  under every default; op-less secret rules never touch them (design.md); verify:
+  `TestOnlyToolRulesDecideToolCalls`, `TestToolCallsUntouchedBySecretRules`, `TestNoToolRulesNoAnswer`
 
 ## 2. Redaction and the local API
 

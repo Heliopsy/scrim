@@ -17,7 +17,7 @@
 // rule or an ask rule that is not approved ([Gate.checkForward]).
 //
 // An agent's own tool call (`tool.call`, from its PreToolUse hook) is the
-// other exception: the default decision lets it through, so a scrim without
+// other exception: only tool rules decide it and no match lets it through, so a scrim without
 // tool rules changes nothing; a deny rule refuses it and an ask rule holds
 // it for an approval ([Gate.checkToolCall]).
 //
@@ -228,13 +228,14 @@ func (g *Gate) checkForward(ctx context.Context, req policy.Request, o Options) 
 // Reasons for tool calls (specs/policy-approvals "Agent tool calls are
 // decided by tool rules").
 const (
-	ReasonToolCallDefault    = "no tool rule matched; tool calls are not stopped by the default decision"
+	ReasonToolCallDefault    = policy.ReasonNoToolRule
 	ReasonToolCallBreakGlass = "break-glass deny-all is active, so no approval can be raised for this tool call"
 )
 
-// checkToolCall decides an agent's own tool call (`tool.call`). Only rules
-// stop it: when no rule matches it goes ahead, whatever the default, so
-// installing the PreToolUse hook without tool rules changes nothing. A deny
+// checkToolCall decides an agent's own tool call (`tool.call`). Only tool
+// rules (conditions naming "tool.call") decide it: when none matches it
+// goes ahead, whatever the default, so installing the PreToolUse hook
+// without tool rules changes nothing. A deny
 // rule denies, an allow rule allows, and an ask rule waits for an approval
 // like any other ask. Break-glass leaves calls no rule stops alone, but an
 // ask is denied, since no approval can be raised while it is engaged. No

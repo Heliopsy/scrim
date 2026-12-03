@@ -39,10 +39,29 @@ func TestToolCallDefaultAllows(t *testing.T) {
 	if v := r.g.Check(ctx, toolCall(agentA, "Bash", "rm -rf /"), Options{Wait: true}); v.Allowed() || v.Rule != "no-rm-rf" || v.Reason != "no recursive deletes" {
 		t.Fatalf("deny rule: %+v", v)
 	}
-	// A rule with no op condition applies to tool calls too: the catch-all
-	// no-unknown denies an unknown caller's calls.
-	if v := r.g.Check(ctx, toolCall(policy.Agent{}, "Bash", "ls"), Options{Wait: true}); v.Allowed() || v.Rule != "no-unknown" {
+	// A rule with no op condition is a secret rule: the catch-all
+	// no-unknown does not touch an unknown caller's tool calls.
+	if v := r.g.Check(ctx, toolCall(policy.Agent{}, "Bash", "ls"), Options{Wait: true}); !v.Allowed() || v.Rule != policy.DefaultRule {
 		t.Fatalf("unknown caller: %+v", v)
+	}
+}
+
+// TestToolCallsUntouchedBySecretRules: with policy.default deny, no tool
+// rule, and broad op-less deny and ask rules, every tool call is allowed by
+// the default (the hook then answers nothing).
+func TestToolCallsUntouchedBySecretRules(t *testing.T) {
+	r := newRig(t, policy.Config{Default: "deny", Rules: []policy.RuleSpec{
+		{Name: "deny-agent-a", Decision: "deny", When: `agent.id == "agent-a"`},
+		{Name: "ask-all", Decision: "ask"},
+	}})
+	for _, cmd := range []string{"ls", "git push origin main", "rm -rf build"} {
+		v := r.g.Check(context.Background(), toolCall(agentA, "Bash", cmd), Options{Wait: true})
+		if !v.Allowed() || v.Rule != policy.DefaultRule || v.ApprovalID != "" {
+			t.Fatalf("%s: %+v", cmd, v)
+		}
+	}
+	if v := r.g.Check(context.Background(), inject(agentA, github, "api.github.com", "GET"), Options{}); v.Allowed() {
+		t.Fatalf("the secret rule no longer applies: %+v", v)
 	}
 }
 

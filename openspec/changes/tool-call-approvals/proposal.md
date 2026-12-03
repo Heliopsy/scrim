@@ -16,8 +16,11 @@ prompt is sent.
 - The control plane redacts those fields through the data plane before it decides, so the policy
   request, the approval, the audit entry and notifications hold placeholders, never a known value.
   A call that cannot be redacted is not decided.
-- Rules see `tool.server`, `tool.input.command` and `tool.input.path`. No matching rule lets the
-  call run, whatever `policy.default` says, so the hook without tool rules changes nothing. A deny
+- Rules see `tool.server`, `tool.input.command` and `tool.input.path`. Only tool rules, whose
+  condition contains `"tool.call"`, decide tool calls; every other rule, op-less ones included, keeps
+  its 1.x meaning and never touches a tool call. No matching tool rule lets the call run under the
+  agent's own permissions, whatever `policy.default` says, so the hook without tool rules changes
+  nothing (design.md). A deny
   rule refuses the call, an ask rule holds it through the approval engine, an allow rule lets it
   run. Approving releases that one call; no grant is created. Break-glass leaves calls the rules let
   through alone and refuses asks.
