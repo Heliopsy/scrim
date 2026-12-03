@@ -193,6 +193,11 @@ func ReportChecks(r Report) []Check {
 			}})
 		}
 	}
+	if msg := r.ApprovalReach; msg != "" {
+		checks = append(checks, Check{Name: "approvals-reach", Run: func(context.Context) []Finding {
+			return []Finding{{Outcome: Warn, Message: msg, Fix: r.ApprovalReachFix}}
+		}})
+	}
 	if n := r.RunNetwork; n != nil {
 		checks = append(checks, Check{Name: "run-network", Run: func(context.Context) []Finding {
 			switch {

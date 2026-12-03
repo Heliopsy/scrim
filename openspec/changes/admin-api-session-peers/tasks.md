@@ -12,6 +12,10 @@
 - [x] 2.1 Lease endpoints carry the admin socket and info file; the namespace view hides them, the home mirror lists the gap; verify: `TestControlPaths`, `TestRunSessionCannotUseAdminAPI` (namespace view, layer alone)
 - [x] 2.2 `run.network: proxy-only` masks the admin socket; verify: `TestRunNetworkPrintEnv`, `TestRunSessionCannotUseAdminAPI` (proxy-only, layer alone), watched failing without the mask
 
-## 3. Docs
+## 3. Warning
 
-- [x] 3.1 docs/approvals.md, docs/run.md (scrim's own files, masks), docs/limitations.md
+- [x] 3.1 `scrim run` warns and `scrim doctor` reports `approvals-reach` when the policy can ask, scrim runs as the agent's user and the session has the home mirror, no view or an open network; verify: `TestApprovalReach`, `TestRunWarnsApprovalReach`, `internal/cli` `TestDoctorWarnsApprovalReach`, watched failing with the warning removed
+
+## 4. Docs
+
+- [x] 4.1 docs/approvals.md, docs/run.md (scrim's own files, masks), docs/limitations.md, docs/agent-tools.md, docs/identity.md

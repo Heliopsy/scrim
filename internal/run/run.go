@@ -117,6 +117,10 @@ type Options struct {
 	// Network configures the agent's network (run.network); the zero
 	// value is open.
 	Network NetworkOptions
+	// ApprovalRules is set when the policy can ask for an operator's
+	// approval; scrim run then warns when the session leaves the agent a
+	// way to have approvals decided outside it (see [ApprovalReach]).
+	ApprovalRules bool
 
 	// dryRun builds the plan only (PrintEnv).
 	dryRun bool
@@ -381,6 +385,17 @@ func (p *Prepared) build(ctx context.Context, ep Endpoints) error {
 		return err
 	}
 	p.warnSameUser(sameUser)
+	// A daemon whose admin socket this user reaches runs as the agent's
+	// user (a user install, or one started by scrim run).
+	if o.ApprovalRules && ep.AdminSocket != "" {
+		view := fsview.ModeOff
+		if v := p.Plan.FSView; v != nil && v.Mode != "" {
+			view = v.Mode
+		}
+		if w := ApprovalReach(view, p.Plan.Network.Mode); w != "" {
+			p.Plan.Warnings = append(p.Plan.Warnings, "approvals: "+w+"; for approvals that hold, "+ApprovalReachFix)
+		}
+	}
 	p.Plan.Protections = p.protections()
 	return nil
 }

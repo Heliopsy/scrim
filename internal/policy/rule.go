@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -181,4 +182,18 @@ func (c *Config) validateShape() ([]Effect, error) {
 		}
 	}
 	return effects, errors.Join(errs...)
+}
+
+// CanAsk reports whether the policy can hold an operation for an operator's
+// approval: its default or one of its rules decides ask.
+func (c Config) CanAsk() bool {
+	if strings.EqualFold(strings.TrimSpace(c.Default), "ask") {
+		return true
+	}
+	for _, r := range c.Rules {
+		if strings.EqualFold(strings.TrimSpace(r.Decision), "ask") {
+			return true
+		}
+	}
+	return false
 }

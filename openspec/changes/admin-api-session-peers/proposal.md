@@ -22,6 +22,11 @@ session, revoking another session) do the same for a caller without a token. The
 - The namespace view hides the admin socket and the daemon info file like scrim's own files;
   `run.network: proxy-only` masks the admin socket although scrim's runtime directory is kept. The
   home mirror cannot hide them and lists that among its gaps.
+- `scrim run` warns, and `scrim doctor` reports `approvals-reach`, when the policy can ask, scrim
+  runs as the agent's user and the session has the home mirror, no view or `run.network: open`:
+  the agent can then reach processes outside its session and get approvals decided there. The
+  warning names the fixes: the namespace view with proxy-only, or `scrim install --system
+  --agent-user`.
 - No new setting.
 
 ## Impact
@@ -30,7 +35,7 @@ session, revoking another session) do the same for a caller without a token. The
   routes of the agent API), credential-injection (session view and masks).
 - Affected code: `internal/identity` (`Manager.SessionOf`, mint check), `internal/daemon`
   (`peerOperator`, lease readiness and endpoints), `internal/localapi`, `internal/run`,
-  `internal/fsview`, `internal/config`.
+  `internal/fsview`, `internal/config`, `internal/policy`, `internal/status`, `internal/cli`.
 - Docs: approvals.md, run.md, limitations.md.
 - Behaviour users notice: `scrim approve`, `scrim approvals`, `scrim grants`, `scrim deny-all` and
   `scrim status`'s daemon details no longer work from inside a `scrim run` session, including the

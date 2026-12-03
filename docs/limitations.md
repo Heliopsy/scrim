@@ -49,19 +49,25 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   (`~/.codex/auth.json`) refresh their tokens and cannot be held this way; their files stay readable
   by the agent unless the filesystem view hides them. A placeholder works through this scrim while
   its session lives, so a process that copies it can spend the key through scrim until then.
-- **Approvals, when scrim runs as the agent's user.** The admin API refuses processes of a `scrim
-  run` session: the session's root and its descendants, matched by process ID and start time, with
-  or without the session token ([approvals.md](approvals.md#admin-api)). It recognises them by
-  their process tree only, so it does not recognise a process of that user that left the tree: one
-  that outlives its parent and is adopted by a process outside the session, one still running after
-  its session ended, or one the agent has a service of that user start (`systemd-run --user`, a
-  container engine, ssh to localhost). The namespace view and `run.network: proxy-only` also keep
-  the admin socket out of the agent's mount namespace, which every process the agent starts stays
-  in, adopted or not; proxy-only masks the user's service manager and container engine sockets and
-  leaves no network for ssh as well. That leaves a service the agent reaches some other way. With
-  the home mirror, with the view off and on macOS and Windows, only the process tree check applies.
-  Where the approval step must hold against the agent, run scrim as its own user: `sudo scrim
-  install --system --agent-user $USER`.
+- **Approvals, when scrim runs as the agent's user.** With a user-level scrim, approval rules, and a
+  session that has the home mirror, no view, or `run.network: open`, the agent can reach processes
+  outside its session, such as a user service or a container engine, and get approvals decided
+  there. `scrim run` prints this as a warning when it starts such a session, and `scrim doctor` as
+  `approvals-reach`. For approvals that hold, use `run.fs-view: namespace` with `run.network:
+  proxy-only` (Linux), or run scrim as its own user: `sudo scrim install --system --agent-user
+  $USER`.
+
+  The admin API refuses processes of a `scrim run` session: the session's root and its
+  descendants, matched by process ID and start time, with or without the session token
+  ([approvals.md](approvals.md#admin-api)). It recognises them by their process tree only, so it
+  does not recognise a process of that user that left the tree: one a user service or container
+  engine starts for the agent (`systemd-run --user`, ssh to localhost), one that outlives its parent
+  and is adopted outside the session, or one still running after its session ended. The namespace
+  view and `run.network: proxy-only` keep the admin socket out of the agent's mount namespace,
+  which every process the agent starts stays in, and proxy-only also masks the user's service
+  manager and container engine sockets and leaves no network for ssh. The Seatbelt view (macOS)
+  denies the admin socket to the session, but not to a process the agent has a service of that user
+  start (`launchctl`). On Windows only the process tree check applies.
 - **The agent's own disk.** Transcripts, memory and history files hold whatever the agent read, in
   clear. Under `scrim run` on Linux with the namespace view, the agent reads project files with
   placeholders and other projects' `.env` files are hidden ([run.md](run.md#the-overlay)), so a

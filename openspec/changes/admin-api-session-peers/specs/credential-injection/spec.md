@@ -22,3 +22,26 @@ agent API socket SHALL stay reachable.
 
 - **WHEN** the view is the home mirror
 - **THEN** the session starts and the plan's gaps say the admin socket and info file stay visible
+
+### Requirement: Warning when approvals can be decided outside a session
+
+When the policy can decide ask, scrim runs as the agent's user, and a session has the home mirror,
+no filesystem view, or `run.network: open`, `scrim run` SHALL print a warning and `scrim doctor`
+SHALL report a warning finding (`approvals-reach`) that the agent can reach processes outside its
+session and get approvals decided there, naming the namespace view with `run.network: proxy-only`
+and `scrim install --system --agent-user` as the fixes.
+
+#### Scenario: User install with an open network
+
+- **WHEN** a rule decides ask, the daemon runs as the agent's user and `run.network` is `open`
+- **THEN** `scrim run` and `scrim doctor` warn and name both fixes
+
+#### Scenario: Namespace view with proxy-only
+
+- **WHEN** a rule decides ask and sessions get the namespace view with `run.network: proxy-only`
+- **THEN** neither warns
+
+#### Scenario: No approval rules or a system service
+
+- **WHEN** no rule and no default decides ask, or the daemon is the system service
+- **THEN** neither warns

@@ -161,3 +161,55 @@ func TestStatusRunNetwork(t *testing.T) {
 		t.Errorf("status json run_network = %+v (%v)\n%s", r.RunNetwork, err, out.String())
 	}
 }
+
+// TestDoctorWarnsApprovalReach: with a policy that can ask, scrim running as
+// the agent's user, and sessions that leave the agent processes outside them
+// in reach (the view not namespace, or run.network open), doctor warns that
+// approvals can be decided outside the session and names both fixes, and
+// status shows it. Without an ask, or with the namespace view and
+// proxy-only, it says nothing.
+func TestDoctorWarnsApprovalReach(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root runs no agents")
+	}
+	oldView, oldNet := runViewProbe, runNetworkProbe
+	t.Cleanup(func() { runViewProbe, runNetworkProbe = oldView, oldNet })
+	yes := func(context.Context) fsview.Availability { return fsview.Availability{Namespace: true} }
+	runViewProbe, runNetworkProbe = yes, yes
+	const ask = "SCRIM_POLICY_BUILTIN_INJECT=ask"
+
+	for _, tc := range []struct {
+		name string
+		env  []string
+		warn bool
+	}{
+		{"no rule asks", nil, false},
+		{"ask, namespace view, open network", []string{ask}, true},
+		{"ask, home mirror, proxy-only", []string{ask, "SCRIM_RUN_FS_VIEW=home", "SCRIM_RUN_NETWORK=proxy-only"}, true},
+		{"ask, namespace view, proxy-only", []string{ask, "SCRIM_RUN_FS_VIEW=namespace", "SCRIM_RUN_NETWORK=proxy-only"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, out, _ := newEnv(isolatedEnv(t, tc.env...)...)
+			_ = Run(context.Background(), e, []string{"doctor"})
+			got := out.String()
+			has := strings.Contains(got, "[warn] approvals-reach:")
+			if has != tc.warn {
+				t.Fatalf("approvals-reach warning = %v, want %v:\n%s", has, tc.warn, got)
+			}
+			if !tc.warn {
+				return
+			}
+			for _, want := range []string{"get approvals decided there", "run.fs-view: namespace with run.network: proxy-only",
+				"sudo scrim install --system --agent-user $USER"} {
+				if !strings.Contains(got, want) {
+					t.Errorf("doctor lacks %q:\n%s", want, got)
+				}
+			}
+			e, out, _ = newEnv(isolatedEnv(t, tc.env...)...)
+			_ = Run(context.Background(), e, []string{"status"})
+			if !strings.Contains(out.String(), "Approvals (scrim run)") {
+				t.Errorf("status lacks the approvals section:\n%s", out.String())
+			}
+		})
+	}
+}

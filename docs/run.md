@@ -880,6 +880,13 @@ minting a session and revoking another session on the agent API refuse them the 
 run` asks for scrim's own files before it mints its session. While any session is active, a caller
 whose process tree scrim cannot read is refused too. Approve from a terminal outside the session.
 
+A process the agent has started outside its tree, through a user service or a container engine, is
+not a process of the session. When scrim runs as the agent's user, the policy can ask for approvals
+and the session has the home mirror, no view, or `run.network: open`, `scrim run` warns that the
+agent can get approvals decided outside the session, and `scrim doctor` reports it as
+`approvals-reach`. For approvals that hold, use `run.fs-view: namespace` with `run.network:
+proxy-only`, or `sudo scrim install --system --agent-user $USER` ([limitations.md](limitations.md)).
+
 When a config file is hidden, `SCRIM_CONFIG` in the session points at an empty config file in the
 session directory, so `scrim mcp`, `scrim secret` and the credential helpers start; they reach the
 daemon through `SCRIM_API_SOCKET`. A daemon older than `scrim run` does not report its files: `scrim
