@@ -74,7 +74,7 @@ name could be read as a flag. `scrim run` flags go before it:
 | `SCRIM_SESSION_TOKEN` | the session token | Presented by `scrim mcp` and `scrim secret`. Never printed by `scrim run`. |
 | `SCRIM_SESSION_ID` | the session's public ID | For logs and scripts. |
 | declared placeholders | for example `SCRIM_GITHUB_TOKEN=SCRIM_GITHUB_TOKEN` | See [Declared placeholders](#declared-placeholders). |
-| `SSH_AUTH_SOCK` | `<session>/ssh-agent.sock` | ssh and git over SSH sign through scrim's ssh-agent, with keys from scrim's stores, a policy decision per signature and an audit entry each ([ssh-agent.md](ssh-agent.md)). An inherited agent is replaced and `SSH_AGENT_PID` removed. Not set with `run.ssh-agent: false`, nor on Windows, where your own `SSH_AUTH_SOCK` is left as it is. |
+| `SSH_AUTH_SOCK` | `<session>/ssh-agent.sock` | ssh and git over SSH sign through scrim's ssh-agent, with keys from scrim's stores and with your own keys (the key files the filesystem view hides, the keys in your own agent), a policy decision per signature and an audit entry each ([ssh-agent.md](ssh-agent.md)). An inherited agent is replaced (`scrim run` still reaches it from outside the session) and `SSH_AGENT_PID` removed. Not set with `run.ssh-agent: false`, nor on Windows, where your own `SSH_AUTH_SOCK` is left as it is. |
 
 `ALL_PROXY` and `all_proxy` are removed, so nothing skips the forward proxy through them.
 
@@ -309,6 +309,13 @@ applied tool profiles (`~/.aws/credentials`, `~/.kube/config`, `~/.docker/config
 halves). Only paths that exist are covered, and a session with none starts without any of this.
 The view also hides [scrim's own files](#scrims-own-files).
 
+What replaces a hidden ssh key: scrim's ssh-agent. Each private key the view hides under `~/.ssh` is
+served to the session through `SSH_AUTH_SOCK`, signed by `scrim run` outside the view after a policy
+decision, so `ssh`, `git push` over SSH and `git commit -S` with `gpg.format ssh` keep working while
+`cat ~/.ssh/id_ed25519` fails. ssh picks the key through the visible `.pub` next to it, also with
+`IdentitiesOnly yes`. An encrypted key is served only when your own ssh-agent holds it
+([ssh-agent.md](ssh-agent.md#your-own-keys)).
+
 Spec: `specs/credential-injection` ("Session filesystem view for fixed paths", "Filesystem view
 integrity", "Filesystem view selection", "Filesystem view fallback without namespaces", "Session home
 mirror"), and "Session filesystem view hides scrim's own files" in the unarchived change
@@ -380,7 +387,8 @@ agent starts.
 Not covered by the home mirror:
 
 - Tools that find the home directory through the password database instead of `HOME` (ssh, scp,
-  sftp, git over ssh) read the real files.
+  sftp, git over ssh) read the real files. ssh in the session can still read your private keys this
+  way, although scrim's agent serves them too.
 - The real files stay readable at their absolute paths: the mirror changes where `HOME` leads, it
   does not hide anything from a process that opens `/home/you/.aws/credentials`.
 - New files at the top of the home directory or inside a mirrored credential directory stay in the
@@ -550,8 +558,10 @@ What fails under `proxy-only`, by design:
 - Anything that needs a display or a bus: GUI programs, the clipboard, desktop notifications, the
   Secret Service keyring, NetworkManager's CLI (`nmcli`), `resolvectl`, and tmux, screen, podman,
   docker or nerdctl commands, inside the session.
-- Signing with your own keys: ssh with your ssh-agent, `git commit -S` with gpg or with an ssh key
-  in your agent, and `gpg` itself. With `run.ssh-agent`, ssh signs with scrim's agent instead.
+- Signing with gpg: `git commit -S` with gpg, and `gpg` itself. Your ssh keys still sign, through
+  scrim's agent with `run.ssh-agent` (`git commit -S` with `gpg.format ssh` works): `scrim run`
+  reaches your own agent and key files from outside the namespace
+  ([ssh-agent.md](ssh-agent.md#your-own-keys)).
 - Editor CLIs that talk to a running editor (`code`, `nvr`, `emacsclient`).
 - Rootless podman inside the session, for the reasons in [Namespace view](#namespace-view-linux).
 

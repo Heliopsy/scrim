@@ -68,6 +68,9 @@ type RuleSSH struct {
 	// HostKey is the SHA256 fingerprint of the server's host key, from a
 	// verified session binding; empty when the client sent none.
 	HostKey string `cel:"host_key" json:"host_key,omitempty"`
+	// Source is where the key comes from: catalog (a catalog ssh_key
+	// entry) or user (your own key, served to a `scrim run` session).
+	Source string `cel:"source" json:"source,omitempty"`
 }
 
 // view is the rule-facing form of a request.

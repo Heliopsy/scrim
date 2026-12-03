@@ -240,9 +240,9 @@ func TestDaemonServesAndPushes(t *testing.T) {
 	if len(s.GetPlaceholderKeys()) != 1 || !s.GetPlaceholderKeys()[0].GetCurrent() || len(s.GetPlaceholderKeys()[0].GetKey()) < 16 {
 		t.Fatalf("keys = %v", s.GetPlaceholderKeys())
 	}
-	// The two file rules, then the built-in injection rule; the ask timeout
-	// is approvals.timeout.
-	if tb := s.GetPolicy().GetTable(); len(tb) != 3 || tb[2].GetName() != policy.BuiltinInjectRule ||
+	// The two file rules, then the built-in injection and user ssh key
+	// rules; the ask timeout is approvals.timeout.
+	if tb := s.GetPolicy().GetTable(); len(tb) != 4 || tb[2].GetName() != policy.BuiltinInjectRule || tb[3].GetName() != policy.BuiltinUserSSHRule ||
 		s.GetPolicy().GetDefaultEffect() != pb.Effect_EFFECT_DENY || s.GetPolicy().GetAskTimeoutMillis() == 0 {
 		t.Fatalf("policy = %v", s.GetPolicy())
 	}

@@ -166,6 +166,7 @@ type SSHRequest struct {
 	Namespace string `json:",omitempty"`
 	Key       string `json:",omitempty"`
 	HostKey   string `json:",omitempty"`
+	Source    string `json:",omitempty"`
 }
 
 // SSH signature kinds (RuleSSH.Kind).
@@ -173,6 +174,18 @@ const (
 	SSHKindUserauth = "userauth"
 	SSHKindSSHSig   = "sshsig"
 	SSHKindList     = "list"
+)
+
+// Where an ssh-agent key comes from (RuleSSH.Source).
+const (
+	// SSHSourceCatalog is a catalog ssh_key entry, read from its store by
+	// the control plane.
+	SSHSourceCatalog = "catalog"
+	// SSHSourceUser is one of the user's own keys that `scrim run` serves
+	// to its session: a private key file the filesystem view hides, or a
+	// key in the user's own ssh-agent. The launcher signs with it; the
+	// control plane only decides.
+	SSHSourceUser = "user"
 )
 
 // Decision is an engine's answer.

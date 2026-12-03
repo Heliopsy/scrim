@@ -82,9 +82,11 @@ type Server struct {
 	// Databases, when set, serves GET /v1/databases and POST
 	// /v1/databases/query, the read-only database tool.
 	Databases Databases
-	// SSH, when set, serves POST /v1/ssh/keys and POST /v1/ssh/sign: the
-	// control plane's side of scrim's ssh-agent. Neither returns key
-	// material: public keys and signatures only.
+	// SSH, when set, serves POST /v1/ssh/keys and POST /v1/ssh/sign, the
+	// control plane's side of scrim's ssh-agent, and POST /v1/ssh/user/keys
+	// and POST /v1/ssh/user/check, its decisions about the user's own keys
+	// that a `scrim run` launcher signs with. None returns key material:
+	// public keys, signatures and decisions only.
 	SSH SSHAgent
 	// OwnPaths, when set, lists the files and directories this scrim reads
 	// secrets or key material from (config.OwnPaths), for GET
@@ -114,6 +116,36 @@ type OwnPathsOutput struct {
 type SSHAgent interface {
 	Keys(ctx context.Context, id identity.Identity, bindings []sshagent.Binding) ([]sshagent.Key, error)
 	Sign(ctx context.Context, id identity.Identity, req sshagent.SignRequest) (sshagent.Signature, error)
+}
+
+// SSHUserAgent decides about the user's own keys, which a `scrim run`
+// launcher holds and signs with itself (sshkeys.Keyring). The SSH field
+// serves POST /v1/ssh/user/* when it implements this too.
+type SSHUserAgent interface {
+	UserKeys(ctx context.Context, id identity.Identity, bindings []sshagent.Binding, keys []sshagent.Key) ([]sshagent.Key, error)
+	CheckUser(ctx context.Context, id identity.Identity, name string, req sshagent.SignRequest) error
+}
+
+// SSHUserKeysInput is the body of POST /v1/ssh/user/keys: the user keys a
+// `scrim run` launcher holds (public keys, each named in Comment) and the
+// connection's session bindings.
+type SSHUserKeysInput struct {
+	Bindings []sshagent.Binding `json:"bindings,omitempty"`
+	Keys     []sshagent.Key     `json:"keys"`
+}
+
+// SSHUserCheckInput is the body of POST /v1/ssh/user/check: one signature
+// a launcher would make with the user key Name. The answer is a decision,
+// never a signature.
+type SSHUserCheckInput struct {
+	Name    string               `json:"name"`
+	Request sshagent.SignRequest `json:"request"`
+}
+
+// SSHUserCheckOutput is the answer of POST /v1/ssh/user/check when the
+// signature is allowed; a denial is an error.
+type SSHUserCheckOutput struct {
+	Allowed bool `json:"allowed"`
 }
 
 // SSHKeysInput is the body of POST /v1/ssh/keys: the connection's session
@@ -313,6 +345,8 @@ func (s *Server) Handler() http.Handler {
 	authed("POST "+v+"/ssh/sign", s.sshSign)
 	authed("PUT "+v+"/sessions/self/mcp", s.mcpSession)
 	authed("POST "+v+"/mcp/servers/{name}/connect", s.mcpConnect)
+	authed("POST "+v+"/ssh/user/keys", s.sshUserKeys)
+	authed("POST "+v+"/ssh/user/check", s.sshUserCheck)
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, agenttools.Errorf(agenttools.CodeNotFound, "no such route in API %s", Version))
 	})
@@ -723,6 +757,40 @@ func (s *Server) sshSign(w http.ResponseWriter, r *http.Request, id identity.Ide
 	if decode(w, r, &in) {
 		sig, err := s.SSH.Sign(r.Context(), id, in)
 		reply(w, sig, err)
+	}
+}
+
+func (s *Server) userSSH(w http.ResponseWriter) SSHUserAgent {
+	u, ok := s.SSH.(SSHUserAgent)
+	if !ok {
+		writeError(w, agenttools.Errorf(agenttools.CodeUnavailable, "this scrim process does not serve the user's own ssh keys"))
+		return nil
+	}
+	return u
+}
+
+func (s *Server) sshUserKeys(w http.ResponseWriter, r *http.Request, id identity.Identity) {
+	u := s.userSSH(w)
+	if u == nil {
+		return
+	}
+	var in SSHUserKeysInput
+	if decode(w, r, &in) {
+		keys, err := u.UserKeys(r.Context(), id, in.Bindings, in.Keys)
+		reply(w, SSHKeysOutput{Keys: keys}, err)
+	}
+}
+
+// sshUserCheck may wait for a human, as sshSign does.
+func (s *Server) sshUserCheck(w http.ResponseWriter, r *http.Request, id identity.Identity) {
+	u := s.userSSH(w)
+	if u == nil {
+		return
+	}
+	var in SSHUserCheckInput
+	if decode(w, r, &in) {
+		err := u.CheckUser(r.Context(), id, in.Name, in.Request)
+		reply(w, SSHUserCheckOutput{Allowed: err == nil}, err)
 	}
 }
 

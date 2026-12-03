@@ -135,9 +135,10 @@ func (g *Gate) Check(ctx context.Context, req policy.Request, o Options) Verdict
 
 // withLabels fills req.SecretLabels from g.Labels when the request names a
 // secret and carries none (the data plane sends the labels its snapshot
-// holds, so its asks are evaluated on what it decided on).
+// holds, so its asks are evaluated on what it decided on). The user's own
+// ssh keys are in no store and have no labels.
 func (g *Gate) withLabels(ctx context.Context, req policy.Request, o Options) (policy.Request, Options) {
-	if g.Labels == nil || len(req.SecretLabels) != 0 || req.Ref.IsZero() {
+	if g.Labels == nil || len(req.SecretLabels) != 0 || req.Ref.IsZero() || req.SSH.Source == policy.SSHSourceUser {
 		return req, o
 	}
 	l, err := g.Labels(ctx, req.Ref)

@@ -456,6 +456,8 @@ HTTP/1.1 with JSON on the Unix socket, every route under `/v1`, every response c
 | `POST /v1/databases/query` | `database_query` |
 | `POST /v1/ssh/keys` | the public keys the session's [ssh-agent](ssh-agent.md) offers |
 | `POST /v1/ssh/sign` | an ssh signature, after a policy decision; may wait for an approval |
+| `POST /v1/ssh/user/keys` | which of your own ssh keys `scrim run` may offer its session (sessions only) |
+| `POST /v1/ssh/user/check` | a policy decision for one signature with your own key, which `scrim run` makes itself; may wait for an approval (sessions only) |
 
 The caller is identified from the socket's peer credentials and, when present, the
 `Authorization: Bearer` session token. Unmapped users are refused. JSON bodies with unknown fields

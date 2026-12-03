@@ -55,6 +55,7 @@ With no rules file and `policy.default: deny`, scrim does this:
 | provider requests (`llm.forward`) | redacted and forwarded | the default decision never stops provider traffic; only a deny rule, or an ask rule that is not approved, refuses it |
 | restore of a placeholder into a tool call (`restore`) | whatever the tool policy allows | rules can only take a restore away; the default is not consulted |
 | credential injection (`inject`) | injected for an identified agent, toward a host the credential is bound to | the built-in rule `builtin.inject-bound` |
+| signing with your own ssh keys in a `scrim run` session (`ssh.sign`, `ssh.source == "user"`) | allowed, for any host | the built-in rule `builtin.user-ssh-keys` ([ssh-agent.md](ssh-agent.md#your-own-keys)) |
 | everything else (store writes, generation, grants, agent tools) | denied | `policy.default` |
 
 ### The built-in injection rule
@@ -77,9 +78,27 @@ scrim adds one rule after the rules from your file:
 - `policy.builtin.inject: ask` makes it an ask rule; `off` removes it, and injection is then decided
   by your rules and `policy.default` alone (with `default: deny`, nothing is injected).
 - Rule names starting with `builtin.` are reserved. The rule shows in `scrim policy snapshot` and
-  `scrim policy check` (`1 built-in`), and the setting in `scrim config show --effective`.
+  `scrim policy check` (`2 built-in` with `builtin.user-ssh-keys`), and the setting in
+  `scrim config show --effective`.
 - For a `scrim run` session the data plane cannot tell whether `agent.known` holds, so each
   injection asks the control plane once (see [identity.md](identity.md#cost)).
+
+### The built-in rule for your own ssh keys
+
+`scrim run` serves the private keys its filesystem view hides under `~/.ssh`, and the keys in your
+own ssh-agent, through scrim's ssh-agent. A second built-in rule lets the session sign with them,
+for any host, as plain ssh would:
+
+```yaml
+- name: builtin.user-ssh-keys
+  decision: allow                       # policy.builtin.user-ssh-keys
+  when: op == "ssh.sign" && ssh.source == "user" && agent.kind == "session"
+  reason: your own ssh key, served to your session
+```
+
+Deny and ask rules in your file win over it as over any allow. `policy.builtin.user-ssh-keys: ask`
+makes it an ask rule; `off` removes it. Catalog `ssh_key` entries are not covered by it. See
+[ssh-agent.md](ssh-agent.md#your-own-keys).
 
 ## What a rule can see
 
@@ -91,7 +110,7 @@ scrim adds one rule after the rules from your file:
 | `provider` | string | `anthropic`, `openai`, `gemini`, ... |
 | `dest` | object | `host`, `method`, `path` |
 | `tool` | object | `name`, `command` |
-| `ssh` | object | `kind` (`userauth`, `sshsig`, `list`), `user`, `namespace`, `key`, `host_key` (SHA256 fingerprints); set for `ssh.sign` only, see [ssh-agent.md](ssh-agent.md) |
+| `ssh` | object | `kind` (`userauth`, `sshsig`, `list`), `user`, `namespace`, `key`, `host_key` (SHA256 fingerprints), `source` (`catalog` or `user`); set for `ssh.sign` only, see [ssh-agent.md](ssh-agent.md) |
 | `now` | timestamp | request time |
 
 For `database.auth` (the database proxies and the read-only database tool, see
