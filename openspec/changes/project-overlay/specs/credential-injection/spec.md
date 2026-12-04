@@ -171,14 +171,20 @@ these patterns, and a file created after the session started SHALL NOT be hidden
 
 ### Requirement: Home-wide hide walk is bounded
 
-`**` patterns SHALL be matched against one walk of the home directory that does not follow symbolic
-links, skips dependency, build and cache directories, and stops at 8 levels, 200,000 entries, 2,000
-matches or 3 seconds; `scrim run` SHALL then say that files beyond the bound are not hidden.
+`**` patterns SHALL be matched against one breadth-first walk of the home directory that does not
+follow symbolic links, skips dependency, build, cache and tool directories, and stops at 8 levels,
+200,000 entries, 2,000 matches or 3 seconds; `scrim run` SHALL then say how many levels were walked
+completely and that files beyond the bound are not hidden.
 
 #### Scenario: Large home directory
 
 - **WHEN** the walk reaches its time bound
 - **THEN** the session starts and `scrim run` prints that the walk stopped early
+
+#### Scenario: Large tool directory before the projects
+
+- **WHEN** a directory sorting before `~/code` holds more entries than the bound, deep below home
+- **THEN** `~/code/b/.env` is still hidden, because shallower levels are walked first
 
 ### Requirement: Covered paths replaced outside the session
 

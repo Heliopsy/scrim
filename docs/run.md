@@ -532,14 +532,17 @@ run:
 
 A `**` segment matches any number of directories. Such a pattern matches regular files only (a
 Python virtual environment named `.env` is not hidden) and is matched against one walk of the home
-directory when the session starts. The walk does not follow symbolic links, skips the directories the
-project scan skips (`.git`, `node_modules`, `vendor`, build output, virtualenvs, `.cache`) and
-`~/.local/share/containers`, `~/.local/share/Trash`, `~/.npm`, `~/.rustup`, `~/.cargo/registry`,
-`~/go/pkg`, `~/snap`, `~/.m2` and `~/.var`, and stops at 8 directory levels, 200,000 entries, 2,000
-matching files or 3 seconds. When it stops early, `scrim run` says so: files beyond the bound are not
-hidden. Project files the scan read in the working directory are not hidden by these patterns: a file
-with values is overlaid, one without stays readable. Setting `run.fs-view-hide` replaces the whole
-list, so keep the default entries you want.
+directory when the session starts. The walk does not follow symbolic links, skips the directories
+the project scan skips (`.git`, `node_modules`, `vendor`, build output, virtualenvs, `.cache`) and
+tool, browser and package trees under home (`~/.local/share/containers`, `~/.npm`, `~/.rustup`,
+`~/.asdf`, `~/go/pkg`, `~/.mozilla`, `~/.config/Code`, ...; the list is `walkSkipHome` in
+`internal/fsview/walk.go`), and stops at 8 directory levels, 200,000 entries, 2,000 matching files
+or 3 seconds. It goes one directory level at a time, so a bound cuts off the deepest levels first
+and projects a few levels below home are covered before deep trees. When it stops early, `scrim run`
+says so and how many levels it walked completely: files beyond the bound are not hidden. Project
+files the scan read in the working directory are not hidden by these patterns: a file with values is
+overlaid, one without stays readable. Setting `run.fs-view-hide` replaces the whole list, so keep
+the default entries you want.
 
 The working directory and every directory above it, up to `/`, are checked directly before the walk,
 whatever its bounds: every dotenv file in them (`.env`, `.env.*`, `*.env`, `.envrc`, not their
