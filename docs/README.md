@@ -22,6 +22,7 @@ that are implemented but not archived yet.
 | [helm-values.md](helm-values.md) | Every Helm chart value (generated from values.yaml); the schema is [helm-values.schema.json](helm-values.schema.json) |
 | [service.md](service.md) | `scrim install` and `scrim uninstall`: user unit, hardened system unit, Quadlet, upgrade, logs, the VM test |
 | [configuration.md](configuration.md) | Config files, `SCRIM_*` environment variables, flags, precedence, profiles, reload and every setting |
+| [upgrading.md](upgrading.md) | Upgrading from 1.x to 2.0: what behaves differently, who notices, and the setting that restores the old behaviour |
 
 ## Deployment
 
@@ -30,7 +31,7 @@ way fits which situation: [deploy/README.md](deploy/README.md).
 
 | Page | Covers |
 | --- | --- |
-| [deploy/workstation.md](deploy/workstation.md) | Signed binary install, config, CA trust, `scrim run` for Claude Code and Codex |
+| [deploy/workstation.md](deploy/workstation.md) | Signed binary install, config, CA trust, `scrim run` for Claude Code, Codex, OpenCode and Gemini CLI with provider keys, project `.env` files, SSH, MCP servers and tool rules |
 | [deploy/vm.md](deploy/vm.md) | `scrim install`, plain systemd units, cloud-init user data, the Ansible role |
 | [deploy/containers.md](deploy/containers.md) | Rootless `podman run`, Quadlet, `podman kube play`, compose |
 | [deploy/kubernetes.md](deploy/kubernetes.md) | Raw manifests, Kustomize base with dev, staging and prod overlays |

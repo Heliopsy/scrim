@@ -192,7 +192,7 @@ directly, so write-only access, approvals and grants behave the same on every st
 | Google Secret Manager | `gcpsm` | yes | yes | yes | yes, unless read-only |
 | Azure Key Vault | `azkv` | yes | yes | yes | yes, unless read-only |
 | Kubernetes Secrets | `kubernetes` | yes | yes | yes | opt-in |
-| SOPS-encrypted files | `sops` | yes | yes | yes | no |
+| SOPS-encrypted files | `sops` | yes | yes | yes | with `writable: true` |
 | OS keyring (Secret Service, Keychain) | `keyring` | yes | yes | no | no |
 | Environment variables | `env` | yes | yes | no | no |
 | Files (raw, dotenv, JSON) | `file` | yes | yes | yes | no |
@@ -238,6 +238,21 @@ and bulk prefix mapping.
   environment and redacts their output ([docs/exec-broker.md](docs/exec-broker.md)).
 - An edge forwarder for agent pods that talk to a central scrim: ssh-agent, database ports and the
   agent API over TLS with the pod's token ([docs/edge-forwarder.md](docs/edge-forwarder.md)).
+
+### Agent sessions (`scrim run`)
+
+- One command per agent: `scrim run -- claude`, `codex`, `opencode` or `gemini` points the agent at
+  scrim, registers its MCP server and mints a session token for that one process tree
+  ([docs/run.md](docs/run.md)).
+- A filesystem view: the agent and everything it starts cannot read credential files, scrim's own
+  files or other projects' `.env` files (a mount namespace on Linux, a Seatbelt profile on macOS).
+- Project files such as `.env` are shown with placeholders, read-only, and each value goes back in
+  only on HTTPS requests to the host it is bound to, so the project's own commands keep working.
+- Stand-ins for what the view hides: git and ssh sign through scrim's ssh-agent with your own keys,
+  MCP servers that need a secret or a display run outside the session and are bridged in, and the
+  agent's provider key can stay in scrim with a per-session placeholder in its place.
+- Tool-call rules: with scrim's hooks installed, a rule can deny an agent's tool call or hold it
+  for a person's approval, for Claude Code, Codex and Gemini CLI.
 
 ### Policy and approvals
 
@@ -509,6 +524,8 @@ veil's per-tool policy.
 | [docs/install.md](docs/install.md) | Release archives, signature and provenance checks, published results, images, reproducible builds |
 | [docs/deploy/README.md](docs/deploy/README.md) | Deployment examples for every target: workstation, systemd, cloud-init, Ansible, podman, Kubernetes, Helm, Flux, Argo CD |
 | [docs/run.md](docs/run.md) | `scrim run` for Claude Code, Codex, OpenCode, Gemini CLI and other agents |
+| [docs/deploy/workstation.md](docs/deploy/workstation.md) | A workstation set up for all four agents: provider keys, project `.env` files, SSH, MCP servers, tool rules |
+| [docs/upgrading.md](docs/upgrading.md) | Upgrading from 1.x to 2.0 |
 | [docs/interception.md](docs/interception.md) | Every way agent traffic reaches scrim, and how to choose |
 | [docs/configuration.md](docs/configuration.md) | Config files, environment, flags, precedence, reload and every setting |
 | [docs/stores/README.md](docs/stores/README.md) | Store adapters, capabilities, freshness and outages |
