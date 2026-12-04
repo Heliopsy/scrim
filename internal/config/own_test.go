@@ -208,7 +208,7 @@ identity.store-credentials:
 mcp.servers:
   local:
     command: /opt/mcp/server
-    args: [serve, {secret: "file:`+argTok+`"}]
+    args: [serve, {secret: 'file:`+argTok+`'}]
     env:
       TOKEN: {secret: "file:${HOME}/.config/mcp/token"}
       PLAIN: not-a-file
