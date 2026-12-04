@@ -492,9 +492,13 @@ func TestMintChain(t *testing.T) {
 	for _, c := range []string{"", ChainNone, "http://127.0.0.1:8787"} {
 		m, err := mgr.Mint(ctx, who, MintRequest{Chain: c})
 		if err != nil || m.Session.Chain != c {
-			t.Errorf("chain %q: %+v, %v", c, m.Session, err)
+			t.Fatalf("chain %q: %+v, %v", c, m.Session, err)
 		}
 		m.Token.Wipe()
+		// End it: a process of an active session may not mint another.
+		if err := mgr.Revoke(ctx, m.Session.ID, RevokeEnded); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := mgr.Mint(ctx, who, MintRequest{Chain: "http://attacker.example"}); !errors.Is(err, ErrMintRefused) {
 		t.Errorf("chain not allowed: %v", err)
