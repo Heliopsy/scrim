@@ -67,6 +67,12 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   over another protocol (a database password) stays a placeholder and does not work; a value with
   no catalog entry and no inferred host is refused everywhere. `scrim run` lists each value's
   hosts, or "unbound", before the agent starts ([run.md](run.md#injection-toward-bound-hosts)).
+- **Secrets in the environment under other names.** `scrim run` gives the agent placeholders only
+  for inherited variables whose name says they hold a secret (`GITHUB_TOKEN`, `DB_PASSWORD`); a
+  token in `MY_GH` or `STRIPE` reaches the agent as it is. The provider key variables an agent sends
+  its own key in are passed through unless `proxy.credentials.<kind>` holds that key. A value such a
+  placeholder stands for that a program uses itself (a database password, a signing key) does not
+  work in the session ([run.md](run.md#secrets-in-the-environment)).
 - **An agent that can ptrace `scrim run`.** Registering project values is refused to every process
   but the `scrim run` that started the session. Without the namespace view and with
   `kernel.yama.ptrace_scope=0`, an agent of the same user can attach to `scrim run` and act as it,
