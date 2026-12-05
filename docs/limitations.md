@@ -379,8 +379,9 @@ These pages list their own limits in more detail:
   hook cannot start or times out, even with `--fail-closed`.
 - [ssh-agent.md](ssh-agent.md#limitations): `IdentityAgent` in `~/.ssh/config`, RSA and ECDSA keys
   that cannot be wiped, encrypted and security keys (your own work only through your own agent),
-  key files created after the session started, and `IdentitiesOnly` without a `.pub` next to a
-  hidden key.
+  key files created after the session started, and, on macOS with the Seatbelt view, `ssh -i` or
+  `IdentitiesOnly` without a `.pub` next to a hidden key (Seatbelt cannot show the key's public half
+  in place of the file, as the namespace view and the home mirror do).
 - The store guides, each under "Limitations": for example [openbao.md](stores/openbao.md#limitations),
   [infisical.md](stores/infisical.md#limitations), [gcp.md](stores/gcp.md#limitations),
   [doppler.md](stores/doppler.md#limitations) and [local.md](stores/local.md#limitations).

@@ -14,8 +14,11 @@
 
 ## 3. End to end
 
-- [x] 3.1 `TestSSHUserKeysInSession` (`internal/daemon`, Linux, podman sshd): under `scrim run` with the namespace view `cat ~/.ssh/id_test` fails, `ssh -o IdentitiesOnly=yes -i ~/.ssh/id_test` logs in, `git push` over SSH succeeds, commits signed with the key file and with `key::` verify, every signature audited, no key material anywhere; watched failing without the change (`Load key ... Permission denied`)
+- [x] 3.1 `TestSSHUserKeysInSession` (`internal/daemon`, Linux, podman sshd): under `scrim run` with the namespace view `cat ~/.ssh/id_test` shows only its public half (it failed before 3.2), `ssh -o IdentitiesOnly=yes -i ~/.ssh/id_test` logs in, `git push` over SSH succeeds, commits signed with the key file and with `key::` verify, every signature audited, no key material anywhere; watched failing without the change (`Load key ... Permission denied`)
+
+- [x] 3.2 A served hidden key file reads as its public half (`ssh -i` with a key without a `.pub`): `internal/sshuser` `StandIn`, `internal/run` stand-in entries in the view's directory, mounted read-only in the namespace view and linked in the home mirror; scrim's own files and keys scrim cannot serve stay hidden; verify: `TestStandIn`, `TestStandInSSHKeys`, `TestPrepareSSHKeyStandInHomeMirror`, `TestSSHKeyStandInNamespace`, and `TestSSHUserKeysInSession` (`ssh -i ~/.ssh/id_nopub` behind six other agent keys logs in; watched failing without the change with `ssh-nopub=1`)
 
 ## 4. Docs
 
 - [x] 4.1 docs/ssh-agent.md ("Your own keys"), docs/run.md (what replaces hidden keys), docs/limitations.md, docs/policy.md, docs/agent-tools.md, generated configuration and CLI reference
+- [x] 4.2 docs/ssh-agent.md, docs/run.md and docs/limitations.md: served key files show their public half; Seatbelt keeps them hidden

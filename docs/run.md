@@ -493,7 +493,7 @@ scrim run:   STRIPE_SECRET_KEY (line 1): injected toward api.stripe.com (from ca
 scrim run:   OPENAI_API_KEY (line 2): injected toward api.openai.com (from the provider name (.env))
 scrim run: protections: 1 project files shown with placeholders, read-only
 scrim run: protections: no inherited variable holds a secret-looking value
-scrim run: protections: namespace view, 14 paths hidden
+scrim run: protections: namespace view, 14 paths hidden, 2 ssh keys shown as their public half
 scrim run: protections: network open: commands in the session can still read the real project files through services outside it (container engines, systemd --user, D-Bus); run.network: proxy-only closes this
 ```
 
@@ -615,10 +615,13 @@ outside it (a `.env` above the home directory, an absolute pattern under `/srv`)
 
 What replaces a hidden ssh key: scrim's ssh-agent. Each private key the view hides under `~/.ssh` is
 served to the session through `SSH_AUTH_SOCK`, signed by `scrim run` outside the view after a policy
-decision, so `ssh`, `git push` over SSH and `git commit -S` with `gpg.format ssh` keep working while
-`cat ~/.ssh/id_ed25519` fails. ssh picks the key through the visible `.pub` next to it, also with
-`IdentitiesOnly yes`. An encrypted key is served only when your own ssh-agent holds it
-([ssh-agent.md](ssh-agent.md#your-own-keys)).
+decision, so `ssh`, `git push` over SSH and `git commit -S` with `gpg.format ssh` keep working. In
+the session the key file shows only its public half, one read-only line written from the parsed
+public key, so `cat ~/.ssh/id_ed25519` prints `ssh-ed25519 AAAA... ~/.ssh/id_ed25519`, and ssh
+picks the agent key from it with `-i`, `IdentityFile` or `IdentitiesOnly yes`, with or without a
+`.pub` next to it. A hidden file scrim's agent cannot serve (not a key it parses, or a legacy
+encrypted PEM key without a `.pub`) stays hidden. An encrypted key is served only when your own
+ssh-agent holds it ([ssh-agent.md](ssh-agent.md#your-own-keys)).
 
 Spec: `specs/credential-injection` ("Session filesystem view for fixed paths", "Filesystem view
 integrity", "Filesystem view selection", "Filesystem view fallback without namespaces", "Session home
@@ -644,7 +647,8 @@ mount tree private (nothing propagates to the host), then for each covered path 
 `$HOME` and in the password-database home:
 
 - bind-mounts the profile's generated file from the session directory over it,
-- bind-mounts the copy of a [project file](#the-overlay) over it, read-only, or
+- bind-mounts the copy of a [project file](#the-overlay) over it, read-only,
+- bind-mounts the public half of a hidden ssh key that scrim's agent serves over it, read-only, or
 - bind-mounts an empty file or directory with mode 0000, read-only, over it, so `cat` fails with
   "Permission denied".
 
@@ -694,16 +698,18 @@ AppArmor policy, `kernel.apparmor_restrict_unprivileged_userns=1`, until the scr
 profile; `user.max_user_namespaces=0`; many containers), `HOME` points at
 `<session-dir>/fsview/home`: every entry of your home directory is
 a symbolic link to the real one, except along the way to a covered path, where the directory is
-recreated with links to its other entries, the covered path links to the generated file, and a hidden
-path is left out. `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` move with
-`HOME` when they pointed into it. `scrim run` prints the fallback, its reason and its gaps before the
+recreated with links to its other entries, the covered path links to the generated file (or, for a
+hidden ssh key scrim's agent serves, to its public half), and a hidden path is left out.
+`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` move with `HOME` when they
+pointed into it. `scrim run` prints the fallback, its reason and its gaps before the
 agent starts.
 
 Not covered by the home mirror:
 
 - Tools that find the home directory through the password database instead of `HOME` (ssh, scp,
   sftp, git over ssh) read the real files. ssh in the session can still read your private keys this
-  way, although scrim's agent serves them too.
+  way, although scrim's agent serves them too (and `$HOME/.ssh/<key>` in the mirror shows their
+  public half).
 - The real files stay readable at their absolute paths: the mirror changes where `HOME` leads, it
   does not hide anything from a process that opens `/home/you/.aws/credentials`.
 - New files at the top of the home directory or inside a mirrored credential directory stay in the
@@ -774,6 +780,9 @@ filesystem view: namespace (user and mount namespace)
   /home/you/.ssh/id_ed25519  hidden  (run.fs-view-hide)
   /home/you/.config/scrim/vw-master  hidden  (scrim's own: stores.vw.unlock)
 ```
+
+`--print-env` starts no ssh-agent, so it lists every ssh key as hidden; in the session each key
+scrim's agent serves shows its public half (origin `ssh key, public half`).
 
 `scrim status` shows the view sessions get on this host under "Filesystem view (scrim run)", with
 the fallback reason and its gaps, and `scrim doctor` checks it (`run-fs-view`): a warning for the
