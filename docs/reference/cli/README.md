@@ -257,6 +257,18 @@ Every command accepts these.
                                                             data plane is not ready or no session can be minted.
                                                             The agent then reaches providers directly and
                                                             unredacted; scrim run prints a warning.
+      --run-environment-placeholders[=true|false]           Give the agent a placeholder in place of each
+                                                            inherited environment variable whose name says it
+                                                            holds a secret (GITHUB_TOKEN, HCLOUD_TOKEN, ...), with
+                                                            the value rules of run.scan-project: the value is
+                                                            registered for redaction and injected toward the hosts
+                                                            it is bound to, like a project value. Variables scrim
+                                                            run sets or removes itself, SCRIM_* and the provider
+                                                            key variables an agent sends its own key in are left
+                                                            alone. scrim run refuses to start the agent when the
+                                                            values cannot be registered. Off, inherited variables
+                                                            reach the agent as they are. Read when scrim run
+                                                            starts. See docs/run.md. (default true)
       --run-fs-view string                                  Session filesystem view for credential files at fixed
                                                             home paths and scrim's own secret files: auto (a user
                                                             and mount namespace where the host allows it, the home

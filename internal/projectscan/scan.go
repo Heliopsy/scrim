@@ -451,6 +451,15 @@ func SecretKey(key string) bool {
 	return !notSecret.MatchString(n)
 }
 
+// SecretValue reports whether a value set under key is registered as a
+// secret: key says it holds one (SecretKey) and the value is one the scan
+// would register under such a key in a project file (not empty, a
+// reference, a boolean, a sample word, a path or ciphertext, and at least
+// DefaultMinLength bytes). It does not keep v.
+func SecretValue(key string, v []byte) bool {
+	return SecretKey(key) && classify(v, true, false, Options{MinLength: DefaultMinLength}) == registerValue
+}
+
 // scanned is one file's scan: its findings, the hosts of its URL values,
 // its bytes, which the caller keeps or wipes, and why it could not be
 // parsed, if it could not.

@@ -102,6 +102,10 @@ type Options struct {
 	// placeholders in place of their values (run.project-overlay; needs
 	// ScanProject and the namespace view).
 	ProjectOverlay bool
+	// EnvironmentPlaceholders gives secret-looking inherited variables a
+	// placeholder and registers their values with the project's
+	// (run.environment-placeholders).
+	EnvironmentPlaceholders bool
 	// ProjectFiles are more project files to scan (run.project-files).
 	ProjectFiles []projectscan.Pattern
 	// FSView configures the session filesystem view; the zero value is
@@ -206,6 +210,11 @@ type Prepared struct {
 	sshUser  *sshuser.Backend
 	// registered are the placeholders and bindings of project's findings.
 	registered []localapi.RegisteredValue
+	// envVars are the inherited variables registered with every
+	// registration (run.environment-placeholders), envApplied set once the
+	// plan gives them their placeholders.
+	envVars    []EnvValue
+	envApplied bool
 	// overlay are the copies of project files, with run.project-overlay.
 	overlay *overlaySet
 	// viewSeen are the covered files as they were when the view was
@@ -326,10 +335,18 @@ func (p *Prepared) build(ctx context.Context, ep Endpoints) error {
 	}
 	p.Plan = plan
 	plan.Warnings = append(plan.Warnings, notes...)
+	if o.EnvironmentPlaceholders {
+		p.envVars = secretEnv(plan, o.environ())
+	}
 	if o.ScanProject {
 		if err := p.scanProject(ctx); err != nil {
 			return err
 		}
+	}
+	if o.dry() || p.client == nil {
+		p.applyEnv(nil, false)
+	} else if err := p.registerEnvironment(ctx); err != nil {
+		return err
 	}
 	if !o.dry() {
 		if err := p.writeFiles(); err != nil {
@@ -617,6 +634,12 @@ func (p *Prepared) Start(ctx context.Context) error {
 			o.say("  %s", k)
 		}
 	}
+	if len(p.Plan.Environment) > 0 {
+		o.say("environment variables shown with placeholders:")
+		for _, e := range p.Plan.Environment {
+			o.say("  %s", e)
+		}
+	}
 	for _, l := range p.Plan.Protections {
 		o.say("%s", l)
 	}
@@ -721,6 +744,18 @@ func (p *Prepared) protections() []string {
 		out = append(out, fmt.Sprintf("protections: %d project files would be shown with placeholders", len(p.Plan.Overlay)))
 	default:
 		out = append(out, "protections: no project file holds a secret value")
+	}
+	switch n := len(p.Plan.Environment); {
+	case !p.opts.EnvironmentPlaceholders:
+		out = append(out, "protections: environment NOT checked (run.environment-placeholders is off): secret values exported in your shell reach the agent")
+	case n > 0 && p.opts.dry():
+		out = append(out, fmt.Sprintf("protections: %d environment variables would hold placeholders", n))
+	case n > 0:
+		out = append(out, fmt.Sprintf("protections: %d environment variables hold placeholders", n))
+	case len(p.envVars) > 0:
+		out = append(out, fmt.Sprintf("protections: %d secret-looking environment variables NOT replaced: their values are only redacted", len(p.envVars)))
+	default:
+		out = append(out, "protections: no inherited variable holds a secret-looking value")
 	}
 	switch {
 	case v == nil || v.Mode == fsview.ModeOff:
