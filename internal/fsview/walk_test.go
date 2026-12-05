@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -230,5 +231,33 @@ func TestAbsoluteHidePatterns(t *testing.T) {
 	slices.Sort(got)
 	if strings.Join(got, ",") != "/opt/a/b/.env,/srv/app/.env" {
 		t.Errorf("hidden = %v", got)
+	}
+}
+
+// TestWalkHomeShallowFirst: the walk is breadth first, so a project's .env a
+// few levels down is hidden even when a large tree sorting before it
+// exhausts the entry bound.
+func TestWalkHomeShallowFirst(t *testing.T) {
+	home := t.TempDir()
+	for i := range 50 {
+		if err := os.MkdirAll(filepath.Join(home, ".aaa-tool", "a", "b", "c", strconv.Itoa(i), "x"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := filepath.Join(home, "src", "shop", ".env")
+	if err := os.MkdirAll(filepath.Dir(env), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(env, []byte("K=v\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	defer func(n int) { walkEntries = n }(walkEntries)
+	walkEntries = 30
+	got, bound := walkHome(home, []string{"**/.env"})
+	if !slices.Contains(got, "src/shop/.env") {
+		t.Errorf("matches = %v, want src/shop/.env (bound %q)", got, bound)
+	}
+	if !strings.Contains(bound, "levels below home") {
+		t.Errorf("bound = %q, want the level reached", bound)
 	}
 }

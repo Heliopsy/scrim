@@ -3,7 +3,7 @@
 package fsview
 
 import (
-	"io/fs"
+	"os"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -40,6 +40,11 @@ var walkSkipNames = map[string]bool{
 var walkSkipHome = map[string]bool{
 	".local/share/containers": true, ".local/share/Trash": true, ".npm": true, ".rustup": true,
 	".cargo/registry": true, "go/pkg": true, "snap": true, ".m2": true, ".var": true,
+	".asdf": true, ".pub-cache": true, ".dartServer": true, ".vscode/extensions": true,
+	".vscode-server": true, ".mozilla": true, ".librewolf": true, ".config/google-chrome": true,
+	".config/chromium": true, ".config/BraveSoftware": true, ".config/Code": true,
+	".local/share/Steam": true, ".local/share/flatpak": true, ".nvm": true, ".pyenv": true,
+	".sdkman": true, ".gem": true, ".cpan": true, ".gradle": true, ".android": true,
 }
 
 // walkClock is the walk's clock and walkEntries its entry bound; tests
@@ -96,54 +101,59 @@ func walkHome(home string, patterns []string) (matches []string, bound string) {
 }
 
 // walkTree walks root as walkHome walks home; homeSkips applies the
-// home-relative skip list.
+// home-relative skip list. The walk is breadth first, one directory level
+// at a time, so a bound cuts off the deepest levels rather than every
+// directory that sorts after a large one: the projects a few levels below
+// home are covered before deep tool and cache trees.
 func walkTree(home string, patterns []string, homeSkips bool) (matches []string, bound string) {
 	deadline := walkClock().Add(WalkMaxTime)
 	entries := 0
-	_ = filepath.WalkDir(home, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if p == home {
-				return filepath.SkipAll
+	level := []string{home}
+	for depth := 1; len(level) > 0; depth++ {
+		var next []string
+		for _, dir := range level {
+			des, err := os.ReadDir(dir)
+			if err != nil {
+				continue // an unreadable directory is not hidden; the agent cannot read it either
 			}
-			return nil // an unreadable entry is not hidden; the agent cannot read it either
-		}
-		if p == home {
-			return nil
-		}
-		entries++
-		if entries > walkEntries {
-			bound = "more than " + strconv.Itoa(walkEntries) + " entries"
-			return filepath.SkipAll
-		}
-		if entries%1024 == 0 && walkClock().After(deadline) {
-			bound = "the walk took longer than " + WalkMaxTime.String()
-			return filepath.SkipAll
-		}
-		rel, err := filepath.Rel(home, p)
-		if err != nil {
-			return nil //nolint:nilerr // outside home: nothing to match
-		}
-		rel = filepath.ToSlash(rel)
-		if d.IsDir() {
-			if walkSkipNames[d.Name()] || homeSkips && walkSkipHome[rel] || strings.Count(rel, "/")+1 > WalkMaxDepth {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
-		for _, pat := range patterns {
-			if matchPath(pat, rel) {
-				if len(matches) >= WalkMaxMatches {
-					bound = "more than " + strconv.Itoa(WalkMaxMatches) + " matching files"
-					return filepath.SkipAll
+			for _, d := range des {
+				entries++
+				if entries > walkEntries {
+					return matches, "more than " + strconv.Itoa(walkEntries) + " entries (walked completely to " +
+						strconv.Itoa(depth-1) + " levels below home)"
 				}
-				matches = append(matches, rel)
-				break
+				if entries%1024 == 0 && walkClock().After(deadline) {
+					return matches, "the walk took longer than " + WalkMaxTime.String() + " (walked completely to " +
+						strconv.Itoa(depth-1) + " levels below home)"
+				}
+				p := filepath.Join(dir, d.Name())
+				rel, err := filepath.Rel(home, p)
+				if err != nil {
+					continue
+				}
+				rel = filepath.ToSlash(rel)
+				if d.IsDir() {
+					if !walkSkipNames[d.Name()] && (!homeSkips || !walkSkipHome[rel]) &&
+						strings.Count(rel, "/")+1 <= WalkMaxDepth {
+						next = append(next, p)
+					}
+					continue
+				}
+				if !d.Type().IsRegular() {
+					continue
+				}
+				for _, pat := range patterns {
+					if matchPath(pat, rel) {
+						if len(matches) >= WalkMaxMatches {
+							return matches, "more than " + strconv.Itoa(WalkMaxMatches) + " matching files"
+						}
+						matches = append(matches, rel)
+						break
+					}
+				}
 			}
 		}
-		return nil
-	})
+		level = next
+	}
 	return matches, bound
 }
