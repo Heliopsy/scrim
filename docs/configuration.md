@@ -565,6 +565,7 @@ is out of date.
 | [`restore.display-mode`](#restoredisplay-mode) | string | `values` | hot |
 | [`run.allow-unredacted-start`](#runallow-unredacted-start) | bool | `false` | hot |
 | [`run.chain`](#runchain) | string | `""` | hot |
+| [`run.environment-placeholders`](#runenvironment-placeholders) | bool | `true` | hot |
 | [`run.fs-view`](#runfs-view) | string | `auto` | hot |
 | [`run.fs-view-allow-readable-own-files`](#runfs-view-allow-readable-own-files) | bool | `false` | hot |
 | [`run.fs-view-hide`](#runfs-view-hide) | list | `[".ssh/id_*","!.ssh/id_*.pub","**/.env","**/.env.*","**/*.env","!**/*.example","!**/*.sample","!**/*.template","!**/*.dist","!**/*.defaults","!**/*.tmpl","!**/*.tpl"]` | hot |
@@ -3402,6 +3403,18 @@ The chained upstream (for example caveman) of the session's provider requests: e
 | Default | `""` |
 | Environment | `SCRIM_RUN_CHAIN` |
 | Flag | none |
+| Reload | hot |
+
+#### `run.environment-placeholders`
+
+Give the agent a placeholder in place of each inherited environment variable whose name says it holds a secret (GITHUB_TOKEN, HCLOUD_TOKEN, ...), with the value rules of run.scan-project: the value is registered for redaction and injected toward the hosts it is bound to, like a project value. Variables scrim run sets or removes itself, SCRIM_* and the provider key variables an agent sends its own key in are left alone. scrim run refuses to start the agent when the values cannot be registered. Off, inherited variables reach the agent as they are. Read when scrim run starts. See docs/run.md.
+
+| | |
+|---|---|
+| Type | bool |
+| Default | `true` |
+| Environment | `SCRIM_RUN_ENVIRONMENT_PLACEHOLDERS` |
+| Flag | `--run-environment-placeholders` |
 | Reload | hot |
 
 #### `run.fs-view`

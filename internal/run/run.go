@@ -102,6 +102,10 @@ type Options struct {
 	// placeholders in place of their values (run.project-overlay; needs
 	// ScanProject and the namespace view).
 	ProjectOverlay bool
+	// EnvironmentPlaceholders gives secret-looking inherited variables a
+	// placeholder and registers their values with the project's
+	// (run.environment-placeholders).
+	EnvironmentPlaceholders bool
 	// ProjectFiles are more project files to scan (run.project-files).
 	ProjectFiles []projectscan.Pattern
 	// FSView configures the session filesystem view; the zero value is
@@ -204,8 +208,16 @@ type Prepared struct {
 	project  *projectscan.Result
 	stopSSH  func()
 	sshUser  *sshuser.Backend
+	// sshStandIns counts the hidden key files the view shows as their
+	// public halves.
+	sshStandIns int
 	// registered are the placeholders and bindings of project's findings.
 	registered []localapi.RegisteredValue
+	// envVars are the inherited variables registered with every
+	// registration (run.environment-placeholders), envApplied set once the
+	// plan gives them their placeholders.
+	envVars    []EnvValue
+	envApplied bool
 	// overlay are the copies of project files, with run.project-overlay.
 	overlay *overlaySet
 	// viewSeen are the covered files as they were when the view was
@@ -326,10 +338,18 @@ func (p *Prepared) build(ctx context.Context, ep Endpoints) error {
 	}
 	p.Plan = plan
 	plan.Warnings = append(plan.Warnings, notes...)
+	if o.EnvironmentPlaceholders {
+		p.envVars = secretEnv(plan, o.environ())
+	}
 	if o.ScanProject {
 		if err := p.scanProject(ctx); err != nil {
 			return err
 		}
+	}
+	if o.dry() || p.client == nil {
+		p.applyEnv(nil, false)
+	} else if err := p.registerEnvironment(ctx); err != nil {
+		return err
 	}
 	if !o.dry() {
 		if err := p.writeFiles(); err != nil {
@@ -342,7 +362,6 @@ func (p *Prepared) build(ctx context.Context, ep Endpoints) error {
 	if err := p.buildView(ctx, ep, dir, scrimPath, rendered); err != nil {
 		return err
 	}
-	p.serveUserSSHKeys()
 	if err := p.buildNetwork(ctx, ep); err != nil {
 		return err
 	}
@@ -491,6 +510,9 @@ func (p *Prepared) buildView(ctx context.Context, ep Endpoints, dir, scrimPath s
 		}
 		p.Plan.Warnings = append(p.Plan.Warnings, "filesystem view: HOME points at a mirror of your home without its credential files ("+why+"); not covered: "+strings.Join(v.Gaps, "; "))
 	}
+	if err := p.serveUserSSHKeys(); err != nil {
+		return err
+	}
 	if o.dry() {
 		return nil
 	}
@@ -617,6 +639,12 @@ func (p *Prepared) Start(ctx context.Context) error {
 			o.say("  %s", k)
 		}
 	}
+	if len(p.Plan.Environment) > 0 {
+		o.say("environment variables shown with placeholders:")
+		for _, e := range p.Plan.Environment {
+			o.say("  %s", e)
+		}
+	}
 	for _, l := range p.Plan.Protections {
 		o.say("%s", l)
 	}
@@ -722,6 +750,18 @@ func (p *Prepared) protections() []string {
 	default:
 		out = append(out, "protections: no project file holds a secret value")
 	}
+	switch n := len(p.Plan.Environment); {
+	case !p.opts.EnvironmentPlaceholders:
+		out = append(out, "protections: environment NOT checked (run.environment-placeholders is off): secret values exported in your shell reach the agent")
+	case n > 0 && p.opts.dry():
+		out = append(out, fmt.Sprintf("protections: %d environment variables would hold placeholders", n))
+	case n > 0:
+		out = append(out, fmt.Sprintf("protections: %d environment variables hold placeholders", n))
+	case len(p.envVars) > 0:
+		out = append(out, fmt.Sprintf("protections: %d secret-looking environment variables NOT replaced: their values are only redacted", len(p.envVars)))
+	default:
+		out = append(out, "protections: no inherited variable holds a secret-looking value")
+	}
 	switch {
 	case v == nil || v.Mode == fsview.ModeOff:
 		out = append(out, "protections: no session view: credential files and other projects' .env files are readable")
@@ -734,7 +774,11 @@ func (p *Prepared) protections() []string {
 				hidden++
 			}
 		}
-		out = append(out, fmt.Sprintf("protections: namespace view, %d paths hidden", hidden))
+		line := fmt.Sprintf("protections: namespace view, %d paths hidden", hidden)
+		if p.sshStandIns > 0 {
+			line += fmt.Sprintf(", %d ssh keys shown as their public half", p.sshStandIns)
+		}
+		out = append(out, line)
 	}
 	if n != nil {
 		switch {

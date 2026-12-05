@@ -127,6 +127,9 @@ type Plan struct {
 	// Overlay lists the project files shown to the agent with placeholders
 	// and, for each key, where its value is injected (names only).
 	Overlay []OverlayFile `json:"overlay,omitempty"`
+	// Environment lists the inherited variables the agent sees as
+	// placeholders and, for each, where its value is injected (names only).
+	Environment []EnvValue `json:"environment,omitempty"`
 	// Protections says which protections the session has and which it does
 	// not, one line each, printed before the agent starts.
 	Protections []string `json:"protections,omitempty"`

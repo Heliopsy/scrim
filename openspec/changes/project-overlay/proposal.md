@@ -39,13 +39,20 @@ other names stay readable too.
 - **Ancestors and absolute patterns.** The working directory and every directory above it are
   checked directly for dotenv files and hide-pattern matches. `run.fs-view-hide` accepts absolute
   patterns, `**` ones walked from their literal prefix under the same bounds.
+- **Secrets in the environment.** Inherited variables whose name looks secret (`GITHUB_TOKEN`,
+  `HCLOUD_TOKEN`), with a value the scan would register, are registered with every registration of
+  the project values (`project://$env#<NAME>`) and reach the agent as placeholders, injected toward
+  their bound hosts. Variables `scrim run` sets or removes, `SCRIM_*` and the provider key variables
+  the agent sends its own key in are left alone. New setting `run.environment-placeholders` (default
+  on).
 - `run.network` keeps its 1.x default (`open`). With the overlay active and the network open,
   `scrim run` warns that services outside the session can read the real files and that
   `run.network: proxy-only` closes this.
 - **BREAKING** With the defaults, overlaid project files are read-only for the agent, programs in
   the session read placeholders (values used in-process stop working there), other projects' and
-  parent directories' `.env` files are hidden, and short secret values are masked. Opt-outs:
-  `run.project-overlay: false`, `run.fs-view-hide`.
+  parent directories' `.env` files are hidden, short secret values are masked, and secret-looking
+  environment variables hold placeholders. Opt-outs: `run.project-overlay: false`,
+  `run.fs-view-hide`, `run.environment-placeholders: false`.
 
 ## Impact
 

@@ -12,14 +12,39 @@ material SHALL enter the session or reach the control plane.
 
 - **WHEN** the namespace view hides `~/.ssh/id_ed25519`, its `.pub` is visible, and the agent runs
   `git push` over SSH with `IdentityFile ~/.ssh/id_ed25519` and `IdentitiesOnly yes`
-- **THEN** `cat ~/.ssh/id_ed25519` fails in the session, the push succeeds, and the audit log has
-  an allowed `ssh.sign` for that key's fingerprint and the session
+- **THEN** `cat ~/.ssh/id_ed25519` in the session shows only the key's public half, the push
+  succeeds, and the audit log has an allowed `ssh.sign` for that key's fingerprint and the session
 
 #### Scenario: SSH commit signing
 
 - **WHEN** the agent runs `git commit -S` with `gpg.format ssh` and `user.signingkey` naming the
   hidden key file or `key::<public key>`
 - **THEN** the commit is signed through scrim's agent and `git verify-commit` accepts it
+
+### Requirement: A served key file shows its public half
+
+Where the session filesystem view can replace a file, each hidden private key file whose key the
+session ssh-agent serves SHALL be shown read-only as one authorized_keys line built from the parsed
+public key, with no private key material. Every other hidden file SHALL stay hidden.
+
+#### Scenario: ssh -i names a hidden key without a .pub
+
+- **WHEN** the namespace view hides `~/.ssh/id_work`, which has no `.pub` beside it, scrim's agent
+  serves six other hidden keys too, and the agent runs `ssh -i ~/.ssh/id_work host true` against a
+  server allowing six authentication attempts
+- **THEN** ssh offers the agent's `id_work` key first and logs in, and reading `~/.ssh/id_work` in
+  the session gives its public key line, which cannot be written
+
+#### Scenario: A view that cannot replace a file
+
+- **WHEN** the session runs in the macOS Seatbelt view, which can deny a file but not replace it
+- **THEN** every hidden key file stays hidden there
+
+#### Scenario: A hidden file scrim cannot serve
+
+- **WHEN** a hidden file under `~/.ssh` looks like a private key but does not parse, or is a legacy
+  encrypted PEM key without a readable `.pub`
+- **THEN** it stays hidden (reading it fails in the session) and `scrim run` names it at start
 
 ### Requirement: Encrypted user keys go through the user's agent
 

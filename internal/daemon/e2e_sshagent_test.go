@@ -48,7 +48,7 @@ type gitServer struct {
 	hostKey          ssh.PublicKey
 }
 
-func startGitServer(t *testing.T, authorized ssh.PublicKey) *gitServer {
+func startGitServer(t *testing.T, authorized ...ssh.PublicKey) *gitServer {
 	t.Helper()
 	if os.Getenv("SCRIM_TEST_PODMAN") == "0" {
 		t.Skip("SCRIM_TEST_PODMAN=0")
@@ -83,7 +83,7 @@ chown -R git:git /home/git/.ssh /srv/repo.git
 exec /usr/sbin/sshd -D -e -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no
 `
 	out, err := testpodman.Command("run", "-d", "--rm", "--name", g.name, "--memory", "256m",
-		"-p", "127.0.0.1::22", "-e", "AUTHORIZED_KEY="+strings.TrimSpace(string(ssh.MarshalAuthorizedKey(authorized))),
+		"-p", "127.0.0.1::22", "-e", "AUTHORIZED_KEY="+authorizedKeys(authorized),
 		image, "sh", "-c", script).CombinedOutput()
 	if err != nil {
 		skip("podman run %s: %v: %s", image, err, strings.TrimSpace(string(out)))
@@ -380,4 +380,14 @@ func queryAudit(ctx context.Context, d *Daemon) ([]audit.Entry, error) {
 		return err
 	})
 	return out, err
+}
+
+// authorizedKeys is the authorized_keys content for keys, without the last
+// newline.
+func authorizedKeys(keys []ssh.PublicKey) string {
+	var b strings.Builder
+	for _, k := range keys {
+		b.Write(ssh.MarshalAuthorizedKey(k))
+	}
+	return strings.TrimSpace(b.String())
 }

@@ -67,6 +67,12 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   over another protocol (a database password) stays a placeholder and does not work; a value with
   no catalog entry and no inferred host is refused everywhere. `scrim run` lists each value's
   hosts, or "unbound", before the agent starts ([run.md](run.md#injection-toward-bound-hosts)).
+- **Secrets in the environment under other names.** `scrim run` gives the agent placeholders only
+  for inherited variables whose name says they hold a secret (`GITHUB_TOKEN`, `DB_PASSWORD`); a
+  token in `MY_GH` or `STRIPE` reaches the agent as it is. The provider key variables an agent sends
+  its own key in are passed through unless `proxy.credentials.<kind>` holds that key. A value such a
+  placeholder stands for that a program uses itself (a database password, a signing key) does not
+  work in the session ([run.md](run.md#secrets-in-the-environment)).
 - **An agent that can ptrace `scrim run`.** Registering project values is refused to every process
   but the `scrim run` that started the session. Without the namespace view and with
   `kernel.yama.ptrace_scope=0`, an agent of the same user can attach to `scrim run` and act as it,
@@ -373,8 +379,9 @@ These pages list their own limits in more detail:
   hook cannot start or times out, even with `--fail-closed`.
 - [ssh-agent.md](ssh-agent.md#limitations): `IdentityAgent` in `~/.ssh/config`, RSA and ECDSA keys
   that cannot be wiped, encrypted and security keys (your own work only through your own agent),
-  key files created after the session started, and `IdentitiesOnly` without a `.pub` next to a
-  hidden key.
+  key files created after the session started, and, on macOS with the Seatbelt view, `ssh -i` or
+  `IdentitiesOnly` without a `.pub` next to a hidden key (Seatbelt cannot show the key's public half
+  in place of the file, as the namespace view and the home mirror do).
 - The store guides, each under "Limitations": for example [openbao.md](stores/openbao.md#limitations),
   [infisical.md](stores/infisical.md#limitations), [gcp.md](stores/gcp.md#limitations),
   [doppler.md](stores/doppler.md#limitations) and [local.md](stores/local.md#limitations).
