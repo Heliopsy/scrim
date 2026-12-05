@@ -323,6 +323,11 @@ jobs:
       # home mirror fallback and its gaps, and scrim run uses the mirror.
       - name: Filesystem view fallback
         run: go test -count=1 -run 'TestStatusRunFSView|TestFSViewHomeMirror|TestFSViewNamespaceRequiredRefuses|TestGapsAndProbe|TestHomeMirror' ./internal/cli/ ./internal/run/ ./internal/fsview/
+      # The Seatbelt view (docs/run.md): scrim run starts a test agent under
+      # sandbox-exec with the generated profile, and the agent tries every
+      # way to the hidden files, the admin socket and the agent API it knows.
+      - name: Seatbelt view
+        run: go test -count=1 -v -run 'TestFSViewSeatbelt|TestSeatbelt|TestGlobRegex|TestBuildSeatbelt' ./internal/run/ ./internal/fsview/
       # The keyring source's Keychain backend against a throwaway keychain
       # file (never the login keychain), with the conformance suite.
       - name: Keychain source

@@ -19,19 +19,20 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   or the daemon `scrim run` starts) keeps its secrets in files that user can read: the targets of
   `file:` references (a Vaultwarden `unlock:` master password, client secrets, tokens), its CA and
   placeholder keys, its state database. `scrim run` hides them from the session
-  ([run.md](run.md#scrims-own-files)), but only in the namespace view; the home mirror hides them
-  only from tools that go through `HOME`, and an agent started outside `scrim run`, or any other
-  process of that user, reads them. `scrim doctor` warns about them (`own-files`). Run scrim as its
-  own user: `sudo scrim install --system --agent-user $USER` ([service.md](service.md)), or give
-  secrets as systemd credentials (`cred:`).
+  ([run.md](run.md#scrims-own-files)), but only in the namespace view (Linux) and the Seatbelt view
+  (macOS); the home mirror hides them only from tools that go through `HOME`, and an agent started
+  outside `scrim run`, or any other process of that user, reads them. `scrim doctor` warns about
+  them (`own-files`). Run scrim as its own user: `sudo scrim install --system --agent-user $USER`
+  ([service.md](service.md)), or give secrets as systemd credentials (`cred:`).
 - **Brokered MCP servers that run as the agent's user.** A server under `mcp.servers` with `as:
   scrim`, with scrim running as the agent's user, holds its secrets in its environment, which
   `/proc/<pid>/environ` shows to processes of that user in the same user namespace. The namespace
   view and `run.network: proxy-only` put the session in a user namespace of its own, where the
   kernel refuses the read; with the home mirror or `run.fs-view: off` the session can read it, and
-  `scrim run` warns. There is no PID namespace: the session sees the server's process and can signal
-  it. Its arguments are in `/proc/<pid>/cmdline`, which every user can read, so keep secrets in
-  `env`. Set `as: exec-user` with `exec.user` to run servers as another user
+  `scrim run` warns. The Seatbelt view (macOS) does not separate processes either: `ps eww` shows
+  the server's environment to the session. There is no PID namespace: the session sees the
+  server's process and can signal it. Its arguments are in `/proc/<pid>/cmdline`, which every user
+  can read, so keep secrets in `env`. Set `as: exec-user` with `exec.user` to run servers as another user
   ([agent-tools.md](agent-tools.md#who-can-read-the-servers-environment)).
 - **What a brokered MCP server does with its secrets.** scrim starts the configured command with the
   configured arguments only, but the program itself runs with the values: one that sends them where
@@ -155,7 +156,9 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   traffic. [interception.md](interception.md) has the table.
 - **`run.network: proxy-only` is off by default, Linux only, and masks Unix sockets by list.** The
   default `open` keeps the gap above. `proxy-only` needs unprivileged user namespaces and is not
-  available on macOS or Windows. Inside it, the well-known sockets of programs that would act
+  available on macOS or Windows. The macOS Seatbelt view hides files, not the network: a Seatbelt
+  rule set that only lets scrim's listeners through would still leave name resolution and XPC
+  services reachable ([run.md](run.md#agent-network)). Inside it, the well-known sockets of programs that would act
   outside the session are masked (buses, name resolvers, displays, container engines, tmux and
   screen, editor servers, ssh and gpg agents, ssh `ControlMaster` sockets under `~/.ssh`), but a
   socket at a path not on the list, or one created after the session starts, is still reachable.
@@ -408,6 +411,19 @@ These pages list their own limits in more detail:
   until the command runs again for it, and a profile on a path your user can write (`~/.local/bin`)
   lets anything that replaces the binary there create user namespaces. No deb or rpm package
   installs the profile, since the release ships none.
+- **The macOS session view is a Seatbelt profile, not a mount.** `scrim run` hides files from the
+  agent with `sandbox-exec` ([run.md](run.md#seatbelt-view-macos)). Seatbelt cannot show another file
+  at a path, so a credential file a tool profile replaces with placeholders is hidden instead, and a
+  tool that reads it at its fixed path, ignoring the profile's variable, fails rather than reading
+  placeholders; project files a hide pattern matches are unreadable rather than shown with
+  placeholders. Apple marks `sandbox-exec` deprecated; where it is missing or cannot apply a profile
+  (inside another Seatbelt sandbox), `scrim run` falls back to the home mirror with a warning, and
+  hidden files are then readable by their absolute paths.
+  Seatbelt does not nest, so an agent cannot use its own Seatbelt sandbox (Codex's `--sandbox`,
+  Claude Code's sandbox mode) inside the session: run Codex with `--sandbox danger-full-access`
+  and Claude Code with its sandbox off, or set `run.fs-view: home` and give up the protection of
+  absolute paths ([run.md](run.md#seatbelt-view-macos)).
+
 - **The macOS binaries are not notarised.** The release workflow signs and notarises them only
   when Apple's signing credentials are set as repository secrets, and they are not set yet
   ([install.md](install.md#for-maintainers-macos-signing-and-notarisation)). The release notes say

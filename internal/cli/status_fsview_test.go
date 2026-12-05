@@ -17,7 +17,7 @@ import (
 
 // TestStatusRunFSViewOnThisHost is task 10a.8's check, run on macOS in CI:
 // status names the filesystem view scrim run gives sessions here, and on
-// macOS that is the home mirror fallback with its gaps.
+// macOS that is the Seatbelt view with its gaps.
 func TestStatusRunFSViewOnThisHost(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows has no session filesystem view; internal/fsview tests what it reports there")
@@ -37,8 +37,8 @@ func TestStatusRunFSViewOnThisHost(t *testing.T) {
 	t.Logf("run filesystem view here: %+v", *v)
 	switch {
 	case runtime.GOOS == "darwin":
-		if v.Mode != fsview.ModeHome || !strings.Contains(v.Fallback, "darwin") || len(v.Gaps) == 0 {
-			t.Fatalf("macOS view = %+v, want the home mirror fallback with gaps", *v)
+		if v.Mode != fsview.ModeSeatbelt || v.Fallback != "" || len(v.Gaps) == 0 {
+			t.Fatalf("macOS view = %+v, want the Seatbelt view with gaps", *v)
 		}
 	case v.Mode == fsview.ModeNamespace:
 	case v.Mode == fsview.ModeHome && v.Fallback != "" && len(v.Gaps) > 0:

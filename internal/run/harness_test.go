@@ -76,6 +76,8 @@ func testAgent(mode string) int {
 		return 0
 	case "fsview":
 		return agentFSView()
+	case "seatbelt":
+		return agentSeatbelt()
 	case "net":
 		return agentNet()
 	case "dial":

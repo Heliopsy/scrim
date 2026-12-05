@@ -55,6 +55,7 @@ func TestResolve(t *testing.T) {
 		{ModeAuto, false, ModeHome, true, false},
 		{ModeNamespace, true, ModeNamespace, false, false},
 		{ModeNamespace, false, "", false, true},
+		{ModeSeatbelt, false, "", false, true},
 		{"bogus", true, "", false, true},
 	} {
 		mode, fb, err := Resolve(c.req, Availability{Namespace: c.ns, Reason: "r"})

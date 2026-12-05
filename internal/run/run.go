@@ -139,6 +139,9 @@ type FSViewOptions struct {
 	// of scrim's own files its user can read
 	// (run.fs-view-allow-readable-own-files, weakening).
 	AllowReadableOwn bool
+	// ControlSockets and ControlFiles are scrim's admin socket and daemon
+	// info file: the Seatbelt view (macOS) denies them to the session.
+	ControlSockets, ControlFiles []string
 }
 
 func (f FSViewOptions) helper() string {
@@ -480,6 +483,9 @@ func (p *Prepared) buildView(ctx context.Context, ep Endpoints, dir, scrimPath s
 	for _, x := range v.Exposed {
 		p.Plan.Warnings = append(p.Plan.Warnings, "filesystem view: NOT hidden ("+fsview.AllowReadableOwn.Name()+" is set): "+x)
 	}
+	if err := p.seatbeltView(ctx, rendered); err != nil {
+		return err
+	}
 	if !v.Active() {
 		return nil
 	}
@@ -667,6 +673,9 @@ func (p *Prepared) Start(ctx context.Context) error {
 	started := func() error { return nil }
 	var keeper *fsview.Launch
 	v := p.Plan.FSView
+	if !p.Unprotected && v != nil && v.Mode == fsview.ModeSeatbelt {
+		wrapSeatbelt(cmd, v)
+	}
 	view := !p.Unprotected && v.Active() && v.Mode == fsview.ModeNamespace
 	netPlan := p.Plan.Network
 	if p.Unprotected || !netPlan.ProxyOnly() {

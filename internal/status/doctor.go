@@ -161,7 +161,13 @@ func ReportChecks(r Report) []Check {
 			if v.Fix != "" {
 				fix = v.Fix + "; or accept the gaps listed in `scrim status`"
 			}
+			if runtime.GOOS == "darwin" {
+				fix = "run scrim run outside another Seatbelt sandbox, where /usr/bin/sandbox-exec works, or accept the gaps listed in `scrim status`"
+			}
 			switch {
+			case v.Mode == RunViewRefused && v.Requested == "seatbelt":
+				return []Finding{{Outcome: Fail, Message: "run.fs-view is seatbelt, but this host cannot apply a Seatbelt profile: " + v.Fallback,
+					Fix: fix + "; or set run.fs-view: auto to fall back to the home mirror"}}
 			case v.Mode == RunViewRefused:
 				return []Finding{{Outcome: Fail, Message: "run.fs-view is namespace, but this host has no unprivileged user namespaces: " + v.Fallback,
 					Fix: fix + "; or set run.fs-view: auto to fall back to the home mirror"}}

@@ -271,11 +271,13 @@ Every command accepts these.
                                                             starts. See docs/run.md. (default true)
       --run-fs-view string                                  Session filesystem view for credential files at fixed
                                                             home paths and scrim's own secret files: auto (a user
-                                                            and mount namespace where the host allows it, the home
-                                                            mirror elsewhere), namespace (refuse to start the
-                                                            agent without one), home (HOME points at a mirror of
-                                                            the home directory without the real credential files)
-                                                            or off. See docs/run.md. (default "auto")
+                                                            and mount namespace where the host allows it, a
+                                                            Seatbelt profile on macOS, the home mirror elsewhere),
+                                                            namespace (refuse to start the agent without one),
+                                                            seatbelt (macOS: refuse to start the agent without
+                                                            sandbox-exec), home (HOME points at a mirror of the
+                                                            home directory without the real credential files) or
+                                                            off. See docs/run.md. (default "auto")
       --run-fs-view-allow-readable-own-files[=true|false]   Start scrim run sessions even when the filesystem view
                                                             cannot hide some of scrim's own secret files (file:
                                                             reference targets, config files, key and state

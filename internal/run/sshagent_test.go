@@ -207,6 +207,12 @@ func TestStandInSSHKeys(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(home, ".ssh/id_plain")); !bytes.Equal(b, privPEM) {
 		t.Error("the real key file changed")
 	}
+
+	// The Seatbelt view cannot replace a file: the key stays denied.
+	sb := &fsview.Plan{Mode: fsview.ModeSeatbelt, Entries: []fsview.Entry{entry(".ssh/id_plain", false)}}
+	if n, err := standInSSHKeys(sb, filepath.Join(t.TempDir(), "sb"), files[:1]); err != nil || n != 0 || !sb.Entries[0].Hidden() {
+		t.Errorf("seatbelt: standInSSHKeys = %d, %v, entry %+v", n, err, sb.Entries[0])
+	}
 }
 
 // TestPrepareSSHKeyStandInHomeMirror: in the home mirror the hidden key's

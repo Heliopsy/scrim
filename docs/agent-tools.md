@@ -613,8 +613,10 @@ the same user in the same user namespace.
 
 - With the [namespace view](run.md#namespace-view-linux) or `run.network: proxy-only` the session
   runs in a user namespace of its own, and the kernel refuses that read even for the same user.
-- With the [home mirror](run.md#home-mirror-fallback) or `run.fs-view: off`, and scrim running as
-  the agent's user, the session can read it. `scrim run` warns about each such server.
+- With the [home mirror](run.md#home-mirror-fallback), the [Seatbelt view](run.md#seatbelt-view-macos)
+  (macOS, where `ps eww` shows another process's environment) or `run.fs-view: off`, and scrim
+  running as the agent's user, the session can read it. `scrim run` warns about each such server.
+  The bridge itself only needs the agent API socket, which every view leaves reachable.
 - With `as: exec-user` and `exec.user` set, the server runs as another user, and the agent's user
   cannot read it whatever the view.
 

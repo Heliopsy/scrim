@@ -173,7 +173,7 @@ func runViewStatus(ctx context.Context, cfg *config.Config) *status.RunView {
 	req := fsview.Setting.Get(cfg)
 	v := &status.RunView{Requested: req}
 	var avail fsview.Availability
-	if req == fsview.ModeAuto || req == fsview.ModeNamespace {
+	if req == fsview.ModeAuto || req == fsview.ModeNamespace || req == fsview.ModeSeatbelt {
 		avail = runViewProbe(ctx)
 	}
 	mode, fallback, err := fsview.Resolve(req, avail)

@@ -100,8 +100,10 @@ const sshPublicDir = "fsview/ssh-public"
 // (sshuser.StandIn), written to dir. scrim's own files stay hidden, as does
 // every hidden file that is not among files (not a key, or a key scrim
 // cannot learn the public half of). It returns how many entries it turned.
+// The Seatbelt view cannot show a file in place of another, so there every
+// key file stays denied.
 func standInSSHKeys(v *fsview.Plan, dir string, files []sshuser.File) (int, error) {
-	if v == nil || len(files) == 0 {
+	if v == nil || len(files) == 0 || v.Mode == fsview.ModeSeatbelt {
 		return 0, nil
 	}
 	byPath := make(map[string]sshuser.File, len(files))

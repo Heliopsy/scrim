@@ -86,6 +86,7 @@ func (Commands) Run(e *Env) *cobra.Command {
 			if o.Chain, err = runChain(agentrun.Chain.Get(cfg), chain, noChain); err != nil {
 				return &ExitCodeError{Code: ExitRunRefused, Err: err}
 			}
+			o.FSView.ControlSockets, o.FSView.ControlFiles = runControlPaths(cfg)
 			if log, err := obs.LoggerFromConfig(e.Stderr, cfg, nil); err == nil {
 				o.Log = obs.WithComponent(log, "run")
 			}
@@ -246,6 +247,8 @@ func writeView(w io.Writer, v *fsview.Plan) {
 		head += " (fallback: " + v.Fallback + ")"
 	case v.Mode == fsview.ModeNamespace:
 		head += " (user and mount namespace)"
+	case v.Mode == fsview.ModeSeatbelt:
+		head += " (sandbox-exec profile)"
 	}
 	_, _ = fmt.Fprintf(w, "\nfilesystem view: %s\n", head)
 	if v.Mode != fsview.ModeOff && len(v.Entries) == 0 {

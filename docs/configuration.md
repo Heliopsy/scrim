@@ -3508,7 +3508,7 @@ Give the agent a placeholder in place of each inherited environment variable who
 
 #### `run.fs-view`
 
-Session filesystem view for credential files at fixed home paths and scrim's own secret files: auto (a user and mount namespace where the host allows it, the home mirror elsewhere), namespace (refuse to start the agent without one), home (HOME points at a mirror of the home directory without the real credential files) or off. See docs/run.md.
+Session filesystem view for credential files at fixed home paths and scrim's own secret files: auto (a user and mount namespace where the host allows it, a Seatbelt profile on macOS, the home mirror elsewhere), namespace (refuse to start the agent without one), seatbelt (macOS: refuse to start the agent without sandbox-exec), home (HOME points at a mirror of the home directory without the real credential files) or off. See docs/run.md.
 
 | | |
 |---|---|
@@ -3517,7 +3517,7 @@ Session filesystem view for credential files at fixed home paths and scrim's own
 | Environment | `SCRIM_RUN_FS_VIEW` |
 | Flag | `--run-fs-view` |
 | Reload | hot |
-| Values | `auto`, `namespace`, `home`, `off` |
+| Values | `auto`, `namespace`, `seatbelt`, `home`, `off` |
 
 #### `run.fs-view-allow-readable-own-files`
 

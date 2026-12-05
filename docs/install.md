@@ -14,7 +14,9 @@ published on its own as `scrim-dataplane`, for Kubernetes sidecars.
 | Windows arm64 | `scrim_<version>_windows_arm64.tar.gz` |
 
 The Linux binaries are statically linked and need nothing from the host but the kernel. The macOS
-binaries need only the base system. The Windows binaries (`scrim.exe`) need Windows 10 version 1809
+binaries need only the base system; `scrim run` uses `/usr/bin/sandbox-exec`, which every current
+macOS ships, to hide files from the agent ([run.md](run.md#seatbelt-view-macos)), and says so when
+it is missing. The Windows binaries (`scrim.exe`) need Windows 10 version 1809
 or Windows Server 2019 or later (for Unix sockets) and nothing else: the C runtime is linked in.
 Windows supports less than Linux and macOS; see [Windows](#windows) below.
 `scrim-dataplane_<version>_<os>_<arch>.tar.gz` holds the data plane alone for the same six
