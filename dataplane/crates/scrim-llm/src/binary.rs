@@ -1309,11 +1309,12 @@ fn stream_end(
     let k = memmem::find(b.get(start..).unwrap_or_default(), b"endstream")
         .ok_or(corrupt("pdf stream end"))?
         + start;
+    // One end-of-line byte before `endstream` is dropped, never two: data
+    // whose last byte is CR before an LF would lose a byte of the stream. A
+    // CR left over from a CRLF is harmless: every filter stops at its own end
+    // or skips whitespace, and unfiltered text gains a line break.
     let mut end = k;
-    if end > start && b.get(end - 1) == Some(&b'\n') {
-        end -= 1;
-    }
-    if end > start && b.get(end - 1) == Some(&b'\r') {
+    if end > start && matches!(b.get(end - 1), Some(&b'\n' | &b'\r')) {
         end -= 1;
     }
     Ok((end, k + 9))
@@ -2913,6 +2914,26 @@ mod tests {
             assert!(s.contains(len));
             assert_eq!(found(&p, &v), ["pdf text"], "{len}");
         }
+    }
+
+    /// A wrong /Length makes the scan find the data's end by `endstream`; a
+    /// compressed stream whose last byte is CR, before an LF line end, keeps
+    /// that byte. The test value is fixed so the zlib checksum ends in CR.
+    #[test]
+    fn pdf_stream_ending_in_cr_keeps_its_last_byte() {
+        let (v, data) = (0u32..100_000)
+            .map(|i| format!("zq-test-value-{i:016x}"))
+            .map(|v| {
+                let d = zlib(&content(&v, 4));
+                (v, d)
+            })
+            .find(|(_, d)| d.last() == Some(&b'\r'))
+            .unwrap();
+        let good = pdf(&[("/Filter /FlateDecode", Some(&data))], "");
+        let wrong = format!("/Length {}", data.len());
+        let at = memmem::find(&good, wrong.as_bytes()).unwrap();
+        let p = [&good[..at], b"/Length 3", &good[at + wrong.len()..]].concat();
+        assert_eq!(found(&p, &v), ["pdf text"]);
     }
 
     #[test]
