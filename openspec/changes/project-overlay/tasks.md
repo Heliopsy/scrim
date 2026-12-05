@@ -25,6 +25,7 @@
 - [x] 4.3 protections lines (the open-network warning with the overlay); overlay listing; `run.network` keeps `open`
 - [x] 4.4 `TestProjectOverlayNamespace` (placeholders, read-only, replaced file, sibling, parent and unparsed files hidden, the warning)
 - [x] 4.5 `run.project-files` with `all-keys:`; unparsable files hidden, also mid-session
+- [x] 4.6 `run.environment-placeholders`: secret-looking inherited variables registered with every registration and given placeholders; `TestSecretEnvSelects`, `TestRunGivesSecretEnvironmentPlaceholders`, `TestRescanKeepsEnvironmentValues`, `TestRunRefusesWhenEnvironmentValuesCannotBeRegistered`, `TestRunEnvironmentPlaceholdersOff`, `TestPrintEnvShowsEnvironmentPlaceholders`, `TestSecretValue`
 
 ## 5. End to end
 
@@ -32,4 +33,4 @@
 
 ## 6. Docs
 
-- [x] 6.1 run.md (Secrets in project files, Filesystem view, Agent network, walkthrough), limitations.md, configuration.md (generated)
+- [x] 6.1 run.md (Secrets in project files, Secrets in the environment, Filesystem view, Agent network, walkthrough), limitations.md, configuration.md (generated)

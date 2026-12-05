@@ -296,3 +296,54 @@ to `scrim project move`. A value that only resembles that form SHALL still be fo
 
 - **WHEN** a `.env` holds `API_TOKEN=ENC[<plain text>]` that is not sops ciphertext
 - **THEN** the value is found
+
+### Requirement: Secrets in the environment
+
+With `run.environment-placeholders` on (the default), `scrim run` SHALL register the value of each
+inherited variable whose name says it holds a secret and whose value the project scan would register
+under such a key, bind it as a project value with the host inferred from its name as a hint, and give
+the agent the placeholder scrim returns in place of the value. Every registration of the session's
+values SHALL include them. If they cannot be registered, `scrim run` SHALL NOT start the agent.
+
+#### Scenario: GITHUB_TOKEN exported in the shell
+
+- **WHEN** the user's shell exports `GITHUB_TOKEN` and runs `scrim run`
+- **THEN** the agent's `GITHUB_TOKEN` holds a placeholder, the value is redacted from the session's
+  requests and injected toward `api.github.com`, and `scrim run` prints `GITHUB_TOKEN` with that host
+
+#### Scenario: Rescan keeps environment values
+
+- **WHEN** a project file changes while the agent runs and its values are registered again
+- **THEN** the new registration still holds the environment values
+
+#### Scenario: Not a project
+
+- **WHEN** `scrim run` starts in the home directory, which is not scanned
+- **THEN** the environment values are still registered and replaced
+
+#### Scenario: Registration of environment values fails
+
+- **WHEN** the environment values cannot be added to the redaction set
+- **THEN** `scrim run` refuses to start the agent and names `run.environment-placeholders`
+
+#### Scenario: Turned off
+
+- **WHEN** `run.environment-placeholders` is false
+- **THEN** inherited variables reach the agent unchanged and nothing is registered for them
+
+### Requirement: Environment variables left as they are
+
+`scrim run` SHALL leave the variables it sets or removes itself, `SCRIM_*` variables and the provider
+key variables an agent sends its own key in as they are. It SHALL list each replaced variable with
+its hosts or "unbound" before the agent starts, and SHALL never print or log a value.
+
+#### Scenario: Agent's own LLM key unchanged
+
+- **WHEN** the environment holds `ANTHROPIC_API_KEY` and scrim holds no `anthropic-api-key`
+  credential
+- **THEN** the agent gets `ANTHROPIC_API_KEY` unchanged and keeps working with its own key
+
+#### Scenario: Short or non-secret values
+
+- **WHEN** a variable named like a secret holds fewer than 8 characters, a path or a boolean
+- **THEN** it reaches the agent unchanged and is not registered

@@ -33,6 +33,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
@@ -69,14 +70,15 @@ type File struct {
 }
 
 // Discover returns the private key files among the view's hidden entries
-// under a home directory's .ssh. Each is read once, outside the session, to
-// learn its public key; the parsed key is wiped at once. Notes say which
-// hidden files under .ssh are not used, and why.
+// under a home directory's .ssh, one per entry: two files holding the same
+// key are both returned (the backend offers the key once). Each is read
+// once, outside the session, to learn its public key; the parsed key is
+// wiped at once. Notes say which hidden files under .ssh are not used, and
+// why.
 func Discover(view *fsview.Plan) (files []File, notes []string) {
 	if view == nil {
 		return nil, nil
 	}
-	seen := map[string]bool{}
 	for _, e := range view.Entries {
 		if !e.Hidden() || e.Dir || !strings.HasPrefix(e.Home, ".ssh/") {
 			continue
@@ -85,16 +87,42 @@ func Discover(view *fsview.Plan) (files []File, notes []string) {
 		if note != "" {
 			notes = append(notes, note)
 		}
-		if !ok {
-			continue
-		}
-		if k := string(f.Pub.Marshal()); !seen[k] {
-			seen[k] = true
+		if ok {
 			files = append(files, f)
 		}
 	}
 	return files, notes
 }
+
+// StandIn is what the session sees in place of a hidden key file: its
+// public key as an authorized_keys line (`<type> <base64> <name>`), built
+// from the parsed public key, never from the file's bytes. ssh -i and
+// IdentityFile read it as the key's public half and so pick the matching
+// key from scrim's ssh-agent.
+func StandIn(f File) []byte {
+	line := bytes.TrimSuffix(ssh.MarshalAuthorizedKey(f.Pub), []byte("\n"))
+	if validComment(f.Name) {
+		line = append(append(line, ' '), f.Name...)
+	}
+	return append(line, '\n')
+}
+
+// validComment reports whether name can be the comment of an
+// authorized_keys line: printable, on one line, not empty.
+func validComment(name string) bool {
+	if name == "" || len(name) > maxCommentLen || !utf8.ValidString(name) {
+		return false
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// maxCommentLen bounds the comment of a stand-in line.
+const maxCommentLen = 1024
 
 // readFile learns the public key of one private key file. A file that is
 // not a private key (a known_hosts, a config the user chose to hide) is

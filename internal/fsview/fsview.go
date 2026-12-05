@@ -156,8 +156,8 @@ type Entry struct {
 	Origin string `json:"origin"`
 	// Own is set for one of scrim's own files, hidden wherever it is.
 	Own bool `json:"own,omitempty"`
-	// ReadOnly mounts a replacement read-only (project file overlays). A
-	// hidden path is always read-only.
+	// ReadOnly mounts a replacement read-only (project file overlays, the
+	// public halves of hidden ssh keys). A hidden path is always read-only.
 	ReadOnly bool `json:"read_only,omitempty"`
 }
 
@@ -170,6 +170,10 @@ const (
 	AncestorOrigin = "working directory or above"
 	// UnparsedOrigin names a project file the scan could not parse.
 	UnparsedOrigin = "project file, not parsed"
+	// SSHPublicOrigin names a hidden private key file shown as its public
+	// key: scrim's ssh-agent serves the key, and ssh -i reads the public
+	// half to pick it.
+	SSHPublicOrigin = "ssh key, public half"
 )
 
 // Overlay is a project file shown with placeholders: Source, a copy in the

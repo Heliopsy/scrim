@@ -13,6 +13,7 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -34,7 +35,16 @@ export GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
 export GIT_AUTHOR_NAME=e2e GIT_AUTHOR_EMAIL=e2e@scrim.test GIT_COMMITTER_NAME=e2e GIT_COMMITTER_EMAIL=e2e@scrim.test
 SSHOPTS="-F $HOME/.ssh/config -o BatchMode=yes"
 export GIT_SSH_COMMAND="ssh $SSHOPTS"
-if cat ~/.ssh/id_test >/dev/null 2>&1; then echo "RESULT cat=readable"; else echo "RESULT cat=denied"; fi
+# A hidden key scrim's agent serves reads as its public half.
+if ! cat ~/.ssh/id_test >/dev/null 2>&1; then echo "RESULT cat=denied"
+elif grep -q PRIVATE ~/.ssh/id_test; then echo "RESULT cat=private"
+elif ssh-keygen -l -f ~/.ssh/id_test >/dev/null 2>&1; then echo "RESULT cat=public"
+else echo "RESULT cat=other"; fi
+# id_nopub has no .pub and six more agent keys come before it: without its
+# public half ssh offers them all and the server disconnects after
+# MaxAuthTries (6).
+if ssh $SSHOPTS -o LogLevel=VERBOSE -i ~/.ssh/id_nopub nopub true </dev/null 2>&1 |
+	grep -q 'Authenticated to .* using "publickey"'; then echo "RESULT ssh-nopub=0"; else echo "RESULT ssh-nopub=1"; fi
 # git-shell refuses the command; the login before it is what counts.
 if ssh $SSHOPTS -o LogLevel=VERBOSE -o IdentitiesOnly=yes -i ~/.ssh/id_test gitserver true </dev/null 2>&1 |
 	grep -q 'Authenticated to .* using "publickey"'; then echo "RESULT ssh=0"; else echo "RESULT ssh=1"; fi
@@ -55,12 +65,14 @@ echo "RESULT push=$?"
 `
 
 // TestSSHUserKeysInSession is the session check for the user's own keys:
-// under scrim run with the namespace view, ~/.ssh/id_test cannot be read,
-// yet ssh with IdentitiesOnly and that IdentityFile logs in to a throwaway
-// sshd in rootless podman, git clones and pushes over SSH, and commits
-// signed with the key file and with key:: verify. scrim's ssh-agent serves
-// the hidden key: the launcher signs, the daemon decides and audits each
-// signature, and the key reaches no output, log or audit entry.
+// under scrim run with the namespace view, ~/.ssh/id_test reads as its
+// public half only, yet ssh with IdentitiesOnly and that IdentityFile logs
+// in to a throwaway sshd in rootless podman, git clones and pushes over
+// SSH, and commits signed with the key file and with key:: verify. ssh -i
+// names a hidden key without a .pub behind six other agent keys and still
+// logs in first try. scrim's ssh-agent serves the hidden keys: the launcher
+// signs, the daemon decides and audits each signature, and no private key
+// reaches the session's output, a log or an audit entry.
 func TestSSHUserKeysInSession(t *testing.T) {
 	if a := fsview.Probe(context.Background(), selfExe(t)); !a.Namespace {
 		if os.Getenv("SCRIM_TEST_REQUIRE_USERNS") == "1" {
@@ -82,7 +94,26 @@ func TestSSHUserKeysInSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	pubLine := ssh.MarshalAuthorizedKey(signer.PublicKey())
-	srv := startGitServer(t, signer.PublicKey())
+	// id_nopub: authorized, no .pub beside it; id_extra*: not authorized,
+	// no .pub, listed by the agent before id_nopub.
+	newPEM := func() ([]byte, ssh.PublicKey) {
+		_, k, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := ssh.MarshalPrivateKey(k, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pub, err := ssh.NewPublicKey(k.Public())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pem.EncodeToMemory(b), pub
+	}
+	nopubPEM, nopub := newPEM()
+	privates := [][]byte{keyPEM, nopubPEM}
+	srv := startGitServer(t, signer.PublicKey(), nopub)
 
 	// The user's home: the key pair, an ssh config naming the key with
 	// IdentitiesOnly, known_hosts and allowed signers.
@@ -97,7 +128,15 @@ func TestSSHUserKeysInSession(t *testing.T) {
 		// HOME, so the test's config names the files by absolute path.
 		"config": []byte("Host gitserver\n  HostName 127.0.0.1\n  Port " + srv.port + "\n  User git\n" +
 			"  IdentityFile " + filepath.Join(sshDir, "id_test") + "\n  IdentitiesOnly yes\n" +
+			"  UserKnownHostsFile " + known + "\n  StrictHostKeyChecking yes\n" +
+			"Host nopub\n  HostName 127.0.0.1\n  Port " + srv.port + "\n  User git\n" +
 			"  UserKnownHostsFile " + known + "\n  StrictHostKeyChecking yes\n"),
+	}
+	files["id_nopub"] = nopubPEM
+	for i := range 6 {
+		extra, _ := newPEM()
+		files["id_extra"+strconv.Itoa(i)] = extra
+		privates = append(privates, extra)
 	}
 	if err := os.MkdirAll(sshDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -146,7 +185,7 @@ func TestSSHUserKeysInSession(t *testing.T) {
 			results[k] = v
 		}
 	}
-	want := map[string]string{"cat": "denied", "ssh": "0", "clone": "0", "commit-file": "0", "commit-literal": "0", "verify": "0", "push": "0"}
+	want := map[string]string{"cat": "public", "ssh": "0", "ssh-nopub": "0", "clone": "0", "commit-file": "0", "commit-literal": "0", "verify": "0", "push": "0"}
 	for k, v := range want {
 		if results[k] != v {
 			t.Errorf("%s = %q, want %q", k, results[k], v)
@@ -162,29 +201,38 @@ func TestSSHUserKeysInSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fp := ssh.FingerprintSHA256(signer.PublicKey())
+	keys := map[string]ssh.PublicKey{ssh.FingerprintSHA256(signer.PublicKey()): signer.PublicKey(), ssh.FingerprintSHA256(nopub): nopub}
 	kinds := map[string]int{}
 	for _, e := range entries {
 		if e.Action != gate.ActionDecision || e.Attrs["action"] != string(policy.ActionSign) {
 			continue
 		}
-		if e.Effect != policy.Allow || e.Rule != policy.BuiltinUserSSHRule || e.Attrs["ssh_key"] != fp ||
-			e.Attrs["ssh_source"] != policy.SSHSourceUser || e.Ref != sshkeys.UserKeyRef(signer.PublicKey().Marshal()) ||
+		k := keys[e.Attrs["ssh_key"]]
+		if k == nil || e.Effect != policy.Allow || e.Rule != policy.BuiltinUserSSHRule ||
+			e.Attrs["ssh_source"] != policy.SSHSourceUser || e.Ref != sshkeys.UserKeyRef(k.Marshal()) ||
 			e.Agent.Session == "" {
 			t.Errorf("audit entry: %+v", e)
+			continue
 		}
-		kinds[e.Attrs["ssh_kind"]]++
+		if e.Attrs["ssh_key"] == ssh.FingerprintSHA256(nopub) {
+			kinds["nopub-"+e.Attrs["ssh_kind"]]++
+		} else {
+			kinds[e.Attrs["ssh_kind"]]++
+		}
 	}
-	// ssh, clone and push log in; the two commits are SSHSIG signatures.
-	if kinds["userauth"] < 3 || kinds["sshsig"] != 2 {
+	// ssh, clone and push log in with id_test; the two commits are SSHSIG
+	// signatures; ssh -i id_nopub logs in once.
+	if kinds["userauth"] < 3 || kinds["sshsig"] != 2 || kinds["nopub-userauth"] != 1 {
 		t.Errorf("audited signatures by kind: %v", kinds)
 	}
 
 	raw, _ := json.Marshal(entries)
 	hay := out.String() + stderr.String() + h.logs.String() + string(raw)
-	for _, line := range strings.Split(string(keyPEM), "\n") {
-		if len(line) > 16 && !strings.HasPrefix(line, "-----") && strings.Contains(hay, line) {
-			t.Fatal("the private key leaked")
+	for _, k := range privates {
+		for _, line := range strings.Split(string(k), "\n") {
+			if len(line) > 16 && !strings.HasPrefix(line, "-----") && strings.Contains(hay, line) {
+				t.Fatal("a private key leaked")
+			}
 		}
 	}
 }

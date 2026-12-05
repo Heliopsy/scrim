@@ -133,12 +133,12 @@ func TestGeminiSession(t *testing.T) {
 	if len(results) < len(steps)+1 {
 		t.Fatalf("%d tool results reached the model, want %d", len(results), len(steps)+1)
 	}
-	for i, r := range results {
-		t.Logf("tool result %d as the model saw it: %.160q", i, r)
+	for i, res := range results {
+		t.Logf("tool result %d as the model saw it: %.160q", i, res)
 	}
 	for i, st := range steps {
 		if !fp.DefaultPlaceholderPattern.MatchString(results[i]) && !strings.Contains(results[i], "SCRIM_API_TOKEN") {
-			t.Errorf("result of %q reached the model without placeholders: %.300s", st.command, results[i])
+			t.Errorf("result of %q reached the model without placeholders: %.300s\nscrim run said:\n%s", st.command, results[i], r.Stderr)
 		}
 	}
 	if !strings.Contains(results[3], "deploy-bot") {
