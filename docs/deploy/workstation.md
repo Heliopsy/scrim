@@ -156,6 +156,31 @@ Claude Code's subscription login and Codex's ChatGPT sign-in refresh their token
 this way; use `claude setup-token` and an OpenAI API key
 ([run.md](../run.md#provider-keys-by-reference)).
 
+### Launchers and local proxies
+
+A launcher script that picks a profile and exports the agent's key from a variable of its own
+(`export CLAUDE_CODE_OAUTH_TOKEN="$WORK_CLAUDE_TOKEN"`) keeps working: name that variable in the
+reference, `anthropic-oauth: env:WORK_CLAUDE_TOKEN`, and inside the session it holds the
+placeholder, so the launcher exports the placeholder. Start the launcher under scrim, not the other
+way round:
+
+```sh
+scrim run --agent claude -- my-claude-launcher -p "fix the failing test"
+```
+
+A context-compression proxy such as caveman belongs behind scrim, on its chain
+([run.md](../run.md#chained-proxies)):
+
+```yaml
+proxy:
+  chain:
+    url: http://127.0.0.1:8787/w/claude
+```
+
+A launcher that sets `ANTHROPIC_BASE_URL` or `OPENAI_BASE_URL` itself replaces the route scrim set
+and sends prompts around scrim. `scrim run` sets `SCRIM_SESSION_ID` in the session; have the
+launcher leave the base URL alone when it is set.
+
 ### Project `.env` files
 
 Nothing to configure. On Linux with the namespace view the agent sees each project file with
