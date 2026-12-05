@@ -832,12 +832,13 @@ Service and DNS only, and with no ready scrim endpoint its requests fail.
 ## 6. Hooks only
 
 Hooks are commands the agent runs at points in its loop. `scrim install --hooks` adds scrim's to
-the agent's user configuration. Before each tool call the PreToolUse hook has scrim's rules decide
-the call, which may hold it for an approval ([approvals.md](approvals.md#tool-call-approvals)); that
-part works with any interception method, `scrim run` included. After each tool call the hook sends
-the tool result to scrim's local API (`POST /v1/redact`), the data plane runs it through the same
-redactor and guard as a provider request, and the agent gets the redacted copy, so a secret a tool
-printed never enters the conversation. Before each prompt the hook checks the prompt the same way. No network setup is
+the agent's user configuration, or with `--project` to one project's Claude Code settings. Before
+each tool call the PreToolUse hook has scrim's rules decide the call, which may hold it for an
+approval ([approvals.md](approvals.md#tool-call-approvals)); that part works with any interception
+method, `scrim run` included. After each tool call the hook sends the tool result to scrim's local
+API (`POST /v1/redact`), the data plane runs it through the same redactor and guard as a provider
+request, and the agent gets the redacted copy, so a secret a tool printed never enters the
+conversation. Before each prompt the hook checks the prompt the same way. No network setup is
 needed, and it is the weakest method. scrim still has to run (`scrim install --user` or
 `scrim proxy`), because the redaction happens in its data plane.
 
@@ -862,11 +863,16 @@ scrim install --hooks                  # the agents found: claude, codex, gemini
 scrim install --hooks --agent claude   # or name them
 scrim install --hooks --fail-closed    # deny tool calls scrim cannot decide
 scrim uninstall --hooks
+
+cd ~/src/app
+scrim install --hooks --project        # Claude Code, this project only
+scrim uninstall --hooks --project      # in the same directory
 ```
 
 | Agent | File | Events |
 | --- | --- | --- |
 | Claude Code | `~/.claude/settings.json` (`$CLAUDE_CONFIG_DIR/settings.json`) | `PreToolUse` (matcher `*`, timeout 660 s, `onFailure: "block"` with `--fail-closed`), `PostToolUse` (matcher `*`), `UserPromptSubmit` (with `onFailure: "block"`) |
+| Claude Code, `--project` | `.claude/settings.local.json` in the current directory | the same |
 | Codex | `~/.codex/hooks.json` (`$CODEX_HOME/hooks.json`) | `PreToolUse` (matcher `*`, timeout 660 s), `PostToolUse`, `UserPromptSubmit` |
 | Gemini CLI | `~/.gemini/settings.json` (`$GEMINI_CLI_HOME/.gemini/settings.json`) | `BeforeTool` (matcher `*`, timeout 660000 ms, named `scrim-tool-rules`) only |
 
@@ -877,10 +883,20 @@ was, key order included. An install from before the PreToolUse hook shows as cha
 `scrim status`; run `scrim install --hooks` again to add it. Gemini CLI gets the tool-call hook
 only: its tool results and prompts are not redacted by hooks (run it under `scrim run` for that).
 Its settings file must be plain JSON for install to edit it; comments are refused. The change is
-recorded in `agent-hooks.json` in the state directory; uninstall removes the handlers that end with
-`# scrim-hook` and nothing else, and removes a file it created once nothing else is left in it.
+recorded in `agent-hooks.json` in the state directory, or for `--project` in
+`agent-hooks-project-<hash>.json` there, one per project directory; uninstall removes the handlers
+that end with `# scrim-hook` and nothing else, and removes a file or directory it created once
+nothing else is left in it.
 Codex runs a new user hook only after you trust it in `/hooks`. Linux only, like the rest of
 `scrim install`.
+
+`--project` is for Claude Code only (`--agent codex` is refused) and writes the project's local
+settings, not the shared `.claude/settings.json`: the command names the scrim binary on this machine,
+and a teammate without it would have every prompt blocked by `onFailure: "block"`. Keep
+`settings.local.json` out of version control. Claude Code reads it for sessions started in that
+directory. `scrim uninstall --hooks` and `scrim uninstall --user` leave project hooks alone; `scrim
+status` lists each project's hooks with the project directory. Claude Code loads hooks when a
+session starts, so a session already running does not pick up the change.
 
 ### What the agents offer
 
@@ -1218,11 +1234,68 @@ Methods stack. The common combinations:
   setting; the packet rules deny connections by address.
 - Any of 1 to 5 with MCP: The traffic method redacts; the tools cover creating and requesting
   secrets. `scrim run` registers `scrim mcp` by default.
+- Wrapper with hooks: `scrim run` redacts the model traffic; the hooks keep values out of the
+  agent's context first. See [`scrim run` with Claude Code hooks](#scrim-run-with-claude-code-hooks).
 
 Chained upstreams stay behind scrim: a context-compression proxy such as caveman is configured as
 `proxy.chain.url` and receives redacted requests only. Its loopback address is excluded from the
 forward proxy and from redirection so traffic does not loop (spec, "Local chained proxies are not
 intercepted").
+
+### `scrim run` with Claude Code hooks
+
+`scrim run` (method 1) and the hooks (method 6) work at different points and do not conflict.
+
+| | Hooks (`scrim install --hooks`) | `scrim run` |
+| --- | --- | --- |
+| Where | inside Claude Code, on each tool result and prompt | between Claude Code and the network |
+| Redacts | the tool result (`PostToolUse`) before Claude Code adds it to its context and its session history on disk | every model request, whatever is in it: tool results, attached files, context the agent builds itself |
+| Prompts | blocks a prompt holding a known value (`UserPromptSubmit`) and shows the redacted prompt to send instead | redacts the prompt on its way to the provider |
+| Placeholders in replies | nothing restores them | restores them into tool calls where the tool policy allows ([policy.md](policy.md#rules-and-restore)) |
+| Tool traffic | not seen | forward proxy: credential injection toward bound hosts, response redaction |
+| Files | not changed | session filesystem view: profile placeholder files over credential paths, ssh keys and scrim's own files hidden ([run.md](run.md#filesystem-view)) |
+| Project files | not scanned | values in `.env` and similar files added to the redaction set for the session ([run.md](run.md#secrets-in-project-files)) |
+
+In order, for one tool call in a wrapped session with the hooks installed:
+
+1. The model's tool call comes back through `scrim run`'s LLM proxy, which restores the placeholders
+   the tool policy allows. A command such as `curl` goes out through the forward proxy, which
+   injects credentials toward their bound hosts and redacts the response.
+2. The tool's result reaches the `PostToolUse` hook, which sends it to scrim's local API
+   (`POST /v1/redact`); the data plane runs it through the redactor and guard a provider request
+   passes. When something was replaced, Claude Code gets the redacted result in place of the
+   original; otherwise the hook answers nothing and the result stays as it was.
+3. The next model request leaves Claude Code with the placeholder in it. `scrim run`'s LLM proxy
+   redacts and guards the whole request again before it reaches the provider.
+
+Inside the session the hook reaches the session's scrim: it inherits `SCRIM_API_SOCKET` and
+`SCRIM_SESSION_TOKEN` from `scrim run`, so each redaction is audited under the session, and it uses
+the same redaction set, including the project-file values `scrim run` registered. Placeholders are
+deterministic, so the one the hook puts in is the one the wire redaction would have written; the
+LLM proxy finds no value left to replace in it, and a placeholder the model echoes into a tool call
+is restored the same way either way. One difference: the hook always redacts with the full set,
+while `redaction.limit-to-agent-identity` narrows a session's own wire redaction, so with that
+setting on the hook can replace a value the session's requests would have carried.
+
+Use both when Claude Code is the agent. `scrim run` is the layer that keeps values from the
+provider; the hooks add that the values never enter Claude Code's context or its session history,
+and that a pasted value is caught before the prompt is sent. The cost is one `scrim hooks run`
+process and one round trip to scrim per tool call. When scrim is down, both fail closed: the
+session's model requests fail, the hook withholds tool results and blocks prompts. With a `scrim
+run` session open, `scrim status` no longer reports the hooks as partial protection.
+
+### Recommended setup for Claude Code
+
+```sh
+cd ~/src/app
+scrim install --hooks --project   # once: the hooks in .claude/settings.local.json of this project
+scrim run -- claude               # every session
+```
+
+`scrim status` then shows the hooks with the project directory and, while the agent runs, the
+wrapper session. For enforcement add `run.network: proxy-only` (1p, Linux) or [managed agent
+settings](#managed-agent-settings-enforcement-add-on). To have the hooks for every project instead,
+use `scrim install --hooks` without `--project`.
 
 ## How each method fails closed
 
@@ -1310,6 +1383,7 @@ its cgroup or pod, and confirm it fails.
 | Kubernetes injection | 5 |
 | Hooks-only mode is reported as partial | 6 |
 | Agent hooks redact through the data plane and fail closed | 6, "Fails closed" |
+| Project-scoped agent hooks (unarchived change `openspec/changes/project-scoped-hooks`) | 6, "Setup"; [`scrim run` with Claude Code hooks](#scrim-run-with-claude-code-hooks) |
 | Managed agent settings | managed settings add-on |
 | Managed agent settings are kept apart and reverted | managed settings add-on |
 | (none; agent-tools spec) | 7 |

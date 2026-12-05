@@ -5,6 +5,7 @@ overall: ok
 Configuration
   version 3, loaded 2026-11-20T09:30:00Z, files: /home/u/.config/scrim/config.yaml
   last reload 2026-11-20T09:30:00Z (file): applied
+  path stores.sops.root = /home/u/secrets (written ~/secrets)
 
 Interception
   base-url

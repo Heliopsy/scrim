@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -48,6 +50,10 @@ func Reference(r *Registry) []byte {
 			}
 			fmt.Fprintf(&b, "| Secret fields | %s (references; %s) |\n", codeList(col.SecretFields), rule)
 		}
+		if pf := col.pathFields(); len(pf) > 0 {
+			slices.Sort(pf)
+			fmt.Fprintf(&b, "| Path fields | %s (%s) |\n", codeList(pf), pathRule(col.PathPrefixes))
+		}
 		fmt.Fprintf(&b, "| Reload | %s |\n", map[bool]string{true: "restart required", false: "hot"}[col.RestartRequired])
 	}
 
@@ -69,6 +75,13 @@ func Reference(r *Registry) []byte {
 			b.WriteString("| Flag | none |\n")
 		}
 		fmt.Fprintf(&b, "| Reload | %s |\n", reloadText(s))
+		if s.Path {
+			rule := "a leading `~/` and `${NAME}` are expanded"
+			if s.PathPrefix != "" {
+				rule = fmt.Sprintf("in a %s value, a leading `~/` and `${NAME}` after %s are expanded", code(s.PathPrefix+"/path"), code(s.PathPrefix))
+			}
+			fmt.Fprintf(&b, "| Path | %s, see [Paths and variables](#paths-and-variables) |\n", rule)
+		}
 		if s.Weakening && len(s.WeakeningValues) > 0 {
 			vals := make([]string, len(s.WeakeningValues))
 			for i, v := range s.WeakeningValues {
@@ -113,6 +126,15 @@ func SpliceReference(doc, ref []byte) ([]byte, error) {
 	out.WriteString("\n")
 	out.Write(doc[end:])
 	return out.Bytes(), nil
+}
+
+// pathRule describes the expansion of a collection's path fields.
+func pathRule(prefixes map[string]string) string {
+	rule := "a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables)"
+	for _, f := range slices.Sorted(maps.Keys(prefixes)) {
+		rule += fmt.Sprintf("; %s only in a %s value", code(f), code(prefixes[f]+"/path"))
+	}
+	return rule
 }
 
 func codeList(vs []string) string {

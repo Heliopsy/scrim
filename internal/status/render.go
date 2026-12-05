@@ -50,6 +50,9 @@ func WriteHuman(w io.Writer, r Report) error {
 				p.line("    %s", pr)
 			}
 		}
+		for _, ep := range c.ExpandedPaths {
+			p.line("  path %s = %s (written %s)", ep.Key, ep.Value, ep.Written)
+		}
 		for _, k := range c.PendingRestart {
 			p.line("  pending restart: %s", k)
 		}
@@ -82,6 +85,9 @@ func WriteHuman(w io.Writer, r Report) error {
 	}
 	for _, m := range r.AgentModes {
 		p.line("  %s:", m.Mode)
+		if m.Project != "" {
+			p.line("    project: %s", m.Project)
+		}
 		for _, f := range m.Files {
 			p.line("    file: %s", f)
 		}

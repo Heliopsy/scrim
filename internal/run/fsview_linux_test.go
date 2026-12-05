@@ -18,7 +18,10 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/heliopsy/scrim/internal/config"
 	"github.com/heliopsy/scrim/internal/fsview"
+	"github.com/heliopsy/scrim/internal/localapi"
+	_ "github.com/heliopsy/scrim/internal/mcpbroker" // registers mcp.servers
 )
 
 // requireUserns skips unless unprivileged user and mount namespaces work
@@ -181,6 +184,54 @@ func TestFSViewOwnFiles(t *testing.T) {
 		if b, _ := os.ReadFile(p); !strings.Contains(string(b), home.decoy) {
 			t.Errorf("%s changed on disk", p)
 		}
+	}
+}
+
+// TestFSViewHidesMCPServerFileSecrets: the file: target of a brokered MCP
+// server's `env: {X: {secret: file:...}}`, written with ${HOME}, is one of
+// scrim's own files as the configuration reports it, and a session in the
+// namespace view cannot read it.
+func TestFSViewHidesMCPServerFileSecrets(t *testing.T) {
+	requireUserns(t)
+	home := plantHome(t, t.TempDir())
+	token := filepath.Join(home.dir, ".config", "mcp", "token")
+	if err := os.MkdirAll(filepath.Dir(token), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(token, []byte(home.decoy+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfgFile := filepath.Join(t.TempDir(), "config.yaml")
+	body := "apiVersion: " + config.APIVersion + "\nkind: " + config.FileKind + "\n" + `mcp:
+  servers:
+    local:
+      command: /usr/bin/true
+      env:
+        TOKEN: {secret: "file:${HOME}/.config/mcp/token"}
+`
+	if err := os.WriteFile(cfgFile, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Build(config.Options{ConfigPaths: []string{cfgFile}, SystemDir: t.TempDir(),
+		Environ: []string{"HOME=" + home.dir, "XDG_STATE_HOME=" + filepath.Join(t.TempDir(), "state")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var own []localapi.OwnPath
+	for _, p := range cfg.OwnPaths() {
+		own = append(own, localapi.OwnPath{Path: p.Path, Origin: p.Origin})
+	}
+	h := newHarness(t, true)
+	h.setOwn(own...)
+	r, stderr, err := runViewWith(t, h, home, FSViewOptions{Mode: fsview.ModeNamespace, PasswdHome: home.dir}, envViewOwn+"="+token)
+	if err != nil {
+		t.Fatalf("run: %v\n%s", err, stderr)
+	}
+	if got, ok := r.Own[token]; !ok || !strings.HasPrefix(got, "ERR:") {
+		t.Errorf("the MCP server's token file is readable in the session: %q (own paths %v)", got, own)
+	}
+	if b, _ := os.ReadFile(token); !strings.Contains(string(b), home.decoy) {
+		t.Error("the token file changed on disk")
 	}
 }
 

@@ -38,6 +38,8 @@ var Databases = config.RegisterCollection(config.CollectionSpec{
 		"(PEM file; default the system roots), `tls-server-name`, `connect-timeout`, `tool` (false turns the read-only " +
 		"database tool off for this database), `query-timeout` (default 10s) and `query-max-rows` (default 1000).",
 	SecretFields:     []string{"password"},
+	PathFields:       []string{"listen", "tls-ca"},
+	PathPrefixes:     map[string]string{"listen": "unix:"},
 	RequireReference: false,
 	RequiredFields:   []string{"kind", "address", "user", "password"},
 	RestartRequired:  true,

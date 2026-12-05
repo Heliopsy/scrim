@@ -42,6 +42,7 @@ var (
 	})
 	KafkaTLSCAFile = config.Register(config.Spec[string]{
 		Key:             "audit.kafka.tls-ca-file",
+		Path:            true,
 		Description:     "PEM file of the certificate authorities that sign the Kafka broker certificates; empty uses the system roots.",
 		RestartRequired: true,
 	})

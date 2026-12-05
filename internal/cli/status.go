@@ -242,11 +242,14 @@ func installedService(ctx context.Context, cfg *config.Config) *status.Service {
 }
 
 // installedAgentModes reports the agent-side modes `scrim install` set up:
-// the machine's managed agent settings and this user's agent hooks.
+// the machine's managed agent settings, this user's agent hooks and the
+// hooks this user installed into projects.
 func installedAgentModes(cfg *config.Config) []status.AgentMode {
 	paths := []string{filepath.Join(installRoot, install.ManagedManifest)}
 	if dir, err := cfg.StateDir(); err == nil {
 		paths = append(paths, filepath.Join(dir, install.HooksManifestName))
+		projects, _ := filepath.Glob(filepath.Join(dir, install.ProjectHooksManifestPrefix+"*.json"))
+		paths = append(paths, projects...)
 	}
 	var out []status.AgentMode
 	for _, p := range paths {
@@ -256,6 +259,10 @@ func installedAgentModes(cfg *config.Config) []status.AgentMode {
 		}
 		m := status.AgentMode{Mode: string(st.Mode), Agents: st.Agents, Files: st.Files, Changed: st.Changed, Manifest: p}
 		switch st.Mode {
+		case install.ModeProjectHooks:
+			// The same hooks, for one project: reported as hooks.
+			m.Mode, m.Project = status.AgentModeHooks, st.Project
+			m.Coverage, m.Covers, m.NotCovered = status.CoveragePartial, install.HooksCovers, install.HooksNotCovered
 		case install.ModeHooks:
 			m.Coverage, m.Covers, m.NotCovered = status.CoveragePartial, install.HooksCovers, install.HooksNotCovered
 		case install.ModeManaged:

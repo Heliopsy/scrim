@@ -46,7 +46,8 @@ var (
 		},
 	})
 	CertCRLFiles = config.Register(config.Spec[[]string]{
-		Key: "identity.client-certificates.crl-files",
+		Key:  "identity.client-certificates.crl-files",
+		Path: true,
 		Description: "Certificate revocation lists (PEM or DER files) checked for every client certificate. With any set, a " +
 			"certificate whose issuer has no current CRL among them is refused unless OCSP answers for it, and so is every " +
 			"certificate of an issuer whose CRL is past its next update. Empty, without OCSP, checks no revocation: use " +
@@ -159,7 +160,8 @@ var (
 		RestartRequired: true,
 	})
 	CertListenerCertFile = config.Register(config.Spec[string]{
-		Key: "identity.client-certificates.listener-cert-file",
+		Key:  "identity.client-certificates.listener-cert-file",
+		Path: true,
 		Description: "PEM certificate (end entity first, then intermediates) scrim's TLS proxy listeners present instead of one " +
 			"its CA issues, so agents need not trust scrim's CA for them. Needs identity.client-certificates.listener-key. " +
 			"Read again every identity.client-certificates.refresh: a certificate renewed in place is used for new " +

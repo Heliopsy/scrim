@@ -90,10 +90,12 @@ var Collection = config.RegisterCollection(config.CollectionSpec{
 	// references are listed through SecretFields.
 	KeyMaterialFields: KeyMaterialFields,
 	KeyMaterialLists:  KeyMaterialLists,
-	RequiredFields:    []string{FieldKind},
-	RestartRequired:   true,
-	Validate:          func(inst config.Instance) error { return Validate(stores.DefaultRegistry, inst) },
-	ValidateAll:       checkCredentialGraph,
+	// CA bundles of the HTTPS stores are paths too.
+	PathFields:      []string{"tls.ca-file", "ca-file"},
+	RequiredFields:  []string{FieldKind},
+	RestartRequired: true,
+	Validate:        func(inst config.Instance) error { return Validate(stores.DefaultRegistry, inst) },
+	ValidateAll:     checkCredentialGraph,
 })
 
 // labelsSchema is the JSON schema of the labels field.

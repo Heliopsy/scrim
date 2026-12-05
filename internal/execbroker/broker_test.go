@@ -26,6 +26,7 @@ import (
 	"github.com/heliopsy/scrim/internal/audit"
 	"github.com/heliopsy/scrim/internal/breakglass"
 	"github.com/heliopsy/scrim/internal/config"
+	"github.com/heliopsy/scrim/internal/fsview"
 	"github.com/heliopsy/scrim/internal/gate"
 	"github.com/heliopsy/scrim/internal/grant"
 	"github.com/heliopsy/scrim/internal/identity"
@@ -41,6 +42,7 @@ import (
 // (the allow-list entry's fixed environment), the test binary runs the
 // actions in its arguments instead of the tests.
 func TestMain(m *testing.M) {
+	fsview.Main()
 	if os.Getenv("SCRIM_EXEC_HELPER") == "1" {
 		os.Exit(helper(os.Args[1:]))
 	}
@@ -57,11 +59,27 @@ func TestMain(m *testing.M) {
 //	uid             print "uid N"
 //	exit=N          exit with N
 //	sleep=D         sleep for a Go duration
+//	argv            print "argv" and every argument, a path by its base name
+//
+// Platform test files add more in extraActions.
 func helper(args []string) int {
 	code := 0
 	for _, a := range args {
 		k, v, _ := strings.Cut(a, "=")
+		if f, ok := extraActions[k]; ok {
+			f(v)
+			continue
+		}
 		switch k {
+		case "argv":
+			out := []string{"argv", filepath.Base(os.Args[0])}
+			for _, x := range os.Args[1:] {
+				if filepath.IsAbs(x) {
+					x = filepath.Base(x)
+				}
+				out = append(out, x)
+			}
+			fmt.Println(strings.Join(out, " "))
 		case "hash":
 			name, want, _ := strings.Cut(v, ":")
 			sum := sha256.Sum256([]byte(os.Getenv(name)))
@@ -115,6 +133,9 @@ func helper(args []string) int {
 	}
 	return code
 }
+
+// extraActions are helper actions only some platforms have.
+var extraActions = map[string]func(string){}
 
 func token(t *testing.T, prefix string) string {
 	t.Helper()

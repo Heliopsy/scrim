@@ -164,6 +164,12 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   with gpg do not work inside the session (ssh keys sign through scrim's agent). ssh and git over
   ssh cannot connect, and scrim's database proxies and chained upstreams are not reachable from
   the session ([run.md](run.md#agent-network)).
+- **`scrim run` hides scrim's own files from the whole session.** A file or sops store's `root` (or
+  the listed `files` of a sops `files` store), the target of every `file:` reference and scrim's key
+  and state directories are covered for the agent and every process it starts, so a tool that reads
+  the same files (`sops`, a deploy script that decrypts a project's secrets) fails inside the
+  session. Keep a store's `root` apart from files the project needs
+  ([sops.md](stores/sops.md#inside-scrim-run-sessions)).
 - **MCP-only use intercepts nothing.** The agent's model requests go straight to the provider.
 - **WebSocket restore covers the Realtime and Gemini Live protocols.** Client messages on every
   provider route are redacted and guarded like request bodies. Placeholders in provider messages
@@ -418,6 +424,9 @@ These pages list their own limits in more detail:
   with `scrim run` session tokens. A peer is identified by the process ID Windows records when it
   connects; if that process exits and the ID is reused before scrim looks it up, the new process's
   account is the one checked.
+- **Read-only directories for brokered commands need Linux.** `exec.commands.<name>.read-only-dirs`
+  is enforced with a mount namespace; configuration validation refuses it on macOS
+  ([exec-broker.md](exec-broker.md#read-only-directories)).
 - **Not on Windows:** plugins, the ssh-agent in `scrim run` (`SSH_AUTH_SOCK` is left as it is, so
   the session can use your own agent's keys), the session filesystem view (credential files in your
   profile stay readable from the session), the docker credential helper when neither a symbolic nor a

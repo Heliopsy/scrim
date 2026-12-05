@@ -246,8 +246,11 @@ func ReportChecks(r Report) []Check {
 		checks = append(checks, Check{Name: "agent-mode:" + m.Mode, Run: func(context.Context) []Finding {
 			var fs []Finding
 			for _, c := range m.Changed {
-				fs = append(fs, Finding{Outcome: Fail, Message: c + " was changed or removed since scrim installed it",
-					Fix: "scrim install --" + m.Mode + " to write it again, or scrim uninstall --" + m.Mode})
+				fix := "scrim install --" + m.Mode + " to write it again, or scrim uninstall --" + m.Mode
+				if m.Project != "" {
+					fix = "in " + m.Project + ": scrim install --hooks --project to write it again, or scrim uninstall --hooks --project"
+				}
+				fs = append(fs, Finding{Outcome: Fail, Message: c + " was changed or removed since scrim installed it", Fix: fix})
 			}
 			if len(fs) > 0 {
 				return fs

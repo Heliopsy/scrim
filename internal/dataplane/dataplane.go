@@ -37,6 +37,7 @@ var (
 	// embedded one. For development builds without embedding.
 	PathSetting = config.Register(config.Spec[string]{
 		Key:             "dataplane.path",
+		Path:            true,
 		Description:     "Path of a scrim-dataplane binary to run instead of the embedded one. For development builds; release builds embed it.",
 		RestartRequired: true,
 	})
@@ -50,7 +51,8 @@ var (
 	})
 	// UpstreamCAFile is passed to the data plane as SCRIM_DP_EXTRA_CA_FILE.
 	UpstreamCAFile = config.Register(config.Spec[string]{
-		Key: "dataplane.upstream-ca-file",
+		Key:  "dataplane.upstream-ca-file",
+		Path: true,
 		Description: "PEM bundle of extra root certificates the data plane trusts for upstream TLS, in the LLM proxy and the tool proxy " +
 			"(private API hosts, a corporate TLS-inspecting proxy). The system roots stay trusted. A file that is set but unreadable, " +
 			"or holds no certificate, stops the data plane from starting. Empty means the system roots only.",

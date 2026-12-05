@@ -26,6 +26,8 @@ import (
 // AdminURL is where the CLI reaches the admin API.
 var AdminURL = config.Register(config.Spec[string]{
 	Key:         "admin.url",
+	Path:        true,
+	PathPrefix:  "unix:",
 	Default:     "",
 	Description: "Address of the scrim admin API for operator commands: unix:/path/to/socket or http(s)://host:port. Empty means unix:$XDG_RUNTIME_DIR/scrim/admin.sock, or unix:$TMPDIR/scrim-<uid>/admin.sock when $XDG_RUNTIME_DIR is unset (%TEMP%\\scrim\\admin.sock on Windows).",
 	Flag:        true,

@@ -45,6 +45,7 @@ const maxFile = 4 << 20
 var (
 	Files = config.Register(config.Spec[[]string]{
 		Key:         "catalog.files",
+		Path:        true,
 		Default:     []string{},
 		Description: "Catalog files to load, in order. Each is a YAML document with `kind: Catalog` and an `entries` map. Reloaded when they change.",
 	})

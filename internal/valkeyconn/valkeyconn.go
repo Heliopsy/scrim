@@ -62,6 +62,7 @@ var (
 	})
 	TLSCAFile = config.Register(config.Spec[string]{
 		Key:             "valkey.tls-ca-file",
+		Path:            true,
 		Description:     "PEM file of the certificate authorities that sign the Valkey server certificate; empty uses the system roots.",
 		RestartRequired: true,
 	})

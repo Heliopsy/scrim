@@ -183,3 +183,49 @@ func TestKeyMaterialOnlyForStrings(t *testing.T) {
 		t.Error("KeyMaterialWhen accepted without KeyMaterial")
 	}
 }
+
+// TestOwnPathsFileReferencesAnywhere: a file: reference outside a declared
+// secret field (a nested `{secret: file:...}` of a collection instance, an
+// entry of a map setting) is one of scrim's own files too, with its path
+// expanded as ResolveRef expands it.
+func TestOwnPathsFileReferencesAnywhere(t *testing.T) {
+	w := newWorld(t)
+	config.MustRegisterIn(w.reg, config.Spec[map[string]string]{
+		Key: "identity.store-credentials", Description: "Per-agent credentials.",
+	})
+	if _, err := config.RegisterCollectionIn(w.reg, config.CollectionSpec{
+		Key: "mcp.servers", Description: "MCP servers.", RequiredFields: []string{"command"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mcpTok := w.file("home/.config/mcp/token", "x")
+	argTok := w.file("secrets/arg", "x")
+	cred := w.file("secrets/cred", "x")
+	cfgFile := w.file("c.yaml", header+`
+identity.store-credentials:
+  bao/agent-a: file:`+cred+`
+  bao/agent-b: env:B
+mcp.servers:
+  local:
+    command: /opt/mcp/server
+    args: [serve, {secret: 'file:`+argTok+`'}]
+    env:
+      TOKEN: {secret: "file:${HOME}/.config/mcp/token"}
+      PLAIN: not-a-file
+      BAD: {secret: "file:${SCRIM_TEST_UNSET}/x"}
+`)
+	c := w.build(cfgFile)
+	got := map[string]string{}
+	for _, p := range c.OwnPaths() {
+		got[p.Path] = p.Origin
+	}
+	for path, origin := range map[string]string{
+		mcpTok: "mcp.servers.local.env.TOKEN.secret",
+		argTok: "mcp.servers.local.args.1.secret",
+		cred:   "identity.store-credentials.bao/agent-a",
+	} {
+		if got[path] != origin {
+			t.Errorf("OwnPaths[%s] = %q, want %q (all: %v)", path, got[path], origin, got)
+		}
+	}
+}

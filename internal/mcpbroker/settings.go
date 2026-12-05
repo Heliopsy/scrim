@@ -28,6 +28,9 @@ var Servers = config.RegisterCollection(config.CollectionSpec{
 		"scrim run), `as` (scrim: scrim's own user, the default; exec-user: exec.user), `allow-tools`, `deny-tools` and `ask-tools` " +
 		"(globs over the server's tool names; default allow all, deny none, ask none). The name scrim is reserved.",
 	RequiredFields: []string{"command"},
+	// A command given as a path may use ~ and ${NAME}; a bare name has
+	// neither and stays a name looked up in exec.path.
+	PathFields: []string{"command"},
 	Validate: func(inst config.Instance) error {
 		_, err := serverOf(inst)
 		return err

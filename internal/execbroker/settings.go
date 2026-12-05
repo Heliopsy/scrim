@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -82,8 +83,13 @@ var (
 			"`secrets` (globs over store references or catalog names whose values the command may receive; its allow list), " +
 			"`inject` (where placeholders are replaced: env, args, stdin; default env), `env-names` (globs of variables the agent may set), " +
 			"`env` (fixed variables, not secret), `dirs` (globs of working directories the agent may choose; default none, a fresh empty directory), " +
-			"`args` (regular expressions; the shell-quoted argument list must match one in full) and `timeout`.",
+			"`args` (regular expressions; the shell-quoted argument list must match one in full), `timeout`, " +
+			"`interpreter` (absolute path of the interpreter a script's #! line must name, for a `path` that is a script; " +
+			"the broker runs that interpreter with the script and refuses a script without it) and " +
+			"`read-only-dirs` (absolute directories the command and everything it starts can read but not write, " +
+			"bind-mounted read-only in a mount namespace of its own; Linux only, refused elsewhere).",
 		RequiredFields: []string{"path", "secrets"},
+		PathFields:     []string{"path", "interpreter", "read-only-dirs"},
 		Validate: func(inst config.Instance) error {
 			_, err := commandOf(inst)
 			return err
@@ -117,6 +123,10 @@ type Command struct {
 	Dirs     []string
 	Args     []*regexp.Regexp
 	Timeout  time.Duration
+	// Interpreter is the interpreter a script at Path must name.
+	Interpreter string
+	// ReadOnlyDirs are made read-only for the command.
+	ReadOnlyDirs []string
 }
 
 // allowsSecret reports whether the command's allow list names the secret,
@@ -160,7 +170,7 @@ func commandOf(inst config.Instance) (*Command, error) {
 	where := func(f string) string { return inst.Key(commandsKey, f) }
 	for k := range inst.Fields {
 		switch k {
-		case "path", "secrets", "inject", "env-names", "env", "dirs", "args", "timeout":
+		case "path", "secrets", "inject", "env-names", "env", "dirs", "args", "timeout", "interpreter", "read-only-dirs":
 		default:
 			return nil, fmt.Errorf("%s.%s: unknown field %s", commandsKey, inst.Name, k)
 		}
@@ -223,6 +233,28 @@ func commandOf(inst config.Instance) (*Command, error) {
 				return nil, fmt.Errorf("%s: %s must be a variable name with a string value", where("env"), k)
 			}
 			c.Env[k] = s
+		}
+	}
+	if c.Interpreter = inst.String("interpreter"); c.Interpreter != "" {
+		if !filepath.IsAbs(c.Interpreter) || filepath.Clean(c.Interpreter) != c.Interpreter {
+			return nil, fmt.Errorf("%s: must be an absolute, clean path", where("interpreter"))
+		}
+		// An interpreter runs the operator's script here, never code the
+		// agent chose; shells and programs that run or print others stay
+		// refused.
+		if t := transformOf(filepath.Base(c.Interpreter), c.Interpreter); t != "" && t != "interpreter" {
+			return nil, fmt.Errorf("%s: %s can print or transform a secret (%s) and is never brokered", where("interpreter"), c.Interpreter, t)
+		}
+	}
+	if c.ReadOnlyDirs, err = list(inst, "read-only-dirs"); err != nil {
+		return nil, fmt.Errorf("%s: %w", where("read-only-dirs"), err)
+	}
+	if len(c.ReadOnlyDirs) > 0 && !readOnlyDirsSupported {
+		return nil, fmt.Errorf("%s: needs a Linux mount namespace, which %s does not have", where("read-only-dirs"), runtime.GOOS)
+	}
+	for _, d := range c.ReadOnlyDirs {
+		if !filepath.IsAbs(d) || filepath.Clean(d) != d || strings.ContainsAny(d, "*?[") {
+			return nil, fmt.Errorf("%s: %q is not an absolute, clean path without globs", where("read-only-dirs"), d)
 		}
 	}
 	if t := inst.String("timeout"); t != "" {

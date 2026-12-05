@@ -726,7 +726,9 @@ the daemon which files it reads secrets or key material from (`GET /v1/own-paths
 answered only to a local user that may mint sessions, never to a session) and hides each one the
 agent's user can read:
 
-- the target of every `file:` reference in scrim's configuration, settings and store fields alike;
+- the target of every `file:` reference in scrim's configuration, wherever it is: settings, entries
+  of map settings such as `identity.store-credentials`, store fields, and nested values such as a
+  brokered MCP server's `env` or `args` item `{secret: file:...}`, with `~` and `${NAME}` expanded;
 - scrim's config files;
 - the state directory (`$XDG_STATE_HOME/scrim`: CA keys, placeholder key, issuer keys, the SQLite
   database), and those directories or files wherever their settings move them (`tool-proxy.ca.dir`,
@@ -750,6 +752,13 @@ A file the agent's user cannot read, such as a system service's files under its 
 cover and is skipped. The namespace view mounts the empty 0000 file or directory over each one,
 inside or outside the home. The home mirror can only leave out paths under `$HOME`; it does not hide
 them from a process that opens the absolute path (see its gaps below).
+
+Hiding applies to the whole session, not to the agent alone: every process it starts gets the same
+view. A tool that reads one of these files fails there like the agent would, with "Permission
+denied" under the namespace view. A file or sops store whose `root` is a project's secrets directory
+therefore breaks `sops -d`, a deploy script that decrypts those files, or a test that loads them,
+inside the session. Keep the store's `root` apart from files the project needs, or see
+[sops.md](stores/sops.md#inside-scrim-run-sessions) for the other options and their risk.
 
 `scrim run` refuses to start the agent (exit 125), naming the files, when the agent's user can read
 one of scrim's own files and the view cannot hide it: outside `$HOME` with the home mirror, or a

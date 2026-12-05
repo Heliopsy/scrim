@@ -51,6 +51,7 @@ var Collection = config.RegisterCollection(config.CollectionSpec{
 		"`start-timeout` (default 5s), and the credential fields `token`, `password`, `secret` and `credentials` (references, " +
 		"resolved at every start and sent only to the plugin).",
 	SecretFields:    SecretFields,
+	PathFields:      []string{hostplugin.FieldCommand},
 	RequiredFields:  []string{hostplugin.FieldCommand},
 	RestartRequired: true,
 	Validate: func(inst config.Instance) error {

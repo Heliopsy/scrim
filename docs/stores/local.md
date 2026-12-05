@@ -87,7 +87,7 @@ stores:
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `stores.<name>.kind` | string | | `file` |
-| `stores.<name>.root` | path | required | Absolute directory every reference resolves under. Opened at start-up; a missing root stops start-up. |
+| `stores.<name>.root` | path | required | Absolute directory every reference resolves under (`~/` and `${NAME}` are expanded, see [Paths and variables](../configuration.md#paths-and-variables)). Opened at start-up; a missing root stops start-up. |
 | `stores.<name>.format` | string | `auto` | `auto`, `raw`, `dotenv` or `json`. |
 | `stores.<name>.trim-newline` | bool | `true` | Raw files only: remove one trailing `\n` or `\r\n`, as most editors and `echo` add one. |
 | `stores.<name>.max-size` | size | `1MiB` | Larger files are refused. Accepts bytes or `KiB`, `MiB`, `GiB`, `KB`, `MB`, `GB`. |
@@ -144,6 +144,11 @@ carries `env.variable` and, when `prefix` is set, `env.prefix`; a file secret ca
   read the file can read the secret without scrim.
 - Point `root` at a directory that holds only secrets meant for scrim, never at `/` or a home
   directory: every regular file under it can be referenced and listed by name.
+- `root` is one of scrim's own files. When the agent's user can read it, `scrim run` hides it from the
+  whole session ([run.md](../run.md#scrims-own-files)): any tool the agent runs that reads those files
+  fails there with "Permission denied" (namespace view), or the session does not start when the view
+  cannot hide it. Keep files a project or its scripts need outside `root`; the trade-offs are the
+  same as for the [sops store](sops.md#inside-scrim-run-sessions).
 - Agents never read these values back through scrim. They see references and names only, like for
   every store.
 - For env, prefer an explicit `allow` list, and pass secrets only to scrim's process (for example

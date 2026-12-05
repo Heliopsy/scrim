@@ -283,3 +283,111 @@ func TestClaudeManagedSettingsForwardProxy(t *testing.T) {
 		t.Fatalf("%s", b)
 	}
 }
+
+// projectInstaller is an installer for the project hooks of a new project
+// directory, sharing home and state with nothing else.
+func projectInstaller(t *testing.T) (*Installer, *bytes.Buffer) {
+	t.Helper()
+	in, out := agentInstaller(t, ModeProjectHooks)
+	in.Agents = []string{AgentClaude}
+	in.ProjectDir = t.TempDir()
+	return in, out
+}
+
+func TestProjectHooksGoIntoTheProjectOnly(t *testing.T) {
+	in, out := projectInstaller(t)
+	ctx := context.Background()
+	local := filepath.Join(in.ProjectDir, ".claude", "settings.local.json")
+	shared := filepath.Join(in.ProjectDir, ".claude", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(local), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(local, []byte(userSettings), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(shared, []byte(`{"model": "sonnet"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := in.Install(ctx); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	b, err := os.ReadFile(local) //nolint:gosec // test file
+	if err != nil || !HasHooks(b, AgentClaude) || !strings.Contains(string(b), "prettier --write") || !strings.Contains(string(b), `"theme": "dark"`) {
+		t.Fatalf("project settings after install (%v):\n%s", err, b)
+	}
+	if b, _ := os.ReadFile(shared); string(b) != `{"model": "sonnet"}`+"\n" { //nolint:gosec // test file
+		t.Fatalf("the shared project settings changed:\n%s", b)
+	}
+	if _, err := os.Stat(in.ClaudeConfigDir); !os.IsNotExist(err) {
+		t.Fatalf("the user's Claude Code configuration was touched: %v", err)
+	}
+	if want := filepath.Join(in.StateDir, ProjectHooksManifestName(in.ProjectDir)); in.ManifestPath() != want {
+		t.Fatalf("manifest = %s, want %s", in.ManifestPath(), want)
+	}
+	if _, err := os.Stat(filepath.Join(in.StateDir, HooksManifestName)); !os.IsNotExist(err) {
+		t.Fatal("project hooks were recorded as the user's hooks")
+	}
+	st, found, err := ReadAgentMode(in.ManifestPath(), in.Root)
+	if err != nil || !found || st.Mode != ModeProjectHooks || st.Project != in.ProjectDir ||
+		len(st.Agents) != 1 || st.Agents[0] != AgentClaude || len(st.Files) != 1 || st.Files[0] != local || len(st.Changed) != 0 {
+		t.Fatalf("state = %+v, %v, %v", st, found, err)
+	}
+	if !strings.Contains(out.String(), "scrim uninstall --hooks --project") {
+		t.Fatalf("summary does not name the uninstall:\n%s", out)
+	}
+
+	// Another project has its own manifest.
+	other, _ := projectInstaller(t)
+	if other.ManifestPath() == in.ManifestPath() {
+		t.Fatal("two projects share a manifest")
+	}
+
+	un, _ := agentInstaller(t, ModeProjectHooks)
+	un.StateDir, un.ProjectDir = in.StateDir, in.ProjectDir
+	if err := un.Uninstall(ctx); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = os.ReadFile(local) //nolint:gosec // test file
+	if strings.Contains(string(b), HookMarker) || !strings.Contains(string(b), "prettier --write") || !strings.Contains(string(b), `"theme": "dark"`) {
+		t.Fatalf("uninstall left:\n%s", b)
+	}
+	if _, err := os.Stat(un.ManifestPath()); !os.IsNotExist(err) {
+		t.Fatal("the project manifest is still there")
+	}
+}
+
+func TestProjectHooksCreatedFilesAreRemoved(t *testing.T) {
+	in, out := projectInstaller(t)
+	ctx := context.Background()
+	if err := in.Install(ctx); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	dir := filepath.Join(in.ProjectDir, ".claude")
+	if st, err := os.Stat(dir); err != nil || st.Mode().Perm() != 0o755 {
+		t.Fatalf("%s: %v %v", dir, st, err)
+	}
+	un, _ := agentInstaller(t, ModeProjectHooks)
+	un.StateDir, un.ProjectDir = in.StateDir, in.ProjectDir
+	if err := un.Uninstall(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("%s is still there", dir)
+	}
+	if entries, _ := os.ReadDir(in.ProjectDir); len(entries) != 0 {
+		t.Fatalf("the project holds %v", entries)
+	}
+}
+
+func TestProjectHooksRefuseCodex(t *testing.T) {
+	in, _ := projectInstaller(t)
+	in.Agents = []string{AgentClaude, AgentCodex}
+	if err := in.Install(context.Background()); err == nil || !strings.Contains(err.Error(), "Claude Code only") {
+		t.Fatalf("err = %v", err)
+	}
+	for _, p := range []string{filepath.Join(in.ProjectDir, ".claude"), in.StateDir} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("a refused install created %s", p)
+		}
+	}
+}

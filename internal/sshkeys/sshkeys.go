@@ -47,7 +47,8 @@ import (
 // KnownHosts names the known_hosts files that give a verified host key its
 // name (dest.host).
 var KnownHosts = config.Register(config.Spec[[]string]{
-	Key: "ssh-agent.known-hosts",
+	Key:  "ssh-agent.known-hosts",
+	Path: true,
 	Description: "known_hosts files (OpenSSH format) that name the hosts scrim's ssh-agent signs logins for: a login " +
 		"whose session binding verifies a host key listed here sees that line's first plain host name as dest.host. " +
 		"Use files the agent cannot write; hashed and wildcard entries are not used.",

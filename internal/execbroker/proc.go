@@ -96,6 +96,8 @@ type spec struct {
 	who       account
 	timeout   time.Duration
 	maxOutput int
+	// readOnly are directories the command sees read-only.
+	readOnly []string
 }
 
 // outcome is what a process left. A stream larger than the limit is
