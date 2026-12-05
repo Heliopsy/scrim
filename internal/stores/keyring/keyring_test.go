@@ -466,8 +466,12 @@ func TestEncryptedSession(t *testing.T) {
 			t.Errorf("decrypt(%q) = %q, %v", msg, got, err)
 		}
 	}
+	// Flip the last byte of the block before the padding block: in CBC that
+	// flips the last padding byte (0x10 to 0xef) and nothing else of that
+	// block, so the padding is always invalid. Flipping a byte of the last
+	// block itself randomises the block, which is valid padding 1 time in 256.
 	ct := encryptCBC(t, skey, iv, []byte("tamper me please"))
-	ct[len(ct)-1] ^= 0xff
+	ct[len(ct)-17] ^= 0xff
 	if _, err := decrypt(ckey, iv, ct); err == nil {
 		t.Errorf("tampered padding accepted")
 	}

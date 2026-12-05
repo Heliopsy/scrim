@@ -182,6 +182,30 @@ func TestReplace(t *testing.T) {
 	}
 }
 
+// TestSecretValue: an environment variable is held to the rules of a value
+// under the same key in a project file.
+func TestSecretValue(t *testing.T) {
+	v := gen(t)
+	for _, c := range []struct {
+		key, value string
+		want       bool
+	}{
+		{"GITHUB_TOKEN", v, true},
+		{"GITHUB_TOKEN", v[:6], false},
+		{"GITHUB_TOKEN", "", false},
+		{"API_TOKEN", "true", false},
+		{"API_TOKEN", "/run/secrets/token", false},
+		{"API_TOKEN", "${OTHER}", false},
+		{"API_TOKEN", "changeme", false},
+		{"TOKEN_URL", v, false},
+		{"PLAIN", v, false},
+	} {
+		if got := SecretValue(c.key, []byte(c.value)); got != c.want {
+			t.Errorf("SecretValue(%s, %d bytes) = %v, want %v", c.key, len(c.value), got, c.want)
+		}
+	}
+}
+
 func TestSecretKey(t *testing.T) {
 	for k, want := range map[string]bool{
 		"GITHUB_TOKEN": true, "apiKey": true, "db.password": true, "AWS_ACCESS_KEY_ID": true, "client-secret": true,

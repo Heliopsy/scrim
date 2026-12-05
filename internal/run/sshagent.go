@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 
+	"github.com/heliopsy/scrim/internal/fsview"
 	"github.com/heliopsy/scrim/internal/identity"
 	"github.com/heliopsy/scrim/internal/sshagent"
 	"github.com/heliopsy/scrim/internal/sshuser"
@@ -67,15 +69,65 @@ func (p *Prepared) startSSHAgent() error {
 // them (docs/ssh-agent.md, "Your own keys"). The keys stay outside the
 // session: the launcher reads them and signs after the control plane
 // allowed it. Files scrim cannot serve are named in the plan's warnings.
-func (p *Prepared) serveUserSSHKeys() {
+//
+// Each served file is shown in the view as its public key instead of being
+// hidden (standInSSHKeys), so `ssh -i` and IdentityFile pick its key from
+// the agent. It runs before the view is prepared: the home mirror links
+// the stand-ins then.
+func (p *Prepared) serveUserSSHKeys() error {
 	if p.sshUser == nil {
-		return
+		return nil
 	}
 	files, notes := sshuser.Discover(p.Plan.FSView)
 	p.sshUser.SetFiles(files)
 	for _, n := range append(notes, p.sshUser.Notes()...) {
 		p.Plan.Warnings = append(p.Plan.Warnings, "ssh-agent: "+n)
 	}
+	n, err := standInSSHKeys(p.Plan.FSView, filepath.Join(p.Dir, filepath.FromSlash(sshPublicDir)), files)
+	if err != nil {
+		return refused("writing the public halves of your ssh keys for the session failed: %v", err)
+	}
+	p.sshStandIns = n
+	return nil
+}
+
+// sshPublicDir holds the stand-ins of hidden key files, inside the view's
+// directory so the view's keeper may mount them again.
+const sshPublicDir = "fsview/ssh-public"
+
+// standInSSHKeys turns the view's hidden entry of each key file scrim's
+// agent serves into a read-only replacement showing the key's public half
+// (sshuser.StandIn), written to dir. scrim's own files stay hidden, as does
+// every hidden file that is not among files (not a key, or a key scrim
+// cannot learn the public half of). It returns how many entries it turned.
+func standInSSHKeys(v *fsview.Plan, dir string, files []sshuser.File) (int, error) {
+	if v == nil || len(files) == 0 {
+		return 0, nil
+	}
+	byPath := make(map[string]sshuser.File, len(files))
+	for _, f := range files {
+		byPath[f.Path] = f
+	}
+	n := 0
+	for i := range v.Entries {
+		e := &v.Entries[i]
+		f, ok := byPath[e.Target]
+		if !ok || !e.Hidden() || e.Dir || e.Own {
+			continue
+		}
+		if n == 0 {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				return 0, err
+			}
+		}
+		src := filepath.Join(dir, strconv.Itoa(n)+".pub")
+		if err := writeInPlace(src, sshuser.StandIn(f)); err != nil {
+			return 0, err
+		}
+		e.Source, e.Origin, e.ReadOnly = src, fsview.SSHPublicOrigin, true
+		n++
+	}
+	return n, nil
 }
 
 // sameUser accepts connections from this user only.

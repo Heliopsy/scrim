@@ -93,12 +93,13 @@ func (p *Prepared) scanProject(ctx context.Context) error {
 		p.project = res // watched: values written later are registered then
 		return nil
 	}
-	reg, err := p.register(ctx, res)
+	reg, env, err := p.register(ctx, res)
 	if err != nil {
 		res.Wipe()
-		return refused("registering the secret values found in project files failed: %v (run.scan-project=false skips the scan)", err)
+		return refused("registering the secret values found in project files failed: %v (run.scan-project=false skips the scan%s)", err, p.envRefusal())
 	}
 	p.project, p.registered = res, reg
+	p.applyEnv(env, true)
 	if keep && reg == nil {
 		p.Plan.Warnings = append(p.Plan.Warnings, "project files are not overlaid: this scrim does not return placeholders for them (an older version); restart it")
 		p.overlay = nil
@@ -116,24 +117,37 @@ func (p *Prepared) scanProject(ctx context.Context) error {
 	return nil
 }
 
-// register sends the findings with the hosts inferred for each and returns
-// what the daemon did with them, in the findings' order; nil from a daemon
-// too old to say.
-func (p *Prepared) register(ctx context.Context, res *projectscan.Result) ([]localapi.RegisteredValue, error) {
-	fs := registrable(res)
-	values := make([]localapi.NamedValue, 0, len(fs))
+// register sends the session's whole set, which replaces the one registered
+// before: the findings of res (nil without a project) with the hosts
+// inferred for each, then the environment values (p.envVars), read again
+// and wiped once sent. It returns what the daemon did with them, the
+// findings' part in the findings' order and the environment's in
+// p.envVars' order; nil from a daemon too old to say.
+func (p *Prepared) register(ctx context.Context, res *projectscan.Result) (project, env []localapi.RegisteredValue, err error) {
+	var fs []projectscan.Finding
+	if res != nil {
+		fs = registrable(res)
+	}
+	values := make([]localapi.NamedValue, 0, len(fs)+len(p.envVars))
 	for _, f := range fs {
 		hosts, via := hintHosts(res, f)
 		values = append(values, localapi.NamedValue{Name: f.Name(), Value: f.Value, Hosts: hosts, Via: via})
 	}
+	ev := p.envValues()
+	defer func() {
+		for _, v := range ev {
+			v.Value.Wipe()
+		}
+	}()
+	values = append(values, ev...)
 	out, err := p.client.RegisterValues(ctx, values)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(out.Values) != len(values) {
-		return nil, nil
+		return nil, nil, nil
 	}
-	return out.Values, nil
+	return out.Values[:len(fs):len(fs)], out.Values[len(fs):], nil
 }
 
 // hintHosts infers the host a finding's value is sent to, as `scrim catalog
@@ -248,7 +262,7 @@ func (p *Prepared) rescan(ctx context.Context, view *viewWatch) {
 	}
 	reg := p.registered
 	if !res.Same(p.project) {
-		r, err := p.register(ctx, res)
+		r, _, err := p.register(ctx, res)
 		if err != nil {
 			res.Wipe()
 			p.opts.say("WARNING: project files changed but their values could not be registered for redaction: %v", err)

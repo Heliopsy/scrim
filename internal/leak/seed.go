@@ -149,6 +149,16 @@ func password(n int) string {
 		}
 		body[i], body[j.Int64()] = body[j.Int64()], body[i]
 	}
+	// A value written unquoted into a dotenv file must not start with a
+	// quote or a comment sign: parsers read such a line differently, and
+	// scrim run hides the file rather than guess. Keep those characters,
+	// but not first.
+	for i := range body {
+		if !strings.ContainsRune(`"'`+"`#", rune(body[i])) {
+			body[0], body[i] = body[i], body[0]
+			break
+		}
+	}
 	return string(body)
 }
 

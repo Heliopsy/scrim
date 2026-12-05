@@ -88,12 +88,16 @@ func TestDiscover(t *testing.T) {
 		".ssh/id_plain.copy": plain.pem,
 	}, ".ssh/id_plain", ".ssh/id_enc", ".ssh/id_known", ".ssh/id_broken", ".aws/id_elsewhere", ".ssh/id_plain.copy")
 	files, notes := Discover(v)
-	if len(files) != 2 {
+	if len(files) != 3 {
 		t.Fatalf("files = %+v", files)
 	}
 	got := map[string]File{}
 	for _, f := range files {
 		got[f.Name] = f
+	}
+	// A copy of a key is its own file: the view shows each its public half.
+	if f := got["~/.ssh/id_plain.copy"]; !bytes.Equal(f.Pub.Marshal(), plain.pub.Marshal()) {
+		t.Errorf("copy of the plain key: %+v", f)
 	}
 	if f := got["~/.ssh/id_plain"]; f.Encrypted || !bytes.Equal(f.Pub.Marshal(), plain.pub.Marshal()) {
 		t.Errorf("plain key: %+v", f)
@@ -105,6 +109,38 @@ func TestDiscover(t *testing.T) {
 		t.Errorf("notes = %q", notes)
 	}
 	noLeak(t, strings.Join(notes, "\n"), plain, enc)
+}
+
+// TestStandIn: the stand-in is the key's authorized_keys line named after
+// the file, holds nothing of the private key, and parses as the public key
+// (what ssh -i reads). A name that cannot be a comment is left out.
+func TestStandIn(t *testing.T) {
+	plain, enc := newKey(t, ""), newKey(t, "correct horse")
+	v := home(t, map[string][]byte{".ssh/id_plain": plain.pem, ".ssh/id_enc": enc.pem}, ".ssh/id_plain", ".ssh/id_enc")
+	files, _ := Discover(v)
+	if len(files) != 2 {
+		t.Fatalf("files = %+v", files)
+	}
+	for _, f := range files {
+		k := plain
+		if f.Encrypted {
+			k = enc
+		}
+		got := StandIn(f)
+		noLeak(t, string(got), plain, enc)
+		if bytes.Contains(got, []byte("PRIVATE")) {
+			t.Fatalf("%s stand-in holds a private key: %q", f.Name, got)
+		}
+		pub, comment, _, rest, err := ssh.ParseAuthorizedKey(got)
+		if err != nil || len(rest) != 0 || !bytes.Equal(pub.Marshal(), k.pub.Marshal()) || comment != f.Name {
+			t.Errorf("%s stand-in %q: key %v, comment %q, rest %q, err %v", f.Name, got, pub, comment, rest, err)
+		}
+	}
+	bad := files[0]
+	bad.Name = "~/.ssh/id_\nevil"
+	if got := StandIn(bad); bytes.Count(got, []byte("\n")) != 1 || strings.Contains(string(got), "evil") {
+		t.Errorf("a name with a newline went into the line: %q", got)
+	}
 }
 
 // fakeDaemon stands in for the control plane: it offers one catalog key,
