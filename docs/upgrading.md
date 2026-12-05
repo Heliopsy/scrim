@@ -15,6 +15,7 @@ column), and 1.x refuses the newer schema, so a rollback to 1.x needs the state 
 | Change | 1.x | 2.0 | Who notices | Back to 1.x |
 | --- | --- | --- | --- | --- |
 | Project files under `scrim run` | readable as they are, values redacted on the wire | shown read-only with placeholders (namespace view, Linux); values injected only toward their bound hosts | a program in the session that uses a project value itself (a JWT signing key, a database password) | `run.project-overlay: false` |
+| Inherited environment variables with secret-looking names (`GITHUB_TOKEN`, `*_API_KEY`) | passed to the agent as they are | placeholders; values injected only toward their bound hosts | a program in the session that uses such a value itself, a launcher that copies one into another variable | `run.environment-placeholders: false`, or bind it in the catalog (`project://$env#NAME`) |
 | Other projects' `.env` files and those of parent directories | readable | hidden from the session | an agent or script that reads a sibling project's `.env` | narrow `run.fs-view-hide` |
 | Secret values shorter than 8 bytes in project files | shown | masked with asterisks in the overlay, not registered | a short PIN or port in a `.env` the agent needs to read | `run.project-overlay: false` |
 | Session view on macOS (`run.fs-view: auto`) | home mirror | Seatbelt profile: hidden files are unreadable by any path | a tool that reads a hidden credential file at its absolute path, an agent that runs its own Seatbelt sandbox | `run.fs-view: home` |
@@ -49,6 +50,16 @@ sent over a database protocol. Options, from narrowest to widest:
 
 On macOS, Windows and Linux hosts without unprivileged user namespaces there is no overlay: a
 project file a hide pattern matches is unreadable on macOS and readable elsewhere, as before.
+
+### Environment variables
+
+`scrim run` treats inherited variables whose name says they hold a secret like values in project
+files: the agent gets a placeholder, and scrim puts the value back only on HTTPS requests to the
+host the value is bound to, inferred from the name (`GITHUB_TOKEN` toward `api.github.com`) or set
+in the catalog with `ref: project://$env#NAME`. `scrim run` lists each variable and its hosts before
+the agent starts. Provider key variables the agent sends its own key in are left alone, and a
+variable a `proxy.credentials.*` `env:` reference names gets that credential's placeholder
+([run.md](run.md#secrets-in-the-environment)).
 
 ### The macOS session view
 
