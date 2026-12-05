@@ -208,6 +208,9 @@ type Prepared struct {
 	project  *projectscan.Result
 	stopSSH  func()
 	sshUser  *sshuser.Backend
+	// sshStandIns counts the hidden key files the view shows as their
+	// public halves.
+	sshStandIns int
 	// registered are the placeholders and bindings of project's findings.
 	registered []localapi.RegisteredValue
 	// envVars are the inherited variables registered with every
@@ -359,7 +362,6 @@ func (p *Prepared) build(ctx context.Context, ep Endpoints) error {
 	if err := p.buildView(ctx, ep, dir, scrimPath, rendered); err != nil {
 		return err
 	}
-	p.serveUserSSHKeys()
 	if err := p.buildNetwork(ctx, ep); err != nil {
 		return err
 	}
@@ -507,6 +509,9 @@ func (p *Prepared) buildView(ctx context.Context, ep Endpoints, dir, scrimPath s
 			}
 		}
 		p.Plan.Warnings = append(p.Plan.Warnings, "filesystem view: HOME points at a mirror of your home without its credential files ("+why+"); not covered: "+strings.Join(v.Gaps, "; "))
+	}
+	if err := p.serveUserSSHKeys(); err != nil {
+		return err
 	}
 	if o.dry() {
 		return nil
@@ -769,7 +774,11 @@ func (p *Prepared) protections() []string {
 				hidden++
 			}
 		}
-		out = append(out, fmt.Sprintf("protections: namespace view, %d paths hidden", hidden))
+		line := fmt.Sprintf("protections: namespace view, %d paths hidden", hidden)
+		if p.sshStandIns > 0 {
+			line += fmt.Sprintf(", %d ssh keys shown as their public half", p.sshStandIns)
+		}
+		out = append(out, line)
 	}
 	if n != nil {
 		switch {

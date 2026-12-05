@@ -70,24 +70,35 @@ session's user-key signatures for any host. `policy.builtin.user-ssh-keys` makes
 off. A per-host option is not added: a deny or ask rule on `dest.host` (with
 `ssh-agent.known-hosts`) or `ssh.host_key` already says it, and it wins over the built-in allow.
 
-### D5. `IdentityFile` and `IdentitiesOnly`
+### D5. `IdentityFile`, `IdentitiesOnly` and `ssh -i`
 
 OpenSSH loads the public half of an identity file from the file itself, then `<file>.pub`, then the
-private file's public section. With the private file a 0000 mount (or denied by Seatbelt) it uses
-the `.pub`, which the default hide pattern leaves visible, and picks the agent key with that public
-key, also under `IdentitiesOnly yes`. `ssh-keygen -Y sign -f <key file>` (git's `user.signingkey`
-as a path) does the same. Without a `.pub` ssh cannot select the key; this is documented rather
-than worked around (replacing the hidden file with its public key would change the view's
-contract for every hidden path).
+private file's public section, and picks the agent key with that public key, also under
+`IdentitiesOnly yes`. `ssh-keygen -Y sign -f <key file>` (git's `user.signingkey` as a path) does
+the same. With the private file hidden and no `.pub` beside it, ssh cannot select the key: it
+offers every agent key in turn and a server with the default `MaxAuthTries` (6) disconnects with
+"Too many authentication failures" once the user has a few keys. Users with many keys often have no
+`.pub` files, and generated commands, `ProxyCommand` hops and `GIT_SSH_COMMAND` name keys with `-i`.
+
+So each hidden key file scrim's agent serves is shown, read-only, as its public key: one
+authorized_keys line written to the view's directory (`fsview/ssh-public/<n>.pub`) from the parsed
+public key, never from the file's bytes, and mounted (namespace view) or linked (home mirror) in
+place of the file through the same replacement entries tool profiles and project file overlays use.
+OpenSSH reads a public key line in an identity file as the key's public half. Only files the agent
+serves are shown; every other hidden path keeps the hidden contract (an unreadable, empty file), and
+so do scrim's own files. A key file changed during the session keeps showing the public key it had
+at start; signing with it then fails with "the file changed since the session started", as before.
 
 ## Platforms
 
 - Linux namespace view: as above, proven by `TestSSHUserKeysInSession`.
 - macOS Seatbelt view (PR #228): its plan has the same hidden entries, so the launcher finds the
   same files; the sandbox denies the read in the session (EPERM), and ssh falls back to the `.pub`.
-  Not tested on macOS here.
-- Home mirror: keys are served, but ssh reads the real `~/.ssh` through the password database, so
-  the file stays readable (the mirror's documented gap).
+  Seatbelt cannot replace a file, so a hidden key stays denied there and `ssh -i` with a key that
+  has no `.pub` cannot pick it. Not tested on macOS here.
+- Home mirror: keys are served, and the mirror links each served key file to its public half, so
+  `ssh -i $HOME/.ssh/<key>` picks the agent key. ssh's own `~` expansion uses the password database
+  and reads the real `~/.ssh`, which stays readable (the mirror's documented gap).
 - Windows: no session ssh-agent.
 
 ## Risks

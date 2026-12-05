@@ -85,6 +85,11 @@ because scrim's agent serves those keys:
   could reach the model. `scrim run` names each encrypted key your agent does not hold, at start:
   `ssh-add` it (before or during the session) and it is offered.
 
+In the session, each key file scrim's agent serves reads as its public half: one read-only line,
+`ssh-ed25519 AAAA... ~/.ssh/id_ed25519`, written from the parsed public key in place of the private
+key. That is what lets `ssh -i` pick the agent's key (below). A hidden file scrim cannot serve (not
+a key it can parse, or a legacy encrypted PEM key without a `.pub`) stays hidden: reading it fails.
+
 The key bytes never enter the session: the session sees the agent protocol, public keys and
 signatures. The control plane never sees them either: it gets the public key, a name and the data
 to sign, and answers allow or deny.
@@ -112,29 +117,36 @@ rules:
     when: op == "ssh.sign" && ssh.source == "user" && ssh.kind == "userauth" && dest.host != "github.com"
 ```
 
-### IdentityFile and IdentitiesOnly
+### IdentityFile, IdentitiesOnly and ssh -i
 
-A `~/.ssh/config` with `IdentityFile ~/.ssh/id_ed25519` and `IdentitiesOnly yes` works unchanged:
-ssh cannot read the hidden private key, takes the public key from `id_ed25519.pub` next to it (left
-visible by the default `!.ssh/id_*.pub`), and uses the agent key that matches it. The same holds for
-`ssh -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes`. Without a `.pub` next to the key, ssh has no public
-key to pick, and fails; `ssh-keygen -y -f ~/.ssh/id_ed25519 > ~/.ssh/id_ed25519.pub` (outside the
-session) creates it.
+A `~/.ssh/config` with `IdentityFile ~/.ssh/id_ed25519` and `IdentitiesOnly yes` works unchanged,
+as do `ssh -i ~/.ssh/id_ed25519`, `ProxyCommand` hops and `GIT_SSH_COMMAND` that name a key with
+`-i`. ssh reads the public half from the identity file (in the session, the file shows it) or from
+the `.pub` next to it, and offers the agent key that matches it first, also under `IdentitiesOnly
+yes`. A key without a `.pub` works the same way.
+
+This matters when you have many keys. Without the public half ssh cannot tell which agent key `-i`
+means, offers each of them in turn, and a server with the default `MaxAuthTries` (6) disconnects
+with "Too many authentication failures" before it reaches the right one.
+
+The public half shown is the one the file held when the session started: replace a key file during
+a session and its signatures fail ("the file changed since the session started") until you start a
+new one.
 
 ### Commit signing
 
 `git commit -S` with `gpg.format ssh` signs through the same agent. `user.signingkey` may name the
-private key file (`~/.ssh/id_ed25519`: `ssh-keygen -Y sign` takes the public key from the `.pub`
-and asks the agent) or the key itself (`key::ssh-ed25519 AAAA...`). Each signature is
+private key file (`~/.ssh/id_ed25519`: `ssh-keygen -Y sign` takes the public key from the file or
+its `.pub` and asks the agent) or the key itself (`key::ssh-ed25519 AAAA...`). Each signature is
 `ssh.kind == "sshsig"`, `ssh.namespace == "git"`.
 
 ### Where it works
 
 | Platform and view | Your own keys |
 | --- | --- |
-| Linux, namespace view | Served. The key file is a 0000 mount in the session; ssh uses the `.pub` and the agent. |
-| macOS, Seatbelt view (not released yet) | The same: the hidden file is denied to the session, the `.pub` is readable, `scrim run` reads the key outside the sandbox. |
-| Home mirror (macOS today, Linux without user namespaces) | Served, but ssh finds `~` through the password database and reads the real `~/.ssh`, so the key file stays readable to the session (a gap of the mirror, [run.md](run.md#home-mirror-fallback)). |
+| Linux, namespace view | Served. The key file shows its public half, mounted read-only; ssh picks the agent key with it. |
+| macOS, Seatbelt view (not released yet) | Served, but Seatbelt can deny a file, not replace it: the hidden file is denied to the session, so ssh needs the `.pub` to pick the key ([limitations](limitations.md)). |
+| Home mirror (macOS today, Linux without user namespaces) | Served. The mirror links the key file to its public half, so `ssh -i $HOME/.ssh/<key>` picks the agent key. ssh's own `~` comes from the password database and reads the real `~/.ssh`, so the key file stays readable to the session (a gap of the mirror, [run.md](run.md#home-mirror-fallback)). |
 | `run.fs-view: off` | Nothing is hidden, so ssh reads the files itself; keys in your own agent are served. |
 | Windows | No scrim ssh-agent; `SSH_AUTH_SOCK` is left as it is. |
 
@@ -253,7 +265,10 @@ forwarded channel, a key scrim does not hold) are recorded with rule `ssh-agent`
   keys. As your own keys they work only through your own ssh-agent.
 - Your own key files are found once, when the session starts: a key created later is not served
   until the next session. Keys added to your agent later are.
-- ssh with `IdentitiesOnly` needs the `.pub` next to a hidden key file to pick it.
+- A hidden key file shows the public half it had when the session started; a key file replaced
+  during the session stops signing until the next one.
+- On macOS with the Seatbelt view (not released yet) a hidden key file stays denied, since Seatbelt
+  cannot replace a file: ssh with `-i` or `IdentitiesOnly` needs the `.pub` next to it to pick it.
 - Agent pods in Kubernetes get the socket from the edge forwarder, which carries each connection to the
   central scrim ([edge-forwarder.md](edge-forwarder.md)); the keyring and policy are the same.
 
