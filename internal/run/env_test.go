@@ -745,8 +745,11 @@ func TestProviderCredentialPlaceholders(t *testing.T) {
 	in.Environ = append(in.Environ, "CLAUDE_CODE_OAUTH_TOKEN="+launcher, "ANTHROPIC_API_KEY=launcher-api-key-0123456789",
 		"OPENAI_API_KEY=launcher-openai-key-0123456789", "GEMINI_API_KEY=own-gemini-key",
 		// scrim reads a credential from it (an env: reference).
-		"MY_CLAUDE_TOKEN=launcher-named-variable-0123456789")
-	in.CredentialEnv = []string{"MY_CLAUDE_TOKEN"}
+		"MY_CLAUDE_TOKEN=launcher-named-variable-0123456789",
+		// ...and one for a kind the daemon does not hold.
+		"MY_OTHER_KEY=launcher-other-variable-0123456789")
+	in.CredentialEnv = map[string]string{"MY_CLAUDE_TOKEN": providercred.AnthropicOAuth,
+		"MY_OTHER_KEY": providercred.AnthropicAPIKey}
 	p := mustBuild(t, in)
 	v := vars(p)
 	for _, name := range []string{"CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY"} {
@@ -773,6 +776,14 @@ func TestProviderCredentialPlaceholders(t *testing.T) {
 	}
 	if _, ok := got["ANTHROPIC_API_KEY"]; ok {
 		t.Error("ANTHROPIC_API_KEY reaches the agent")
+	}
+	// A launcher that copies the key from the variable scrim reads it from
+	// copies the placeholder.
+	if got["MY_CLAUDE_TOKEN"] != oauth.Placeholder([]byte(tok)) {
+		t.Errorf("MY_CLAUDE_TOKEN = %q, want the placeholder", got["MY_CLAUDE_TOKEN"])
+	}
+	if _, ok := got["MY_OTHER_KEY"]; ok {
+		t.Error("a variable of a kind the daemon does not hold reaches the agent")
 	}
 	if got["GEMINI_API_KEY"] != "own-gemini-key" {
 		t.Error("a key scrim does not hold was changed")

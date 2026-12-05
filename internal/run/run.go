@@ -78,7 +78,7 @@ type Options struct {
 	Chain string
 	// CredentialEnv names variables provider credentials are read from
 	// (Input.CredentialEnv).
-	CredentialEnv []string
+	CredentialEnv map[string]string
 	// AllowUnredacted starts the agent without scrim when scrim cannot
 	// serve it (weakening; run.allow-unredacted-start).
 	AllowUnredacted bool
