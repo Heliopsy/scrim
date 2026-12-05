@@ -96,8 +96,9 @@ These are new and off, or change nothing until you configure them:
 - **Provider keys by reference.** `proxy.credentials.*` keeps the agent's own API key or OAuth
   token in scrim; the agent gets a per-session placeholder
   ([run.md](run.md#provider-keys-by-reference)).
-- **Your own SSH keys.** `~/.ssh/id_*` stays hidden and ssh and git over SSH work in the session
-  through scrim's agent, decided by policy ([ssh-agent.md](ssh-agent.md#your-own-keys)).
+- **Your own SSH keys.** `~/.ssh/id_*` shows only its public half in the session, and ssh and git
+  over SSH work through scrim's agent, decided by policy, also with `ssh -i` and `IdentityFile`
+  naming a key that has no `.pub` ([ssh-agent.md](ssh-agent.md#your-own-keys)).
 - **Brokered MCP servers.** `mcp.servers` runs servers that need a secret, a display or their own
   network outside the session ([agent-tools.md](agent-tools.md#brokered-mcp-servers)).
 - **Gemini CLI preset**, **per-session chained proxy** (`--chain`), **writable sops stores and
