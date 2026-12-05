@@ -4,7 +4,7 @@ One developer, one machine, agents started by hand. `scrim run` starts scrim whe
 running, wraps the agent and stops scrim again when the agent exits, so nothing runs in the
 background unless you want it to.
 
-Use this when you run Claude Code, Codex or another agent on your own laptop or desktop. If several
+Use this when you run Claude Code, Codex, OpenCode, Gemini CLI or another agent on your own laptop or desktop. If several
 people or unattended jobs share the machine, see [vm.md](vm.md) instead.
 
 Files: [`deploy/examples/workstation/`](../../deploy/examples/workstation/).
@@ -116,6 +116,156 @@ To keep scrim running between agents, run it as a service. On Linux, `scrim inst
 `scrim run` then uses that daemon and leaves it running when the agent exits. macOS has no
 installer yet: run `scrim proxy` from a launchd agent of your own. On Windows, start `scrim proxy`
 from a shell.
+
+## A working setup
+
+The steps above get one agent running. This section adds what a typical day needs, each part
+optional. Put the pieces in the same `~/.config/scrim/config.yaml`; `scrim config validate` checks
+them and `scrim doctor` says what is still missing.
+
+### The four agents
+
+```sh
+scrim run -- claude
+scrim run -- codex
+scrim run -- opencode
+GEMINI_API_KEY=... scrim run -- gemini
+```
+
+Each preset points the agent at scrim and registers scrim's MCP server
+([run.md](../run.md#environment-contract)). Claude Code and Codex keep their own sign-in. OpenCode
+keeps `opencode auth login`; the session enables only the Anthropic, OpenAI and Google providers.
+Gemini CLI works with an API key only: a Google account sign-in talks to an endpoint scrim does not
+serve, so the session selects the key, and stdio MCP servers start only in a trusted folder
+(`gemini trust`).
+
+### Provider keys out of the agent's reach
+
+By default each agent holds its provider key and could print it. Give the key to scrim instead and
+the agent gets a placeholder that works only through scrim and only while the session lives:
+
+```yaml
+proxy:
+  credentials:
+    anthropic-oauth: file:~/.config/scrim/claude-oauth-token   # from `claude setup-token`
+    openai-api-key: file:~/.config/scrim/openai-key
+    gemini-api-key: file:~/.config/scrim/gemini-key
+```
+
+Claude Code's subscription login and Codex's ChatGPT sign-in refresh their tokens and cannot be held
+this way; use `claude setup-token` and an OpenAI API key
+([run.md](../run.md#provider-keys-by-reference)).
+
+### Launchers and local proxies
+
+A launcher script that picks a profile and exports the agent's key from a variable of its own
+(`export CLAUDE_CODE_OAUTH_TOKEN="$WORK_CLAUDE_TOKEN"`) keeps working: name that variable in the
+reference, `anthropic-oauth: env:WORK_CLAUDE_TOKEN`, and inside the session it holds the
+placeholder, so the launcher exports the placeholder. Start the launcher under scrim, not the other
+way round:
+
+```sh
+scrim run --agent claude -- my-claude-launcher -p "fix the failing test"
+```
+
+A context-compression proxy such as caveman belongs behind scrim, on its chain
+([run.md](../run.md#chained-proxies)):
+
+```yaml
+proxy:
+  chain:
+    url: http://127.0.0.1:8787/w/claude
+```
+
+A launcher that sets `ANTHROPIC_BASE_URL` or `OPENAI_BASE_URL` itself replaces the route scrim set
+and sends prompts around scrim. `scrim run` sets `SCRIM_SESSION_ID` in the session; have the
+launcher leave the base URL alone when it is set.
+
+### Project `.env` files
+
+Nothing to configure. On Linux with the namespace view the agent sees each project file with
+placeholders in place of the values, read-only, and scrim puts the real value back on HTTPS
+requests to the value's host, so `npm run dev` or `pytest` calling an API keeps working. `scrim run`
+prints each value and the hosts it goes to before the agent starts. Bind a value whose host scrim
+could not infer in the catalog:
+
+```yaml
+catalog:
+  entries:
+    stripe:
+      ref: project://.env#STRIPE_SECRET_KEY
+      hosts: [api.stripe.com]
+```
+
+A value the program uses itself (a signing key, a database password) stays a placeholder; see
+[run.md](../run.md#secrets-in-project-files) for the options.
+
+### git over SSH
+
+Nothing to configure either. The session cannot read `~/.ssh/id_*`, and ssh and git over SSH work
+through scrim's ssh-agent, which signs with those keys or with the keys your own ssh-agent holds.
+Encrypted key files are served when your agent holds them: `ssh-add` them first. To limit where the
+keys may log in, write a rule ([ssh-agent.md](../ssh-agent.md#your-own-keys)):
+
+```yaml
+rules:
+  - name: own-keys-github-only
+    decision: deny
+    when: op == "ssh.sign" && ssh.source == "user" && ssh.kind == "userauth" && dest.host != "github.com"
+```
+
+### MCP servers that need a secret or a display
+
+An MCP server the agent starts runs inside the session and cannot read the files scrim hides. Declare
+it in scrim instead; scrim starts it outside the session with its secrets and bridges it into every
+agent's MCP configuration ([agent-tools.md](../agent-tools.md#brokered-mcp-servers)):
+
+```yaml
+mcp:
+  servers:
+    tracker:
+      command: ~/go/bin/tracker-mcp
+      env:
+        TRACKER_TOKEN: {secret: "file:~/.config/tracker/token"}
+      network: direct
+    browser:
+      command: ~/.local/bin/browser-mcp
+      display: true
+      network: direct
+```
+
+Remove the same servers from the agents' own MCP configuration, or keep the names the same:
+`scrim run` replaces a project `.mcp.json` server of the same name and says so.
+
+### Rules for tool calls
+
+With scrim's hooks installed, a rule can deny an agent's tool call or hold it for your approval:
+
+```sh
+scrim install --hooks                  # Claude Code, Codex and Gemini CLI, for this user
+scrim install --hooks --project        # Claude Code, for the project in this directory only
+```
+
+```yaml
+rules:
+  - name: push-protected
+    decision: ask
+    reason: Pushes to protected branches need a human
+    when: >-
+      op == "tool.call" && tool.name == "Bash" &&
+      tool.input.command.matches("git push( .*)? (origin )?(main|master)( |$)")
+```
+
+Approve from a terminal outside the session with `scrim approvals list` and `scrim approve <id>`:
+the admin API refuses every process of a `scrim run` session
+([approvals.md](../approvals.md#tool-call-approvals)).
+
+### What scrim run tells you
+
+Before the agent starts, `scrim run` prints a `protections:` summary: the session view, the project
+files shown with placeholders, the network mode, and what is not covered. Read it once per project.
+A tool that fails in the session because a file is hidden is listed there; the fix is a stand-in
+from this section, not turning the view off.
 
 ## Verify
 

@@ -1,0 +1,110 @@
+# Upgrading from 1.x to 2.0
+
+2.0 makes `scrim run` hide more from the agent and refuse more by default. Most setups upgrade by
+replacing the binary; this page lists what behaves differently, who notices, and the setting that
+restores the 1.x behaviour where one exists. Replace the binary as in
+[deploy/workstation.md](deploy/workstation.md#upgrade-and-roll-back) or
+[service.md](service.md), then run `scrim doctor`: it warns about each item below that applies to
+your configuration.
+
+State carries over. 2.0 migrates the SQLite and PostgreSQL schemas forward (a per-session chain
+column), and 1.x refuses the newer schema, so a rollback to 1.x needs the state database moved aside.
+
+## What changed
+
+| Change | 1.x | 2.0 | Who notices | Back to 1.x |
+| --- | --- | --- | --- | --- |
+| Project files under `scrim run` | readable as they are, values redacted on the wire | shown read-only with placeholders (namespace view, Linux); values injected only toward their bound hosts | a program in the session that uses a project value itself (a JWT signing key, a database password) | `run.project-overlay: false` |
+| Inherited environment variables with secret-looking names (`GITHUB_TOKEN`, `*_API_KEY`) | passed to the agent as they are | placeholders; values injected only toward their bound hosts | a program in the session that uses such a value itself, a launcher that copies one into another variable | `run.environment-placeholders: false`, or bind it in the catalog (`project://$env#NAME`) |
+| Other projects' `.env` files and those of parent directories | readable | hidden from the session | an agent or script that reads a sibling project's `.env` | narrow `run.fs-view-hide` |
+| Secret values shorter than 8 bytes in project files | shown | masked with asterisks in the overlay, not registered | a short PIN or port in a `.env` the agent needs to read | `run.project-overlay: false` |
+| Session view on macOS (`run.fs-view: auto`) | home mirror | Seatbelt profile: hidden files are unreadable by any path | a tool that reads a hidden credential file at its absolute path, an agent that runs its own Seatbelt sandbox | `run.fs-view: home` |
+| Admin API callers | any process of scrim's user | never a process of a `scrim run` session | approving from a terminal inside the session | none: approve from a terminal outside it |
+| Kubernetes service accounts no rule maps | an agent named after the account (`derive`) | unknown callers | agents in pods without an `identity.kubernetes.agents` mapping | `identity.kubernetes.unmapped: derive` |
+| Agent writes to stores that cannot check the agent's identity | allowed | refused | agents with their own store identity writing to `awssm`, `ssm`, `azkv`, `infisical`, `doppler`, `onepassword` | `identity.refuse-unchecked-writes: []` |
+| Path settings with `~/` or `${NAME}` | kept as written | expanded; an unset variable is an error | a path that contains `${` literally | write the path without it |
+| `run.network: proxy-only` | container engine, D-Bus and agent sockets reachable | masked | `podman`, `systemctl --user` or `ssh-add` inside a proxy-only session | `run.network: open` |
+| Agent hooks (`scrim install --hooks`) | PostToolUse and UserPromptSubmit | also PreToolUse (Claude Code, Codex) and BeforeTool (Gemini CLI) | `scrim status` shows the hooks as changed until you reinstall them | none needed: no tool rule, no change |
+
+### Project files
+
+The largest change. Before the agent starts, `scrim run` scans the working directory for files
+secrets are usually written into (`.env`, `*.tfvars`, `application*.yml`, compose files, ...). In
+1.x it only added their values to the redaction set. In 2.0, with the namespace view on Linux, the
+agent and every program it starts see a read-only copy with a placeholder in place of each value,
+and scrim swaps the real value back in only on HTTPS requests to the host the value is bound to: a
+catalog entry's `hosts`, or a host inferred from the key's name (`STRIPE_SECRET_KEY` toward
+`api.stripe.com`). `scrim run` lists each value and its hosts, or "unbound", before the agent
+starts.
+
+What keeps working: `npm test` or `curl` calling an API with a key from `.env`. What stops working:
+a value the program uses itself, such as a signing secret, an encryption key or a database password
+sent over a database protocol. Options, from narrowest to widest:
+
+- bind the value to its host in the catalog when scrim inferred none
+  ([catalog.md](catalog.md)),
+- list the file with `all-keys:` in `run.project-files` if a value was missed, or remove it from
+  the scan's reach if it should stay as is ([run.md](run.md#secrets-in-project-files)),
+- set `run.project-overlay: false` to show project files as they are, as 1.x did. Their values are
+  still redacted on the wire.
+
+On macOS, Windows and Linux hosts without unprivileged user namespaces there is no overlay: a
+project file a hide pattern matches is unreadable on macOS and readable elsewhere, as before.
+
+### Environment variables
+
+`scrim run` treats inherited variables whose name says they hold a secret like values in project
+files: the agent gets a placeholder, and scrim puts the value back only on HTTPS requests to the
+host the value is bound to, inferred from the name (`GITHUB_TOKEN` toward `api.github.com`) or set
+in the catalog with `ref: project://$env#NAME`. `scrim run` lists each variable and its hosts before
+the agent starts. Provider key variables the agent sends its own key in are left alone, and a
+variable a `proxy.credentials.*` `env:` reference names gets that credential's placeholder
+([run.md](run.md#secrets-in-the-environment)).
+
+### The macOS session view
+
+`run.fs-view: auto` used the home mirror on macOS in 1.x, which hides files only from programs that
+find them through `$HOME`. 2.0 applies a Seatbelt profile (`sandbox-exec`) instead, so a hidden
+file is unreadable by any path. Seatbelt does not nest: an agent that starts its own Seatbelt
+sandbox (Codex's `--sandbox`) fails inside the session, and Seatbelt cannot show a replacement file
+at a path, so a credential file a tool profile replaces is hidden and the tool reads the replacement
+through the variable the profile sets. See [run.md](run.md#seatbelt-view-macos).
+
+### Approvals and the admin API
+
+With a user-level install the agent runs as scrim's own user, and in 1.x the admin socket accepted
+any process of that user, so an agent could approve its own requests. 2.0 refuses every process of
+a `scrim run` session on the admin API, with or without the session token, and audits each
+refusal as `tool.admin`. Run `scrim approve` from a terminal outside the session. `scrim run`
+warns when a session could still reach the admin API another way (a user service, a container
+engine); for approvals that hold against the agent, use `run.fs-view: namespace` with
+`run.network: proxy-only`, or run scrim as its own user: `sudo scrim install --system
+--agent-user $USER` ([approvals.md](approvals.md#admin-api), [limitations.md](limitations.md)).
+
+### Identity defaults
+
+Covered in [identity.md](identity.md#upgrading-from-1x), with the environment variables and Helm
+values.
+
+## New in 2.0, nothing to change
+
+These are new and off, or change nothing until you configure them:
+
+- **Tool-call rules.** With the hooks installed, `op == "tool.call"` rules deny or hold an agent's
+  tool calls for approval ([approvals.md](approvals.md#tool-call-approvals)). Without such rules
+  nothing changes.
+- **Provider keys by reference.** `proxy.credentials.*` keeps the agent's own API key or OAuth
+  token in scrim; the agent gets a per-session placeholder
+  ([run.md](run.md#provider-keys-by-reference)).
+- **Your own SSH keys.** `~/.ssh/id_*` shows only its public half in the session, and ssh and git
+  over SSH work through scrim's agent, decided by policy, also with `ssh -i` and `IdentityFile`
+  naming a key that has no `.pub` ([ssh-agent.md](ssh-agent.md#your-own-keys)).
+- **Brokered MCP servers.** `mcp.servers` runs servers that need a secret, a display or their own
+  network outside the session ([agent-tools.md](agent-tools.md#brokered-mcp-servers)).
+- **Gemini CLI preset**, **per-session chained proxy** (`--chain`), **writable sops stores and
+  sops stores defined by a list of files**, **project-scoped hooks** (`scrim install --hooks
+  --project`), **exec broker scripts with a shebang and read-only directories**, and an **AppArmor
+  profile** for Ubuntu hosts that restrict unprivileged user namespaces (`sudo scrim install
+  --apparmor`).
+
+The full list is in the [changelog](../CHANGELOG.md).
