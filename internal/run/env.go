@@ -5,6 +5,7 @@ package run
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"path/filepath"
@@ -174,10 +175,12 @@ type Input struct {
 	// SSHAgent points SSH_AUTH_SOCK at scrim's ssh-agent in the session
 	// directory (run.ssh-agent).
 	SSHAgent bool
-	// CredentialEnv names variables the provider credentials scrim holds
-	// are read from (env: references of proxy.credentials.<kind>); they are
-	// removed from the agent's environment.
-	CredentialEnv []string
+	// CredentialEnv maps each variable a provider credential scrim holds is
+	// read from (an env: reference of proxy.credentials.<kind>) to that kind.
+	// The agent gets the kind's placeholder in it, so a launcher that copies
+	// the key from that variable copies the placeholder; without a session
+	// token, or when the daemon does not hold the kind, it is removed.
+	CredentialEnv map[string]string
 }
 
 type builder struct {
@@ -482,10 +485,21 @@ func credentialMarker(kind string) string { return "<credential-placeholder:" + 
 // be sent instead. The placeholder is derived from the session token, so it
 // is set when the agent starts and never printed. The real key is in none of
 // them: the LLM proxy puts it in place of the placeholder on the way out.
+// A variable the real key is read from (CredentialEnv) gets the placeholder
+// too, or is removed.
 func (b *builder) credentials() {
-	for _, v := range b.in.CredentialEnv {
-		b.unsetVar(v)
-	}
+	held := map[string]bool{}
+	defer func() {
+		for _, v := range slices.Sorted(maps.Keys(b.in.CredentialEnv)) {
+			kind := b.in.CredentialEnv[v]
+			if _, inherited := b.env[v]; inherited && held[kind] {
+				b.setWithToken(v, credentialMarker(kind), "<"+kind+" placeholder>",
+					"holds the "+kind+" credential's placeholder: scrim reads the real one from this variable")
+			} else {
+				b.unsetVar(v)
+			}
+		}
+	}()
 	if !b.in.Token {
 		return
 	}
@@ -495,6 +509,7 @@ func (b *builder) credentials() {
 			// A kind of a newer scrim: its agents keep their own key.
 			continue
 		}
+		held[name] = true
 		for _, v := range k.Clear {
 			b.unsetVar(v)
 		}

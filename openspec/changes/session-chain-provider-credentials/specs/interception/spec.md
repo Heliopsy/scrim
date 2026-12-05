@@ -49,11 +49,19 @@ environment or files or print the placeholder.
 ### Requirement: Wrapper removes competing provider keys
 
 For each provider credential the daemon holds, `scrim run` SHALL remove the inherited variables the
-agent would send in place of the placeholder, and every variable an `env:` reference of
-`proxy.credentials.<kind>` names.
+agent would send in place of the placeholder. A variable an `env:` reference of
+`proxy.credentials.<kind>` names SHALL hold that kind's placeholder when the daemon holds the kind and
+the session has a token, and SHALL be removed otherwise.
 
 #### Scenario: API key and OAuth token both exported
 
 - **WHEN** scrim holds `proxy.credentials.anthropic-oauth` and the user's environment sets
   `ANTHROPIC_API_KEY`
 - **THEN** the agent's environment has no `ANTHROPIC_API_KEY`, so Claude Code sends the placeholder
+
+#### Scenario: Launcher copies the key from the variable scrim reads
+
+- **WHEN** `proxy.credentials.anthropic-oauth` is `env:MY_CLAUDE_TOKEN` and the agent's launcher
+  runs `export CLAUDE_CODE_OAUTH_TOKEN="$MY_CLAUDE_TOKEN"` inside the session
+- **THEN** `MY_CLAUDE_TOKEN` holds the session's placeholder, the launcher exports the placeholder,
+  and the real token is in no variable of the session

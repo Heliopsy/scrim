@@ -976,13 +976,15 @@ leaves for the provider or the chained upstream; the chain receives the key, as 
 agent's own key before. The key is in the redaction set, so it never reaches a model in a body.
 
 `scrim run` also removes the variables the agent would send instead (`ANTHROPIC_API_KEY` and
-`ANTHROPIC_AUTH_TOKEN` when scrim holds the OAuth token, the other two when it holds the API key) and
-every variable an `env:` reference names. A launcher that exports `CLAUDE_CODE_OAUTH_TOKEN` can keep
-doing so with `proxy.credentials.anthropic-oauth: env:CLAUDE_CODE_OAUTH_TOKEN`: a scrim that
-`scrim run` starts reads it from the same environment, and the agent sees only the placeholder. A
-scrim that already runs as a service reads its own environment, so give it a `file:`, `cred:` or
-store reference instead. `--print-env` lists the variables with `<anthropic-oauth placeholder>`; the
-placeholder itself is never printed.
+`ANTHROPIC_AUTH_TOKEN` when scrim holds the OAuth token, the other two when it holds the API key). A
+variable an `env:` reference names gets the placeholder too, so a launcher that exports
+`CLAUDE_CODE_OAUTH_TOKEN` can keep doing so with `proxy.credentials.anthropic-oauth:
+env:CLAUDE_CODE_OAUTH_TOKEN`, and one that copies it from a variable of its own
+(`export CLAUDE_CODE_OAUTH_TOKEN="$MY_TOKEN"`, with `env:MY_TOKEN`) copies the placeholder: a scrim
+that `scrim run` starts reads the value from the same environment, and the agent sees only the
+placeholder. Without a session token the variable is removed. A scrim that already runs as a service
+reads its own environment, so give it a `file:`, `cred:` or store reference instead. `--print-env`
+lists the variables with `<anthropic-oauth placeholder>`; the placeholder itself is never printed.
 
 A request whose key is not a live session's placeholder passes through unchanged, so an agent with a
 key of its own keeps working. A placeholder whose credential scrim cannot read is refused with

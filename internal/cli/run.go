@@ -74,9 +74,12 @@ func (Commands) Run(e *Env) *cobra.Command {
 				SSHAgent: agentrun.SSHAgent.Get(cfg),
 				Network:  agentrun.NetworkOptions{Mode: agentrun.Network.Get(cfg)},
 			}
-			for _, k := range daemon.ProviderCredentials {
+			for kind, k := range daemon.ProviderCredentials {
 				if ref := k.Get(cfg); ref.Kind() == config.RefEnv {
-					o.CredentialEnv = append(o.CredentialEnv, strings.TrimPrefix(string(ref), "env:"))
+					if o.CredentialEnv == nil {
+						o.CredentialEnv = map[string]string{}
+					}
+					o.CredentialEnv[strings.TrimPrefix(string(ref), "env:")] = kind
 				}
 			}
 			if o.Chain, err = runChain(agentrun.Chain.Get(cfg), chain, noChain); err != nil {
