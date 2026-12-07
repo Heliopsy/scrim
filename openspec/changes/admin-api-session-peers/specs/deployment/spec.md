@@ -4,11 +4,9 @@
 
 The admin API SHALL attribute every request to an operator from the connection: on its Unix socket
 only the user scrim runs as or root, by peer credentials; on a TCP listener only a request
-presenting the configured `admin.token`. The daemon SHALL refuse to start a TCP admin listener
-without a token. On the Unix socket it SHALL refuse a peer process that belongs to an active `scrim
-run` session (the session's root or one of its descendants, matched by process ID and start time,
-of any user), and, while any session is active, a peer whose process tree it cannot read. Each such
-refusal SHALL be audited with the peer's user, process and session.
+presenting the configured `admin.token`, and the daemon SHALL refuse to start a TCP listener without
+one. On the Unix socket it SHALL refuse, and audit, a peer process of an active `scrim run` session
+and, while a session is active, a peer whose process tree it cannot read.
 
 #### Scenario: Another local user
 

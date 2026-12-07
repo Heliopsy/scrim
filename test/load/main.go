@@ -4,6 +4,7 @@
 //
 //	scrim-load run   --profile smoke|full --scrim BIN --dataplane BIN --out DIR [overrides]
 //	scrim-load drive --plan DIR/run/plan.json      (inside its container, started by run)
+//	scrim-load mint SOCKET NAME                    (started by drive, one per session)
 //
 // run starts PostgreSQL, Valkey or NATS and N scrim replicas in rootless
 // podman containers capped in memory and CPU, then the load generator in a
@@ -35,6 +36,8 @@ func main() {
 		err = runMain(os.Args[2:])
 	case "drive":
 		err = driveMain(os.Args[2:])
+	case "mint":
+		err = mintMain(os.Args[2:])
 	default:
 		usage()
 	}
