@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/heliopsy/scrim/internal/agentapi"
@@ -44,6 +45,12 @@ type RunEndpoints struct {
 	// Credentials are the kinds of provider credential the daemon holds for
 	// agents.
 	Credentials []string
+	// AdminSocket and InfoFile are the admin API socket and the daemon
+	// info file of a daemon of this user, for the session to hide; empty
+	// for the system service, whose admin socket the agent's user cannot
+	// reach.
+	AdminSocket string
+	InfoFile    string
 }
 
 // Lease is one `scrim run`'s use of a daemon: a shared one found running,
@@ -56,6 +63,8 @@ type Lease struct {
 	// sys is the system service's agent API, set when the lease found the
 	// daemon `scrim install --system` runs rather than this user's.
 	sys *localapi.Client
+	// api is a shared daemon's agent API, for readiness checks.
+	api *localapi.Client
 }
 
 // Acquire reuses the daemon behind o's admin.url or starts one in this
@@ -163,6 +172,15 @@ func (l *Lease) Endpoints() RunEndpoints {
 	if a.ForwardProxy != "" {
 		ep.ForwardProxy = "http://" + a.ForwardProxy
 	}
+	if l.sys == nil {
+		if sock, ok := strings.CutPrefix(a.Admin, "unix:"); ok {
+			ep.AdminSocket = sock
+		}
+		ep.InfoFile = InfoPath(a.Admin)
+		if l.own != nil && l.own.infoPath != "" {
+			ep.InfoFile = l.own.infoPath
+		}
+	}
 	return ep
 }
 
@@ -174,22 +192,25 @@ func (l *Lease) Ready(ctx context.Context) error {
 		}
 		return nil
 	}
-	if l.sys != nil {
-		ep, err := l.sys.Endpoints(ctx)
-		if err != nil {
-			return err
+	// A shared daemon is asked through its agent API, never the admin API:
+	// `scrim run` checks readiness again after it minted its session, and
+	// the admin API refuses a session's processes, `scrim run` included.
+	c := l.sys
+	if c == nil {
+		if l.api == nil {
+			if l.info.Addrs.AgentAPI == "" {
+				return errors.New("the daemon reports no agent API socket")
+			}
+			l.api = localapi.NewClient(l.info.Addrs.AgentAPI, secret.Value{})
 		}
-		if !ep.Ready {
-			return fmt.Errorf("scrim is not ready: %v", ep.Problems)
-		}
-		return nil
+		c = l.api
 	}
-	in, err := Connect(ctx, l.cfg)
+	ep, err := c.Endpoints(ctx)
 	if err != nil {
 		return err
 	}
-	if !in.Ready {
-		return fmt.Errorf("scrim is not ready: %v", in.Problems)
+	if !ep.Ready {
+		return fmt.Errorf("scrim is not ready: %v", ep.Problems)
 	}
 	return nil
 }
@@ -199,6 +220,10 @@ func (l *Lease) Ready(ctx context.Context) error {
 func (l *Lease) Release(ctx context.Context) error {
 	if l.sys != nil {
 		l.sys.Close()
+	}
+	if l.api != nil {
+		l.api.Close()
+		l.api = nil
 	}
 	if l.own == nil {
 		return nil

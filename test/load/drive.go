@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime/pprof"
@@ -50,13 +51,16 @@ type session struct {
 
 // driver is the load generator: agents, fake provider and fake tool API.
 type driver struct {
-	plan  Plan
-	p     RunParams
-	bulk  [][]byte
-	notes [][]byte
-	creds [][]byte
-	appr  [][]byte
-	scan  *scanner
+	// holders are the stdins of the `scrim-load mint` children that hold
+	// the sessions; they close when this process exits.
+	holders []io.WriteCloser
+	plan    Plan
+	p       RunParams
+	bulk    [][]byte
+	notes   [][]byte
+	creds   [][]byte
+	appr    [][]byte
+	scan    *scanner
 
 	sessions []*session
 	llm      []*http.Client
@@ -311,23 +315,26 @@ func (d *driver) fetchCA(ctx context.Context) ([]byte, error) {
 }
 
 // mintSessions mints the sessions the way `scrim run` does, spread over the
-// replicas: every replica must accept sessions minted through another.
+// replicas: every replica must accept sessions minted through another. A
+// session is bound to the process that mints it and its descendants, and that
+// process may not mint another, so each session is minted by a `scrim-load
+// mint` child that stays alive for the run, as `scrim run` does for its agent.
 func (d *driver) mintSessions(ctx context.Context) error {
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(d.caPEM) {
 		return errors.New("no CA certificate from the admin API")
 	}
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
 	for i := range d.p.Sessions {
 		rep := d.plan.Replicas[i%len(d.plan.Replicas)]
-		c := localapi.NewClient(rep.APISocket, secret.Value{})
-		m, err := c.Mint(ctx, localapi.MintInput{Name: fmt.Sprintf("load-%d", i), TTLSeconds: 4 * 3600})
-		c.Close()
+		id, token, err := d.mintThroughChild(self, rep.APISocket, fmt.Sprintf("load-%d", i))
 		if err != nil {
 			return fmt.Errorf("minting session %d through %s: %w", i, rep.Name, err)
 		}
-		s := &session{id: m.Session.ID}
-		_ = m.Token.Expose(func(b []byte) error { s.token = string(b); return nil })
-		m.Token.Wipe()
+		s := &session{id: id, token: token}
 		for _, r := range d.plan.Replicas {
 			pu := &url.URL{Scheme: "http", User: url.UserPassword(s.id, s.token), Host: r.Forward}
 			s.tools = append(s.tools, &http.Client{Timeout: 90 * time.Second, Transport: &http.Transport{
@@ -1090,4 +1097,60 @@ func (d *driver) scrapeAll(ctx context.Context) ([][]promSample, error) {
 		out[i] = parseProm(string(b))
 	}
 	return out, nil
+}
+
+// mintThroughChild starts `scrim-load mint` and reads the session it minted.
+// The child holds the session until its stdin closes, which happens when this
+// process exits.
+func (d *driver) mintThroughChild(self, socket, name string) (string, string, error) {
+	cmd := exec.Command(self, "mint", socket, name)
+	cmd.Stderr = os.Stderr
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return "", "", err
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return "", "", err
+	}
+	if err := cmd.Start(); err != nil {
+		return "", "", err
+	}
+	d.holders = append(d.holders, in)
+	line, err := bufio.NewReader(out).ReadString('\n')
+	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return "", "", fmt.Errorf("scrim-load mint: %w", err)
+	}
+	id, token, ok := strings.Cut(strings.TrimSpace(line), "\t")
+	if !ok || id == "" || token == "" {
+		return "", "", errors.New("scrim-load mint: no session on its output")
+	}
+	return id, token, nil
+}
+
+// mintMain mints one session through the API socket in args[0] with the
+// name in args[1], writes "<id>\t<token>" to stdout and holds the session
+// until stdin closes.
+func mintMain(args []string) error {
+	if len(args) != 2 {
+		return errors.New("usage: scrim-load mint SOCKET NAME")
+	}
+	c := localapi.NewClient(args[0], secret.Value{})
+	m, err := c.Mint(context.Background(), localapi.MintInput{Name: args[1], TTLSeconds: 4 * 3600})
+	c.Close()
+	if err != nil {
+		return err
+	}
+	err = m.Token.Expose(func(b []byte) error {
+		_, werr := fmt.Fprintf(os.Stdout, "%s\t%s\n", m.Session.ID, b)
+		return werr
+	})
+	m.Token.Wipe()
+	if err != nil {
+		return err
+	}
+	_, _ = io.Copy(io.Discard, os.Stdin)
+	return nil
 }

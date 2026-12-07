@@ -64,7 +64,7 @@ scrim api whoami
 | `secrets:list` | `secrets_list` |
 | `secrets:request` | `secret_request`, `approval_status`, `grants_list`, `secret_exec` (the [exec broker](exec-broker.md)), and listing keys and signing through scrim's [ssh-agent](ssh-agent.md) |
 | `secrets:write` | `secret_gen`, `secret_capture`, `secret_ask_human`, `scrim secret put` |
-| `sessions:mint` | minting session tokens, revoking another session of the same user, and asking for scrim's own files (`scrim run` does, to [hide them](run.md#scrims-own-files) from the agent); never held by a session |
+| `sessions:mint` | minting session tokens, revoking another session of the same user, and asking for scrim's own files (`scrim run` does, to [hide them](run.md#scrims-own-files) from the agent); never held by a session, and refused to any process of a session's tree |
 
 `database_list`, `database_query` and the hooks' `POST /v1/redact` need a known agent but no scope;
 policy decides the database tools.

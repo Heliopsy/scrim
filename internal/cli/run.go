@@ -72,8 +72,9 @@ func (Commands) Run(e *Env) *cobra.Command {
 				ProjectFiles:            agentrun.ParseProjectFiles(agentrun.ProjectFiles.Get(cfg)),
 				FSView: agentrun.FSViewOptions{Mode: fsview.Setting.Get(cfg), Hide: fsview.Hide.Get(cfg),
 					AllowReadableOwn: fsview.AllowReadableOwn.Get(cfg)},
-				SSHAgent: agentrun.SSHAgent.Get(cfg),
-				Network:  agentrun.NetworkOptions{Mode: agentrun.Network.Get(cfg)},
+				SSHAgent:      agentrun.SSHAgent.Get(cfg),
+				Network:       agentrun.NetworkOptions{Mode: agentrun.Network.Get(cfg)},
+				ApprovalRules: policyCanAsk(cfg),
 			}
 			for kind, k := range daemon.ProviderCredentials {
 				if ref := k.Get(cfg); ref.Kind() == config.RefEnv {

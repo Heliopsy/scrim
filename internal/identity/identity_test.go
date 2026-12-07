@@ -492,9 +492,13 @@ func TestMintChain(t *testing.T) {
 	for _, c := range []string{"", ChainNone, "http://127.0.0.1:8787"} {
 		m, err := mgr.Mint(ctx, who, MintRequest{Chain: c})
 		if err != nil || m.Session.Chain != c {
-			t.Errorf("chain %q: %+v, %v", c, m.Session, err)
+			t.Fatalf("chain %q: %+v, %v", c, m.Session, err)
 		}
 		m.Token.Wipe()
+		// End it: a process of an active session may not mint another.
+		if err := mgr.Revoke(ctx, m.Session.ID, RevokeEnded); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := mgr.Mint(ctx, who, MintRequest{Chain: "http://attacker.example"}); !errors.Is(err, ErrMintRefused) {
 		t.Errorf("chain not allowed: %v", err)
@@ -528,11 +532,15 @@ func TestSweepRevokesSessionsWhoseRootExited(t *testing.T) {
 }
 
 func TestRevokeAgent(t *testing.T) {
-	mgr, _ := newManager(t, machine())
+	procs := machine()
+	// An ops `scrim run` (400) beside the others, with its agent (401).
+	procs.set(Proc{PID: 400, PPID: 100, Start: 40})
+	procs.set(Proc{PID: 401, PPID: 400, Start: 41})
+	mgr, _ := newManager(t, procs)
 	ctx := context.Background()
 	a, _ := mgr.Mint(ctx, peerID("dev", 1000, 200), MintRequest{})
 	_, _ = mgr.Mint(ctx, peerID("dev", 1000, 300), MintRequest{})
-	o, _ := mgr.Mint(ctx, peerID("ops", 1001, 300), MintRequest{})
+	o, _ := mgr.Mint(ctx, peerID("ops", 1001, 400), MintRequest{})
 	n, err := mgr.RevokeAgent(ctx, "dev")
 	if err != nil || n != 2 {
 		t.Fatalf("revoked %d, %v", n, err)
@@ -540,7 +548,7 @@ func TestRevokeAgent(t *testing.T) {
 	if _, err := mgr.Verify(ctx, Peer{UID: 1000, PID: 201}, expose(t, a.Token)); refusal(t, err) != RefusedRevoked {
 		t.Error("dev session still valid")
 	}
-	if _, err := mgr.Verify(ctx, Peer{UID: 1001, PID: 301}, expose(t, o.Token)); err != nil {
+	if _, err := mgr.Verify(ctx, Peer{UID: 1001, PID: 401}, expose(t, o.Token)); err != nil {
 		t.Errorf("ops session: %v", err)
 	}
 }

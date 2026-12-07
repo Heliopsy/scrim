@@ -136,6 +136,12 @@ const HideOrigin = "run.fs-view-hide"
 type OwnPath struct {
 	Path   string
 	Origin string
+	// Control marks a path that holds no secret but leads to scrim's
+	// control (the admin socket, the daemon info file). The namespace view
+	// hides it like the others; the home mirror, which cannot hide a path
+	// outside $HOME, leaves it out instead of refusing the session (a gap
+	// it lists).
+	Control bool
 }
 
 // Path is a home-relative path to cover.
@@ -165,6 +171,9 @@ type Entry struct {
 	// ReadOnly mounts a replacement read-only (project file overlays, the
 	// public halves of hidden ssh keys). A hidden path is always read-only.
 	ReadOnly bool `json:"read_only,omitempty"`
+	// Control is set for an own entry that leads to scrim's control
+	// rather than holding a secret ([OwnPath.Control]).
+	Control bool `json:"control,omitempty"`
 }
 
 // Origins of entries.
@@ -303,6 +312,7 @@ var (
 		"tools that find the home directory through the password database instead of HOME (ssh, scp, sftp, git over ssh) read the real files",
 		"the real files stay readable at their absolute paths in the real home directory: the mirror only changes where HOME leads",
 		"new files at the top of the home directory or inside a mirrored credential directory stay in the session home and are removed with it",
+		"scrim's admin socket and daemon info file stay visible; the admin API refuses processes of the session",
 	}
 	gapsSeatbelt = []string{
 		"a tool that reads a credential file at its fixed path, ignoring the variable its tool profile sets, gets an error instead of the placeholder version: Seatbelt cannot show another file at a path",
@@ -479,6 +489,11 @@ func Build(in Input) (*Plan, error) {
 		})
 		var under []Entry
 		for _, e := range own {
+			if e.Control {
+				// Reached by absolute path, never through HOME: the
+				// mirror cannot hide it (listed in gapsHome).
+				continue
+			}
 			rel, err := filepath.Rel(p.home, e.Target)
 			if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 				blocked = append(blocked, e.Target+" ("+e.Origin+") is outside $HOME, and the home mirror only hides paths under it")
@@ -601,7 +616,7 @@ func ownEntries(own []OwnPath, keep []string) (out []Entry, blocked []string) {
 			blocked = append(blocked, target+" ("+o.Origin+") holds "+needed+", which the session needs")
 			continue
 		}
-		out = append(out, Entry{Target: target, Dir: st.IsDir(), Origin: o.Origin, Own: true})
+		out = append(out, Entry{Target: target, Dir: st.IsDir(), Origin: o.Origin, Own: true, Control: o.Control})
 	}
 	return out, blocked
 }

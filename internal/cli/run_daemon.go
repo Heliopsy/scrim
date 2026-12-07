@@ -89,7 +89,7 @@ func (r *runInstance) Endpoints() agentrun.Endpoints {
 	ep := r.l.Endpoints()
 	return agentrun.Endpoints{APISocket: ep.APISocket, LLMBaseURL: ep.LLMBaseURL, Routes: ep.Routes,
 		ForwardProxy: ep.ForwardProxy, CACertPEM: ep.CACertPEM, Bypass: ep.Bypass, UpstreamProxy: ep.UpstreamProxy,
-		Credentials: ep.Credentials}
+		Credentials: ep.Credentials, AdminSocket: ep.AdminSocket, InfoFile: ep.InfoFile}
 }
 
 func (r *runInstance) Ready(ctx context.Context) error { return r.l.Ready(ctx) }

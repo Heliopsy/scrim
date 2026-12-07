@@ -20,6 +20,7 @@ import (
 	"github.com/heliopsy/scrim/internal/dataplane"
 	"github.com/heliopsy/scrim/internal/fsview"
 	"github.com/heliopsy/scrim/internal/install"
+	"github.com/heliopsy/scrim/internal/policy"
 	agentrun "github.com/heliopsy/scrim/internal/run"
 	"github.com/heliopsy/scrim/internal/state"
 	"github.com/heliopsy/scrim/internal/state/postgres"
@@ -122,6 +123,9 @@ func statusSources(ctx context.Context, e *Env) (status.Sources, func(), error) 
 	src.RunNetwork = runNetworkStatus(ctx, cfg)
 	src.Service = installedService(ctx, cfg)
 	src.RunView.ReadableOwn = readableOwnFiles(cfg, src.Service)
+	if src.ApprovalReach = approvalReach(cfg, src.Service, src.RunView, src.RunNetwork); src.ApprovalReach != "" {
+		src.ApprovalReachFix = agentrun.ApprovalReachFix
+	}
 	src.EBPF = ebpfSource{e}
 	src.AgentModes = installedAgentModes(cfg)
 	stateCfg := cfg
@@ -364,4 +368,30 @@ func writeOut(w io.Writer, format string, v any, human func(io.Writer) error) er
 		return status.WriteJSON(w, v)
 	}
 	return human(w)
+}
+
+// policyCanAsk reports whether the configured policy can hold an operation
+// for approval. A policy that cannot be loaded counts as one that can: the
+// warning it feeds is better shown once too often.
+func policyCanAsk(cfg *config.Config) bool {
+	c, err := policy.FromConfig(cfg)
+	return err != nil || c.CanAsk()
+}
+
+// approvalReach is the doctor's and status's warning that approvals can be
+// decided outside a scrim run session, or "" when they cannot: no approval
+// rules, scrim runs as its own user (the system service), or sessions get
+// the namespace view with run.network: proxy-only.
+func approvalReach(cfg *config.Config, svc *status.Service, view *status.RunView, network *status.RunNetwork) string {
+	if installEUID() == 0 || (svc != nil && svc.System) || !policyCanAsk(cfg) {
+		return ""
+	}
+	mode, net := fsview.ModeOff, agentrun.NetworkOpen
+	if view != nil && view.Mode != status.RunViewRefused && view.Mode != "" {
+		mode = view.Mode
+	}
+	if network != nil && !network.Refused() && network.Requested != "" {
+		net = network.Requested
+	}
+	return agentrun.ApprovalReach(mode, net)
 }

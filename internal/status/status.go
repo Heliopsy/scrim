@@ -136,6 +136,10 @@ type Report struct {
 	// RunNetwork is the agent network `scrim run` gives its sessions on
 	// this host (run.network).
 	RunNetwork *RunNetwork `json:"run_network,omitempty"`
+	// ApprovalReach, when set, says that an agent of a scrim run session can
+	// get approvals decided outside it, and how to stop that.
+	ApprovalReach    string `json:"approval_reach,omitempty"`
+	ApprovalReachFix string `json:"approval_reach_fix,omitempty"`
 	// UpstreamProxy is where scrim's own outbound connections go: the
 	// upstream proxy as scheme://host:port (never its credentials),
 	// "direct", or why the configured one cannot be used.
@@ -340,6 +344,8 @@ type Sources struct {
 	RunView *RunView
 	// RunNetwork is scrim run's agent network on this host, if checked.
 	RunNetwork *RunNetwork
+	// ApprovalReach is Report.ApprovalReach.
+	ApprovalReach, ApprovalReachFix string
 }
 
 // Collect gathers a report and derives the degraded list.
@@ -422,6 +428,7 @@ func Collect(ctx context.Context, src Sources) Report {
 	addEBPF(&r)
 	r.RunView = src.RunView
 	r.RunNetwork = src.RunNetwork
+	r.ApprovalReach, r.ApprovalReachFix = src.ApprovalReach, src.ApprovalReachFix
 	r.Degraded = derive(r)
 	return r
 }

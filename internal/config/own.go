@@ -17,6 +17,11 @@ const (
 	OwnOriginConfigFile = "config file"
 	// OwnOriginStateDir is scrim's local state directory (StateDir).
 	OwnOriginStateDir = "state directory"
+	// OwnOriginAdminSocket is the daemon's admin API socket and
+	// OwnOriginDaemonInfo its info file (daemon.json). Neither holds a
+	// secret; `scrim run` hides them from sessions all the same.
+	OwnOriginAdminSocket = "admin socket"
+	OwnOriginDaemonInfo  = "daemon info file"
 )
 
 // OwnPath is a file or directory scrim reads secrets or key material from:

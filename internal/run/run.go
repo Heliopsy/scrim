@@ -117,6 +117,10 @@ type Options struct {
 	// Network configures the agent's network (run.network); the zero
 	// value is open.
 	Network NetworkOptions
+	// ApprovalRules is set when the policy can ask for an operator's
+	// approval; scrim run then warns when the session leaves the agent a
+	// way to have approvals decided outside it (see [ApprovalReach]).
+	ApprovalRules bool
 
 	// dryRun builds the plan only (PrintEnv).
 	dryRun bool
@@ -226,6 +230,12 @@ type Prepared struct {
 	// viewSeen are the covered files as they were when the view was
 	// planned.
 	viewSeen map[string]os.FileInfo
+	// own are scrim's own files, asked for before the session is minted
+	// (see ownPaths); ownWarn and ownErr are that answer's warning and
+	// failure, reported when the view is built.
+	own     []fsview.OwnPath
+	ownWarn string
+	ownErr  error
 }
 
 // Prepare ensures scrim runs, mints the session, writes the session
@@ -259,6 +269,12 @@ func Prepare(ctx context.Context, o Options) (*Prepared, error) {
 	}
 	if ep.APISocket == "" {
 		return p.unprotected(errors.New("scrim has no local agent API"))
+	}
+	if o.FSView.Mode != "" && o.FSView.Mode != fsview.ModeOff && runtime.GOOS != "windows" {
+		// Asked before the session exists: the daemon answers this only
+		// to a process outside every session, and this one is the
+		// session's root once it has minted.
+		p.own, p.ownWarn, p.ownErr = ownPaths(ctx, ep.APISocket)
 	}
 	if !o.dry() {
 		p.client = localapi.NewClient(ep.APISocket, secret.Value{})
@@ -369,6 +385,17 @@ func (p *Prepared) build(ctx context.Context, ep Endpoints) error {
 		return err
 	}
 	p.warnSameUser(sameUser)
+	// A daemon whose admin socket this user reaches runs as the agent's
+	// user (a user install, or one started by scrim run).
+	if o.ApprovalRules && ep.AdminSocket != "" {
+		view := fsview.ModeOff
+		if v := p.Plan.FSView; v != nil && v.Mode != "" {
+			view = v.Mode
+		}
+		if w := ApprovalReach(view, p.Plan.Network.Mode); w != "" {
+			p.Plan.Warnings = append(p.Plan.Warnings, "approvals: "+w+"; for approvals that hold, "+ApprovalReachFix)
+		}
+	}
 	p.Plan.Protections = p.protections()
 	return nil
 }
@@ -448,14 +475,13 @@ func (p *Prepared) buildView(ctx context.Context, ep Endpoints, dir, scrimPath s
 		in.Keep = append(in.Keep, dir)
 	}
 	if in.Mode != "" && in.Mode != fsview.ModeOff && runtime.GOOS != "windows" {
-		own, warn, err := ownPaths(ctx, ep.APISocket)
-		if err != nil {
-			return refused("session filesystem view: %v", err)
+		if p.ownErr != nil {
+			return refused("session filesystem view: %v", p.ownErr)
 		}
-		if warn != "" {
-			p.Plan.Warnings = append(p.Plan.Warnings, warn)
+		if p.ownWarn != "" {
+			p.Plan.Warnings = append(p.Plan.Warnings, p.ownWarn)
 		}
-		in.Own = own
+		in.Own = append(slices.Clone(p.own), controlPaths(ep)...)
 	}
 	in.Available = func() fsview.Availability {
 		probe := o.FSView.Probe
@@ -549,6 +575,19 @@ func ownPaths(ctx context.Context, socket string) ([]fsview.OwnPath, string, err
 		out = append(out, fsview.OwnPath{Path: g.Path, Origin: g.Origin})
 	}
 	return out, "", nil
+}
+
+// controlPaths are the daemon's admin socket and info file, hidden from the
+// session like scrim's own files: an agent has no use for either.
+func controlPaths(ep Endpoints) []fsview.OwnPath {
+	var out []fsview.OwnPath
+	if ep.AdminSocket != "" {
+		out = append(out, fsview.OwnPath{Path: ep.AdminSocket, Origin: config.OwnOriginAdminSocket, Control: true})
+	}
+	if ep.InfoFile != "" {
+		out = append(out, fsview.OwnPath{Path: ep.InfoFile, Origin: config.OwnOriginDaemonInfo, Control: true})
+	}
+	return out
 }
 
 // viewPaths are the profiles' fixed paths, each with its replacement only

@@ -36,6 +36,9 @@ func TestMain(m *testing.M) {
 	// Started as the filesystem view helper of a scrim run session
 	// (TestSSHUserKeysInSession), run the helper instead.
 	fsview.Main()
+	if os.Getenv(envAdminAgent) != "" {
+		os.Exit(adminAgent())
+	}
 	if os.Getenv("SCRIM_FAKE_DP") == "1" {
 		os.Exit(fakeDataPlane())
 	}

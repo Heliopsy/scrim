@@ -55,6 +55,17 @@ func (e *RefusedError) Error() string { return "identity: session token refused:
 // ErrMintRefused is returned when a caller may not mint a session.
 var ErrMintRefused = errors.New("identity: caller may not mint a session")
 
+// MintInSessionError refuses a mint from a process of a scrim run session.
+// It matches ErrMintRefused.
+type MintInSessionError struct{ SessionID string }
+
+func (e *MintInSessionError) Error() string {
+	return "identity: caller may not mint a session: the caller belongs to scrim run session " + e.SessionID
+}
+
+// Is makes the error match ErrMintRefused.
+func (e *MintInSessionError) Is(target error) bool { return target == ErrMintRefused }
+
 // ManagerOptions configure a Manager. Zero values take the defaults.
 type ManagerOptions struct {
 	DefaultTTL time.Duration
@@ -137,6 +148,14 @@ func (m *Manager) Mint(ctx context.Context, minter Identity, req MintRequest) (M
 	}
 	if minter.Peer.PID <= 0 {
 		return Minted{}, fmt.Errorf("%w: the platform does not report the caller's process", ErrMintRefused)
+	}
+	// A session never mints further sessions, also not through a process
+	// of its tree that left the token out.
+	switch in, ok, err := m.SessionOf(ctx, minter.Peer.PID); {
+	case err != nil:
+		return Minted{}, fmt.Errorf("%w: %w", ErrMintRefused, err)
+	case ok:
+		return Minted{}, &MintInSessionError{SessionID: in.ID}
 	}
 	root, err := m.procs.Lookup(minter.Peer.PID)
 	if err != nil {
@@ -320,4 +339,54 @@ func (m *Manager) Sweep(ctx context.Context) ([]Session, error) {
 		revoked = append(revoked, s)
 	}
 	return revoked, errors.Join(errs...)
+}
+
+// ErrSessionUnchecked is returned by [Manager.SessionOf] when sessions are
+// active but the caller's process tree cannot be read, so whether the caller
+// belongs to one is unknown.
+var ErrSessionUnchecked = errors.New("identity: whether the caller belongs to a scrim run session cannot be checked")
+
+// SessionOf reports the active session, of any user, whose process tree pid
+// belongs to: pid is the session's root (`scrim run`) or one of its
+// descendants. Roots are matched by PID and start time, so a process that
+// reused a root's PID is not taken for it.
+//
+// It is the check behind operator-only surfaces, so it fails closed: with no
+// active session it answers false without reading the process table, and
+// with one it returns ErrSessionUnchecked when pid is not reported (0), a
+// process on the way up cannot be read or has exited, or the tree is deeper
+// than the walk goes. The caller then refuses; it never guesses.
+func (m *Manager) SessionOf(ctx context.Context, pid int32) (Session, bool, error) {
+	roots, err := m.activeRoots(ctx, nil)
+	if err != nil {
+		return Session{}, false, fmt.Errorf("%w: %w", ErrSessionUnchecked, err)
+	}
+	if len(roots) == 0 {
+		return Session{}, false, nil
+	}
+	if pid <= 0 {
+		return Session{}, false, fmt.Errorf("%w: %w", ErrSessionUnchecked, ErrNoProcessInfo)
+	}
+	s, ok, err := walkToRoot(m.procs, pid, roots)
+	if err != nil {
+		return Session{}, false, fmt.Errorf("%w: %w", ErrSessionUnchecked, err)
+	}
+	return s, ok, nil
+}
+
+// activeRoots maps root PIDs to the active sessions keep accepts (all when
+// keep is nil).
+func (m *Manager) activeRoots(ctx context.Context, keep func(Session) bool) (map[int32][]Session, error) {
+	all, err := m.store.ListSessions(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("identity: listing sessions: %w", err)
+	}
+	now := m.now()
+	roots := map[int32][]Session{}
+	for _, s := range all {
+		if s.Active(now) && (keep == nil || keep(s)) {
+			roots[s.Root.PID] = append(roots[s.Root.PID], s)
+		}
+	}
+	return roots, nil
 }

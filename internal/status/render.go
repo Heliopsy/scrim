@@ -150,6 +150,12 @@ func WriteHuman(w io.Writer, r Report) error {
 		}
 	}
 
+	if r.ApprovalReach != "" {
+		p.section("Approvals (scrim run)")
+		p.line("  %s", r.ApprovalReach)
+		p.line("    fix: %s", r.ApprovalReachFix)
+	}
+
 	if r.EBPF != nil {
 		p.section("eBPF transparent mode")
 		writeEBPF(p, r.EBPF)

@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -14,8 +15,12 @@ import (
 	"os/user"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/heliopsy/scrim/internal/agentapi"
+	"github.com/heliopsy/scrim/internal/agenttools"
 	"github.com/heliopsy/scrim/internal/approval"
+	"github.com/heliopsy/scrim/internal/identity"
 	"github.com/heliopsy/scrim/internal/localapi"
 	"github.com/heliopsy/scrim/internal/secret"
 )
@@ -30,9 +35,10 @@ type adminListener struct {
 
 // listenAdmin opens the admin listener admin.url names. A Unix socket
 // (the default) is mode 0600 and accepts only the user scrim runs as, or
-// root, by peer credentials. A TCP listener requires admin.token and
-// accepts only requests that present it; it is refused without one.
-func listenAdmin(addr string, token secret.Value) (*adminListener, error) {
+// root, by peer credentials, and never a process of a scrim run session
+// (see [peerOperator]). A TCP listener requires admin.token and accepts
+// only requests that present it; it is refused without one.
+func listenAdmin(addr string, token secret.Value, peers peerCheck) (*adminListener, error) {
 	if addr == "" {
 		addr = "unix:" + approval.DefaultAdminSocket()
 	}
@@ -41,7 +47,7 @@ func listenAdmin(addr string, token secret.Value) (*adminListener, error) {
 		if err != nil {
 			return nil, fmt.Errorf("admin.url: %w", err)
 		}
-		return &adminListener{ln: ln, addr: addr, operator: peerOperator(uint32(os.Getuid()))}, nil //nolint:gosec // uids fit in 32 bits
+		return &adminListener{ln: ln, addr: addr, operator: peerOperator(uint32(os.Getuid()), peers)}, nil //nolint:gosec // uids fit in 32 bits
 	}
 	u, err := url.Parse(addr)
 	if err != nil || u.Scheme != "http" || u.Host == "" {
@@ -57,18 +63,67 @@ func listenAdmin(addr string, token secret.Value) (*adminListener, error) {
 	return &adminListener{ln: ln, addr: "http://" + ln.Addr().String(), operator: tokenOperator(token)}, nil
 }
 
-// peerOperator accepts peers running as uid or as root, named by user.
-func peerOperator(uid uint32) func(*http.Request) (string, bool) {
+// peerCheck tells the admin socket's operator check which peers belong to a
+// scrim run session.
+type peerCheck struct {
+	// SessionOf reports the active session whose process tree pid belongs
+	// to (identity.Manager.SessionOf). It fails closed: an error means the
+	// tree could not be checked while sessions are active. Nil accepts
+	// every peer of the right user (no sessions exist).
+	SessionOf func(ctx context.Context, pid int32) (identity.Session, bool, error)
+	// Refused, if set, records a refusal: sessionID is empty when the tree
+	// could not be checked, and err says why.
+	Refused func(r *http.Request, p identity.Peer, sessionID string, err error)
+}
+
+// peerOperator accepts peers running as uid or as root, named by user,
+// unless the peer process belongs to a scrim run session: a session's root
+// (`scrim run`) or any of its descendants, whatever its user. The agent runs
+// as the operator's user in a user install, and the human approval step
+// would mean nothing if it could approve its own requests here. When
+// sessions are active and the peer's process tree cannot be read, the peer
+// is refused: the admin API is the one place an agent must never reach, and
+// an operator who is refused can retry, while an agent let through cannot be
+// undone.
+func peerOperator(uid uint32, peers peerCheck) func(*http.Request) (string, bool) {
 	return func(r *http.Request) (string, bool) {
 		p, ok := localapi.PeerFrom(r.Context())
 		if !ok || (p.UID != uid && p.UID != 0) {
 			return "", false
+		}
+		if peers.SessionOf != nil {
+			s, in, err := peers.SessionOf(r.Context(), p.PID)
+			if err != nil || in {
+				if peers.Refused != nil {
+					peers.Refused(r, p, s.ID, err)
+				}
+				return "", false
+			}
 		}
 		id := strconv.FormatUint(uint64(p.UID), 10)
 		if u, err := user.LookupId(id); err == nil && u.Username != "" {
 			return "user:" + u.Username, true
 		}
 		return "uid:" + id, true
+	}
+}
+
+// adminRefused audits and logs an admin request refused because the peer
+// belongs to a scrim run session or its process tree could not be checked.
+// It records the peer's user, process and session, nothing of the request.
+func (d *Daemon) adminRefused(r *http.Request, p identity.Peer, sessionID string, err error) {
+	e := agenttools.AuditEntry{Time: time.Now().UTC(), Source: string(identity.SourcePeer), UID: p.UID, PID: p.PID,
+		SessionID: sessionID, Tool: "admin", Outcome: agenttools.OutcomeRefused, Detail: localapi.DetailInSession}
+	if err != nil {
+		e.Detail = localapi.DetailUnchecked
+		d.log.Warn("refused an admin request: the caller's process tree could not be checked while scrim run sessions are active",
+			"uid", p.UID, "pid", p.PID, "path", r.URL.Path, "err", err)
+	} else {
+		d.log.Warn("refused an admin request from a process of a scrim run session",
+			"uid", p.UID, "pid", p.PID, "session", sessionID, "path", r.URL.Path)
+	}
+	if aerr := (agentapi.Audit{State: d.app.State}).Record(r.Context(), e); aerr != nil {
+		d.log.Error("audit write failed", "tool", e.Tool, "err", aerr)
 	}
 }
 

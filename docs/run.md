@@ -839,7 +839,11 @@ agent's user can read:
   `edge-forwarder.client-key-file`, `edge-forwarder.token-file`);
 - store files: the file and sops stores' `root` (the whole directory), each file a sops store lists
   in `files` (only those files, so the rest of their directories stays usable), a Kubernetes store's
-  `auth.kubeconfig`, and `auth.*token-file` options.
+  `auth.kubeconfig`, and `auth.*token-file` options;
+- the daemon's admin socket and its info file (`daemon.json`) when the daemon runs as the agent's
+  user. Neither holds a secret, and the admin API refuses processes of a session in any case (see
+  below); the namespace view hides them all the same. The home mirror cannot, as they live outside
+  `$HOME`, and lists that among its gaps instead of refusing the session.
 
 A path counts only while the configuration makes scrim read it. A setting whose feature is off is not
 one of scrim's own files, even at a non-empty default: `identity.kubernetes.token-file` only with
@@ -866,8 +870,22 @@ inside the session. Keep the store's `root` apart from files the project needs, 
 one of scrim's own files and the view cannot hide it: outside `$HOME` with the home mirror, or a
 directory that holds the session directory, the agent API socket or the scrim executable. The
 weakening setting `run.fs-view-allow-readable-own-files` starts the agent anyway and prints each
-file it leaves readable. The session directory, the CA bundle and the sockets stay reachable in every
-case.
+file it leaves readable. The session directory, the CA bundle, the agent API socket and scrim's
+ssh-agent socket stay reachable in every case.
+
+The admin API (`scrim approve`, `scrim grants`, `scrim deny-all`) refuses processes of a scrim run
+session, whatever the view: the session's root (`scrim run` itself) and every process it started,
+with or without the session token, even though they run as the operator's user. `GET /v1/own-paths`,
+minting a session and revoking another session on the agent API refuse them the same way, so `scrim
+run` asks for scrim's own files before it mints its session. While any session is active, a caller
+whose process tree scrim cannot read is refused too. Approve from a terminal outside the session.
+
+A process the agent has started outside its tree, through a user service or a container engine, is
+not a process of the session. When scrim runs as the agent's user, the policy can ask for approvals
+and the session has the home mirror, no view, or `run.network: open`, `scrim run` warns that the
+agent can get approvals decided outside the session, and `scrim doctor` reports it as
+`approvals-reach`. For approvals that hold, use `run.fs-view: namespace` with `run.network:
+proxy-only`, or `sudo scrim install --system --agent-user $USER` ([limitations.md](limitations.md)).
 
 When a config file is hidden, `SCRIM_CONFIG` in the session points at an empty config file in the
 session directory, so `scrim mcp`, `scrim secret` and the credential helpers start; they reach the
@@ -972,10 +990,12 @@ stands for both the agent's runtime directory and `/run/user/<uid>`, and `/run` 
   accessibility bus (`$XDG_RUNTIME_DIR/at-spi`). `DISPLAY` and `WAYLAND_DISPLAY` are removed from
   the agent's environment.
 
-scrim's own paths are never masked: its runtime directory (`$XDG_RUNTIME_DIR/scrim`, holding the
+scrim's own paths are not masked: its runtime directory (`$XDG_RUNTIME_DIR/scrim`, holding the
 agent API), the session directory and the ssh-agent socket the session's `SSH_AUTH_SOCK` points
-at. A listed path that is one of those, lies inside one or holds one is left alone. The masked
-paths are listed by `scrim run --print-env` and logged at debug level when the session starts.
+at. A listed path that is one of those, lies inside one or holds one is left alone. The one
+exception is the daemon's admin socket, which is masked although it lives in the runtime directory:
+the agent has no use for it. The masked paths are listed by `scrim run --print-env` and logged at
+debug level when the session starts.
 
 A socket is covered by `/dev/null`, a directory by an empty read-only tmpfs, in the agent's mount
 namespace only, after the [filesystem view](#filesystem-view) is mounted; a path inside a

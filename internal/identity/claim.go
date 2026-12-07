@@ -180,38 +180,19 @@ func (m *Manager) sessionOfTree(ctx context.Context, peer Peer) (Identity, bool,
 	if peer.PID <= 0 {
 		return Identity{}, false, nil
 	}
-	all, err := m.store.ListSessions(ctx)
+	roots, err := m.activeRoots(ctx, func(s Session) bool { return s.UID == peer.UID })
+	if err != nil || len(roots) == 0 {
+		return Identity{}, false, err
+	}
+	s, ok, err := walkToRoot(m.procs, peer.PID, roots)
 	if err != nil {
-		return Identity{}, false, fmt.Errorf("identity: listing sessions: %w", err)
-	}
-	now := m.now()
-	roots := map[int32][]Session{}
-	for _, s := range all {
-		if s.Active(now) && s.UID == peer.UID {
-			roots[s.Root.PID] = append(roots[s.Root.PID], s)
-		}
-	}
-	if len(roots) == 0 {
-		return Identity{}, false, nil
-	}
-	cur := peer.PID
-	for range maxDepth {
-		p, err := m.procs.Lookup(cur)
-		if err != nil {
-			if errors.Is(err, errNoProcess) {
-				return Identity{}, false, nil
-			}
-			return Identity{}, false, err
-		}
-		for _, s := range roots[p.PID] {
-			if s.Root.Start == p.Start {
-				return sessionIdentity(s, peer), true, nil
-			}
-		}
-		if p.PPID <= 0 || p.PPID == p.PID {
+		if errors.Is(err, errNoProcess) || errors.Is(err, errTooDeep) {
 			return Identity{}, false, nil
 		}
-		cur = p.PPID
+		return Identity{}, false, err
 	}
-	return Identity{}, false, nil
+	if !ok {
+		return Identity{}, false, nil
+	}
+	return sessionIdentity(s, peer), true, nil
 }

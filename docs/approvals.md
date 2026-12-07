@@ -217,6 +217,15 @@ scrim deny <id> --reason "not during the freeze"
 `--ttl` is capped at the rule's `grant.max_ttl` and `grants.max-ttl`; the output says when it was.
 The operator's name comes from the admin connection and is recorded as the approver.
 
+The admin socket accepts the user scrim runs as and root, by peer credentials, and never a process of
+a `scrim run` session: the session's root and everything it started, with or without the session
+token. That holds when the agent runs as the operator's user (`scrim install --user`, or the daemon
+`scrim run` starts itself), so approve from a terminal outside the session. While a session is
+active, a caller whose process tree scrim cannot read (the process is gone, `/proc` is unreadable,
+the platform does not report it) is refused as well, and each refusal is audited as `tool.admin`
+with the caller's user, process and session. See [run.md](run.md#scrims-own-files) and
+[limitations.md](limitations.md).
+
 ## Tool-call approvals
 
 Approvals are not only for secrets. With scrim's tool-call hook installed, every tool call Claude
@@ -386,7 +395,8 @@ setting is changed.
 ## Admin API
 
 The CLI commands above call these endpoints. They belong on the authenticated admin listener only;
-the handler refuses any request the listener has not attributed to an operator.
+the handler refuses any request the listener has not attributed to an operator. On the Unix socket a
+process of a `scrim run` session is never an operator.
 
 | Method and path | Body | Result |
 | --- | --- | --- |
