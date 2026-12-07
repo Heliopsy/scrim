@@ -1,5 +1,48 @@
 # Changelog
 
+## [2.0.0](https://github.com/Heliopsy/scrim/compare/v1.4.0...v2.0.0) (2026-12-07)
+
+
+### ⚠ BREAKING CHANGES
+
+* **run:** with the defaults, secret-looking variables exported in the shell reach the agent as placeholders, so a program in the session that uses such a value itself (a database password over its own protocol, a signing key) no longer works there.
+* **run:** with the defaults, on Linux with the namespace view, overlaid project files are read-only for the agent and programs in the session read placeholders instead of values, so a value used inside a program (a signing key, a database password) no longer works there. The .env files of other projects under home and of parent directories are hidden from the session, and secret values under 8 bytes are masked. run.project-overlay: false and run.fs-view-hide restore the 1.x view.
+* **identity:** identity.kubernetes.unmapped defaults to unknown (also the chart value) and identity.refuse-unchecked-writes to ["*"]. Kubernetes agents whose service account no identity.kubernetes.agents rule maps are unknown callers, and agents' writes to stores that cannot check them are refused. Set identity.kubernetes.unmapped: derive and identity.refuse-unchecked-writes: [] for the old behaviour (docs/identity.md, "Upgrading from 1.x").
+
+### Features
+
+* **helm:** generate a shared approvals signing key when none is set ([#219](https://github.com/Heliopsy/scrim/issues/219)) ([493f567](https://github.com/Heliopsy/scrim/commit/493f5679ae08e3db0090c8943a2bc8b94c0fb9a1))
+* **hooks:** decide agent tool calls with policy rules and approvals ([#243](https://github.com/Heliopsy/scrim/issues/243)) ([8573d50](https://github.com/Heliopsy/scrim/commit/8573d50bd67a52ecd748307b365a4a8363c4beab))
+* **identity:** refuse unmapped service accounts and unchecked writes by default ([#224](https://github.com/Heliopsy/scrim/issues/224)) ([35d4141](https://github.com/Heliopsy/scrim/commit/35d414176b7fea68d97a4a4e023d6fad8676379f))
+* **mcp:** run brokered MCP servers outside the scrim run session ([#242](https://github.com/Heliopsy/scrim/issues/242)) ([f131eaa](https://github.com/Heliopsy/scrim/commit/f131eaaf3455a9b76887595959cbc1ad27c4880a))
+* path variables in config, project-scoped hooks and exec broker scripts ([#236](https://github.com/Heliopsy/scrim/issues/236)) ([d7e4d92](https://github.com/Heliopsy/scrim/commit/d7e4d923b364270e46af32f70572c45772bb80ce))
+* **proxy:** send database, Valkey, NATS and TokenReview connections through the upstream proxy ([#222](https://github.com/Heliopsy/scrim/issues/222)) ([f118e3d](https://github.com/Heliopsy/scrim/commit/f118e3da15f7d4aa969930a82a87e948e377d9a6))
+* **run:** add a gemini preset for Gemini CLI ([#227](https://github.com/Heliopsy/scrim/issues/227)) ([ea8505b](https://github.com/Heliopsy/scrim/commit/ea8505bb1ec6144cffd0650b2171cd26006e09c5))
+* **run:** give secret-looking environment variables placeholders ([#247](https://github.com/Heliopsy/scrim/issues/247)) ([1cd521a](https://github.com/Heliopsy/scrim/commit/1cd521a78a7a02c065d432879798743fdfa78fad))
+* **run:** give the namespace view an AppArmor profile on Ubuntu ([#229](https://github.com/Heliopsy/scrim/issues/229)) ([be4ecd6](https://github.com/Heliopsy/scrim/commit/be4ecd6eeb534edeb634a4e16bead295d016f283))
+* **run:** hide files from agents on macOS with a Seatbelt profile ([#228](https://github.com/Heliopsy/scrim/issues/228)) ([860ee26](https://github.com/Heliopsy/scrim/commit/860ee269927b295a871f477f652b82b1b6b34a95))
+* **run:** per-session chain and provider keys by reference ([#239](https://github.com/Heliopsy/scrim/issues/239)) ([3d195cc](https://github.com/Heliopsy/scrim/commit/3d195cc381029bfcc4f59d2a0e3c26013bcc21ca))
+* **run:** serve your own ssh keys to scrim run sessions through scrim's agent ([#241](https://github.com/Heliopsy/scrim/issues/241)) ([e056351](https://github.com/Heliopsy/scrim/commit/e0563516f4e7a472e752f6d7ef35bc8f8091cfde))
+* **run:** show project files with placeholders and inject their values toward bound hosts ([#226](https://github.com/Heliopsy/scrim/issues/226)) ([476446c](https://github.com/Heliopsy/scrim/commit/476446c5f838355d444abed38f13d125a0687644))
+* **stores:** write to sops files and define a sops store by a list of files ([#234](https://github.com/Heliopsy/scrim/issues/234)) ([8c4d7e3](https://github.com/Heliopsy/scrim/commit/8c4d7e3267ce3b98269cb39c7007c95fc98ab059))
+
+
+### Bug Fixes
+
+* correct leftover claims in running, vm, mcp help, admin reload and the Windows reload hint ([#216](https://github.com/Heliopsy/scrim/issues/216)) ([0f790e7](https://github.com/Heliopsy/scrim/commit/0f790e712ea765cbc947a46a5c0bdac320a34b93))
+* **daemon:** refuse admin requests from scrim run sessions ([#253](https://github.com/Heliopsy/scrim/issues/253)) ([15b3746](https://github.com/Heliopsy/scrim/commit/15b37463b17237d70f27d37d0199b06e0f18de09))
+* **dataplane:** check the capture directory's owner and ACL on Windows ([#220](https://github.com/Heliopsy/scrim/issues/220)) ([9c0e539](https://github.com/Heliopsy/scrim/commit/9c0e539fa5e0d290baaf34df85d82a3e7340afa8))
+* **llm:** keep a PDF stream's last byte when it is CR before an LF ([#249](https://github.com/Heliopsy/scrim/issues/249)) ([54ae7ff](https://github.com/Heliopsy/scrim/commit/54ae7ff267b9bf5f91f4fab008696e5a46509378))
+* **run:** give a provider key's env: source variable the session placeholder ([#246](https://github.com/Heliopsy/scrim/issues/246)) ([1d26f7b](https://github.com/Heliopsy/scrim/commit/1d26f7b562d3d0eb07a7debf97417e1c7054a5d7))
+* **run:** mask container runtime, bus and agent sockets under proxy-only ([#221](https://github.com/Heliopsy/scrim/issues/221)) ([c18c16d](https://github.com/Heliopsy/scrim/commit/c18c16d14c196714bd8bae052b53991c39139ee3))
+* **run:** show a hidden SSH key's public half so ssh -i picks scrim's agent key ([#248](https://github.com/Heliopsy/scrim/issues/248)) ([300d820](https://github.com/Heliopsy/scrim/commit/300d820765cb192ed3d442eb819b28c3e672e8bd))
+* **run:** walk the home directory breadth first for home-wide hide patterns ([#244](https://github.com/Heliopsy/scrim/issues/244)) ([44dbe00](https://github.com/Heliopsy/scrim/commit/44dbe00e7a7c429071374e567d941f7b6cbb72b3))
+
+
+### Performance Improvements
+
+* **redaction:** cache redactor segments and codec plans across an agent's turns ([#194](https://github.com/Heliopsy/scrim/issues/194)) ([d1a527e](https://github.com/Heliopsy/scrim/commit/d1a527e17b4604a83b5687f4bfcc2bd5407d0613))
+
 ## [1.4.0](https://github.com/Heliopsy/scrim/compare/v1.3.0...v1.4.0) (2026-11-29)
 
 
