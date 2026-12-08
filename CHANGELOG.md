@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.1.0](https://github.com/Heliopsy/scrim/compare/v2.0.0...v2.1.0) (2026-12-08)
+
+
+### Features
+
+* **providers:** serve self-hosted OpenAI-compatible servers ([#256](https://github.com/Heliopsy/scrim/issues/256)) ([c564448](https://github.com/Heliopsy/scrim/commit/c564448807161f3585fee9d43733392ff2c6f90c))
+
+
+### Bug Fixes
+
+* **mcpbroker:** take the server process under the lock when stopping ([#257](https://github.com/Heliopsy/scrim/issues/257)) ([14f18d0](https://github.com/Heliopsy/scrim/commit/14f18d0b4a3a57cc1af5aa0e239329ae56dcbb34))
+* **run:** pin Claude Code's base URL with --settings ([#255](https://github.com/Heliopsy/scrim/issues/255)) ([cb52ed9](https://github.com/Heliopsy/scrim/commit/cb52ed998e95151479b78fb1d4c2f199625b994a))
+
 ## [2.0.0](https://github.com/Heliopsy/scrim/compare/v1.4.0...v2.0.0) (2026-12-07)
 
 
