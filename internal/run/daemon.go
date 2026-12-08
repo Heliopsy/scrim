@@ -5,6 +5,8 @@ package run
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 )
 
 // Provider families the LLM proxy serves on its base URL.
@@ -13,6 +15,11 @@ const (
 	ProviderOpenAI    = "openai"
 	ProviderGemini    = "gemini"
 )
+
+// RouteOpenAICompatible prefixes the Routes keys of the openai-compatible
+// provider routes: `openai-compatible/<name>` maps to the prefix of the
+// route named name (package daemon, ProviderRoutes).
+const RouteOpenAICompatible = "openai-compatible/"
 
 // DefaultRoutes are the LLM proxy's default path prefixes per provider.
 var DefaultRoutes = map[string]string{ProviderAnthropic: "/anthropic", ProviderOpenAI: "/openai", ProviderGemini: "/gemini"}
@@ -24,8 +31,9 @@ type Endpoints struct {
 	// LLMBaseURL is the LLM proxy's base URL listener, for example
 	// http://127.0.0.1:9790. Required: an agent is never started without it.
 	LLMBaseURL string
-	// Routes maps a provider family to its path prefix on LLMBaseURL. Nil
-	// takes DefaultRoutes.
+	// Routes maps a provider family to its path prefix on LLMBaseURL, and
+	// RouteOpenAICompatible plus a name to that openai-compatible route's.
+	// Nil takes DefaultRoutes.
 	Routes map[string]string
 	// ForwardProxy is the forward proxy (tool proxy and provider hosts) as
 	// an http:// URL, or empty when it is not running. With it, tool
@@ -63,6 +71,18 @@ func (e Endpoints) route(provider string) string {
 		}
 	}
 	return DefaultRoutes[provider]
+}
+
+// compatible returns the names of the openai-compatible routes, sorted.
+func (e Endpoints) compatible() []string {
+	var out []string
+	for k := range e.Routes {
+		if name, ok := strings.CutPrefix(k, RouteOpenAICompatible); ok && name != "" {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // Daemon starts or finds the scrim that serves an agent. The real one lives

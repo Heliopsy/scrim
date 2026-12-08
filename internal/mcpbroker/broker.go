@@ -571,10 +571,10 @@ func (c *Conn) Serve(ctx context.Context, agent io.ReadWriteCloser) error {
 // stop kills the server and closes the agent's connection.
 func (c *Conn) stop() {
 	c.mu.Lock()
-	agent := c.agent
+	agent, proc := c.agent, c.proc
 	c.mu.Unlock()
-	if c.proc != nil {
-		c.proc.kill()
+	if proc != nil {
+		proc.kill()
 	}
 	if agent != nil {
 		_ = agent.Close()
@@ -603,11 +603,15 @@ func (c *Conn) Close() {
 // releaseOnce waits for the process, removes the server's values from the
 // redaction set and forgets it. It runs once, through release.
 func (c *Conn) releaseOnce() {
-	if c.proc != nil {
-		c.proc.kill()
-		c.proc.wait()
+	// Close may run stop at the same time, so proc is taken under mu.
+	c.mu.Lock()
+	proc := c.proc
+	c.proc = nil
+	c.mu.Unlock()
+	if proc != nil {
+		proc.kill()
+		proc.wait()
 		c.log.Info("MCP server stopped")
-		c.proc = nil
 	}
 	c.wipe()
 	if c.registered {

@@ -70,6 +70,7 @@ fn bedrock_route(url: &str, session_token: bool) -> RouteConfig {
             secret_access_key: SECRET_REF.into(),
             session_token: session_token.then(|| TOKEN_REF.into()),
         }),
+        no_chain: false,
     }
 }
 
@@ -87,6 +88,7 @@ fn key_route(url: &str) -> RouteConfig {
             prefix: String::new(),
             value: KEY_REF.into(),
         }),
+        no_chain: false,
     }
 }
 
@@ -663,6 +665,7 @@ async fn vertex_metadata_token_minted_once_and_sent_as_bearer() {
             ),
             scope: String::new(),
         }),
+        no_chain: false,
     };
     let h = token_proxy(&fx, route, None).await;
     let cl = Cloud { h, c: creds() };
@@ -727,6 +730,7 @@ async fn foundry_entra_client_credentials() {
             client_secret: "bao://kv/azure#client_secret".into(),
             scope: String::new(),
         }),
+        no_chain: false,
     };
     let h = token_proxy(&fx, route, Some(&secret)).await;
     let cl = Cloud { h, c: creds() };
@@ -778,6 +782,7 @@ async fn refused_token_request_refuses_without_sending() {
             client_secret: "r".into(),
             scope: String::new(),
         }),
+        no_chain: false,
     };
     let h = token_proxy(&fx, route, Some("wrong-secret-value")).await;
     let cl = Cloud { h, c: creds() };

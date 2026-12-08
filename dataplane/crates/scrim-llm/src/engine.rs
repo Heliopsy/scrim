@@ -338,7 +338,7 @@ impl fmt::Debug for ScopedRedaction {
 }
 
 /// Which chained upstream a request takes (llm-proxy spec, "Per-session chain"). A route that
-/// authenticates itself is never chained, whatever the choice.
+/// authenticates itself or sets `no_chain` is never chained, whatever the choice.
 #[derive(Clone, Debug, Default)]
 pub enum ChainChoice {
     /// The route's own chain, if it has one.
@@ -356,7 +356,7 @@ impl ChainChoice {
         &'a self,
         route: &'a crate::route::Route,
     ) -> Option<&'a (crate::config::ChainConfig, http::Uri)> {
-        if route.auth.is_some() {
+        if route.auth.is_some() || route.no_chain {
             return None;
         }
         match self {

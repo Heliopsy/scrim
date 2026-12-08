@@ -81,6 +81,7 @@ pub fn routes_to(url: &str) -> Vec<RouteConfig> {
             chain: None,
             hosts: vec!["api.anthropic.com".into()],
             auth: None,
+            no_chain: false,
         },
         RouteConfig {
             name: "openai".into(),
@@ -91,6 +92,7 @@ pub fn routes_to(url: &str) -> Vec<RouteConfig> {
             chain: None,
             hosts: vec!["api.openai.com".into()],
             auth: None,
+            no_chain: false,
         },
         RouteConfig {
             name: "gemini".into(),
@@ -101,6 +103,7 @@ pub fn routes_to(url: &str) -> Vec<RouteConfig> {
             chain: None,
             hosts: vec!["generativelanguage.googleapis.com".into()],
             auth: None,
+            no_chain: false,
         },
     ]
 }

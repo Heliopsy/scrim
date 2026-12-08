@@ -42,6 +42,19 @@ var OpenCodePreset = &Preset{
 		for _, p := range openCodeProviders {
 			served = append(served, p.id)
 		}
+		// Each openai-compatible route is an OpenCode provider of the same
+		// name. Only its base URL is set: the provider itself (npm package,
+		// models) is the user's, in their OpenCode configuration.
+		var compatible []string
+		for _, name := range b.in.Endpoints.compatible() {
+			if slices.Contains(served, name) {
+				b.warn("scrim's openai-compatible provider %q has the name of an OpenCode provider scrim already serves; "+
+					"OpenCode keeps its own %s provider, rename the scrim provider to use it", name, name)
+				continue
+			}
+			compatible = append(compatible, name)
+		}
+		served = append(served, compatible...)
 		if err := openCodeModelServed(b.plan.Args[1:], served); err != nil {
 			return err
 		}
@@ -61,6 +74,15 @@ var OpenCodePreset = &Preset{
 				opts["apiKey"] = "{env:" + p.keyEnv + "}"
 			}
 			providers[p.id] = map[string]any{"options": opts}
+		}
+		for _, name := range compatible {
+			// The AI SDK's OpenAI-compatible packages append the API path
+			// (/chat/completions) to a base URL ending in /v1.
+			opts := map[string]any{"baseURL": base + b.in.Endpoints.route(RouteOpenAICompatible+name) + "/v1"}
+			if b.identified() {
+				opts["headers"] = map[string]any{SessionHeader: "{env:" + localapi.EnvToken + "}"}
+			}
+			providers[name] = map[string]any{"options": opts}
 		}
 		// Only the providers scrim serves: any other would reach its own
 		// endpoint, with requests scrim's LLM proxy never sees. A list the
@@ -257,7 +279,8 @@ func openCodeModelServed(args, served []string) error {
 		provider, _, ok := strings.Cut(model, "/")
 		if ok && !slices.Contains(served, provider) {
 			return fmt.Errorf("model %q: scrim does not serve OpenCode's %s provider, and OpenCode would reach it directly; "+
-				"use a model of %s (docs/run.md#opencode-opencode)", model, provider, strings.Join(served, ", "))
+				"use a model of %s, or for a self-hosted OpenAI-compatible server configure providers.%s with kind openai-compatible "+
+				"(docs/run.md#opencode-opencode)", model, provider, strings.Join(served, ", "), provider)
 		}
 	}
 	return nil

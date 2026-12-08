@@ -568,6 +568,71 @@ func TestOpenCodeNarrowsUserProviders(t *testing.T) {
 	}
 }
 
+func TestOpenCodeOpenAICompatible(t *testing.T) {
+	in := input("opencode", "run", "-m", "taichi/deepseek-v4-flash", "hi")
+	in.Endpoints.Routes = map[string]string{ProviderAnthropic: "/anthropic", ProviderOpenAI: "/openai", ProviderGemini: "/gemini",
+		RouteOpenAICompatible + "taichi": "/taichi", RouteOpenAICompatible + "vllm": "/vllm", "bedrock": "/bedrock"}
+	// The user's launcher defines the provider: npm package, models, its
+	// own key. scrim only moves the base URL.
+	in.Environ = append(in.Environ, EnvOpenCodeConfig+`={"provider":{"taichi":{"npm":"@ai-sdk/openai-compatible","name":"TAICHI",`+
+		`"options":{"baseURL":"http://127.0.0.1:11435/v1","apiKey":"none"},"models":{"deepseek-v4-flash":{"name":"d"}}}}}`)
+	p := mustBuild(t, in)
+	env, err := p.Environ(in.Environ, secret.FromString("scrim_st_abc_def"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	for _, kv := range env {
+		if k, v, _ := strings.Cut(kv, "="); k == EnvOpenCodeConfig {
+			got = v
+		}
+	}
+	var cfg struct {
+		Enabled  []string `json:"enabled_providers"`
+		Provider map[string]struct {
+			NPM     string         `json:"npm"`
+			Models  map[string]any `json:"models"`
+			Options struct {
+				BaseURL string            `json:"baseURL"`
+				APIKey  string            `json:"apiKey"`
+				Headers map[string]string `json:"headers"`
+			} `json:"options"`
+		} `json:"provider"`
+	}
+	if err := json.Unmarshal([]byte(got), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(cfg.Enabled, []string{"anthropic", "openai", "google", "taichi", "vllm"}) {
+		t.Errorf("enabled_providers %q", cfg.Enabled)
+	}
+	tc := cfg.Provider["taichi"]
+	if tc.Options.BaseURL != "http://127.0.0.1:9790/taichi/v1" || tc.Options.Headers[SessionHeader] != "{env:SCRIM_SESSION_TOKEN}" {
+		t.Errorf("taichi options %+v", tc.Options)
+	}
+	if tc.NPM != "@ai-sdk/openai-compatible" || tc.Models["deepseek-v4-flash"] == nil || tc.Options.APIKey != "none" {
+		t.Errorf("the user's provider definition is lost: %+v", tc)
+	}
+	if v := cfg.Provider["vllm"]; v.Options.BaseURL != "http://127.0.0.1:9790/vllm/v1" || v.NPM != "" {
+		t.Errorf("vllm %+v", v)
+	}
+	if _, ok := cfg.Provider["bedrock"]; ok {
+		t.Error("a cloud provider route became an OpenCode provider")
+	}
+
+	// A user list narrows them like the built-in ones.
+	in.Environ[len(in.Environ)-1] = EnvOpenCodeConfig + `={"enabled_providers":["taichi","openrouter"]}`
+	v := vars(mustBuild(t, in))[EnvOpenCodeConfig]
+	if !strings.Contains(v.Value, `"enabled_providers":["taichi"]`) {
+		t.Errorf("narrowed: %s", v.Value)
+	}
+
+	// Without the route, -m taichi/... would reach the server directly.
+	in = input("opencode", "run", "-m", "taichi/deepseek-v4-flash", "hi")
+	if _, err := Build(in); err == nil || !strings.Contains(err.Error(), "providers.taichi with kind openai-compatible") {
+		t.Errorf("unserved openai-compatible model: %v", err)
+	}
+}
+
 func TestStripJSONC(t *testing.T) {
 	in := "{\"a\": \"x // not a comment /* nor this */\", /* block */ \"b\": [1, 2,], // end\n \"c\": \"q\\\"//\",}"
 	var v map[string]any

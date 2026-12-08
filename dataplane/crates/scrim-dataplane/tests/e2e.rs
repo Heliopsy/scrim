@@ -732,6 +732,7 @@ fn snapshot(
             chain: None,
             auth: None,
             credentials: vec![],
+            no_chain: false,
         }],
         listeners: vec![
             listener("base", v1::ListenerKind::BaseUrl, "127.0.0.1:0"),
