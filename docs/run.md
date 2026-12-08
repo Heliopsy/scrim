@@ -106,6 +106,7 @@ scrim's upstream proxy ([Corporate proxies](#corporate-proxies)).
 | Addition | Why |
 | --- | --- |
 | `--mcp-config=<session>/mcp.json` inserted after `claude` | Registers `scrim mcp` for this session, and `scrim mcp bridge <name>` for each [brokered MCP server](#brokered-mcp-servers). The `=` form keeps the option from taking the prompt as a second value. Claude Code starts MCP servers with its own environment, so the session token reaches them. |
+| `--settings=<session>/claude-settings.json` inserted after `claude` | Repeats scrim's base URL (and a served cloud mode's) as settings `env`. Claude Code applies it over the environment and over `~/.claude/settings.json`, so a launcher script that exports its own `ANTHROPIC_BASE_URL`, or an `env` block in your settings, cannot send prompts around scrim. A command that passes its own `--settings` gets a warning. |
 | `ANTHROPIC_CUSTOM_HEADERS` gets `x-scrim-session: <token>` | Claude Code adds these headers to every API request, so the base-URL listener can identify the session. The listener strips the header before the provider. Headers you set there yourself are kept (an inherited `x-scrim-session` line is dropped). `--print-env` has no session, so it does not list this variable. |
 
 Claude Code's cloud provider modes (`CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_MANTLE`,
@@ -1235,7 +1236,7 @@ anything:
 
 ```text
 preset   claude
-command  claude --mcp-config=<session-dir>/mcp.json
+command  claude --mcp-config=<session-dir>/mcp.json --settings=<session-dir>/claude-settings.json
 
 set
   ANTHROPIC_BASE_URL=http://127.0.0.1:9790/anthropic   # Anthropic API through scrim's LLM proxy

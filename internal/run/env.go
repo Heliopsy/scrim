@@ -41,6 +41,8 @@ const (
 	FileCA     = "scrim-ca.pem"
 	FileBundle = "ca-bundle.pem"
 	FileMCP    = "mcp.json"
+	// FileClaudeSettings pins Claude Code's route to scrim (--settings).
+	FileClaudeSettings = "claude-settings.json"
 	// FileSSHAgent is scrim's ssh-agent socket (SSH_AUTH_SOCK).
 	FileSSHAgent = "ssh-agent.sock"
 	// ProfilesDir holds what tool profiles generate.
