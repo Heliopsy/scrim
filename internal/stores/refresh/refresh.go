@@ -418,6 +418,9 @@ func (r *Refresher) watch(ctx context.Context, t Target) {
 			continue
 		}
 		backoff = time.Second
+		// A change made after the last load and before this watch began is
+		// in no event: read the store once more now that the watch is on.
+		r.Kick()
 		for c := range ch {
 			if !t.Covers(c.Ref) {
 				continue

@@ -541,6 +541,43 @@ func TestWatchedChangeIsPublished(t *testing.T) {
 	waitFor(t, "OnChange with the rotated secret", sawRotated.Load)
 }
 
+// lateWatch is a store whose watches begin only when gate closes, so a
+// change can land between the first load and the watch.
+type lateWatch struct {
+	*memstore.Store
+	gate chan struct{}
+}
+
+func (s lateWatch) Watch(ctx context.Context, prefix stores.Ref) (<-chan stores.Change, error) {
+	<-s.gate
+	return s.Store.Watch(ctx, prefix)
+}
+
+// A change made between the first load and the start of the watch is read
+// when the watch begins, not one refresh interval later.
+func TestChangeBeforeWatchStartsIsLoaded(t *testing.T) {
+	s := lateWatch{memstore.New("mem"), make(chan struct{})}
+	seed(s.Store, "agents/a", map[string]string{"token": gen(t)})
+	added := gen(t)
+	r := refresh.New(s, refresh.Config{
+		Targets:  []refresh.Target{{Ref: stores.MustParseRef("mem://agents"), Prefix: true}},
+		Interval: time.Hour,
+	})
+	defer r.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { r.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	waitFor(t, "first load", func() bool { return r.Ready(ctx) == nil })
+
+	seed(s.Store, "agents/b", map[string]string{"token": added})
+	close(s.gate)
+	waitFor(t, "the value added before the watch began", func() bool {
+		_, ok := set(r)[added]
+		return ok
+	})
+}
+
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
