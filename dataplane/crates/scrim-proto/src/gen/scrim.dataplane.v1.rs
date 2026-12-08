@@ -583,6 +583,11 @@ pub struct Route {
     /// toward the route's upstream or chain. A route with auth has none.
     #[prost(message, repeated, tag = "8")]
     pub credentials: ::prost::alloc::vec::Vec<RouteCredential>,
+    /// no_chain keeps the route off every chain, a session's chosen chain
+    /// included, as auth does. A route to a self-hosted model server sets it:
+    /// a chain forwards to its own provider, never to this route's upstream.
+    #[prost(bool, tag = "9")]
+    pub no_chain: bool,
 }
 /// RouteCredential is one provider credential a route puts in place of its
 /// placeholder. It holds a reference, never a value.

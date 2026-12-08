@@ -712,6 +712,7 @@ fn route_configs(routes: &[v1::Route]) -> Result<Vec<RouteConfig>, Rejected> {
                     .as_ref()
                     .map(|a| route_auth(&r.name, a))
                     .transpose()?,
+                no_chain: r.no_chain,
             })
         })
         .collect()
@@ -1220,6 +1221,24 @@ mod tests {
             r[0].chain.as_ref().map(|c| c.on_unavailable),
             Some(OnUnavailable::Direct)
         );
+    }
+
+    #[test]
+    fn no_chain_reaches_the_route() {
+        let route = v1::Route {
+            name: "local".into(),
+            provider: "openai".into(),
+            upstream: "http://127.0.0.1:11435".into(),
+            path_prefix: "/local".into(),
+            no_chain: true,
+            ..Default::default()
+        };
+        let r = route_configs(std::slice::from_ref(&route)).unwrap();
+        assert!(r[0].no_chain && r[0].auth.is_none());
+        let mut snap = snap(1);
+        snap.routes = vec![route];
+        let table = ok(snap).llm.routes.unwrap();
+        assert!(table.find("/local/v1/chat/completions").unwrap().0.no_chain);
     }
 
     #[test]

@@ -118,6 +118,51 @@ providers:
 	}
 }
 
+func TestOpenAICompatibleRoutes(t *testing.T) {
+	cfg := buildConfig(t, `proxy:
+  chain:
+    url: http://127.0.0.1:8787
+providers:
+  taichi:
+    kind: openai-compatible
+    upstream: http://127.0.0.1:11435/
+  vllm:
+    kind: openai-compatible
+    upstream: https://vllm.example
+    api-key: bao://kv/vllm#key
+`)
+	byName := map[string]*pb.Route{}
+	for _, r := range routes(cfg) {
+		byName[r.GetName()] = r
+	}
+	l := byName["taichi"]
+	if l.GetProvider() != "openai" || l.GetUpstream() != "http://127.0.0.1:11435" || l.GetPathPrefix() != "/taichi" {
+		t.Errorf("taichi route: %v", l)
+	}
+	if l.GetAuth() != nil {
+		t.Errorf("without api-key the route authenticates itself, dropping the agent's own: %v", l.GetAuth())
+	}
+	for _, r := range []*pb.Route{l, byName["vllm"]} {
+		if !r.GetNoChain() || r.GetChain() != nil {
+			t.Errorf("%s: an openai-compatible route may be chained, to a chain that forwards elsewhere: %v", r.GetName(), r)
+		}
+		if len(r.GetHosts()) != 0 {
+			t.Errorf("%s claims hosts %v: every port of the host would be taken for the model server", r.GetName(), r.GetHosts())
+		}
+	}
+	h := byName["vllm"].GetAuth().GetHeader()
+	if h.GetName() != "authorization" || h.GetPrefix() != "Bearer " || h.GetValueRef() != "bao://kv/vllm#key" {
+		t.Errorf("vllm auth: %v", byName["vllm"].GetAuth())
+	}
+	if !slices.Contains(providerStoreRefs(cfg), "bao://kv/vllm#key") {
+		t.Errorf("the api-key is not loaded with its store: %v", providerStoreRefs(cfg))
+	}
+	got := ProviderRoutes(cfg)
+	if got[RouteOpenAICompatible+"taichi"] != "/taichi" || got[RouteOpenAICompatible+"vllm"] != "/vllm" || got[ProviderOpenAICompatible] != "" {
+		t.Errorf("ProviderRoutes = %v", got)
+	}
+}
+
 func TestProviderValidation(t *testing.T) {
 	keys := "    access-key-id: bao://kv/aws#id\n    secret-access-key: bao://kv/aws#secret\n"
 	for _, c := range []struct{ body, want string }{
@@ -142,6 +187,17 @@ func TestProviderValidation(t *testing.T) {
 		{"kind: foundry\n    resource: xy\n    client-id: app\n    client-secret: bao://kv/a#s\n", "needs tenant-id"},
 		{"kind: foundry\n    resource: xy\n    tenant-id: t\n    client-id: app\n", "needs tenant-id, client-id and client-secret"},
 		{"kind: foundry\n    resource: xy\n    api-key: bao://kv/a#k\n    token-url: https://t/x\n", "only with"},
+		{"kind: openai-compatible\n", "upstream: required"},
+		{"kind: openai-compatible\n    upstream: http://models.example:8080\n", "http is only for loopback or a private address"},
+		{"kind: openai-compatible\n    upstream: http://8.8.8.8:8080\n", "http is only for loopback"},
+		{"kind: openai-compatible\n    upstream: http://127.0.0.1:8080/v1\n", "origin without a path"},
+		{"kind: openai-compatible\n    upstream: http://127.0.0.1:8080\n    region: us-east-1\n", "region: not for kind openai-compatible"},
+		{"kind: openai-compatible\n    upstream: http://127.0.0.1:8080\n    resource: xy\n", "only for kind foundry"},
+		{"kind: openai-compatible\n    upstream: http://127.0.0.1:8080\n" + keys, "only sign for AWS kinds"},
+		{"kind: openai-compatible\n    upstream: http://127.0.0.1:8080\n    metadata-server: true\n", "for kind vertex"},
+		{"kind: openai-compatible\n    upstream: http://127.0.0.1:8080\n    tenant-id: t\n    client-id: app\n    client-secret: bao://kv/a#s\n", "for kind foundry"},
+		{"kind: openai-compatible\n    upstream: http://127.0.0.1:8080\n    api-key: AKIALITERALKEY\n", "must be a store reference"},
+		{"kind: openai-compatible\n    upstream: http://127.0.0.1:8080\n    token-url: https://t/x\n", "only with"},
 	} {
 		err := buildErr(t, "providers:\n  p:\n    "+c.body)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -150,6 +206,16 @@ func TestProviderValidation(t *testing.T) {
 		if err != nil && strings.Contains(err.Error(), "AKIALITERALKEY") {
 			t.Errorf("an error repeats the literal value: %v", err)
 		}
+	}
+	for _, up := range []string{"http://127.0.0.1:11435", "http://localhost:8080", "http://[::1]:8080", "http://192.168.1.20:8080",
+		"http://10.0.0.5", "http://[fd00::5]:8000", "https://models.example"} {
+		if err := buildErr(t, "providers:\n  p:\n    kind: openai-compatible\n    upstream: "+up+"\n"); err != nil {
+			t.Errorf("upstream %s: %v", up, err)
+		}
+	}
+	if err := buildErr(t, "providers:\n  openai:\n    kind: openai-compatible\n    upstream: http://127.0.0.1:1\n"); err == nil ||
+		!strings.Contains(err.Error(), "built-in route") {
+		t.Errorf("an openai-compatible provider may take a built-in route's name: %v", err)
 	}
 	if err := buildErr(t, "providers:\n  anthropic:\n    kind: foundry\n    resource: x\n    api-key: bao://kv/a#k\n"); err == nil ||
 		!strings.Contains(err.Error(), "built-in route") {

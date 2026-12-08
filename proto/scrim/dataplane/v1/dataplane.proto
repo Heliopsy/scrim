@@ -614,6 +614,10 @@ message Route {
   // credential's kind gets the credential's value in that header instead,
   // toward the route's upstream or chain. A route with auth has none.
   repeated RouteCredential credentials = 8;
+  // no_chain keeps the route off every chain, a session's chosen chain
+  // included, as auth does. A route to a self-hosted model server sets it:
+  // a chain forwards to its own provider, never to this route's upstream.
+  bool no_chain = 9;
 }
 
 // RouteCredential is one provider credential a route puts in place of its

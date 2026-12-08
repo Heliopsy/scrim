@@ -45,6 +45,8 @@ pub struct Route {
     hosts: Vec<String>,
     /// Authentication the route adds itself, with its credentials.
     pub auth: Option<Arc<RouteAuth>>,
+    /// Never chained, not even through a session's chosen chain.
+    pub no_chain: bool,
 }
 
 fn parse_base(name: &str, url: &str, what: &'static str) -> Result<http::Uri, RouteError> {
@@ -144,6 +146,7 @@ impl RouteTable {
                 chain,
                 hosts: c.hosts.iter().map(|h| h.to_ascii_lowercase()).collect(),
                 auth,
+                no_chain: c.no_chain,
             });
         }
         for (i, a) in routes.iter().enumerate() {
@@ -203,6 +206,7 @@ mod tests {
             chain: None,
             hosts: vec![],
             auth: None,
+            no_chain: false,
         });
         let t = RouteTable::new(&cfg).unwrap();
         let (r, rest) = t.find("/anthropic/v1/messages").unwrap();
@@ -229,6 +233,7 @@ mod tests {
             chain: None,
             hosts: vec![],
             auth: None,
+            no_chain: false,
         }];
         let t = RouteTable::new(&cfg).unwrap();
         assert_eq!(t.find("/v1/messages").unwrap().1, "/v1/messages");
@@ -315,5 +320,26 @@ mod tests {
             value: "r".into(),
         });
         assert!(matches!(RouteTable::new(&c), Err(RouteError::Auth(..))));
+    }
+
+    #[test]
+    fn no_chain_routes_skip_every_chain() {
+        use crate::engine::ChainChoice;
+        let chain = ChainConfig {
+            url: "http://127.0.0.1:8787".into(),
+            on_unavailable: crate::config::OnUnavailable::default(),
+        };
+        let mut c = default_routes();
+        c[1].chain = Some(chain.clone());
+        let via = ChainChoice::Via(Arc::new(session_chain("s1", chain).unwrap()));
+        let t = RouteTable::new(&c).unwrap();
+        let openai = t.find_host("api.openai.com").unwrap();
+        assert!(ChainChoice::Route.pick(openai).is_some());
+        assert!(via.pick(openai).is_some());
+        c[1].no_chain = true;
+        let t = RouteTable::new(&c).unwrap();
+        let openai = t.find_host("api.openai.com").unwrap();
+        assert!(ChainChoice::Route.pick(openai).is_none());
+        assert!(via.pick(openai).is_none());
     }
 }

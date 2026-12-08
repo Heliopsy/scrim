@@ -2586,7 +2586,11 @@ type Route struct {
 	// carries the placeholder a live session (Snapshot.sessions) derives for a
 	// credential's kind gets the credential's value in that header instead,
 	// toward the route's upstream or chain. A route with auth has none.
-	Credentials   []*RouteCredential `protobuf:"bytes,8,rep,name=credentials,proto3" json:"credentials,omitempty"`
+	Credentials []*RouteCredential `protobuf:"bytes,8,rep,name=credentials,proto3" json:"credentials,omitempty"`
+	// no_chain keeps the route off every chain, a session's chosen chain
+	// included, as auth does. A route to a self-hosted model server sets it:
+	// a chain forwards to its own provider, never to this route's upstream.
+	NoChain       bool `protobuf:"varint,9,opt,name=no_chain,json=noChain,proto3" json:"no_chain,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2675,6 +2679,13 @@ func (x *Route) GetCredentials() []*RouteCredential {
 		return x.Credentials
 	}
 	return nil
+}
+
+func (x *Route) GetNoChain() bool {
+	if x != nil {
+		return x.NoChain
+	}
+	return false
 }
 
 // RouteCredential is one provider credential a route puts in place of its
@@ -5726,7 +5737,7 @@ const file_scrim_dataplane_v1_dataplane_proto_rawDesc = "" +
 	"\tproviders\x18\x06 \x03(\tR\tproviders\x12\x14\n" +
 	"\x05hosts\x18\a \x03(\tR\x05hosts\x12\x14\n" +
 	"\x05tools\x18\b \x03(\tR\x05tools\x12\x16\n" +
-	"\x06reason\x18\t \x01(\tR\x06reason\"\xba\x02\n" +
+	"\x06reason\x18\t \x01(\tR\x06reason\"\xd5\x02\n" +
 	"\x05Route\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1a\n" +
 	"\bprovider\x18\x02 \x01(\tR\bprovider\x12\x1a\n" +
@@ -5736,7 +5747,8 @@ const file_scrim_dataplane_v1_dataplane_proto_rawDesc = "" +
 	"pathPrefix\x124\n" +
 	"\x05chain\x18\x06 \x01(\v2\x1e.scrim.dataplane.v1.RouteChainR\x05chain\x121\n" +
 	"\x04auth\x18\a \x01(\v2\x1d.scrim.dataplane.v1.RouteAuthR\x04auth\x12E\n" +
-	"\vcredentials\x18\b \x03(\v2#.scrim.dataplane.v1.RouteCredentialR\vcredentials\"B\n" +
+	"\vcredentials\x18\b \x03(\v2#.scrim.dataplane.v1.RouteCredentialR\vcredentials\x12\x19\n" +
+	"\bno_chain\x18\t \x01(\bR\anoChain\"B\n" +
 	"\x0fRouteCredential\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x1b\n" +
 	"\tvalue_ref\x18\x02 \x01(\tR\bvalueRef\"\xa4\x03\n" +
