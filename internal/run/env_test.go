@@ -4,6 +4,7 @@ package run
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -208,7 +209,8 @@ func TestClaudePreset(t *testing.T) {
 	if p.Preset != "claude" {
 		t.Fatalf("preset %s", p.Preset)
 	}
-	want := []string{"/home/u/.local/bin/claude", "--mcp-config=/run/user/1000/scrim/run/s1/mcp.json", "-p", "fix it"}
+	want := []string{"/home/u/.local/bin/claude", "--mcp-config=/run/user/1000/scrim/run/s1/mcp.json",
+		"--settings=/run/user/1000/scrim/run/s1/claude-settings.json", "-p", "fix it"}
 	if !slices.Equal(p.Args, want) {
 		t.Errorf("args %q, want %q", p.Args, want)
 	}
@@ -223,6 +225,17 @@ func TestClaudePreset(t *testing.T) {
 	}
 	if s := cfg.MCPServers["scrim"]; s.Command != "/usr/local/bin/scrim" || !slices.Equal(s.Args, []string{"mcp"}) {
 		t.Errorf("mcp config %s", p.Files[FileMCP])
+	}
+	// The route is pinned in --settings too: a launcher that exports its own
+	// ANTHROPIC_BASE_URL, or the user's settings.json env, cannot replace it.
+	var pin struct {
+		Env map[string]string `json:"env"`
+	}
+	if err := json.Unmarshal(p.Files[FileClaudeSettings], &pin); err != nil {
+		t.Fatal(err)
+	}
+	if base := vars(p)["ANTHROPIC_BASE_URL"].Value; base == "" || !maps.Equal(pin.Env, map[string]string{"ANTHROPIC_BASE_URL": base}) {
+		t.Errorf("claude settings %s, base URL %q", p.Files[FileClaudeSettings], base)
 	}
 	// The session header goes on every API request; inherited headers stay,
 	// an inherited session header does not, and print-env never shows them.
@@ -242,7 +255,7 @@ func TestClaudePreset(t *testing.T) {
 
 	in := input("claude")
 	in.MCP = false
-	if p := mustBuild(t, in); len(p.Args) != 1 || p.Files[FileMCP] != nil {
+	if p := mustBuild(t, in); len(p.Args) != 2 || p.Files[FileMCP] != nil || p.Files[FileClaudeSettings] == nil {
 		t.Errorf("MCP registered with run.mcp off: %v", p.Args)
 	}
 	// Without a provider route for the mode, the agent would reach the provider directly.
@@ -296,6 +309,14 @@ func TestClaudeCloudModes(t *testing.T) {
 		if !slices.ContainsFunc(p.Warnings, func(w string) bool { return strings.Contains(w, c.baseVar) }) {
 			t.Errorf("%s: no warning that the inherited %s is replaced: %v", c.use, c.baseVar, p.Warnings)
 		}
+		if !strings.Contains(string(p.Files[FileClaudeSettings]), `"`+c.baseVar+`":"`+c.base+`"`) {
+			t.Errorf("%s: %s not pinned in --settings: %s", c.use, c.baseVar, p.Files[FileClaudeSettings])
+		}
+	}
+	// A command that brings its own --settings is told it may replace the pin.
+	sin := input("claude", "--settings", "mine.json")
+	if p := mustBuild(t, sin); !slices.ContainsFunc(p.Warnings, func(w string) bool { return strings.Contains(w, "--settings") }) {
+		t.Errorf("no warning about the command's own --settings: %v", p.Warnings)
 	}
 	// Claude on Google Cloud (Anthropic managed) is not served: refused even with routes.
 	in := input("claude")

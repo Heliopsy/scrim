@@ -177,9 +177,11 @@ proxy:
     url: http://127.0.0.1:8787/w/claude
 ```
 
-A launcher that sets `ANTHROPIC_BASE_URL` or `OPENAI_BASE_URL` itself replaces the route scrim set
-and sends prompts around scrim. `scrim run` sets `SCRIM_SESSION_ID` in the session; have the
-launcher leave the base URL alone when it is set.
+A launcher that exports its own `ANTHROPIC_BASE_URL` (to caveman, say) does not move Claude Code off
+scrim: the preset pins the route with `--settings` ([run.md](../run.md#claude-code-claude)), as long as
+the launcher passes its arguments on (`claude "$@"`). Codex takes its base URL from `-c
+openai_base_url`, which applies to the built-in `openai` provider only: a launcher that picks
+another `model_provider` sends Codex's requests to that provider's `base_url`.
 
 ### Project `.env` files
 

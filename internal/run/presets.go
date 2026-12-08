@@ -69,6 +69,9 @@ var ClaudePreset = &Preset{
 			b.setWithToken("ANTHROPIC_CUSTOM_HEADERS", strings.Join(append(keep, hdr), "\n"), display,
 				"identifies the session to scrim's LLM proxy (stripped before the provider)")
 		}
+		if err := pinClaudeRoute(b); err != nil {
+			return err
+		}
 		if !b.in.MCP {
 			return nil
 		}
@@ -93,6 +96,34 @@ var ClaudePreset = &Preset{
 }
 
 // claudeCloud is one of Claude Code's cloud provider modes.
+// pinClaudeRoute repeats scrim's base URLs in a --settings file. A launcher
+// script that exports its own ANTHROPIC_BASE_URL, or an env block in the
+// user's settings.json (caveman's installer writes one), would otherwise
+// replace the route and send prompts around scrim; Claude Code applies the
+// env of --settings over both.
+func pinClaudeRoute(b *builder) error {
+	env := map[string]string{}
+	names := []string{"ANTHROPIC_BASE_URL"}
+	for _, c := range claudeClouds {
+		names = append(names, c.BaseURL)
+	}
+	for _, n := range names {
+		if v := b.valueOf(n); v != "" {
+			env[n] = v
+		}
+	}
+	if slices.ContainsFunc(b.plan.Args[1:], func(a string) bool { return a == "--settings" || strings.HasPrefix(a, "--settings=") }) {
+		b.warn("the command passes its own --settings: Claude Code may take its env over scrim's, and an ANTHROPIC_BASE_URL there sends prompts around scrim")
+	}
+	cfg, err := json.Marshal(map[string]any{"env": env})
+	if err != nil {
+		return err
+	}
+	b.plan.Files[FileClaudeSettings] = cfg
+	b.insertArgs("--settings=" + b.file(FileClaudeSettings))
+	return nil
+}
+
 type claudeCloud struct {
 	// Use turns the mode on; Kind is the scrim provider kind that serves it.
 	Use, Kind string

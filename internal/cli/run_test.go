@@ -56,7 +56,7 @@ func TestRunPrintEnv(t *testing.T) {
 	}
 	for _, want := range []string{
 		"preset   claude",
-		"command  claude --mcp-config=<session-dir>/mcp.json -p hi",
+		"command  claude --mcp-config=<session-dir>/mcp.json --settings=<session-dir>/claude-settings.json -p hi",
 		"ANTHROPIC_BASE_URL=http://127.0.0.1:9790/anthropic",
 		"OPENAI_BASE_URL=http://127.0.0.1:9790/openai/v1",
 		"GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:9790/gemini",
