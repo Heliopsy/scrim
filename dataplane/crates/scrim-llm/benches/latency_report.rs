@@ -976,6 +976,7 @@ fn websocket_messages(
                 chain: None,
                 hosts: vec![],
                 auth: None,
+                no_chain: false,
             }],
             ..ProxyConfig::default()
         };

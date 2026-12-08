@@ -169,12 +169,13 @@ OpenCode's configuration instead of relying on the common variables. Its model r
 identified by the session header; the base-URL listener strips it before the provider.
 
 `enabled_providers` keeps OpenCode to the providers scrim serves: any other (OpenCode Zen, GitHub
-Copilot, OpenRouter, Bedrock, a custom OpenAI-compatible endpoint) would send its requests to its own
-endpoint, which the LLM proxy never sees. A list you set yourself is narrowed, never widened: when
-your global configuration (`~/.config/opencode/config.json`, `opencode.json` or `opencode.jsonc`),
-the file `OPENCODE_CONFIG` names or your `OPENCODE_CONFIG_CONTENT` sets `enabled_providers` (the last
-of them that does, as OpenCode ranks them), the session enables only the providers in both that list
-and scrim's three, and `scrim run` refuses to start OpenCode when none is left. A configuration file
+Copilot, OpenRouter, Bedrock, a custom OpenAI-compatible provider scrim has no route for) would send
+its requests to its own endpoint, which the LLM proxy never sees. A list you set yourself is
+narrowed, never widened: when your global configuration (`~/.config/opencode/config.json`,
+`opencode.json` or `opencode.jsonc`), the file `OPENCODE_CONFIG` names or your
+`OPENCODE_CONFIG_CONTENT` sets `enabled_providers` (the last of them that does, as OpenCode ranks
+them), the session enables only the providers in both that list and the ones scrim serves, and
+`scrim run` refuses to start OpenCode when none is left. A configuration file
 that cannot be parsed is refused too, since its list could not be kept. `disabled_providers` is left
 as you set it. `scrim run` refuses a `-m`/`--model` of another provider before the agent starts.
 Your own `OPENCODE_CONFIG_CONTENT` is kept with scrim's settings merged over it (objects key by
@@ -186,11 +187,34 @@ usual, and are passed through to the provider. For a provider whose API key scri
 `options.apiKey` to `{env:...}` of the placeholder's variable, so the placeholder wins over a key
 from `opencode auth login`.
 
+A self-hosted OpenAI-compatible server (llama-server, Ollama, vLLM) is served through a
+[`providers` instance of kind `openai-compatible`](providers/README.md#self-hosted-openai-compatible-servers).
+For each one the preset adds an OpenCode provider with the instance's name: `options.baseURL` is
+`<llm>/<name>/v1`, with the session header, and the name joins `enabled_providers` (narrowed by
+your list like the others), so `-m <name>/<model>` is accepted. Only the base URL and the header are
+set: the provider itself (`npm`, usually `@ai-sdk/openai-compatible`, `models`, an `apiKey`) comes
+from your OpenCode configuration, which OpenCode merges beneath `OPENCODE_CONFIG_CONTENT`. A launcher
+that writes such a provider to a file named by `OPENCODE_CONFIG` works unchanged, as long as the
+scrim instance has the provider's name:
+
+```yaml
+providers:
+  taichi:
+    kind: openai-compatible
+    upstream: http://127.0.0.1:11435
+```
+
+<!-- docs-test: skip: needs a model server on 127.0.0.1:11435 and an OpenCode provider named taichi -->
+```sh
+scrim run --agent opencode -- opencode run -m taichi/my-model "fix the failing test"
+```
+
 OpenCode is a Bun binary. Its own HTTPS (its `webfetch` tool, for one) goes through `HTTPS_PROXY`
 with the session in the proxy URL and trusts scrim's CA through `NODE_EXTRA_CA_CERTS`. Nobody can
 answer a permission prompt of `opencode run`, so allow the tools it may use unattended with
 `permission` in your configuration or `OPENCODE_PERMISSION`. Tested with OpenCode 1.19.6 on the
-Anthropic, OpenAI (Responses API) and Gemini routes, against a fake model.
+Anthropic, OpenAI (Responses API) and Gemini routes and an `openai-compatible` route, against a fake
+model.
 
 ### Gemini CLI (`gemini`)
 

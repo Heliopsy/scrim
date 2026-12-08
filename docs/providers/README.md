@@ -21,6 +21,7 @@ provider.
 | `anthropic-aws` | Claude Platform on AWS | Anthropic Messages | SigV4 (`aws-external-anthropic`) or workspace API key | [claude-platform-aws.md](claude-platform-aws.md) |
 | `foundry` | Microsoft Foundry | Anthropic Messages under `/anthropic`, Voice Live (Realtime) over WebSocket | `api-key` header or Entra ID token | [foundry.md](foundry.md) |
 | `vertex` | Google Vertex AI | Anthropic Messages on `rawPredict`/`streamRawPredict`, Gemini `generateContent`, Gemini Live over WebSocket | Google access token (service account key or metadata server) | [vertex.md](vertex.md) |
+| `openai-compatible` | A self-hosted server speaking the OpenAI API (llama-server, Ollama, vLLM) | OpenAI Chat Completions, Responses and the rest of the OpenAI API | Optional bearer key; without one the agent's own authentication passes through | [below](#self-hosted-openai-compatible-servers) |
 
 Claude on Google Cloud operated by Anthropic (`CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD`) is not
 served; `scrim run` refuses Claude Code in that mode.
@@ -43,12 +44,12 @@ providers:
 
 | Field | Meaning |
 | --- | --- |
-| `kind` | `bedrock`, `bedrock-mantle`, `anthropic-aws`, `foundry` or `vertex` |
+| `kind` | `bedrock`, `bedrock-mantle`, `anthropic-aws`, `foundry`, `vertex` or `openai-compatible` |
 | `region` | AWS kinds: the region of the endpoint and of the signature; `vertex`: the location (`global`, `us`, `eu` or a region) |
 | `resource` | `foundry`: the Foundry resource name alone, not a URL |
-| `upstream` | An origin (`https://host[:port]`, no path) that replaces the default endpoint, for a VPC endpoint or a test |
+| `upstream` | An origin (`https://host[:port]`, no path) that replaces the default endpoint, for a VPC endpoint or a test; required for `openai-compatible` |
 | `access-key-id`, `secret-access-key`, `session-token` | AWS kinds: store references to the keys scrim signs with |
-| `api-key` | Store reference to an API key (Bedrock API key and Claude Platform on AWS key as a bearer token, Foundry key as `api-key`) |
+| `api-key` | Store reference to an API key (Bedrock API key, Claude Platform on AWS key and `openai-compatible` key as a bearer token, Foundry key as `api-key`) |
 | `service-account` | `vertex`: store reference to a service account key (the JSON key file) |
 | `metadata-server` | `vertex`: `true` takes tokens from the metadata server (GKE workload identity, Compute Engine) |
 | `tenant-id`, `client-id`, `client-secret` | `foundry`: Entra ID application; the secret is a store reference |
@@ -68,6 +69,41 @@ the signed request or the key.
 
 The values are also ordinary store values: if one shows up in a prompt or a tool result it is
 redacted like any other secret, and as a credential it is never restored into a response.
+
+## Self-hosted OpenAI-compatible servers
+
+Kind `openai-compatible` serves a model server you run yourself, such as llama-server, Ollama
+(`/v1`) or vLLM, through the LLM proxy with OpenAI's wire handling: requests are redacted and
+responses restored as on the built-in `/openai` route.
+
+```yaml
+providers:
+  taichi:
+    kind: openai-compatible
+    upstream: http://127.0.0.1:11435      # the server's origin, without /v1
+  vllm:
+    kind: openai-compatible
+    upstream: https://vllm.internal.example
+    api-key: openbao://kv/vllm#key       # optional
+```
+
+- `upstream` is required. It may be `http://` only toward `localhost` or a loopback, private or
+  link-local address; any other host needs `https://`. A host name other than `localhost` needs
+  `https://` even when it resolves to a private address, since scrim cannot tell where it points.
+- `api-key` is optional. With it, scrim sends `Authorization: Bearer <key>` after redaction and
+  drops whatever the agent sent, as for the cloud kinds. Without it, the agent's own
+  authentication, if any, passes through to the server, as on the built-in `/openai` route.
+- No other credential field is accepted, and neither is `region` or `resource`.
+- The route is served at `/<name>` on the LLM base URL only. It claims no host for the forward
+  proxy or a transparent listener: a self-hosted server's host often serves other things on other
+  ports, and hosts are matched without the port. Point the agent at
+  `http://127.0.0.1:9790/<name>/v1`; requests it sends to the server directly do not pass the LLM
+  proxy.
+- The route is never chained, not even through a chain a session chose: a chained proxy forwards
+  to its own provider, never to this route's upstream.
+
+`scrim run --agent opencode` adds each `openai-compatible` route as an OpenCode provider of the
+same name ([run.md](../run.md#opencode-opencode)).
 
 ## Routes
 
@@ -96,6 +132,7 @@ Cloud provider kinds:
 | `bedrock` | `bedrock` |
 | `bedrock-mantle` | `anthropic` |
 | `foundry` | `anthropic` |
+| `openai-compatible` | `openai` |
 | `vertex` | `vertex` |
 
 <!-- END GENERATED PROVIDER ROUTES -->
@@ -134,7 +171,7 @@ used. `scrim run` reads the routes from its own configuration; with a system ser
 two configurations in step.
 
 Other agents point their SDK's base URL at `http://127.0.0.1:9790/<name>` (plus `/anthropic` for
-Foundry, `/v1` for Vertex) and turn their own signing off.
+Foundry, `/v1` for Vertex and `openai-compatible`) and turn their own signing off.
 
 ### Managed settings
 

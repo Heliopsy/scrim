@@ -164,6 +164,11 @@ pub struct RouteConfig {
     /// the agent sent (cloud provider routes). A route with authentication cannot be chained.
     #[serde(default)]
     pub auth: Option<crate::auth::AuthConfig>,
+    /// Keep the route off every chain, a session's chosen chain included, as authentication
+    /// does. A route to a self-hosted model server sets it: a chain forwards to its own
+    /// provider, never to this route's upstream.
+    #[serde(default)]
+    pub no_chain: bool,
 }
 
 fn yes() -> bool {
@@ -301,6 +306,7 @@ pub fn default_routes() -> Vec<RouteConfig> {
             chain: None,
             hosts: vec!["api.anthropic.com".into()],
             auth: None,
+            no_chain: false,
         },
         RouteConfig {
             name: "openai".into(),
@@ -311,6 +317,7 @@ pub fn default_routes() -> Vec<RouteConfig> {
             chain: None,
             hosts: vec!["api.openai.com".into()],
             auth: None,
+            no_chain: false,
         },
         RouteConfig {
             name: "gemini".into(),
@@ -321,6 +328,7 @@ pub fn default_routes() -> Vec<RouteConfig> {
             chain: None,
             hosts: vec!["generativelanguage.googleapis.com".into()],
             auth: None,
+            no_chain: false,
         },
         // Codex signed in with a ChatGPT account: the Responses API at
         // /backend-api/codex/responses, other backend paths redacted as generic JSON.
@@ -333,6 +341,7 @@ pub fn default_routes() -> Vec<RouteConfig> {
             chain: None,
             hosts: vec!["chatgpt.com".into()],
             auth: None,
+            no_chain: false,
         },
         // The same session's traffic on ab.chatgpt.com. Its API shape is not documented; no path
         // there is a Responses call, so every body is redacted as generic JSON.
@@ -345,6 +354,7 @@ pub fn default_routes() -> Vec<RouteConfig> {
             chain: None,
             hosts: vec!["ab.chatgpt.com".into()],
             auth: None,
+            no_chain: false,
         },
     ]
 }

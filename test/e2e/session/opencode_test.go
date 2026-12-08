@@ -6,6 +6,7 @@ package session
 
 import (
 	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -109,6 +110,13 @@ func TestOpenCodeSession(t *testing.T) {
 // run, with a fake key in keyVar, and checks it completed.
 func runOpenCode(t *testing.T, model, keyVar string) (*session, harness.Result) {
 	t.Helper()
+	return runOpenCodeWith(t, model, nil, []string{keyVar + "=fake-provider-key-not-a-seed"})
+}
+
+// runOpenCodeWith is runOpenCode with extra scrim configuration
+// (newSessionWith) and variables in OpenCode's environment.
+func runOpenCodeWith(t *testing.T, model string, extra func(map[string]string, *fp.Server) string, env []string) (*session, harness.Result) {
+	t.Helper()
 	bin := harness.Require(t)
 	opencode := os.Getenv("SCRIM_E2E_OPENCODE")
 	if opencode == "" {
@@ -118,17 +126,16 @@ func runOpenCode(t *testing.T, model, keyVar string) (*session, harness.Result) 
 	if filepath.Base(opencode) != "opencode" {
 		t.Fatalf("SCRIM_E2E_OPENCODE must name an executable called opencode, not %s", opencode)
 	}
-	s := newSessionRules(t, bin, opencodeModel, nil, `  - name: only-the-session-reaches-the-model
+	s := newSessionRules(t, bin, opencodeModel, extra, `  - name: only-the-session-reaches-the-model
     decision: deny
     when: op == "llm.forward" && agent.kind != "session"
 `)
-	r := s.d.Run(t, s.work, []string{
+	r := s.d.Run(t, s.work, append([]string{
 		"PATH=" + filepath.Dir(opencode) + string(os.PathListSeparator) + os.Getenv("PATH"),
-		keyVar + "=fake-provider-key-not-a-seed",
 		"OPENCODE_DISABLE_AUTOUPDATE=1", "OPENCODE_DISABLE_MODELS_FETCH=1", "OPENCODE_DISABLE_LSP_DOWNLOAD=1",
 		// opencode run has no terminal to ask on.
 		`OPENCODE_PERMISSION={"bash":"allow","webfetch":"allow"}`,
-	}, "opencode", "run", "--pure", "-m", model,
+	}, env...), "opencode", "run", "--pure", "-m", model,
 		"Check the deploy setup and list the secrets scrim offers.")
 	if r.Code != 0 {
 		t.Fatalf("opencode under scrim run: exit %d\n%s", r.Code, r.Output())
@@ -174,6 +181,53 @@ func TestOpenCodeSessionProviders(t *testing.T) {
 				t.Errorf("the tool API saw %d requests, want the curl with the real token, then webfetch", len(s.apiAuth))
 			}
 		})
+	}
+}
+
+// TestOpenCodeSessionOpenAICompatible runs the session on a self-hosted
+// OpenAI-compatible server: a scrim provider of kind openai-compatible on
+// plain http to loopback, and an OpenCode provider of the same name that a
+// launcher defines in the file OPENCODE_CONFIG names, with its base URL on
+// the server itself. The preset moves the base URL to scrim's route and
+// keeps the rest, so every chat completion reaches the server through scrim,
+// as the session, with OpenCode's own key passed through.
+func TestOpenCodeSessionOpenAICompatible(t *testing.T) {
+	cfg := filepath.Join(t.TempDir(), "opencode-launcher.json")
+	extra := func(_ map[string]string, fake *fp.Server) string {
+		srv := httptest.NewServer(fake)
+		t.Cleanup(srv.Close)
+		// What the launcher writes: the provider, on the server itself.
+		b, err := json.Marshal(map[string]any{"provider": map[string]any{"selfhosted": map[string]any{
+			"npm": "@ai-sdk/openai-compatible", "name": "self-hosted",
+			"options": map[string]any{"baseURL": srv.URL + "/v1", "apiKey": "launcher-key-not-a-seed"},
+			"models":  map[string]any{"local-model": map[string]any{"name": "local model"}},
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(cfg, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return "providers:\n  selfhosted:\n    kind: openai-compatible\n    upstream: " + srv.URL + "\n"
+	}
+	s, _ := runOpenCodeWith(t, "selfhosted/local-model", extra, []string{"OPENCODE_CONFIG=" + cfg})
+	var main int
+	for _, e := range s.checkLeaks(t) {
+		if e.API != fp.OpenAIChat || e.Path != "/v1/chat/completions" {
+			t.Errorf("not a chat completion through the selfhosted route: %s %s", e.API, e.Path)
+		}
+		if e.Header.Get("X-Scrim-Session") != "" {
+			t.Errorf("the session header reached the server")
+		}
+		if got := e.Header.Get("Authorization"); got != "Bearer launcher-key-not-a-seed" {
+			t.Errorf("the server saw Authorization %q, want OpenCode's own key passed through", got)
+		}
+		if len(scenario.ToolNames(decode(t, e.Body))) > 0 {
+			main++
+		}
+	}
+	if main < len(steps)+3 {
+		t.Errorf("%d tool-enabled requests, want %d", main, len(steps)+3)
 	}
 }
 
