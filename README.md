@@ -14,7 +14,7 @@
 <p align="center">
   <a href="https://github.com/heliopsy/scrim/actions/workflows/ci.yaml"><img src="https://github.com/heliopsy/scrim/actions/workflows/ci.yaml/badge.svg" alt="CI"></a>
   <a href="https://github.com/heliopsy/scrim/actions/workflows/openspec.yaml"><img src="https://github.com/heliopsy/scrim/actions/workflows/openspec.yaml/badge.svg" alt="OpenSpec"></a>
-  <a href="https://scorecard.dev/viewer/?uri=github.com/heliopsy/scrim"><img src="https://api.scorecard.dev/projects/github.com/heliopsy/scrim/badge" alt="OpenSSF Scorecard"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/Heliopsy/scrim"><img src="https://api.scorecard.dev/projects/github.com/Heliopsy/scrim/badge" alt="OpenSSF Scorecard"></a>
   <a href="https://github.com/heliopsy/scrim/releases/latest"><img src="https://img.shields.io/github/v/release/heliopsy/scrim?include_prereleases&sort=semver" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue.svg" alt="License: AGPL-3.0"></a>
 </p>
