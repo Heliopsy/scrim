@@ -14,7 +14,7 @@
 <p align="center">
   <a href="https://github.com/heliopsy/scrim/actions/workflows/ci.yaml"><img src="https://github.com/heliopsy/scrim/actions/workflows/ci.yaml/badge.svg" alt="CI"></a>
   <a href="https://github.com/heliopsy/scrim/actions/workflows/openspec.yaml"><img src="https://github.com/heliopsy/scrim/actions/workflows/openspec.yaml/badge.svg" alt="OpenSpec"></a>
-  <a href="https://scorecard.dev/viewer/?uri=github.com/heliopsy/scrim"><img src="https://api.scorecard.dev/projects/github.com/heliopsy/scrim/badge" alt="OpenSSF Scorecard"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/Heliopsy/scrim"><img src="https://api.scorecard.dev/projects/github.com/Heliopsy/scrim/badge" alt="OpenSSF Scorecard"></a>
   <a href="https://github.com/heliopsy/scrim/releases/latest"><img src="https://img.shields.io/github/v/release/heliopsy/scrim?include_prereleases&sort=semver" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue.svg" alt="License: AGPL-3.0"></a>
 </p>
@@ -26,6 +26,30 @@ connections to the hosts it belongs to.
 
 This README describes the `main` branch; [CHANGELOG.md](CHANGELOG.md) lists what each release
 added. What scrim does not protect against is in [docs/limitations.md](docs/limitations.md).
+
+## At a glance
+
+| Area | What scrim does | Notes |
+| --- | --- | --- |
+| Redaction | Replaces every known secret value in requests to the model with a placeholder, in raw, JSON-escaped, base64, hex and URL-encoded forms | Fails closed: an error refuses the request |
+| Independent guard | Scans the exact outgoing bytes again with separate code, decoding more transforms (look-alike Unicode, spelled-out values, split values) | Repairs or refuses |
+| Credential injection | Puts the real value back only on HTTPS requests to the hosts a credential is bound to | Any other host is refused and audited |
+| Model providers | Anthropic, OpenAI (Chat Completions, Responses), Gemini; Amazon Bedrock, Claude Platform on AWS, Microsoft Foundry, Google Vertex AI; self-hosted OpenAI-compatible servers | Cloud routes are signed by scrim after redaction |
+| Secret stores | OpenBao, Vault, Infisical, Doppler, 1Password, Bitwarden, Vaultwarden, AWS, Google and Azure secret managers, Kubernetes, SOPS, keyring, env, files | Plus out-of-process plugins; scrim keeps no secrets of its own |
+| Agent sessions | `scrim run -- claude`, `codex`, `opencode` or `gemini`: routing, MCP registration and a session token in one command | Works with launcher scripts |
+| Filesystem view | The agent cannot read credential files, scrim's own files or other projects' `.env` files | Linux (mount namespace), macOS (Seatbelt) |
+| Project and shell secrets | `.env` files and secret-looking environment variables show placeholders; project commands keep working | Project files: Linux |
+| Provider keys | The agent's own API key or OAuth token stays in scrim; the agent gets a per-session placeholder | |
+| SSH | ssh and git sign through scrim's ssh-agent with your keys or keys from a store; private key files show only their public half | Each signature decided by policy and audited |
+| Databases | PostgreSQL and MySQL auth proxies and a read-only query tool | The agent never holds the password |
+| Agent tools | MCP server and CLI: list, request, generate, capture and ask a person for secrets | No tool takes or returns a value |
+| Policy and approvals | CEL rules (`allow`, `deny`, `ask`), approvals by ntfy, webhook or terminal, time-limited grants, break-glass | Default is deny |
+| Tool-call rules | Deny or hold an agent's tool calls for approval | Claude Code, Codex, Gemini CLI hooks |
+| Audit | One log of decisions, approvals, grants, writes and injections, exported to OTLP, Loki or Kafka | Metadata only, never values |
+| Deployment | Workstation, systemd, Quadlet, containers, Helm chart with sidecar and central modes, transparent nftables or eBPF interception | Linux, macOS, Windows (subset); amd64 and arm64 |
+| Assurance | Leak suite, end-to-end matrix, fuzzing and latency budget gate every release; results published with it | Signed releases, SBOMs, SLSA provenance, reproducible Linux builds |
+
+Details for each area are under [Features](#features).
 
 ## The problem
 
@@ -498,22 +522,33 @@ plain Aho-Corasick matcher, not for the shipping engine.
 
 ## How it compares
 
-Each project as its own documentation described it in November 2026. "Not documented" means the
-documentation does not describe the feature, which is not proof that it is missing.
+Each project as its own documentation described it on 8 December 2026. ✓ means documented, ◐
+means partly (the cell says how), ✗ means the documentation rules it out, and – means it is not
+documented, which is not proof that it is missing.
 
-| Project | Redacts requests to the model | Injects credentials at a proxy | Where secrets come from |
-| --- | --- | --- | --- |
-| scrim | yes, with an independent guard | yes, toward bound hosts | your stores (Vault and OpenBao, cloud secret managers, password managers, files), brokered |
-| [OneCLI](https://github.com/onecli/onecli) | not documented | yes, HTTPS proxy | its own encrypted vault |
-| [Infisical Agent Vault](https://infisical.com/docs/documentation/platform/agent-vault/overview) | not documented | yes, forward proxy with time-limited sessions | Infisical |
-| [fnox](https://github.com/jdx/fnox) | no | yes, into approved requests | encrypted config and many secret managers; MCP server for allowed secrets |
-| [veil](https://github.com/lemonadesaltbagel/veil) | yes, secrets and personal data, with a guard and per-tool restore | provider request signing only | values learned from databases, fixtures and git history |
-| [superfly/tokenizer](https://github.com/superfly/tokenizer) | no | yes, with allowed hosts | secrets sealed to the proxy's key and sent by the client |
-| [Claude Code sandbox credential masking](https://code.claude.com/docs/en/sandboxing) | not documented | yes, for sandboxed commands toward `injectHosts` | environment variables and files on the machine |
+| | scrim | [OneCLI](https://github.com/onecli/onecli) | [Infisical Agent Vault](https://infisical.com/docs/documentation/platform/agent-vault/overview) | [fnox](https://github.com/jdx/fnox) | [veil](https://github.com/lemonadesaltbagel/veil) | [tokenizer](https://github.com/superfly/tokenizer) | [Claude Code sandbox](https://code.claude.com/docs/en/sandboxing) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Redacts secrets from requests to the model | ✓ | – | – | ✗ bodies never rewritten | ✓ secrets and personal data | ✗ | – |
+| Encoded forms and a second, independent check | ✓ | – | – | – | ✓ | – | – |
+| Restores values into tool calls, per tool | ✓ | – | – | – | ✓ | – | – |
+| Injects credentials at a proxy | ✓ | ✓ | ✓ | ✓ | ◐ cloud model calls only | ✓ | ✓ experimental TLS termination |
+| Credentials bound to destination hosts | ✓ | ✓ | ✓ | ✓ | – | ✓ | ✓ |
+| Uses your existing secret stores | ✓ 17 kinds and plugins | ◐ own vault, Bitwarden, 1Password | ✗ Infisical only | ✓ many | ◐ own vault and five references | ✗ client-sealed | ✗ local env and files |
+| Agent tools that never return a value | ✓ MCP and CLI | ◐ CLI | ◐ CLI | ✓ MCP | ◐ read-only database MCP | – | ✗ |
+| Policy with human approval per use | ✓ | ✓ | ◐ hooks | ◐ static rules | ◐ restore policy | ◐ host rules | ◐ network prompts |
+| Audit log without values | ✓ | ✓ | ✓ | ✓ | ◐ request capture | – | – |
+| Hides credential files from the agent | ✓ Linux, macOS | ✗ | – | ✓ in its sandbox | ✗ | – | ✓ shell commands only |
+| SSH without the agent holding keys | ✓ per-signature policy | – | ◐ proxy logs in | – | ✗ | – | ✗ |
+| Databases without the password | ✓ auth proxy and query tool | – | ✓ | – | ◐ read-only queries | – | ✗ |
+| Runs on | workstation, server, Kubernetes | cloud, Docker, Kubernetes | cloud or self-hosted | workstation, CI | workstation, CI | server | workstation |
+| License | AGPL-3.0 | Apache-2.0 | MIT outside `ee/` | MIT | Apache-2.0 | Apache-2.0 | runtime Apache-2.0 |
 
 scrim does both halves, redaction toward the model and injection at the network edge, with one
-policy and audit path across stores and agents. Its restore policy for display values follows
-veil's per-tool policy.
+policy and audit path across stores and agents. veil is the closest on redaction, and its per-tool
+restore policy is where scrim's restore policy for display values comes from. OneCLI, Infisical
+Agent Vault, fnox and tokenizer inject credentials but leave whatever the agent reads on its way to
+the model. [LiteLLM](https://docs.litellm.ai/docs/proxy/guardrails/secret_detection) has a
+secret-redaction guardrail in its enterprise tier, for any LLM traffic rather than coding agents.
 
 ## Documentation
 
