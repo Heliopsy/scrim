@@ -102,23 +102,64 @@ func dialRaw(kind string, ap netip.AddrPort) (string, error) {
 	_ = unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_SNDTIMEO, &tv)
 	switch kind {
 	case "udp4-send", "udp6-send":
-		return "sent", unix.Sendto(fd, []byte("x"), 0, sa)
+		return "sent", retryEINTR(func() error { return unix.Sendto(fd, []byte("x"), 0, sa) })
 	case "udp4", "udp6":
-		if err := unix.Connect(fd, sa); err != nil {
+		if err := connectEINTR(fd, sa); err != nil {
 			return "", err
 		}
-		_, err := unix.Write(fd, []byte("x"))
-		return "sent", err
+		return "sent", retryEINTR(func() error { _, err := unix.Write(fd, []byte("x")); return err })
 	}
-	if err := unix.Connect(fd, sa); err != nil {
+	if err := connectEINTR(fd, sa); err != nil {
 		return "", err
 	}
 	buf := make([]byte, 64)
-	n, err := unix.Read(fd, buf)
-	if err != nil {
+	var n int
+	if err := retryEINTR(func() (err error) { n, err = unix.Read(fd, buf); return err }); err != nil {
 		return "", err
 	}
 	return strings.TrimSpace(string(buf[:n])), nil
+}
+
+// retryEINTR repeats a raw socket call the Go runtime's preemption signal
+// (SIGURG) interrupted; the net package does the same for its own calls.
+func retryEINTR(call func() error) error {
+	for {
+		if err := call(); err != unix.EINTR {
+			return err
+		}
+	}
+}
+
+// connectEINTR connects fd. A blocking connect interrupted by a signal goes
+// on in the kernel, so it is not repeated: the socket is waited on and its
+// SO_ERROR read, as connect(2) describes.
+func connectEINTR(fd int, sa unix.Sockaddr) error {
+	err := unix.Connect(fd, sa)
+	if err != unix.EINTR {
+		return err
+	}
+	pfd := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLOUT}}
+	for {
+		n, err := unix.Poll(pfd, 1000)
+		if err == unix.EINTR {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return unix.ETIMEDOUT
+		}
+		break
+	}
+	soErr, err := unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_ERROR)
+	if err != nil {
+		return err
+	}
+	if soErr != 0 {
+		return unix.Errno(soErr)
+	}
+	return nil
 }
 
 type kernelEnv struct {
