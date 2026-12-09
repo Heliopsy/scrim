@@ -109,8 +109,9 @@ end, then the search goes on one byte later.
 
 * Aho-Corasick. Teddy has no case-insensitive mode, so the automata hold the lowercased patterns
   and search a lowercased copy of the input (one pass per request, zeroed afterwards). Its SIMD
-  (Teddy) prefilter only applies up to 64 patterns, and throughput falls about tenfold past that. Sets of up to 128 patterns use the crate's packed Teddy searcher
-  directly, with its heuristic 64-pattern limit lifted (one pass); larger sets of up to 256
+  (Teddy) prefilter only applies up to 64 patterns, and throughput falls about tenfold past that.
+  Sets of up to 128 patterns use the crate's packed Teddy searcher directly, with its heuristic
+  64-pattern limit lifted (one pass); larger sets of up to 256
   patterns, or CPUs without SSSE3, are split into automata of 64 whose matches are merged.
 * Hash-window (D13). Every pattern of eight bytes or more is keyed by its first eight bytes. A
   first filter holds the five-byte grams at offsets 0 to 3 of every such pattern and is probed at
@@ -163,7 +164,8 @@ decoded; hex and base64 forms take none), a flip past the 64th letter is not wri
 placeholder resolves to the stored case), and a suffix naming letters the value does not have
 does not resolve. A value with a format-preserving placeholder gets its bracket placeholder with
 the suffix for another case. At most 96 bytes. Inert in JSON, shell words, YAML and Markdown. The
-percent form `%E2%9F%A6scrim:<slug>:<vv><tag>%E2%9F%A7` (at most 108 bytes) is the ASCII spelling for header values and URLs; parsing, resolution, the
+percent form `%E2%9F%A6scrim:<slug>:<vv><tag>%E2%9F%A7` (at most 108 bytes) is the ASCII
+spelling for header values and URLs; parsing, resolution, the
 restorer and `next_placeholder` accept both, and a value restored for a percent-form placeholder
 is percent-encoded. The resolver indexes the tags of every retained key, so
 placeholders from before a rotation keep resolving; acceptance compares tag and slug in constant
