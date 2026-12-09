@@ -27,6 +27,26 @@ connections to the hosts it belongs to.
 This README describes the `main` branch; [CHANGELOG.md](CHANGELOG.md) lists what each release
 added. What scrim does not protect against is in [docs/limitations.md](docs/limitations.md).
 
+## Quick start for agents
+
+Install scrim ([docs/install.md](docs/install.md)), `cd` into your project and start the agent
+through it. No config file is needed: secrets in the project's `.env` files and in your environment
+are redacted as they are.
+
+<!-- docs-test: skip: needs each agent CLI installed; Quickstart step 3 runs scrim run under test -->
+
+```sh
+scrim run claude                      # Claude Code
+scrim run codex                       # Codex
+scrim run opencode                    # OpenCode
+scrim run gemini                      # Gemini CLI
+scrim run --agent generic -- cmd ...  # anything else
+scrim run --print-env claude          # show what would be set, start nothing
+```
+
+The agent's own config is untouched, and it does not start if scrim cannot redact the session.
+Per-agent details: [docs/run.md](docs/run.md).
+
 ## At a glance
 
 | Area | What scrim does | Notes |
