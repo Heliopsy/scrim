@@ -80,7 +80,62 @@ refuses to send it anywhere else. A placeholder is the same in every session, so
 refer to it later. A path or folder name that happens to contain a secret (`eltpostgres` when the
 password is `postgres`) is given back to the agent's tools intact.
 
-Behind this are two independent checks on every request (a redactor and a separate guard), and a
+## How it works
+
+```mermaid
+flowchart LR
+  agent["Agent<br>Claude Code, Codex,<br>API clients, CLI tools"]
+
+  subgraph scrim["scrim (one binary)"]
+    direction TB
+    subgraph dp["Data plane (Rust)"]
+      red["Redactor"] --> guard["Independent guard"]
+      rest["Restorer"]
+      tp["Tool proxy"]
+    end
+    cp["Control plane (Go)<br>policy, grants, audit,<br>MCP server and CLI"]
+  end
+
+  stores[("Secret stores<br>OpenBao, Vault, cloud,<br>password managers, files")]
+  approvers["Approvers<br>ntfy, webhook,<br>terminal, plugins"]
+  provider["LLM provider APIs"]
+  toolapis["Tool APIs<br>api.github.com, ..."]
+
+  agent -- "model request" --> red
+  guard -- "placeholders only" --> provider
+  provider -- "response" --> rest
+  rest -- "restored under tool policy" --> agent
+  agent -- "HTTPS with placeholders" --> tp
+  tp -- "real credential, bound hosts only" --> toolapis
+  toolapis -- "response, redacted" --> tp
+  agent -. "MCP / CLI: names and references" .-> cp
+  stores -- "values, in memory" --> cp
+  cp -- "dictionary and policy snapshot" --> dp
+  cp -- "ask" --> approvers
+  approvers -- "approve or deny" --> cp
+  classDef agent fill:#7dd3fc,stroke:#0369a1,stroke-width:1.5px,color:#082f49
+  classDef dplane fill:#a5b4fc,stroke:#4338ca,stroke-width:1.5px,color:#1e1b4b
+  classDef cplane fill:#d8b4fe,stroke:#7e22ce,stroke-width:1.5px,color:#3b0764
+  classDef store fill:#fcd34d,stroke:#b45309,stroke-width:1.5px,color:#451a03
+  classDef ext fill:#cbd5e1,stroke:#475569,stroke-width:1.5px,color:#0f172a
+  classDef human fill:#86efac,stroke:#15803d,stroke-width:1.5px,color:#052e16
+  classDef zone fill:#94a3b81a,stroke:#64748b,stroke-width:1px,stroke-dasharray:4 3
+  classDef dpzone fill:#6366f11f,stroke:#6366f1,stroke-width:1.5px
+  class agent agent
+  class red,guard,rest,tp dplane
+  class cp cplane
+  class stores store
+  class provider,toolapis ext
+  class approvers human
+  class scrim zone
+  class dp dpzone
+  linkStyle 6,9,10 stroke:#d97706,stroke-width:2.5px
+```
+
+Colours: blue is the agent, indigo the scrim data plane, purple the control plane, amber the secret
+stores, green people and notifiers, grey the provider and tool APIs. Amber edges carry real secret values.
+
+Every request to the model passes two independent checks, a redactor and a separate guard, and a
 request that cannot be cleaned is refused, never sent as is. [docs/architecture.md](docs/architecture.md)
 explains the parts.
 
