@@ -86,6 +86,7 @@ scrim [flags] [command]
 | [`scrim secret status`](secret.md#scrim-secret-status) | Check an approval or an ask (approval_status) |
 | [`scrim status`](status.md#scrim-status) | Report protections, interception, stores, state and weakened settings |
 | [`scrim uninstall`](uninstall.md#scrim-uninstall) | Revert every change `scrim install` recorded |
+| [`scrim update`](update.md#scrim-update) | Replace this binary with the newest signed release, or a named one |
 | [`scrim version`](version.md#scrim-version) | Print the version |
 
 ## Global flags

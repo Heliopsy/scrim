@@ -145,6 +145,56 @@ The SBOM for an archive is `scrim_${VERSION}_${OS}_${ARCH}.tar.gz.spdx.json`, co
 signed checksums. It lists the Go modules of the control plane and the Rust crates of the embedded
 data plane.
 
+## Upgrading
+
+<!-- docs-test: skip: downloads a published release from GitHub -->
+
+```sh
+scrim update --check            # is there a newer release? writes nothing
+scrim update                    # install the newest release
+scrim update --version v2.1.0   # install a named release, older ones included
+```
+
+`scrim update` does the steps above itself. It downloads `checksums.txt` and
+`checksums.txt.sigstore.json` of the release and verifies the signature in-process, with the same
+identity and issuer as the `cosign verify-blob` command in step 1: the certificate must chain to
+Sigstore's Fulcio, carry a certificate transparency timestamp, have its signature in the Rekor log,
+and name `.github/workflows/release.yaml` of `Heliopsy/scrim` on `main` or a release tag. The
+Sigstore trust root is fetched with TUF from `tuf-repo-cdn.sigstore.dev`, starting from the TUF
+root built into scrim, and cached under the user cache directory (`~/.cache/scrim/sigstore-tuf` on
+Linux). Only then does it download the archive for this platform and check its sha256 against the
+verified file, under the archive's exact name, which carries the version. Any failure stops it
+before anything is written. It does not check the build provenance (step 3); do that by hand if you
+need it.
+
+The new binary is written next to the old one and renamed over it, so an interrupted update leaves
+the old binary or the new one, never a truncated file. On Windows, which does not let a running
+program be replaced, the running `scrim.exe` is first renamed to `scrim.exe.old`; delete that file
+once no scrim started from it is running.
+
+What it refuses, before downloading anything:
+
+| Binary | What to run instead |
+| --- | --- |
+| In a directory you cannot write (`/usr/local/bin/scrim` as a user) | `sudo /usr/local/bin/scrim update` |
+| Installed with `go install` | `go install github.com/heliopsy/scrim@latest` |
+| Under a package manager: the nix store, a Homebrew Cellar, snap, flatpak, `/usr/bin` | that package manager's upgrade |
+
+After the replacement it looks for the services `scrim install` set up ([service.md](service.md)):
+
+- **User service** (`scrim install --user`) running the replaced binary: restarted with
+  `systemctl --user try-restart scrim.service`, and the install manifest records the new binary so
+  `scrim uninstall --user` still removes it.
+- **System service** (`scrim install --system`): restarted the same way when root updated
+  `/usr/local/bin/scrim` itself. Updating another copy as a user prints the command that copies it
+  into place and restarts the service, `sudo <path> install --system`.
+- **Quadlet container**: runs an image, which the update does not change. It prints the
+  `scrim install --quadlet` command that moves the container to the new release's image.
+
+`scrim run` sessions and a `scrim proxy` started by hand keep running the old version until you
+restart them. An AppArmor profile from `scrim install --apparmor` is attached to the path, so it
+still applies to the new binary.
+
 ## Ubuntu: AppArmor and the namespace view
 
 Ubuntu 23.10 and later, 24.04 LTS included, set `kernel.apparmor_restrict_unprivileged_userns=1`:
