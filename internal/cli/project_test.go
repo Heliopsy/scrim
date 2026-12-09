@@ -66,18 +66,24 @@ func TestProjectMoveOnlyAfterConfirmation(t *testing.T) {
 	}
 }
 
-func TestDoctorOffersToMoveProjectValues(t *testing.T) {
+func TestDoctorPassesProjectValues(t *testing.T) {
 	dir := t.TempDir()
 	key := leak.Generate(leak.KindAPIKey).Value()
-	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("STRIPE_SECRET_KEY="+key+"\n"), 0o600); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "config"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("STRIPE_SECRET_KEY="+key+"\nPOSTGRES_PASSWORD=postgres\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config", "app.yaml"), []byte("db:\n  password: pw1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	fs := projectChecks(dir)[0].Run(context.Background())
-	if len(fs) != 1 || fs[0].Outcome != status.Warn || !strings.Contains(fs[0].Message, ".env:1 STRIPE_SECRET_KEY") ||
-		!strings.Contains(fs[0].Fix, "scrim project move") {
+	if len(fs) != 1 || fs[0].Outcome != status.Pass || fs[0].Fix != "" ||
+		fs[0].Message != "3 secret values in 2 project files; scrim run redacts them" {
 		t.Fatalf("findings = %+v", fs)
 	}
-	if strings.Contains(fs[0].Message+fs[0].Fix, key) {
-		t.Fatal("doctor shows the value")
+	if strings.Contains(fs[0].Message, key) || strings.Contains(fs[0].Message, "postgres") {
+		t.Fatal("doctor shows a value")
 	}
 }

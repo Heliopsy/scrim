@@ -1048,15 +1048,21 @@ placeholders inside a session, and any real value they emit SHALL be redacted fr
 ### Requirement: Secrets in project files
 
 The system SHALL scan the session's working directory for secret values in files such as `.env*`,
-`*.tfvars` and application config, register what it finds as known values for redaction, watch those
-files for changes, and offer to move each value into a configured store and replace it in the file
-with a reference. Nothing is moved or rewritten without confirmation.
+`*.tfvars` and application config, register every value under a secret key for redaction whatever
+its length or strength, and watch those files for changes. `scrim doctor` SHALL report such values
+as a pass. Moving a value into a configured store and replacing it in the file with a reference
+SHALL stay optional, and nothing is moved or rewritten without confirmation.
 
 #### Scenario: Unregistered secret in .env
 
 - **WHEN** a project's `.env` contains an API key that no store holds
 - **THEN** scrim redacts it from LLM traffic from the start of the session
-- **AND** `scrim doctor` lists it with an offer to move it into a store
+- **AND** `scrim doctor` reports it as a pass, counting the values and files, with no fix to apply
+
+#### Scenario: Default password in .env
+
+- **WHEN** a project's `.env` holds `POSTGRES_PASSWORD=postgres`
+- **THEN** `postgres` is registered for redaction like any other value
 
 #### Scenario: Value written while the agent runs
 

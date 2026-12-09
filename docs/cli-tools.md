@@ -200,7 +200,7 @@ hosts inside the end-to-end sandbox; CI installs the versions pinned in `scripts
 
 Secrets that live in the project rather than a store (`.env`, `*.tfvars`, `config/*.yaml`) are
 redacted from the session's first request: `scrim run` scans the working directory and registers
-them. `scrim project scan` lists them and `scrim project move` moves each into a store after
+them. `scrim project scan` lists them; optionally, `scrim project move` moves each into a store after
 confirmation, leaving a `{{scrim:<ref>}}` reference in the file. See
 [run.md](run.md#secrets-in-project-files).
 

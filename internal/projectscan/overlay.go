@@ -69,10 +69,6 @@ func (r *Result) Render(file string, place func(Finding) (string, error)) ([]byt
 		if f.File != file || f.decoded {
 			continue
 		}
-		if f.mask {
-			repls = append(repls, repl{start: f.start, end: f.end, text: strings.Repeat("*", f.end-f.start)})
-			continue
-		}
 		use := f
 		if t, ok := twins[[2]int{f.start, f.end}]; ok {
 			use = t

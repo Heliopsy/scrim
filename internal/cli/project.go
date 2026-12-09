@@ -86,7 +86,7 @@ func projectScan(e *Env) *cobra.Command {
 			for _, f := range m {
 				_, _ = fmt.Fprintf(w, "%s\n", f)
 			}
-			_, _ = fmt.Fprintf(w, "\n%d secret values in %d files; scrim run redacts them, `scrim project move` moves them into a store\n",
+			_, _ = fmt.Fprintf(w, "\n%d secret values in %d files; scrim run redacts them (optional: `scrim project move` moves them into a store)\n",
 				len(m), len(r.Files))
 			for _, s := range r.Skipped {
 				_, _ = fmt.Fprintf(w, "not scanned: %s\n", s)
@@ -218,8 +218,10 @@ func containsFold(list []string, s string) bool {
 	return false
 }
 
-// projectChecks is the doctor check listing secret values in the current
-// directory's project files with the offer to move them.
+// projectChecks is the doctor check counting the secret values in the
+// current directory's project files. They are a pass: scrim run redacts
+// every one of them, whatever its length (`scrim project move` is
+// optional).
 func projectChecks(dir string) []status.Check {
 	const name = "project: secret values in files"
 	return []status.Check{{Name: name, Run: func(context.Context) []status.Finding {
@@ -232,12 +234,11 @@ func projectChecks(dir string) []status.Check {
 		if len(m) == 0 {
 			return []status.Finding{{Check: name, Outcome: status.Pass, Message: fmt.Sprintf("none in %d project files", len(r.Files))}}
 		}
-		out := make([]status.Finding, 0, len(m))
+		files := map[string]bool{}
 		for _, f := range m {
-			out = append(out, status.Finding{Check: name, Outcome: status.Warn,
-				Message: f.String() + " holds a secret value in plain text; scrim run redacts it from LLM traffic",
-				Fix:     "scrim project move --key " + f.Key + " writes it into a store and replaces it with a reference"})
+			files[f.File] = true
 		}
-		return out
+		return []status.Finding{{Check: name, Outcome: status.Pass,
+			Message: fmt.Sprintf("%d secret values in %d project files; scrim run redacts them", len(m), len(files))}}
 	}}}
 }

@@ -168,10 +168,10 @@ func scanDotenv(b []byte, rel string, o Options, allKeys bool) ([]Finding, []URL
 		line := n - bytes.Count(b[vs:end], []byte("\n"))
 		if bytes.Contains(v, []byte("://")) && !allKeysHere {
 			if !sopsKey(key) {
-				fs.urlPassword(v, start, rel, line, key, quote, o)
+				fs.urlPassword(v, start, rel, line, key, quote)
 			}
 		} else {
-			fs.add(rel, line, key, start, end, quote, v, classify(v, keySecret, allKeysHere, o))
+			fs.add(rel, line, key, start, end, quote, v, classify(v, keySecret, allKeysHere))
 		}
 		pos = next
 	}

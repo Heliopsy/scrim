@@ -221,7 +221,7 @@ func writePlan(w io.Writer, p *agentrun.Plan, format string) error {
 		_, _ = fmt.Fprintf(w, "\ntool profiles\n  %s\n", strings.Join(p.Profiles, "\n  "))
 	}
 	if len(p.Project) > 0 {
-		_, _ = fmt.Fprintf(w, "\nproject values (redacted for the session; scrim project move moves them into a store)\n  %s\n", strings.Join(p.Project, "\n  "))
+		_, _ = fmt.Fprintf(w, "\nproject values (redacted for the session)\n  %s\n", strings.Join(p.Project, "\n  "))
 	}
 	if len(p.Unset) > 0 {
 		_, _ = fmt.Fprintf(w, "\nunset\n  %s\n", strings.Join(p.Unset, "\n  "))

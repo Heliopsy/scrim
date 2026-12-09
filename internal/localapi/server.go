@@ -194,6 +194,9 @@ type RegisteredValue struct {
 	Hosts []string `json:"hosts,omitempty"`
 	// Via says where the binding came from.
 	Via string `json:"via,omitempty"`
+	// Unprotected is set when the data plane holds the value but does not
+	// redact it: an older data plane refuses values shorter than 4 bytes.
+	Unprotected bool `json:"unprotected,omitempty"`
 }
 
 // Redacted is what the redactor returns: text with every known value

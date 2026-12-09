@@ -165,8 +165,8 @@ func TestDotenvFormatMatrix(t *testing.T) {
 			t.Errorf("%s: not replaced (present %v)", k, ok)
 		}
 	}
-	if after["SHORT_PASSWORD"] != "*******" {
-		t.Errorf("a short password is not masked: %q", after["SHORT_PASSWORD"])
+	if got := after["SHORT_PASSWORD"]; got != strings.Repeat("Q", len(secrets["SHORT_PASSWORD"])) {
+		t.Errorf("a short password does not get its placeholder: %q", got)
 	}
 	for _, k := range []string{"PORT", "PUBLIC_URL", "INTERP_SECRET", "REF_TOKEN", "EMPTY_SECRET", "EMPTY_QUOTED_TOKEN"} {
 		if after[k] != before[k] {
