@@ -543,6 +543,15 @@ func network(n *Network) string {
 			return fmt.Sprintf("masking %s for the agent failed: %v", m, err)
 		}
 	}
+	if n.Containers != nil {
+		// Best effort: without them podman fails in the session, the
+		// session itself does not.
+		for _, b := range n.Containers.Binds {
+			if os.MkdirAll(b.Target, 0o700) == nil {
+				_ = unix.Mount(b.Source, b.Target, "", unix.MS_BIND, "")
+			}
+		}
+	}
 	if err := loopbackUp(); err != nil {
 		return err.Error()
 	}
@@ -781,8 +790,8 @@ type Launch struct {
 	data         []byte      // the spec, written by Started when maps come first
 	containers   *Containers // ID maps Started writes first
 	spec, status *os.File    // the parent's ends
-	net          *os.File // the parent's end of fdNet, with a network
-	keep         *os.File // the parent's end of the keeper's channel, with a view
+	net          *os.File    // the parent's end of fdNet, with a network
+	keep         *os.File    // the parent's end of the keeper's channel, with a view
 	plan         *Plan
 	child        []*os.File
 	listeners    []Listener

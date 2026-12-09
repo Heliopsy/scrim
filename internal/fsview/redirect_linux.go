@@ -71,11 +71,25 @@ func addDefaultRoute(family, ifindex int) error {
 // through ifindex, with an acknowledgement asked for.
 func routeMessage(family, ifindex int) []byte {
 	const rtmsgLen = 12
-	attr := make([]byte, 8)
-	binary.NativeEndian.PutUint16(attr[0:2], 8)
-	binary.NativeEndian.PutUint16(attr[2:4], unix.RTA_OIF)
-	binary.NativeEndian.PutUint32(attr[4:8], uint32(ifindex)) //nolint:gosec // an interface index
-	total := unix.NLMSG_HDRLEN + rtmsgLen + len(attr)
+	attr := func(typ uint16, data []byte) []byte {
+		a := make([]byte, 4+len(data))
+		binary.NativeEndian.PutUint16(a[0:2], uint16(4+len(data))) //nolint:gosec // a few bytes
+		binary.NativeEndian.PutUint16(a[2:4], typ)
+		copy(a[4:], data)
+		return a
+	}
+	oif := make([]byte, 4)
+	binary.NativeEndian.PutUint32(oif, uint32(ifindex)) //nolint:gosec // an interface index
+	attrs := attr(unix.RTA_OIF, oif)
+	// Loopback's addresses have host scope, which a link route does not
+	// pick as the source: name it.
+	if family == unix.AF_INET {
+		attrs = append(attrs, attr(unix.RTA_PREFSRC, []byte{127, 0, 0, 1})...)
+	} else {
+		lo := netip.IPv6Loopback().As16()
+		attrs = append(attrs, attr(unix.RTA_PREFSRC, lo[:])...)
+	}
+	total := unix.NLMSG_HDRLEN + rtmsgLen + len(attrs)
 	b := make([]byte, total)
 	binary.NativeEndian.PutUint32(b[0:4], uint32(total)) //nolint:gosec // a few dozen bytes
 	binary.NativeEndian.PutUint16(b[4:6], unix.RTM_NEWROUTE)
@@ -87,7 +101,7 @@ func routeMessage(family, ifindex int) []byte {
 	r[5] = unix.RTPROT_BOOT
 	r[6] = unix.RT_SCOPE_LINK
 	r[7] = unix.RTN_UNICAST
-	copy(b[unix.NLMSG_HDRLEN+rtmsgLen:], attr)
+	copy(b[unix.NLMSG_HDRLEN+rtmsgLen:], attrs)
 	return b
 }
 

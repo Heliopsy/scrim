@@ -353,9 +353,10 @@ func (s *sessionNet) answer(q []byte, stream bool) []byte {
 }
 
 // refused asks the daemon, once per name, whether it carries a watched
-// value. A name that cannot be checked is refused.
+// value. A name that cannot be checked is refused. The name is checked as
+// the program wrote it: case can carry data.
 func (s *sessionNet) refused(name string) bool {
-	name = strings.ToLower(strings.TrimSuffix(name, "."))
+	name = strings.TrimSuffix(name, ".")
 	s.mu.Lock()
 	r, ok := s.checked[name]
 	s.mu.Unlock()

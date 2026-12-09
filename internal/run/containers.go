@@ -77,7 +77,7 @@ func (p *Prepared) writeContainersConfig(c *fsview.Containers) error {
 	env := envMap(p.opts.environ())
 	dir := filepath.Join(p.Dir, containersDir)
 	bin := filepath.Join(dir, "bin")
-	for _, d := range []string{bin, filepath.Join(dir, "run"), filepath.Join(dir, "tmp")} {
+	for _, d := range []string{bin, filepath.Join(dir, "run"), filepath.Join(dir, "tmp"), filepath.Join(dir, "libpod", "tmp")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err
 		}
@@ -100,15 +100,9 @@ func (p *Prepared) writeContainersConfig(c *fsview.Containers) error {
 		return err
 	}
 	p.containersRoot = graph
-	data := env["XDG_DATA_HOME"]
-	if data == "" {
-		data = filepath.Join(env["HOME"], ".local", "share")
-	}
-	var stores []string
-	if own := filepath.Join(data, "containers", "storage"); dirExists(filepath.Join(own, "overlay-images")) {
-		stores = append(stores, own)
-	}
-	storage := storageConf(filepath.Join(dir, "run"), graph, stores)
+	// The user's own image store is not shared: podman takes a write lock
+	// on an additional image store, which a store in use outside refuses.
+	storage := storageConf(filepath.Join(dir, "run"), graph)
 	conf := containersConf(filepath.Join(dir, "tmp"), filepath.Join(p.Dir, FileBundle))
 	if err := os.WriteFile(filepath.Join(dir, "storage.conf"), []byte(storage), 0o600); err != nil {
 		return err
@@ -116,9 +110,12 @@ func (p *Prepared) writeContainersConfig(c *fsview.Containers) error {
 	if err := os.WriteFile(filepath.Join(dir, "containers.conf"), []byte(conf), 0o600); err != nil {
 		return err
 	}
-	p.setPlanVar("CONTAINERS_STORAGE_CONF", filepath.Join(dir, "storage.conf"), "podman: the session's own store, your images as a read-only store")
+	p.setPlanVar("CONTAINERS_STORAGE_CONF", filepath.Join(dir, "storage.conf"), "podman: the session's own store, removed when the session ends")
 	p.setPlanVar("CONTAINERS_CONF_OVERRIDE", filepath.Join(dir, "containers.conf"), "podman: no systemd user manager, scrim's CA in containers")
 	p.setPlanVar(fsview.EnvIDMapSocket, c.Socket, "podman: scrim's newuidmap and newgidmap")
+	if rt := env["XDG_RUNTIME_DIR"]; rt != "" {
+		c.Binds = append(c.Binds, fsview.Bind{Source: filepath.Join(dir, "libpod"), Target: filepath.Join(rt, "libpod")})
+	}
 	path := bin
 	if old := p.planValue("PATH"); old != "" {
 		path += string(filepath.ListSeparator) + old
@@ -128,17 +125,8 @@ func (p *Prepared) writeContainersConfig(c *fsview.Containers) error {
 }
 
 // storageConf is the session's storage.conf.
-func storageConf(runroot, graph string, stores []string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "[storage]\ndriver = \"overlay\"\nrunroot = %s\ngraphroot = %s\n", strconv.Quote(runroot), strconv.Quote(graph))
-	if len(stores) > 0 {
-		q := make([]string, len(stores))
-		for i, s := range stores {
-			q[i] = strconv.Quote(s)
-		}
-		fmt.Fprintf(&b, "\n[storage.options]\nadditionalimagestores = [%s]\n", strings.Join(q, ", "))
-	}
-	return b.String()
+func storageConf(runroot, graph string) string {
+	return fmt.Sprintf("[storage]\ndriver = \"overlay\"\nrunroot = %s\ngraphroot = %s\n", strconv.Quote(runroot), strconv.Quote(graph))
 }
 
 // containersConf is the session's containers.conf override: no systemd
@@ -149,7 +137,12 @@ func containersConf(tmp, bundle string) string {
 	for _, dst := range []string{"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt"} {
 		mounts = append(mounts, strconv.Quote("type=bind,source="+bundle+",destination="+dst+",ro"))
 	}
+	// http_proxy = false: the session's proxy variables name its own
+	// loopback, which a container's network does not reach; the
+	// container's connections leave through the session network instead
+	// and are redirected to scrim like any other.
 	return "[containers]\n" +
+		"http_proxy = false\n" +
 		"log_driver = \"k8s-file\"\n" +
 		"mounts = [" + strings.Join(mounts, ", ") + "]\n" +
 		"env = [\"SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt\"]\n\n" +
@@ -199,9 +192,4 @@ func (p *Prepared) planValue(name string) string {
 		}
 	}
 	return envMap(p.opts.environ())[name]
-}
-
-func dirExists(p string) bool {
-	fi, err := os.Stat(p)
-	return err == nil && fi.IsDir()
 }

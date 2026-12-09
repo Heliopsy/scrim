@@ -131,7 +131,7 @@ func writeIDMaps(pid int, c *Containers) error {
 		args := append([]string{strconv.Itoa(pid)}, mapArgs(m.own, m.ranges)...)
 		out, err := exec.CommandContext(ctx, m.tool, args...).CombinedOutput() //nolint:gosec // the system's ID mapping tools
 		if err != nil {
-			return fmt.Errorf("mapping the session's user namespace with %s failed: %v: %s", m.tool, err, strings.TrimSpace(string(out)))
+			return fmt.Errorf("mapping the session's user namespace with %s failed: %w: %s", m.tool, err, strings.TrimSpace(string(out)))
 		}
 	}
 	return nil

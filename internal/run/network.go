@@ -45,6 +45,7 @@ type NetworkPlan struct {
 	Containers *fsview.Containers `json:"containers,omitempty"`
 	// NoContainers says why podman cannot run in the session (scrim).
 	NoContainers string `json:"no_containers,omitempty"`
+	warnings     []string
 	// Bridges are scrim's listeners reachable inside the agent's network
 	// namespace, at the same address as outside it (proxy-only).
 	Bridges []Bridge `json:"bridges,omitempty"`
@@ -118,17 +119,18 @@ func NetworkGaps(mode string) []string {
 	return append([]string(nil), gapsNetworkOpen...)
 }
 
-// buildNetwork plans the agent's network: for proxy-only, the listeners to
-// bridge and the sockets to mask, after checking the host can create the
-// namespace. It refuses rather than start the agent with an open network.
-func (p *Prepared) buildNetwork(ctx context.Context, ep Endpoints) error {
+// resolveNetwork picks the session's network before the session is minted
+// (the daemon records whether it is closed): auto resolves to scrim or open,
+// and the bridged listeners are checked. It refuses rather than start the
+// agent with an open network when one was asked for explicitly.
+func (p *Prepared) resolveNetwork(ctx context.Context, ep Endpoints) error {
 	o := p.opts
 	mode := o.Network.Mode
 	if mode == "" {
 		mode = NetworkAuto
 	}
 	n := &NetworkPlan{Mode: mode}
-	p.Plan.Network = n
+	p.net = n
 	p.forwardProxy = ep.ForwardProxy
 	auto := mode == NetworkAuto
 	if auto {
@@ -187,7 +189,7 @@ func (p *Prepared) buildNetwork(ctx context.Context, ep Endpoints) error {
 		if n.Scrim() {
 			return refused("run.network is scrim, but scrim has no forward proxy to send the session's connections through")
 		}
-		p.Plan.Warnings = append(p.Plan.Warnings, "run.network is proxy-only and scrim has no forward proxy: tools in the session have no network at all")
+		n.warnings = append(n.warnings, "run.network is proxy-only and scrim has no forward proxy: tools in the session have no network at all")
 	} else if err := add(ep.ForwardProxy, "forward proxy"); err != nil {
 		if auto {
 			return open("%v", errors.Unwrap(err))
@@ -211,6 +213,25 @@ func (p *Prepared) buildNetwork(ctx context.Context, ep Endpoints) error {
 		}
 		return refused("run.network is %s, but this host cannot give the agent a network namespace of its own: %s", n.Mode, a.Reason)
 	}
+	return nil
+}
+
+// buildNetwork plans the agent's network: for proxy-only, the listeners to
+// bridge and the sockets to mask, after checking the host can create the
+// namespace. It refuses rather than start the agent with an open network.
+func (p *Prepared) buildNetwork(ctx context.Context, ep Endpoints) error {
+	if p.net == nil {
+		if err := p.resolveNetwork(ctx, ep); err != nil {
+			return err
+		}
+	}
+	n := p.net
+	p.Plan.Network = n
+	p.Plan.Warnings = append(p.Plan.Warnings, n.warnings...)
+	if !n.Namespaced() {
+		return nil
+	}
+	o := p.opts
 	n.Masked = launcherSockets(envMap(o.environ()), os.Getuid(), p.keepSockets())
 	// scrim's own runtime directory is kept for the agent API, but its
 	// admin socket is no business of the agent's.

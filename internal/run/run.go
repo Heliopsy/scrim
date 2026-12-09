@@ -215,10 +215,12 @@ type Prepared struct {
 	containersRoot string
 	// forwardProxy is scrim's forward proxy URL, for the session network.
 	forwardProxy string
-	client   *localapi.Client
-	project  *projectscan.Result
-	stopSSH  func()
-	sshUser  *sshuser.Backend
+	// net is the session's network, resolved before the session is minted.
+	net     *NetworkPlan
+	client  *localapi.Client
+	project *projectscan.Result
+	stopSSH func()
+	sshUser *sshuser.Backend
 	// sshStandIns counts the hidden key files the view shows as their
 	// public halves.
 	sshStandIns int
@@ -280,13 +282,20 @@ func Prepare(ctx context.Context, o Options) (*Prepared, error) {
 		// session's root once it has minted.
 		p.own, p.ownWarn, p.ownErr = ownPaths(ctx, ep.APISocket)
 	}
+	if err := p.resolveNetwork(ctx, ep); err != nil {
+		p.Close(ctx)
+		return nil, err
+	}
 	if !o.dry() {
 		p.client = localapi.NewClient(ep.APISocket, secret.Value{})
 		name := o.SessionName
 		if name == "" {
 			name = filepath.Base(o.Command[0])
 		}
-		m, err := p.client.Mint(ctx, localapi.MintInput{Name: name, TTLSeconds: int(o.SessionTTL / time.Second), Chain: o.Chain})
+		// A closed network gets desktop notifications with buttons: the
+		// session cannot reach the session bus to press them.
+		m, err := p.client.Mint(ctx, localapi.MintInput{Name: name, TTLSeconds: int(o.SessionTTL / time.Second), Chain: o.Chain,
+			NetworkClosed: p.net.Namespaced()})
 		p.client.Close()
 		p.client = nil
 		if err != nil {

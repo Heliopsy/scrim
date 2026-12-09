@@ -392,3 +392,43 @@ func (h *harness) ownPaths() []localapi.OwnPath {
 	defer h.mu.Unlock()
 	return append([]localapi.OwnPath(nil), h.own...)
 }
+
+// TestRunNetworkAuto: auto is the scrim network where the probe passes,
+// with the egress and DNS listeners and the redirect; where it fails, the
+// network stays open and the plan says why.
+func TestRunNetworkAuto(t *testing.T) {
+	h := newHarness(t, true)
+	yes := func(context.Context, string) fsview.Availability { return fsview.Availability{Namespace: true} }
+	no := func(context.Context, string) fsview.Availability {
+		return fsview.Availability{Reason: "creating a user namespace is not allowed"}
+	}
+	ep := h.ep
+	ep.ForwardProxy = "http://127.0.0.1:9791"
+	plan, err := PrintEnv(context.Background(), Options{Command: []string{"claude"}, Environ: baseEnv(t),
+		Daemon: Fixed{Instance: &Static{EP: ep}}, Network: NetworkOptions{Probe: yes}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := plan.Network
+	if !n.Scrim() || n.Fallback != "" {
+		t.Fatalf("network plan = %+v", n)
+	}
+	fs, _ := n.fsNetwork("/keeper")
+	if fs.Redirect == nil || fs.Redirect.Egress != egressPort || fs.Redirect.DNS != dnsPort || fs.KeeperDir != "/keeper" {
+		t.Errorf("redirect = %+v", fs)
+	}
+	plan, err = PrintEnv(context.Background(), Options{Command: []string{"claude"}, Environ: baseEnv(t),
+		Daemon: Fixed{Instance: &Static{EP: ep}}, Network: NetworkOptions{Probe: no}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := plan.Network; n.Mode != NetworkOpen || !strings.Contains(n.Fallback, "not allowed") {
+		t.Errorf("fallback plan = %+v", n)
+	}
+	// scrim asked for explicitly refuses instead.
+	_, err = PrintEnv(context.Background(), Options{Command: []string{"claude"}, Environ: baseEnv(t),
+		Daemon: Fixed{Instance: &Static{EP: ep}}, Network: NetworkOptions{Mode: NetworkScrim, Probe: no}})
+	if !errors.Is(err, ErrRefused) {
+		t.Errorf("scrim without a namespace: want a refusal, got %v", err)
+	}
+}

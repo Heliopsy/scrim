@@ -52,6 +52,18 @@ type Containers struct {
 	UIDs   []IDRange `json:"uids"`
 	GIDs   []IDRange `json:"gids"`
 	Socket string    `json:"socket"`
+	// Binds are directories of the session mounted, writable, over
+	// podman's per-user state that its configuration cannot move (the
+	// rootless pause process's directory under XDG_RUNTIME_DIR), so the
+	// session's podman never meets the one outside. A missing target is
+	// created; a bind that fails is skipped.
+	Binds []Bind `json:"binds,omitempty"`
+}
+
+// Bind is one writable bind mount.
+type Bind struct {
+	Source string `json:"source"`
+	Target string `json:"target"`
 }
 
 // IDRange is a range of IDs mapped to themselves.
