@@ -366,6 +366,17 @@ pub struct ValueEntry {
         ::prost::alloc::string::String,
         ::prost::alloc::string::String,
     >,
+    /// restore_sessions are the `scrim run` sessions whose project files hold
+    /// this value, set only on a project value (store `scrim-project`, reference
+    /// `project://...`) while `run.restore-project-values` is on (redaction
+    /// spec, "Project values are restored for their own session"). In a
+    /// response to a request that proves one of these sessions with its token,
+    /// the value's placeholders are restored as a display value's; everywhere
+    /// else, and for injection and rules, the entry stays a credential. Safe to
+    /// log. A data plane that does not know the field restores nothing, which
+    /// is the safe side.
+    #[prost(string, repeated, tag = "17")]
+    pub restore_sessions: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// AwsSigV4 binds an AWS secret access key to its access key id and to the
 /// regions and services a request's credential scope may name.

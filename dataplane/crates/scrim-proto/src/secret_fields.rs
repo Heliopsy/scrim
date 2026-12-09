@@ -41,6 +41,7 @@ impl fmt::Debug for ValueEntry {
             .field("placeholder_format", &self.placeholder_format)
             .field("client_certificate", &self.client_certificate)
             .field("labels", &self.labels)
+            .field("restore_sessions", &self.restore_sessions)
             .finish()
     }
 }

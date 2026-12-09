@@ -46,7 +46,10 @@ use crate::request::{Field, FieldSet, Request};
 use crate::table::{DecidedBy, Table, TableError};
 
 pub use tools::{BUILTIN_TOOLS, DisplayMode, Settings, SettingsError, ToolRole, ToolSpec};
-pub use values::{LabelInterner, Labels, ValueClass, ValueIndex, ValueInfo};
+pub use values::{
+    LabelInterner, Labels, PROJECT_STORE, ValueClass, ValueIndex, ValueInfo,
+    project_restore_sessions,
+};
 
 #[cfg(feature = "llm")]
 pub use llm::LlmRestorePolicy;
@@ -132,6 +135,9 @@ pub struct Caller {
     pub agent: Option<crate::request::Agent>,
     /// The provider, if known.
     pub provider: Option<String>,
+    /// The `scrim run` session the request proved it holds the token of. Only a proved session
+    /// may have its own project values restored (redaction spec "Project value restore scope").
+    pub session: Option<String>,
 }
 
 /// A resolved placeholder handed to the restorer by a [`ValueSource`].
@@ -336,6 +342,17 @@ impl RestoreEngine {
         })
     }
 
+    /// Whether `info` is a project value of the session `caller` proved, restored as a display
+    /// value (redaction spec "Project values are restored for their own session"). The index is
+    /// by reference, which two sessions can share; scrim-llm decided on the exact entry before
+    /// passing class display (`scrim_llm::Resolved::class_for`), so this only confirms it.
+    fn own_project_value(&self, caller: &Caller, info: &ValueInfo) -> bool {
+        caller
+            .session
+            .as_deref()
+            .is_some_and(|s| self.values.restores_for(&info.reference, s))
+    }
+
     /// The checks that do not depend on where the placeholder sits.
     fn gate(
         &self,
@@ -347,7 +364,9 @@ impl RestoreEngine {
         if self.break_glass() {
             return Some(KeepReason::BreakGlass);
         }
-        if class == ValueClass::Credential || info.class == ValueClass::Credential {
+        if class == ValueClass::Credential
+            || info.class == ValueClass::Credential && !self.own_project_value(caller, info)
+        {
             return Some(KeepReason::Credential);
         }
         let tool = match at {

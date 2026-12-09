@@ -258,6 +258,7 @@ func (b *SnapshotBuilder) Build(context.Context) (*pb.Snapshot, error) {
 	keys := labelKeys(snap.Policy)
 	snap.ValueLabels = true
 	snap.Values = b.values(cat, keys)
+	restoreProjectValues(snap.Values, RestoreProjectValues.Get(cfg))
 	b.bindProviderRefs(snap.Routes)
 	if b.ClientCertificates != nil {
 		snap.ClientCertificates = b.ClientCertificates()

@@ -54,6 +54,8 @@ type projectValue struct {
 	// catalog binds it to none; via says how it inferred them.
 	hints []string
 	via   string
+	// session is the `scrim run` session that registered the value.
+	session string
 }
 
 func newProjectValues(apply func(ctx context.Context) error) *projectValues {
@@ -108,7 +110,7 @@ func (p *projectValues) set(ctx context.Context, session string, values []locala
 	}
 	vs := make([]projectValue, 0, len(values))
 	for _, v := range values {
-		vs = append(vs, projectValue{ref: projectRef(v.Name), v: v.Value, hints: v.Hosts, via: v.Via})
+		vs = append(vs, projectValue{ref: projectRef(v.Name), v: v.Value, hints: v.Hosts, via: v.Via, session: session})
 	}
 	p.mu.Lock()
 	for _, old := range p.sessions[session] {

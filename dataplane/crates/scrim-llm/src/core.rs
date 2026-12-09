@@ -33,6 +33,8 @@ use crate::engine::{
 struct Inner {
     snap: Arc<rc::Snapshot>,
     refs: HashMap<rc::EntryId, SecretRef>,
+    /// The sessions each project value is restored for ([`Resolved::restore_sessions`]).
+    restore_sessions: HashMap<rc::EntryId, Arc<[Arc<str>]>>,
     /// Plans of conversation elements seen under this snapshot.
     plan_cache: Option<PlanCache>,
 }
@@ -86,6 +88,17 @@ impl CoreEngine {
         snap: Arc<rc::Snapshot>,
         refs: impl IntoIterator<Item = (rc::EntryId, SecretRef)>,
     ) -> Self {
+        Self::with_restore_sessions(snap, refs, std::iter::empty())
+    }
+
+    /// Wraps `snap` as [`CoreEngine::new`] does; `sessions` names, per entry id, the `scrim run`
+    /// sessions a credential is restored for as a display value ([`Resolved::restore_sessions`]).
+    /// An entry without sessions, or of class display, is unaffected.
+    pub fn with_restore_sessions(
+        snap: Arc<rc::Snapshot>,
+        refs: impl IntoIterator<Item = (rc::EntryId, SecretRef)>,
+        sessions: impl IntoIterator<Item = (rc::EntryId, Arc<[Arc<str>]>)>,
+    ) -> Self {
         // The plan cache follows `redaction.redactor-cache`, a quarter of its size: it holds
         // whole messages, the redactor's segments are content blocks.
         let entries = snap.redactor().cache_entries();
@@ -94,6 +107,10 @@ impl CoreEngine {
                 plan_cache: (entries > 0).then(|| PlanCache::new((entries / 4).max(1))),
                 snap,
                 refs: refs.into_iter().collect(),
+                restore_sessions: sessions
+                    .into_iter()
+                    .filter(|(_, s)| !s.is_empty())
+                    .collect(),
             }),
         }
     }
@@ -256,6 +273,7 @@ impl Placeholders for CorePlaceholders {
             reference: inner.reference(r.meta),
             class: class(r.meta.class),
             value: Arc::new(SecretValue::new(value)),
+            restore_sessions: inner.restore_sessions.get(&r.meta.id).cloned(),
         })
     }
 }

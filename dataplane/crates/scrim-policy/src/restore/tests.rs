@@ -338,6 +338,7 @@ fn rules_only_take_restores_away() {
             ..Agent::default()
         }),
         provider: Some("anthropic".into()),
+        session: None,
     };
     let read = At::Tool {
         name: "Read",
@@ -360,6 +361,7 @@ fn rules_only_take_restores_away() {
     let anon = Caller {
         agent: Some(Agent::default()),
         provider: None,
+        session: None,
     };
     assert_eq!(
         f.engine.decide(&anon, read, &r("app"), D),
@@ -447,6 +449,7 @@ fn restore_rules_see_value_labels() {
             ..Agent::default()
         }),
         provider: Some("anthropic".into()),
+        session: None,
     };
     let read = At::Tool {
         name: "Read",
@@ -677,6 +680,7 @@ impl scrim_llm::Placeholders for LlmValues<'_> {
                 ValueClass::Credential => scrim_llm::ValueClass::Credential,
             },
             value: Arc::new(scrim_llm::SecretValue::new(value.clone())),
+            restore_sessions: None,
         })
     }
 }
@@ -707,4 +711,166 @@ fn llm_policy_restores_complete_tool_input_escaped() {
         .restore_tool_input("Bash", &bash("echo hi"), &LlmValues(&f.values))
         .unwrap();
     assert_eq!((none.text, none.resolved, none.kept), (None, 0, 0));
+}
+
+fn project_entry(r: &str, store: &str, class: pb::ValueClass, sessions: &[&str]) -> pb::ValueEntry {
+    let mut e = pb::ValueEntry::default();
+    e.r#ref = r.into();
+    e.slug = "env-db-password".into();
+    e.store = store.into();
+    e.value = b"postgres".to_vec();
+    e.class = class as i32;
+    e.restore_sessions = sessions.iter().map(|s| (*s).to_owned()).collect();
+    e
+}
+
+#[test]
+fn project_restore_sessions_only_on_project_file_credentials() {
+    let c = pb::ValueClass::Credential;
+    let ok = project_entry("project://.env#DB_PASSWORD", PROJECT_STORE, c, &["s1"]);
+    assert_eq!(project_restore_sessions(&ok), ["s1".to_owned()]);
+    for e in [
+        project_entry("project://$env#GITHUB_TOKEN", PROJECT_STORE, c, &["s1"]),
+        project_entry("bao://kv/db#password", PROJECT_STORE, c, &["s1"]),
+        project_entry("project://.env#DB_PASSWORD", "bao", c, &["s1"]),
+        project_entry(
+            "project://.env#DB_PASSWORD",
+            PROJECT_STORE,
+            pb::ValueClass::Display,
+            &["s1"],
+        ),
+    ] {
+        assert!(project_restore_sessions(&e).is_empty(), "{}", e.r#ref);
+    }
+    let ix = ValueIndex::from_entries(&[ok], true);
+    assert!(ix.restores_for("project://.env#DB_PASSWORD", "s1"));
+    assert!(!ix.restores_for("project://.env#DB_PASSWORD", "s2"));
+}
+
+#[test]
+fn project_values_restore_for_their_own_session_only() {
+    let reference = "project://.env#DB_PASSWORD";
+    let mut index = ValueIndex::new();
+    index.push(ValueInfo {
+        reference: reference.into(),
+        slug: "env-db-password".into(),
+        class: C,
+        name: "".into(),
+        store: PROJECT_STORE.into(),
+        traits: ValueTraits::of(b"postgres"),
+        labels: Default::default(),
+    });
+    index.restore_for(reference, &["s1".to_owned()]);
+    let engine = RestoreEngine::new(Settings::standard(), None, index);
+    let read = At::Tool {
+        name: "Read",
+        arguments: None,
+    };
+    let session = |s: Option<&str>| Caller {
+        session: s.map(str::to_owned),
+        ..Caller::default()
+    };
+    // scrim-llm passes class display for the session's own entry.
+    assert_eq!(
+        engine.decide(&session(Some("s1")), read, reference, D),
+        Verdict::Resolve
+    );
+    for (caller, class) in [
+        (session(Some("s1")), C),
+        (session(Some("s2")), D),
+        (session(None), D),
+    ] {
+        assert_eq!(
+            engine.decide(&caller, read, reference, class),
+            Verdict::Keep(KeepReason::Credential),
+            "{caller:?} {class:?}"
+        );
+    }
+    // The tool roles still apply.
+    assert_eq!(
+        engine.decide(
+            &session(Some("s1")),
+            At::Tool {
+                name: "WebFetch",
+                arguments: None
+            },
+            reference,
+            D
+        ),
+        Verdict::Keep(KeepReason::Role(ToolRole::Network))
+    );
+}
+
+#[cfg(feature = "llm")]
+#[test]
+fn llm_policy_restores_a_project_value_into_a_complete_tool_call_for_its_session() {
+    use scrim_llm::RestorePolicy as _;
+
+    /// One project credential restored for session `s1`.
+    struct Project;
+    impl scrim_llm::Placeholders for Project {
+        fn max_len(&self) -> usize {
+            64
+        }
+        fn find(&self, _text: &str) -> Option<scrim_llm::PlaceholderMatch> {
+            None
+        }
+        fn resolve(&self, placeholder: &str) -> Option<scrim_llm::Resolved> {
+            (placeholder == ph("env-db-password")).then(|| scrim_llm::Resolved {
+                reference: scrim_llm::SecretRef::new("project://.env#DB_PASSWORD"),
+                class: scrim_llm::ValueClass::Credential,
+                value: Arc::new(scrim_llm::SecretValue::new(b"postgres".to_vec())),
+                restore_sessions: Some(Arc::from([Arc::from("s1")])),
+            })
+        }
+    }
+
+    let mut index = ValueIndex::new();
+    index.push(ValueInfo {
+        reference: "project://.env#DB_PASSWORD".into(),
+        slug: "env-db-password".into(),
+        class: C,
+        name: "".into(),
+        store: PROJECT_STORE.into(),
+        traits: ValueTraits::of(b"postgres"),
+        labels: Default::default(),
+    });
+    index.restore_for("project://.env#DB_PASSWORD", &["s1".to_owned()]);
+    let engine = Arc::new(RestoreEngine::new(Settings::standard(), None, index));
+    let args = bash(&format!("ls elt{}/models", ph("env-db-password")));
+    let policy = |s: Option<&str>| {
+        LlmRestorePolicy::new(
+            Arc::clone(&engine),
+            Caller {
+                session: s.map(str::to_owned),
+                ..Caller::default()
+            },
+        )
+    };
+    // scrim-llm hands the policy only display values; a project value of the request's session
+    // counts as one (`Resolved::class_for`), as scrim-llm's `DisplayOnly` does.
+    struct Own<'a>(&'a dyn scrim_llm::RestorePolicy);
+    impl scrim_llm::Placeholders for Own<'_> {
+        fn max_len(&self) -> usize {
+            64
+        }
+        fn find(&self, _text: &str) -> Option<scrim_llm::PlaceholderMatch> {
+            None
+        }
+        fn resolve(&self, placeholder: &str) -> Option<scrim_llm::Resolved> {
+            let mut r = Project.resolve(placeholder)?;
+            r.class = r.class_for(self.0);
+            (r.class == scrim_llm::ValueClass::Display).then_some(r)
+        }
+    }
+    let own = policy(Some("s1"));
+    let out = own.restore_tool_input("Bash", &args, &Own(&own)).unwrap();
+    let cmd: serde_json::Value = serde_json::from_str(out.text.as_deref().unwrap()).unwrap();
+    assert_eq!(cmd["command"], "ls eltpostgres/models");
+    for other in [policy(Some("s2")), policy(None)] {
+        let out = other
+            .restore_tool_input("Bash", &args, &Own(&other))
+            .unwrap();
+        assert_eq!((out.text, out.resolved), (None, 0));
+    }
 }

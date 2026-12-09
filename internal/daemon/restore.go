@@ -44,7 +44,22 @@ var (
 		Default:   []string{},
 		Weakening: true,
 		Description: "Glob patterns over store references of credentials that scrim reveal may resolve locally. Empty means reveal never resolves a credential. " +
-			"Restore into responses never resolves credentials, whatever this holds.",
+			"Restore into responses never resolves credentials, whatever this holds, except a session's own project values (run.restore-project-values).",
+	})
+	// RestoreProjectValues restores a session's own project values in its
+	// responses (specs/redaction "Project values are restored for their own
+	// session"). It relaxes "credentials are never restored" for those
+	// values, but the registry refuses a default-on weakening boolean, so
+	// the trade-off is stated in its description and docs/run.md instead.
+	RestoreProjectValues = config.Register(config.Spec[bool]{
+		Key:     "run.restore-project-values",
+		Default: true,
+		Flag:    true,
+		Description: "Restore the placeholders of a scrim run session's own project values (values read from its project files, not the environment, " +
+			"and bound by no catalog entry) in the responses to that session's requests, as display values are: paths, folder names and commands that " +
+			"contain such a value keep working. The value is still redacted from every provider request and injected only toward its bound hosts. " +
+			"A process in the session can then obtain the value by having the model write its placeholder into a command. Off, project values are " +
+			"never restored, as any credential. Read by the scrim that serves the session, whose reload applies it to running sessions. See docs/run.md.",
 	})
 	// Tools are tool aliases.
 	Tools = config.RegisterCollection(config.CollectionSpec{

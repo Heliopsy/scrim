@@ -11,13 +11,15 @@
 use std::cell::Cell;
 
 use crate::engine::{
-    PlaceholderMatch, Placeholders, Resolved, RestoreDecision, RestoreSite, Snapshot, ValueClass,
+    PlaceholderMatch, Placeholders, Resolved, RestoreDecision, RestorePolicy, RestoreSite,
+    Snapshot, ValueClass,
 };
 use crate::json;
 
 /// The snapshot's placeholders with credentials taken out: what a policy that restores tool
-/// arguments itself gets, so a credential cannot be restored whatever the policy does.
-struct DisplayOnly<'a>(&'a dyn Placeholders);
+/// arguments itself gets, so a credential cannot be restored whatever the policy does. A
+/// credential the request's session may restore ([`Resolved::class_for`]) comes out as display.
+struct DisplayOnly<'a>(&'a dyn Placeholders, &'a dyn RestorePolicy);
 
 impl Placeholders for DisplayOnly<'_> {
     fn max_len(&self) -> usize {
@@ -29,9 +31,9 @@ impl Placeholders for DisplayOnly<'_> {
     }
 
     fn resolve(&self, placeholder: &str) -> Option<Resolved> {
-        self.0
-            .resolve(placeholder)
-            .filter(|r| r.class == ValueClass::Display)
+        let mut r = self.0.resolve(placeholder)?;
+        r.class = r.class_for(self.1);
+        (r.class == ValueClass::Display).then_some(r)
     }
 }
 
@@ -74,9 +76,11 @@ impl Ctx<'_> {
             self.stats.kept.set(self.stats.kept.get() + 1);
             return None;
         };
-        // Credentials are never restored, whatever the policy says (design D5).
-        let ok = r.class != ValueClass::Credential
-            && self.snap.policy.decide(site, &r.reference, r.class) == RestoreDecision::Resolve
+        // Credentials are never restored, whatever the policy says (design D5), except a
+        // project value of the session the request proved (`Resolved::class_for`).
+        let class = r.class_for(self.snap.policy.as_ref());
+        let ok = class != ValueClass::Credential
+            && self.snap.policy.decide(site, &r.reference, class) == RestoreDecision::Resolve
             && std::str::from_utf8(r.value.expose()).is_ok()
             && fits(r.value.expose());
         if ok {
@@ -267,7 +271,7 @@ pub(crate) fn restore_complete(
         && let Some(r) = ctx.snap.policy.restore_tool_input(
             tool,
             text,
-            &DisplayOnly(ctx.snap.placeholders.as_ref()),
+            &DisplayOnly(ctx.snap.placeholders.as_ref(), ctx.snap.policy.as_ref()),
         )
     {
         ctx.stats

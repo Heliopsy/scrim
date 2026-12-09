@@ -1705,9 +1705,19 @@ type ValueEntry struct {
 	// derived labels) that a condition of the snapshot's policy reads, so a
 	// policy without label conditions sends none. Metadata only, never a
 	// value. Meaningful only with `Snapshot.value_labels`.
-	Labels        map[string]string `protobuf:"bytes,16,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Labels map[string]string `protobuf:"bytes,16,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// restore_sessions are the `scrim run` sessions whose project files hold
+	// this value, set only on a project value (store `scrim-project`, reference
+	// `project://...`) while `run.restore-project-values` is on (redaction
+	// spec, "Project values are restored for their own session"). In a
+	// response to a request that proves one of these sessions with its token,
+	// the value's placeholders are restored as a display value's; everywhere
+	// else, and for injection and rules, the entry stays a credential. Safe to
+	// log. A data plane that does not know the field restores nothing, which
+	// is the safe side.
+	RestoreSessions []string `protobuf:"bytes,17,rep,name=restore_sessions,json=restoreSessions,proto3" json:"restore_sessions,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ValueEntry) Reset() {
@@ -1848,6 +1858,13 @@ func (x *ValueEntry) GetClientCertificate() bool {
 func (x *ValueEntry) GetLabels() map[string]string {
 	if x != nil {
 		return x.Labels
+	}
+	return nil
+}
+
+func (x *ValueEntry) GetRestoreSessions() []string {
+	if x != nil {
+		return x.RestoreSessions
 	}
 	return nil
 }
@@ -5657,7 +5674,7 @@ const file_scrim_dataplane_v1_dataplane_proto_rawDesc = "" +
 	"\x05tools\x18\x02 \x03(\v2\x1d.scrim.dataplane.v1.ToolAliasR\x05tools\x124\n" +
 	"\x16builtin_tools_disabled\x18\x03 \x01(\bR\x14builtinToolsDisabled\x129\n" +
 	"\x19extra_shell_data_commands\x18\x04 \x03(\tR\x16extraShellDataCommands\x124\n" +
-	"\x16reveal_credential_refs\x18\x05 \x03(\tR\x14revealCredentialRefs\"\xb9\x05\n" +
+	"\x16reveal_credential_refs\x18\x05 \x03(\tR\x14revealCredentialRefs\"\xe4\x05\n" +
 	"\n" +
 	"ValueEntry\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12\x12\n" +
@@ -5678,7 +5695,8 @@ const file_scrim_dataplane_v1_dataplane_proto_rawDesc = "" +
 	"\taws_sigv4\x18\r \x01(\v2\x1c.scrim.dataplane.v1.AwsSigV4R\bawsSigv4\x12-\n" +
 	"\x12placeholder_format\x18\x0e \x01(\tR\x11placeholderFormat\x12-\n" +
 	"\x12client_certificate\x18\x0f \x01(\bR\x11clientCertificate\x12B\n" +
-	"\x06labels\x18\x10 \x03(\v2*.scrim.dataplane.v1.ValueEntry.LabelsEntryR\x06labels\x1a9\n" +
+	"\x06labels\x18\x10 \x03(\v2*.scrim.dataplane.v1.ValueEntry.LabelsEntryR\x06labels\x12)\n" +
+	"\x10restore_sessions\x18\x11 \x03(\tR\x0frestoreSessions\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"k\n" +
