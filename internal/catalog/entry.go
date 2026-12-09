@@ -292,8 +292,8 @@ func parseRef(entry, field, s string) (stores.Ref, error) {
 	return r, nil
 }
 
-// AnyHost, as a binding's only host pattern or one of several, binds the
-// credential to every host.
+// AnyHost is the host pattern that binds a credential to every host, alone
+// or among other patterns.
 const AnyHost = "*"
 
 // ValidHost reports whether h is a host name a binding may name: "*" for
