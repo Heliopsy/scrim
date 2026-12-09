@@ -123,13 +123,18 @@ const (
 	// ActionEgress is a value a `scrim run` session reads in clear, found
 	// in a request toward a host its binding does not name.
 	ActionEgress Action = "egress"
+	// ActionEgressRaw is a connection out of a `scrim run` session that
+	// scrim cannot read (neither TLS with a server name nor HTTP), toward a
+	// public address; its Ref is connection://<host>:<port>.
+	ActionEgressRaw Action = "egress.raw"
 )
 
-// IsEgress reports whether a is an egress action: no rule matching means
-// ask, an approval releases the held request only, and an "always" approval
-// leaves a grant that does not expire (policy-approvals spec, "Egress
-// decisions", "Allow once, always or deny").
-func (a Action) IsEgress() bool { return a == ActionEgress }
+// IsEgress reports whether a is one of the egress actions: no rule matching
+// means ask, an approval releases the held request only, and an "always"
+// approval leaves a grant that does not expire (policy-approvals spec,
+// "Egress decisions", "Connections scrim cannot read", "Allow once, always
+// or deny").
+func (a Action) IsEgress() bool { return a == ActionEgress || a == ActionEgressRaw }
 
 // Request is everything a rule may look at. Fields that do not apply are
 // left empty. It never holds a value.

@@ -6,14 +6,14 @@
 
 - [x] 2.1 proto: `ValueEntry.egress_watch`; regenerate Go and Rust (`just proto`)
 - [x] 2.2 policy (Go and scrim-policy): operation `egress`; default ask whatever `policy.default`; break-glass denies
-- [ ] 2.4 policy: operation `egress.raw` (`secret.ref` `connection://<host>:<port>`), with the session network
+- [x] 2.4 policy: operation `egress.raw` (`secret.ref` `connection://<host>:<port>`), with the session network
 - [x] 2.3 gate: `egress` asks checked against grants on `value://<fingerprint>`; `egress.raw` on `connection://<host>:<port>`; tests
 
 ## 3. Data plane
 
 - [x] 3.1 scrim-toolproxy: `EgressScanner` and `EgressPolicy` seams; scan path, query, headers, Basic credentials and decoded body; bound hosts pass; `egress_denied`; streamed bodies cut off; tests per location and encoding
 - [x] 3.2 scrim-dataplane: scanner over a guard built from the watched entries; egress policy from the table and the ask broker; snapshot tests
-- [ ] 3.3 scrim-toolproxy: `CONNECT` with `X-Scrim-Egress: redirected` from a proven session: TLS by server name, HTTP by `Host`, raw otherwise; private addresses relayed, public ones decided as `egress.raw`; hosts whose clients refused the certificate go raw; tests
+- [x] 3.3 scrim-toolproxy: `CONNECT` with `X-Scrim-Egress: redirected` from a proven session: TLS by server name, HTTP by `Host`, raw otherwise; private addresses relayed, public ones decided as `egress.raw`; hosts whose clients refused the certificate go raw; tests
 
 ## 4. Control plane
 

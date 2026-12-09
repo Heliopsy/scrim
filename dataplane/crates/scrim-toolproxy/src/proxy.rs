@@ -110,7 +110,7 @@ pub(crate) struct Shared {
     pub(crate) intercept: Option<Arc<dyn InterceptHandler>>,
     pub(crate) signers: Vec<Arc<dyn RequestSigner>>,
     pub(crate) settings: ToolProxySettings,
-    unsupported: Mutex<BTreeMap<String, String>>,
+    pub(crate) unsupported: Mutex<BTreeMap<String, String>>,
 }
 
 /// Builder for [`ToolProxy`].
@@ -410,13 +410,17 @@ impl ToolProxy {
                     "CONNECT needs a host:port target",
                 ));
             };
-            if self.shared.current().is_none() {
+            let Some(engine) = self.shared.current() else {
                 return refusal_response(&not_ready());
-            }
+            };
+            let redirected = crate::transparent::redirected(&engine, &req, &client);
             let this = self.clone();
             tokio::spawn(async move {
                 match hyper::upgrade::on(req).await {
-                    Ok(up) => this.tunnel(dest, TokioIo::new(up), client).await,
+                    Ok(up) => match redirected {
+                        Some(conn) => this.serve_redirected(TokioIo::new(up), conn, client).await,
+                        None => this.tunnel(dest, TokioIo::new(up), client).await,
+                    },
                     Err(e) => tracing::debug!(error = %e, "CONNECT upgrade failed"),
                 }
             });

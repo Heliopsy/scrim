@@ -130,6 +130,7 @@ impl Snapshot {
             redactor: Some(redactor),
             injection: None,
             egress: None,
+            redirected: None,
         })
     }
 }

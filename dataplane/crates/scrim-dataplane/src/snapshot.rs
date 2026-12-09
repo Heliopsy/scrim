@@ -207,7 +207,7 @@ pub fn build(mut snap: v1::Snapshot, applied: u64, hooks: &Hooks) -> Result<Buil
     check_entries(&snap)?;
     let client_trust = client_trust(&snap)?;
     let routes = route_table(&snap)?;
-    let (sessions, credentials) = crate::sessions::build(&snap)?;
+    let (sessions, credentials) = crate::sessions::build(&snap).map(|(s, c)| (Arc::new(s), c))?;
     let keyring = Arc::new(keyring(&snap.placeholder_keys, !snap.values.is_empty())?);
     let min_value_length = match snap.redaction.as_ref().map(|r| r.min_value_length) {
         None | Some(0) => DEFAULT_MIN_VALUE_LENGTH,
@@ -251,7 +251,9 @@ pub fn build(mut snap: v1::Snapshot, applied: u64, hooks: &Hooks) -> Result<Buil
     )?;
 
     let bound_hosts: Vec<Vec<String>> = snap.values.iter().map(|v| v.bound_hosts.clone()).collect();
-    let tool_proxy = tool_proxy_snapshot(&mut snap, &keyring, &core, &decisions, &slugs, &config)?;
+    let tool_proxy = tool_proxy_snapshot(
+        &mut snap, &keyring, &core, &decisions, &slugs, &config, &sessions,
+    )?;
 
     // The LLM proxy's engine.
     let engine = llm_engine(&core, &snap.values);
@@ -263,7 +265,7 @@ pub fn build(mut snap: v1::Snapshot, applied: u64, hooks: &Hooks) -> Result<Buil
     );
     llm.remote = remote_policy(snap.redaction.as_ref())?;
     llm.routes = Some(Arc::new(routes));
-    llm.gate = Some(decisions.llm_gate_scoped(Arc::clone(&scopes), Arc::new(sessions)));
+    llm.gate = Some(decisions.llm_gate_scoped(Arc::clone(&scopes), sessions));
     llm.credentials = credentials;
 
     let values = snap
@@ -423,6 +425,7 @@ fn tool_proxy_snapshot(
     decisions: &Arc<Decisions>,
     slugs: &[rc::RefSlug],
     config: &rc::Config,
+    sessions: &Arc<crate::sessions::Sessions>,
 ) -> Result<scrim_toolproxy::Snapshot, Rejected> {
     if decisions.break_glass() {
         for v in &mut snap.values {
@@ -464,6 +467,10 @@ fn tool_proxy_snapshot(
         crate::egress::Watched::build(&snap.values, slugs, keyring, config, decisions)
             .map_err(invalid)?
             .map(|w| Arc::new(w) as Arc<dyn scrim_toolproxy::Egress>);
+    tool_proxy.redirected = Some(Arc::new(crate::egress::Redirect::new(
+        Arc::clone(sessions),
+        decisions,
+    )));
     Ok(tool_proxy)
 }
 

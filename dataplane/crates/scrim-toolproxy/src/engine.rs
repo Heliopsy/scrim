@@ -89,6 +89,9 @@ pub struct Snapshot {
     pub injection: Option<Arc<dyn InjectionPolicy>>,
     /// Scanning and decisions for values sessions read in clear. `None` scans nothing.
     pub egress: Option<Arc<dyn crate::Egress>>,
+    /// Connections `scrim run` redirected out of a session's network. `None` serves the
+    /// `X-Scrim-Egress: redirected` header as an ordinary `CONNECT`.
+    pub redirected: Option<Arc<dyn crate::Redirected>>,
 }
 
 impl Snapshot {
@@ -122,6 +125,7 @@ impl Snapshot {
             redactor: None,
             injection: None,
             egress: None,
+            redirected: None,
         })
     }
 }
@@ -135,6 +139,7 @@ pub(crate) struct Engine {
     pub(crate) capture_rules: Vec<CaptureRule>,
     pub(crate) injection: Option<Arc<dyn InjectionPolicy>>,
     pub(crate) egress: Option<Arc<dyn crate::Egress>>,
+    pub(crate) redirected: Option<Arc<dyn crate::Redirected>>,
     /// Public keys of the placeholder certificates of client certificate credentials.
     pub(crate) cert_keys: Vec<([u8; 32], usize)>,
 }
@@ -190,6 +195,7 @@ impl Engine {
             capture_rules: s.capture_rules,
             injection: s.injection,
             egress: s.egress,
+            redirected: s.redirected,
         })
     }
 

@@ -261,6 +261,24 @@ matching when the value changes or the placeholder key rotates. It has no expiry
 shows it as expiring 9999-12-31; `scrim grants revoke <id>` ends it. `--always` is refused for any
 other kind of approval. Break-glass deny-all refuses every egress without asking.
 
+### Connections scrim cannot read
+
+With the session network, every connection a program of the session opens goes through scrim.
+TLS with a server name and HTTP are read and scanned as above. Anything else (ssh, a database
+protocol, TLS a client pins, SMTP) cannot be read: toward a loopback or private address (RFC 1918,
+`100.64.0.0/10`, link-local, `fc00::/7`) it goes through without a decision, and toward a public
+address it is decided as the operation `egress.raw`. `dest.host` is the name the session looked
+up for the address, or the address, and `secret.ref` is `connection://<host>:<port>`, so a rule
+sees the port there. With no rule scrim asks, and `--always` leaves a grant on that connection
+reference, so later connections to the same host and port go through:
+
+```yaml
+rules:
+  - name: forge-ssh
+    decision: allow
+    when: op == "egress.raw" && secret.ref in ["connection://github.com:22", "connection://gitlab.com:22"]
+```
+
 ## Tool-call approvals
 
 Approvals are not only for secrets. With scrim's tool-call hook installed, every tool call Claude

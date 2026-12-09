@@ -95,7 +95,10 @@ pub use decide::{
     KUBERNETES_USER, KubernetesToken, SessionVerifier, is_session_id, parse_kubernetes_token,
     parse_session_token,
 };
-pub use egress::{Egress, EgressRequest, WatchedValue};
+pub use egress::{
+    Egress, EgressRequest, REDIRECTED_HEADER, REDIRECTED_NAME_HEADER, RawConnection, Redirected,
+    WatchedValue, private_address,
+};
 pub use engine::{RequestSigner, Snapshot, ToolProxyConfig};
 pub use error::{ErrorCode, Refusal};
 pub use host::{Destination, HostPattern, HostPatternError, Scheme};

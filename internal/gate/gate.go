@@ -165,7 +165,7 @@ func (g *Gate) check(ctx context.Context, req policy.Request, o Options) Verdict
 		return g.checkForward(ctx, req, o)
 	case policy.ActionToolCall:
 		return g.checkToolCall(ctx, req, o)
-	case policy.ActionEgress:
+	case policy.ActionEgress, policy.ActionEgressRaw:
 		return g.checkEgress(ctx, req, o)
 	}
 	if g.BreakGlass != nil && g.BreakGlass.Active() {
@@ -274,7 +274,9 @@ func (g *Gate) checkToolCall(ctx context.Context, req policy.Request, o Options)
 const ReasonEgressDefault = "no rule allows this toward this host"
 
 // checkEgress decides a session value found toward a host its binding does
-// not name (specs/policy-approvals "Egress decisions"). Deny and allow rules apply;
+// not name, or a connection scrim cannot read toward a public address
+// (specs/policy-approvals "Egress decisions", "Connections scrim cannot
+// read"). Deny and allow rules apply;
 // where none matches the request is asked whatever the default effect, and
 // break-glass refuses without asking. An approval releases the held request
 // only; an "always" approval leaves a grant, which [Gate.ask] honours.

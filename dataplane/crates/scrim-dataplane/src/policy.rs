@@ -702,4 +702,84 @@ mod tests {
                 .allowed
         );
     }
+
+    #[tokio::test]
+    async fn raw_connections_need_a_live_session_and_are_decided_as_egress_raw() {
+        use crate::scopes::{SESSION_REF, SESSION_STORE};
+        use scrim_toolproxy::{ClientInfo, RawConnection, Redirected, parse_session_token};
+        let id: String = {
+            let mut b = [0u8; 16];
+            getrandom::fill(&mut b).unwrap();
+            b.iter().map(|x| char::from(b'a' + x % 26)).collect()
+        };
+        let token = {
+            let mut b = [0u8; 32];
+            getrandom::fill(&mut b).unwrap();
+            let secret: String = b
+                .iter()
+                .flat_map(|x| [b'a' + (x >> 4), b'A' + (x & 15)])
+                .take(43)
+                .map(char::from)
+                .collect();
+            format!("scrim_st_{id}_{secret}")
+        };
+        let mut snap = v1::Snapshot::default();
+        let mut e = v1::ValueEntry::default();
+        e.r#ref = SESSION_REF.into();
+        e.store = SESSION_STORE.into();
+        e.slug = "x".into();
+        e.value = token.as_bytes().to_vec();
+        snap.values.push(e);
+        snap.sessions = vec![v1::SessionRoute {
+            session_id: id.clone(),
+            ..Default::default()
+        }];
+        let (sessions, _) = crate::sessions::build(&snap).unwrap();
+        let d = decisions(v1::Policy {
+            default_effect: v1::Effect::Allow.into(),
+            table_format: 1,
+            ask_timeout_millis: 50,
+            table: vec![rule(
+                "git",
+                v1::Effect::Allow,
+                vec![
+                    cond("op", "egress.raw"),
+                    cond("secret.ref", "connection://git.example:22"),
+                ],
+            )],
+            ..Default::default()
+        });
+        let r = crate::egress::Redirect::new(Arc::new(sessions), &d);
+        let (_, verifier) = parse_session_token(token.as_bytes()).unwrap();
+        let live = ClientInfo {
+            session: Some(id.clone()),
+            verifier: Some(verifier),
+            ..ClientInfo::default()
+        };
+        assert!(r.proves(&live));
+        let bare = ClientInfo {
+            session: Some(id),
+            ..ClientInfo::default()
+        };
+        assert!(!r.proves(&bare), "a bare session id proves nothing");
+        assert!(!r.proves(&ClientInfo::default()));
+
+        let git = RawConnection {
+            address: "203.0.113.9:22".parse().unwrap(),
+            name: Some("git.example".into()),
+        };
+        assert!(matches!(
+            r.decide_raw(&git, &live).await,
+            scrim_toolproxy::InjectionDecision::Allow
+        ));
+        // No rule: asked whatever the default says; without a control plane that denies.
+        let other = RawConnection {
+            address: "203.0.113.9:5432".parse().unwrap(),
+            name: None,
+        };
+        assert!(matches!(
+            r.decide_raw(&other, &live).await,
+            scrim_toolproxy::InjectionDecision::Deny(_)
+        ));
+    }
 }

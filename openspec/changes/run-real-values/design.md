@@ -175,8 +175,8 @@ user-space TCP stack in `scrim run` (a large dependency for what nftables does i
 ### D8. Traffic scrim cannot read
 
 A raw connection (D7) goes to its address directly when the address is loopback, private (RFC 1918,
-`100.64.0.0/10`, link-local, `fc00::/7`, `fe80::/10`) or the name hint resolves there. Toward a
-public address the operation `egress.raw` decides, with `dest.host` the name hint or the address
+`100.64.0.0/10`, link-local, `fc00::/7`, `fe80::/10`); the name hint never widens that, since
+the address is what scrim connects to. Toward a public address the operation `egress.raw` decides, with `dest.host` the name hint or the address
 and `secret.ref` `connection://<host>:<port>` (rules see the port there, so the rule language gains
 no field): rules allow or deny; with no rule scrim asks, and an "always" answer leaves a grant on
 that reference that does not expire.

@@ -46,6 +46,8 @@ func approvalPrompt(a localapi.PendingApproval) string {
 	switch a.Action {
 	case "egress":
 		what = fmt.Sprintf("a request to %s carries the value of %s", a.Host, a.Ref)
+	case "egress.raw":
+		what = "a connection scrim cannot read to " + strings.TrimPrefix(a.Ref, "connection://")
 	default:
 		what = a.Action
 		if a.Ref != "" {
