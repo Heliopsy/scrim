@@ -273,11 +273,7 @@ impl Placeholders for CorePlaceholders {
             reference: inner.reference(r.meta),
             class: class(r.meta.class),
             value: Arc::new(SecretValue::new(value)),
-            restore_sessions: inner
-                .restore_sessions
-                .get(&r.meta.id)
-                .cloned()
-                .unwrap_or_else(|| Arc::from([])),
+            restore_sessions: inner.restore_sessions.get(&r.meta.id).cloned(),
         })
     }
 }

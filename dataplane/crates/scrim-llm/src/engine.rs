@@ -238,8 +238,9 @@ pub struct Resolved {
     pub value: Arc<SecretValue>,
     /// The `scrim run` sessions this credential is restored for as a display value: a project
     /// value those sessions registered (`ValueEntry.restore_sessions`, redaction spec "Project
-    /// values are restored for their own session"). Empty for every other value.
-    pub restore_sessions: Arc<[Arc<str>]>,
+    /// values are restored for their own session"). `None` for every other value, so resolving
+    /// one allocates nothing for it.
+    pub restore_sessions: Option<Arc<[Arc<str>]>>,
 }
 
 impl Resolved {
@@ -249,7 +250,8 @@ impl Resolved {
     pub fn class_for(&self, policy: &dyn RestorePolicy) -> ValueClass {
         if self.class == ValueClass::Credential
             && let Some(s) = policy.session()
-            && self.restore_sessions.iter().any(|r| r.as_ref() == s)
+            && let Some(sessions) = &self.restore_sessions
+            && sessions.iter().any(|r| r.as_ref() == s)
         {
             ValueClass::Display
         } else {

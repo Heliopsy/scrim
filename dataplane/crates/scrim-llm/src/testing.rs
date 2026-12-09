@@ -98,7 +98,7 @@ pub struct Entry {
     /// Placeholder text.
     pub placeholder: String,
     /// Sessions this credential is restored for ([`Resolved::restore_sessions`]).
-    pub restore_sessions: Arc<[Arc<str>]>,
+    pub restore_sessions: Option<Arc<[Arc<str>]>>,
 }
 
 /// Placeholder table built from the fixture's entries.
@@ -558,7 +558,7 @@ impl Fixture {
             class,
             value: Arc::new(SecretValue::new(value.as_bytes().to_vec())),
             placeholder,
-            restore_sessions: Arc::from([]),
+            restore_sessions: None,
         });
     }
 
@@ -571,7 +571,7 @@ impl Fixture {
     pub fn add_project(&mut self, reference: &str, value: &str, sessions: &[&str]) {
         self.add(reference, value, ValueClass::Credential);
         if let Some(e) = self.entries.last_mut() {
-            e.restore_sessions = sessions.iter().map(|s| Arc::from(*s)).collect();
+            e.restore_sessions = Some(sessions.iter().map(|s| Arc::from(*s)).collect());
         }
     }
 

@@ -680,7 +680,7 @@ impl scrim_llm::Placeholders for LlmValues<'_> {
                 ValueClass::Credential => scrim_llm::ValueClass::Credential,
             },
             value: Arc::new(scrim_llm::SecretValue::new(value.clone())),
-            restore_sessions: Arc::from([]),
+            restore_sessions: None,
         })
     }
 }
@@ -820,7 +820,7 @@ fn llm_policy_restores_a_project_value_into_a_complete_tool_call_for_its_session
                 reference: scrim_llm::SecretRef::new("project://.env#DB_PASSWORD"),
                 class: scrim_llm::ValueClass::Credential,
                 value: Arc::new(scrim_llm::SecretValue::new(b"postgres".to_vec())),
-                restore_sessions: Arc::from([Arc::from("s1")]),
+                restore_sessions: Some(Arc::from([Arc::from("s1")])),
             })
         }
     }
