@@ -71,7 +71,7 @@ entries:
 | `profiles` | Reference per catalog profile; shorthand for `variants` on `profile` alone. |
 | `variants` | References selected by `profile`, `environment`, `agent` and `namespace`. The matching variant with the most keys wins; two matching with the same number of keys is an error. |
 | `prefix`, `template` | Bulk entry: every secret under the prefix, named by the template. `{NAME}` is the last path segment, upper-cased, other characters as `_`. |
-| `hosts` | Hosts the credential may be sent to. `*.example.com` matches subdomains only. Without hosts a credential is never injected. |
+| `hosts` | Hosts the credential may be sent to. `*.example.com` matches subdomains only; `*` matches every host (`*:*` every port too). Without hosts a credential is never injected. |
 | `placeholder` | Declared placeholder: `SCRIM_` followed by upper-case words joined by `_`. Unique across the catalog. |
 | `class` | `credential` (default): injected at the network edge toward bound hosts only. `display`: data the agent may see, restored by the tool policy. |
 | `inject` | Injection locations, for example `header:Authorization`, `query:key`, `env`. |
@@ -81,6 +81,19 @@ entries:
 | `client_certificate` | The value is a PEM client certificate and key; the tool proxy presents it upstream when the agent presents its placeholder certificate. |
 | `ssh_key` | The value is an SSH private key (OpenSSH or PEM; ed25519, ECDSA or RSA, without a passphrase) that scrim's ssh-agent signs with. Takes no `hosts` or `inject`: it is never injected. See [ssh-agent.md](ssh-agent.md). |
 | `ssh_certificate` | Store reference of an OpenSSH certificate for the `ssh_key`, offered alongside the key. |
+
+`hosts: ["*"]` sends the real value to whatever host a request carrying its placeholder goes to.
+The model still never sees the value, but the host list is what stops a placeholder that a prompt
+injection sends to a stranger's server from being filled in, and `*` turns that off for the entry.
+For values you would hand to any service anyway, such as your own project's `.env`:
+
+```yaml
+catalog:
+  entries:
+    my-project:
+      ref: project://.env      # every key in the project's .env
+      hosts: ["*"]
+```
 
 Entry names are lower-case words joined by dashes. Entries from a bulk prefix are named
 `<entry>/<NAME>`, for example `acme/API_KEY`.

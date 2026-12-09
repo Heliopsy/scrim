@@ -518,3 +518,19 @@ func TestSSHKeyEntries(t *testing.T) {
 		t.Fatalf("binding: %+v", b)
 	}
 }
+
+// TestAnyHost: "*" binds a credential to every host and is a valid host.
+func TestAnyHost(t *testing.T) {
+	if !ValidHost("*") || ValidHost("**") || ValidHost("*.*") {
+		t.Fatal(`ValidHost: want "*" valid, "**" and "*.*" invalid`)
+	}
+	b := Binding{Hosts: []string{"*"}}
+	for _, h := range []string{"bin.rso.example", "api.github.com", "10.0.0.1"} {
+		if !b.AllowsHost(h) {
+			t.Errorf("%s: not allowed by *", h)
+		}
+	}
+	if (Binding{Hosts: []string{"*.rso.example"}}).AllowsHost("evil.example") {
+		t.Error("*.rso.example allows evil.example")
+	}
+}

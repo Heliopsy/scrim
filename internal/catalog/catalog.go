@@ -46,11 +46,15 @@ type Binding struct {
 func (b Binding) Injectable() bool { return len(b.Hosts) > 0 }
 
 // AllowsHost reports whether host is one of the bound hosts. "*.example.com"
-// matches subdomains of example.com, not example.com itself.
+// matches subdomains of example.com, not example.com itself; "*" matches
+// every host.
 func (b Binding) AllowsHost(host string) bool {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	for _, h := range b.Hosts {
 		h = strings.ToLower(h)
+		if h == AnyHost {
+			return true
+		}
 		if suffix, ok := strings.CutPrefix(h, "*."); ok {
 			if strings.HasSuffix(host, "."+suffix) {
 				return true

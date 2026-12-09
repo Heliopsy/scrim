@@ -56,7 +56,7 @@ func Filled(p *Profile, b Bindings) map[string][]Cred {
 			}
 			c := Cred{Name: bd.Name, Placeholder: bd.Placeholder, bound: len(bd.Hosts)}
 			for _, h := range bd.Hosts {
-				if !strings.HasPrefix(h, "*.") {
+				if !strings.HasPrefix(h, "*") { // wildcards name no one host to write
 					c.Hosts = append(c.Hosts, h)
 				}
 			}

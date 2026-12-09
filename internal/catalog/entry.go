@@ -292,11 +292,15 @@ func parseRef(entry, field, s string) (stores.Ref, error) {
 	return r, nil
 }
 
-// ValidHost reports whether h is a host name a binding may name: a DNS
-// name, optionally with a leading "*." and a port, and nothing that looks
-// like a literal secret.
+// AnyHost is the host pattern that binds a credential to every host, alone
+// or among other patterns.
+const AnyHost = "*"
+
+// ValidHost reports whether h is a host name a binding may name: "*" for
+// every host, or a DNS name, optionally with a leading "*." and a port, and
+// nothing that looks like a literal secret.
 func ValidHost(h string) bool {
-	return !looksLiteral(h) && hostPattern.MatchString(strings.ToLower(h))
+	return h == AnyHost || !looksLiteral(h) && hostPattern.MatchString(strings.ToLower(h))
 }
 
 // validateEntry checks one entry's syntax. It does not resolve references
