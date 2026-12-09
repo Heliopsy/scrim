@@ -92,10 +92,16 @@ func TestProjectOverlay(t *testing.T) {
 			t.Errorf("matrix.env copy lost key %s", k)
 		}
 	}
-	for _, keep := range []string{"INTERP_SECRET=${OTHER_SECRET}", "REF_TOKEN=$OTHER_TOKEN", "PORT=8080", "EMPTY_SECRET=", "SHORT_PASSWORD=*******"} {
+	for _, keep := range []string{"INTERP_SECRET=${OTHER_SECRET}", "REF_TOKEN=$OTHER_TOKEN", "PORT=8080", "EMPTY_SECRET="} {
 		if !strings.Contains(copyOf, keep) {
 			t.Errorf("matrix.env copy changed %q", keep)
 		}
+	}
+	// A short value is registered like any other: its placeholder, not the
+	// value or asterisks.
+	if !strings.Contains(copyOf, "SHORT_PASSWORD=") || strings.Contains(copyOf, "SHORT_PASSWORD=hunter2") ||
+		strings.Contains(copyOf, "SHORT_PASSWORD=*******") {
+		t.Errorf("matrix.env copy does not show the short password's placeholder")
 	}
 	if v := lineValue(r.Stdout, "sibling"); v == "" || v == "0" {
 		t.Errorf("another project's .env was readable (exit %q)", v)
