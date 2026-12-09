@@ -29,9 +29,9 @@ curl -sS --max-time 10 -o /dev/null -w 'elsewhere=%{http_code}' -H "Authorizatio
 curl -sS --max-time 10 -o /dev/null -w 'unbound=%{http_code}' -H "Authorization: Bearer $MYSTERY_SECRET" https://` + harness.OtherHost + `/b; echo
 `
 
-// TestProjectOverlay is the project file overlay with a real scrim proxy and
-// curl under scrim run (default settings): inside the session the project's
-// .env shows placeholders and the real values are not readable, the key
+// TestProjectOverlay is the project file overlay (run.project-overlay on, the
+// stricter mode) with a real scrim proxy and curl under scrim run: inside the
+// session the project's .env shows placeholders and the real values are not readable, the key
 // bound by the URL in the same file reaches its host as the real value and
 // is refused toward another host, an unbound value is refused everywhere,
 // and another project's .env under the home directory is hidden.
@@ -70,7 +70,7 @@ func TestProjectOverlay(t *testing.T) {
 	}
 	checker := leak.NewChecker(append([]leak.Seed{key, mystery, sibling}, mseeds...))
 
-	r := d.Run(t, proj, nil, "sh", "-c", overlayScript)
+	r := d.Run(t, proj, []string{"SCRIM_RUN_PROJECT_OVERLAY=true"}, "sh", "-c", overlayScript)
 	out := r.Output()
 	t.Logf("session output:\n%s", out)
 	if r.Code != 0 {
