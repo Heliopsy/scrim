@@ -1,0 +1,2 @@
+go test fuzz v1
+string("SELECT\"\"\xa9\xa9\xff")

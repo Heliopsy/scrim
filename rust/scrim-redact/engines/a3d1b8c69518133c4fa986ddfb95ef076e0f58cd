@@ -1,0 +1,3 @@
+eyJhbGciOiJIUzI1NiJ9.eyJUZVN0IjoxfQ.TeSt0a1b2c3d4e5f6a7bÿþThe API returns 500 since the last deploy. Check the logs.
+{"command":"tps://api.internal/v1/invoices?access_token={{secret_url:ap—Ò”œy}}&page=2
+  pq:/lib/client.js:526:17)

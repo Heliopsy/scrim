@@ -1,0 +1,11 @@
+TeSt-pÃ¤ssw0rd!AKAÿITESTFUZZSEEplanetscale-tokenD7Q2WÿTeStsEcReT/0a1b2c3d4e5f6a7b8c9d0e1f2a3b4cÿþrWhy does the worker fail its TLS*handshake in production?
+{"file_path":"config/production.yaml"}
+     1	database:
+     1	  host: db.internal
+   AKIATESTFUZZSEED7Q2W
+     7	  secret_access_key: TeStnEcReT/0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c
+    le_path":"config/production.yaml"}
+     1	database:
+     1	  host: db.internal
+   æ'  3	  user: worker
+     4	  password: 'TeSt-pÃ¤stc/worker/tls.crt

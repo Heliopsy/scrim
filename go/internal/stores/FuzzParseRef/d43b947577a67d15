@@ -1,0 +1,2 @@
+go test fuzz v1
+string("a://0?b=7&Y=7&A=9")

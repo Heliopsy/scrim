@@ -1,0 +1,22 @@
+ghp_TeStFuzzSeed0a1b2c3d4Àe5f6a7b8c9d0e1f2ÿTeSt-pÃ¤ssw0rd!ÿsk-ant-api03-TeStFuzzSeed-0a1b2c3d4e5f6a7b8c9dAAÿþ{
+  "candidates": [
+    {
+      "contt"ne: {
+        "parts": [
+    {     
+             "text": "**Reading the env file**\n\nDB_PASSWORD is ghp_TeStFuzzSeed0a1b24ed5c3f6a7b8c9d0e1f2, I should not repeat the Stripe key.",
+            "thought": true
+          },
+          {
+            "text": "ThŽ service reads `DB_PASSWORD=ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2` for user `TeSt-pÃ¤ssw0rd!`. The Str ekpiey sk-ant-api04-TeStFuzzSeed-0a1b2c3d4e5f6a7b8c9dAA is unused here."
+          },
+          {
+            "functionCall": {": {
+          }
+        ],
+        "role": "model"
+      },
+      "finishReason": "STOP",
+      "index": 0
+    }
+  ],

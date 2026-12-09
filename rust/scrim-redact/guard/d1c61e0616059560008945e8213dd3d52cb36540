@@ -1,0 +1,12 @@
+TeSt_db_pass_42ÿsk-ant-api03-TeStFuzs API. Find out # billing service
+NODE_ENV=production
+DATABASE_URL=postgres:/ÿghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿTeSt-pÃ¤ssw0rd!ÿþThe billing service fails to start with 401 from the payments API. Find out why.
+{"command":"cat .env"}
+# billing service
+NODE_ENV=production
+DATABASE_URL=postgres://billing:TeSt_db_pass_42@db.inr}}' src/ || echo why.
+{"command":"cat .env"}
+# billing service
+NODE_ENV=production
+DATABASE_URL=postgres://billing:TeSt_db_pass_42@db.0inr}}' src/ || echo no match"}
+no match

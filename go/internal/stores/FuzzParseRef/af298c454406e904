@@ -1,0 +1,2 @@
+go test fuzz v1
+string("a://?𧜮\xf0\x9c\xae\xf0\xa7\x9c𧜮")

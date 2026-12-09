@@ -1,0 +1,4 @@
+ghp_TeStFghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e6a7b8c9d0e1f2ÿsk-an(ÿÿÿÿÿÿÿÿÿÿÿÿt-api01-Tsla2ck-token-0a12cbdÿÿÿÿÿÿÿÿÿÿÿÿÿ34e5f6a7b8c9dAAÿþýdataÿÿLäsk-anid"jÿÿÿÿÿÿï÷÷’1f2ÿsk-anÿÿÿÿÿÿÿÿÿÿÿÿt-api04-Tsla2ck-Œsh_key":"{{secret_json:privaâŸ-key}}"},"metdataÿÿLäsk-anid"jn/json
+
+{"command":"curl -s -H 'Authorization: token {{placeholder}}' https://api.github.com/user"}
+{"message":"Bad credentials","statchatcmpl-B8MHDbslfkBeAs8l4bebGdFOJ6PeG","object":"chat.completion.chunk"

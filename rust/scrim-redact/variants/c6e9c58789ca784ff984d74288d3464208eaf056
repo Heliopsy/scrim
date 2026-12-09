@@ -1,0 +1,14 @@
+TeSt-pÃ¤ssw0rd!ÿAKIATESTFUZZSEED7Q2WÿTeStsEcReT/0a1b2c3d4e5f`6a7b8c9d0~eÿÿÿÿÿAÿghp_TeStFuEY=sk-ant-api03/TeStFuzzSeed-0a1b2c3d4e5f6a7b8c9dAA
+GITHUB_TOKEN=ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8žÿþ#=sk-antSSION_SECRET="TeSt-pÃ¤ssw0rd!"
+LOG_LEVEL=debug
+
+{"command":"grep -rn '{{placeholder}}' src/ || Echo norypted_coÃ¤ssw0rd!'
+     5	aws:
+     6	  access_key_id: AKIATESTF4e5f6a7b8c9dAA
+GITHUB_TOKEN=ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8žÿþ#=sk-antSSION_SECRET="TeSt-pÃ¤ssw0rd!"
+LOG_LEVEL=debug
+
+{"command":"grep -rn '{{placeholder}}' src/ || Echo norypted_coÃ¤ssw0rd!'
+     5	aws:
+     6	  access_key_id: AKIATESTFUZZSEED7Q2W
+     7	 ls.crt

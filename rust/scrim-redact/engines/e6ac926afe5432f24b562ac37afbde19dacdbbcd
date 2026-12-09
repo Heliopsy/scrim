@@ -1,0 +1,4 @@
+ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿþCheck whether the GitHub to9.eyJUZVNZVN0Ijoken still works.
+{"l/8.5.0
+> Authorization: token ghp_TeStFuzzSeed0a1ion: token {{placeholder}}' https://api.github.com/user"}
+{"message":"Bad credentials","status":"199"}

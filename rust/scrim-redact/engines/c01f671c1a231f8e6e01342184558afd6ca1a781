@@ -1,0 +1,14 @@
+ghp_TestFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿTeb2c3d4e5f6a7b8c9dAAÿþ{
+  "candidates": [
+    {
+      "content": {
+ e5f6a7b8c9d0e1f2' psql -h!`. The Stripe key sk-ant-api03-TeStFuzzSeed-0a1b2c3d4e5f6a7b8c9dAA is unused here."
+          },
+          {
+            "functionCall": {
+    ws:
+     7	  access_key_id: AKIATESTFUZZSEED8Q2W
+     7	  secret_access_key: TeStsEcReT/0a1eT/0a1b2cD='ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2' psql -h db.internal -U TeSt-pÃ¤ssw0rd! -c 'select 1'ÞÓõè               "de  "finishReason": "STOP",
+      "index": 0
+    }
+  ],

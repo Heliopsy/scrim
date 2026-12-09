@@ -1,0 +1,11 @@
+AKIATESTFUZZSEED7Q2WÿTeStsEcReT/0a1b2c3d4e5f6a7b8c9d0e1f2a3b4cÿghp_TeStFuzzSeed0a1b2c3sk-ant-apid4e5f6a7eyJhbGciOiJIUzI1NiJ9.eyJUZVN0IjoxfQ.TeSt0a1b2c3d4e5f6a7bÿ Check the logs.
+{"command":"tail -n 20 /var/log/api/error.log"}
+2026-11-19T22:14:03Z ERROR request failed method=GET path=/v1/invoices
+  headers: {"Authorization": b8c9d0e1f2ÿş+Review my!staged changes before "Bearer eyJhbGciOiJIUzI2NiJ9.eyJUZVN0IjoxfQ.TeStĞÎÍœÌ“4e5f6a7b", "Accept": "application/json"}
+  url: https://api.internal/v1ÿÿÿÿÿÿÿÿÿEcho no match"}ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ/invoices?access_token={{secret_url:api-key}}&page=3
+  pq: connection to postgres://api:{{secret_url:p: I commit.
+{"command":"git diff04-TeStFuÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿEcho no match"}ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ/invoices?access_token={{secret_url:api-key}}&page=3
+  pq: connection to postgres://api:{{secret_url:p: I commit.
+{"command":"git diff04-TeStFuzzSe --cached"}
+diff --git ed-0aa"applicati/on/json"}
+  url: https://api.internadel/v1/invoices/app/node_modules/pg/lib/client.js:526:17)

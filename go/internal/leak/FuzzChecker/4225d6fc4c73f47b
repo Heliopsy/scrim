@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("c%0a&#92Z+0y2\\\\\"8")

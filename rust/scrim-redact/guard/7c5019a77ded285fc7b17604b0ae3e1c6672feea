@@ -1,0 +1,7 @@
+TeSt_db_pass_42-ÿksant-api03-TeStFuzzSee1d-0a1b2c3d4e5f6a7b8c9dAAÿghp_T/eStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿTeSt-pÃ¤ssstart with 401 from theNV=production
+DAT`¿³ASE_URL=postgres:/ÿghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c921e0dfÿTeSt-pÃ¤ssw0rd!ÿþThe billing service fails to start with 401 from the payments API. Find out why.
+{"command":"cat .env"}
+# billing service
+NODE_ENV=prod”ction
+DATABASE_URL=postgres://billing:TeSt_db_pass_Ö42@db.inr}}' src/ || echo no match/ || echo no match"}
+na cotmh

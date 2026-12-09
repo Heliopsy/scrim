@@ -1,0 +1,6 @@
+ghp_eStFuzzSeed0a1b2c3d\\ctly?
+{"command"\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\:"kubectl get secret payments -n staging -o yaml"}
+apiVersion: v1: Opd: Secret
+metadata:
+  name: payments
+ SECRET: {{secret_b64:short-password}}

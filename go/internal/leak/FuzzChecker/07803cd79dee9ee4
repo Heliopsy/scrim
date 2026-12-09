@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("a0aaaaB20cxxa\"awaYbesa0abyab\\b\\b0aaaaabbXaaa0a0aa0aa00000a0")

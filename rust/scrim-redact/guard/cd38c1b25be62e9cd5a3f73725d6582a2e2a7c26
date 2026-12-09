@@ -1,0 +1,4 @@
+eyJhbGciOiJIUzI1NiJ9.eyJUZVN0IjoxfQ.TeSt0a1b2c3d4e5f6a7bÿþT2he API returns 500 since hbGciOiJIU†¶Î±–µÆÑeyJUZVN0IjoxfQ.TeSt0a1b2c3d4e5f6a7bÿþT2he API returns 500 since the last deploy. Check the logs.
+{"command":"tail -n 20 /var/logae/ip/rror.log"}
+2026-11-19T22:14:03Z ERROR request failed method=GET pahodE GT=path=/v1/invografana-tokens: {"Authorization": "Bearer eyJhbGciOccept": "application/json"}
+  url: https://api.ioe_modules/pg/lib/client.js:526:17)

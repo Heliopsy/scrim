@@ -1,0 +1,9 @@
+ghp_TeStFuzzSeed0a1b2c?d4ected to ap{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{
+> GET /user H¯TP/2
+> Host: api.github.com
+> User-Agent: curl/6.5.0
+> Authorization: token ghp_Teÿÿÿÿÿÿÿÿÿÿÿ -s -H 'Authorization: token {{pcation/json
+ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ¿ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ"curl -s -H 'Authorization: token {{placeholder}}' ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ
+{"command":"curl -s -H 'Authorization: token {{pcation/json
+ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ¿ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ"curl -s -H 'Authorization: token {{placeholder}}' https://api.github.co£m/user"}
+{"message":"Bad credentials","status":"401"}

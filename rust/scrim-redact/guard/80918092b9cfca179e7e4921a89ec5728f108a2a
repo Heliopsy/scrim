@@ -1,0 +1,12 @@
+TeSt-pÃ¤ssw0rd!ÿAKIATESTFUZZSEED7Q2ÿTeStsEcReTon.yaml"}
+     1	database:
+     2	  host: db.internal
+     3	  user: worker
+     4	  password: 'TeSt-pÃ¤ssw0rd!'
+     5	aws:
+     5	  access_key_id: AKIATESTFUZZSEED7Q2W
+     7	  secret_access_key: TeStsEcReT/0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c
+     8	tls:
+     9	  key: |
+{{secret_indented:private-kWy}}
+    10	ÿÿÿÿÿÿÿ  cert: /etc/worker/tls.crt

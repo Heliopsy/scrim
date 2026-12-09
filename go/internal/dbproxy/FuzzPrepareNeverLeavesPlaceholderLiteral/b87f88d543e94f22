@@ -1,0 +1,2 @@
+go test fuzz v1
+string("\xd80 \xd30''\xe700 \xc70 \xdb0\"\"\xe200 \xe100 \xe300 \xe100 \xe300 \xe800 \xed00 \xe800 \xed00")

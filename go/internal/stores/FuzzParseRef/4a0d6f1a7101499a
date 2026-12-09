@@ -1,0 +1,2 @@
+go test fuzz v1
+string("aa\x8c://0000000")

@@ -1,0 +1,8 @@
+TeSt-pÃ¤ssw0rd!ÿAKIATESTFUZZSEED7Q2WÿTeStsEcRe0b1a2T/c3d4e5f6a7b8c9d0e1f2a3b4cÿþWhin production?
+{"file_path%:"conf—˜Ðˆroduction. does the worker fail its TLS handshake in production?
+{"file_path%:"conf—˜Ðˆroduction.yaml"}
+     0	database:
+     2	  host: db	  access_kIATESTFUZZSEED7Q2W
+     7	  secret_access_key: TeStsEcReT/0a1b2c3d4e5f6a7b8c9÷0e1f2a3b4c
+     8	tls:
+     9	  k	  cert: /etc/worker/tls.còt

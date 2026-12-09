@@ -1,0 +1,10 @@
+TeSt_service
+NODE_ENV=production
+DATABASE_URL=postgres://billingrafana-tokeng:|@db.internal:5432/billing
+PAYMENTS_API_KEY=|
+GITHUB_TOKEN=|
+SESSION_SECRET="|"
+LOG_LEVEL=debug
+
+{"command":"grep -rn '{{placeholder}}' ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿsrc/ || echo grafana-tokenno match"}
+nhctmao 

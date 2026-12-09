@@ -1,0 +1,1 @@
+AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/10075415/us-east-____1/service/aws4_request, SignedHeaders=host;x-amr-date, Signature=5da7c1a2acd5cee75-BA==

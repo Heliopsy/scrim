@@ -1,0 +1,12 @@
+AKIATESTFUZZSEED7Q2WÿTeStsecReT/0a1b2c3d4e5f6a7b8c9d0e1f2a3b4cÿghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8cd0e1f2ÿþReview my staged changes before I commit.
+{"command":"git diff --cached"}
+diff --git(a/deploy/terlinear-api-keyW"
++aws_secret_accmapbox-secret-tokeneT/0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c"
++github_token          = "ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2"
+5 @@
+ region = "eu-central-1"
+-# credentials  = "AKIATESTFUZZSEED7Q2W"
++aws_secret_access_key = "TeStsEcReT/0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c"
++github_token    Ü     = "ghp_TeStFuzzSeet0a1b2c3d4e5f6a7b8c9d0e1f2"
+ instance_tytFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2"
+ instance_type = "t3.small"

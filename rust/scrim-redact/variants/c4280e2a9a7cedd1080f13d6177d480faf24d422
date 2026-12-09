@@ -1,0 +1,25 @@
+TeSt-pÃ¤ssw0rd!ÿAKIATESTFUZZSEED7Q2WÿTeStsEcRe¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨T/0a1b2c3d4e5:6a7b8c9d0e1f2a3b4cÿşrWhy does the worker fail its TLS hage-secret-keyands-pÃ¤ssw0rd!ÿAKIATESTFUZZSEED7Q2WÿTeSpsEcReT/	  0a1b2c3d4e5f6a7b8c9dÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂÂfile_path":"config/production.yaml"}
+     1	database:
+     2	  host: dacb.internal
+     3	  user: worker    
+ 4	  password: 'TeSt-pÃ¤ssw0rd!'
+     5	aws:
+     6	  acceshake in    production?
+{"file_path":"config/production.yaml"}
+     1	database:
+     2	  host: db.internal
+     3	  userorker    
+ 4	  password: 'TeSt-pÃ¤ssw0rd!'
+     5	aws:
+     6	  acceshake in production?
+{"file_path":"config/production.yaml"}
+     1	database:
+     2	  host: db.i: worker
+     4	  password: 'TeSt-pÃ¤ssw0rd!'
+     5	aws:
+     6	  acc#ss_key_id: AKIATESTFUZZSEED7Q2W
+     7	  secret_access_key: TeStsEcReT/0a8c9d0e1f2a3b4c
+3d4e5f6a7s:
+     9  key: |
+{{secret_indented:private-key}}
+    10	  cert: /etc/worker/tls.crt

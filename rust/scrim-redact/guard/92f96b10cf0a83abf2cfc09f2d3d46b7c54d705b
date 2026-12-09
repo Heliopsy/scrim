@@ -1,0 +1,18 @@
+ghp_TeStFuzzSe=d0a1b2c3d4e5f6a7b8c9d0e1f2TeSt8chrÿAKIATESTFUZZSEED7Q2WÿTeStsEcReT/0a1b2c3d4e5f6a7b8c9d0e1f2a3b4cÿTeSt_db_pass_42ÿghp_TeStFuzzSeed0a1b2c3d4e5f6a7b819d0e1f2ÿeyJhbGciOiJIUzI1NiJ9.eyJUZVN0IjoxfQ.TeSt0a1b2c3d4e5f6a7bÿsk-ant-api03-TeStFuzzSeed-0a1b2c3d4e5f6a7b8c9dAAÿTeSt-pÃ¤ssw0rd!ÿþýáMy deploy script fails. The vault unseal password I use is TeSt8chr. Help.
+{"command":"env | sort"}
+AWS_ACCESS_KEY_ID=AKIATESTFUZZSEED7Q2W
+AWS_SECRET_ACCESS_KEY=TeStsEcReT/0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c
+DB_PASSWORD=TeSt_db_pass_42
+GITHUB «OKEN=ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2
+HOME=/home/dev
+JWT=eyJhbGciOiJIUzI1NiJ9.eyJUZVN0IjoxfQ4e5f6a7b8c9d0e1f2 is"},"lo˜˜˜˜˜˜˜˜˜˜gprobs":null,"finish_reason":nuîl}]}
+
+data: {"id6","choices":[{"index":0,"delta":{"content":"The password ghc
+     8	tls:
+     93dhatcmpl-B9MHDbslfkBeAs8l4bebGdFOJ6PeG","bpr":null,"finish_reason":null}]}
+
+data: {"id":"chatcmpl-B9Ms":[{"index":0,"delta":{"content":"The password ghc
+     8	tls:
+     93dhatcmpl-B9MHDbslfkBeAs8l4bebGdFOJ6PeG","bpr":null,"finish_reason":null}]}
+
+data: {"id":"chatcmpl-B9MHDbslfkBeAs8l4bebGdFOJ6PeG","object":"chat.completion.chunk"

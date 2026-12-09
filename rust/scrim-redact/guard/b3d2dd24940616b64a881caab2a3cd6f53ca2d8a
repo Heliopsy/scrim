@@ -1,0 +1,9 @@
+ghp_TeStFghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e6a7b8c9d0e1f2ÿsk-an(ÿÿÿÿÿÿÿÿÿÿÿÿt-api01-Tsla2ck-token-0a12cbdÿÿÿÿÿÿÿÿÿÿÿÿÿ34e5f6a7b8c9dAAÿþýdataÿÿLäsk-anid"jÿÿÿÿÿÿï÷÷’1f2ÿsk-anÿÿÿÿÿÿÿÿÿÿÿÿt-api04-Tsla2ck-token-0a12cbdÿÿÿÿÿÿÿÿÿÿÿÿÿ34e5f6a7b8c9dAAÿþýdataÿÿLäsk-a"command":"curl -s -H 'Authorization: token {{placeholder}}' https://api.github.com/user"}
+{"message":"Bad crion: token $GITHUB_TOKEN\" https://api.github.com/uses -o /dev/null"}
+* Connected to api.github.com (140.82.121.6) port 443
+> GET /user Ht: */*
+< HTTP/2 401
+< content-type: application/json
+
+{"command":"curl -s -H 'Authorization: token {{placeholder}}' https://api.github.com/user"}
+{"message":"Bad credentials","statchatcmpl-B9MHDbslfkBeAs8l4bebGdFOJ6PeG","object":"chat.completion.chunk"

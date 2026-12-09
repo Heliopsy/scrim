@@ -1,0 +1,4 @@
+go test fuzz v1
+[]byte("\x00\x01\x02\x03\x04B\x06\a\x02\x03\x04aB\a\b\b\t\n\v\fc2")
+uint64(58)
+uint64(1)

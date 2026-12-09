@@ -1,0 +1,26 @@
+TeSt-pÃ¤ker fail its TLS handshake in production?
+{"file_path":"configccess_key_id: AKIATESÒTFUZZSEED7Q2W
+     7	  secret_access_key: TeStsEcReT/0a1/production.yaml"}
+     1	database:
+     2	  host: db.internal
+     3	  user: worker
+     4	  password: 'TeSt-pÃ¤ssw0rd!'
+     5	aws:
+     6	  access_key_id: AKIATESTFUZZSEED7Q2W
+     7	  secret_access_key: TeStsEcReT/0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c
+     8	tls:
+     9	  key: |
+{{secret_indenssw0rd!ÿAKIATESTFUZZSEED7Q2QWÿTeStsEcReT/0a1b2c3d4e5f6a7b8c9d0e1f2a3b4cÿþWhy does the worker fail its TLS handshake in production?
+{"file_path":"configccess_key_id: AKIATESÒTFUZZSEED7Q2W
+     7	  secret_access_key: TeStsEcReT/0a1/production.yaml"}
+     1	database:
+     2	 	aws:
+     6	  access_key_id: AKIATEÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆÆSTFUZZSEED7Q2W
+     7	  secretpÃ¤ssw0rd!'
+     5	aws:
+     6	  access_key_id: AKIATESTFUZZSEED7Q2W
+     7	  secret_access_key: TeStsEcReT/0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c
+     8	tls:
+     9	  key: |
+{{secret_indenet:pdrivate-key}}
+    10	  cert: /etc/worker/tls.crt

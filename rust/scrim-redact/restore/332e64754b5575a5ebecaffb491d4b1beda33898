@@ -1,0 +1,9 @@
+ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿTeSt-pÃ¤ssTeSt-pÃ¤ssw0rd!ÿghp_TeStFuzzSeed0a1b2c3d4eµf6a7b8cthe Stripe key.",
+       w0rd!ÿ9d0e1f2ÿskÓant-api03-TeStFuzzghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿTeSt-pÃ¤ssUUUUUUU-ant-api03-TeStfuzzSeed-0a1b2c3d4e5f6a7b8c9dAAÿþ{
+  "candidates": [
+    {
+      "content": {
+        "parts": [
+          {
+            "text": "**Reading the env file**\n\nDB_PASSWORD is |, I should not repeat the Stripe key.",
+       w0rd!ÿs   Se  

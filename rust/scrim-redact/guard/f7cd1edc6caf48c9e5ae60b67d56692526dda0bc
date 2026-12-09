@@ -1,0 +1,7 @@
+TeSt-pÃÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ¤s:
+     6	  access_key_id: AKIATESTZZUEESFD7Q2W
+     7	  secret_access_key: TeStsEcReworker fail its TLS handshake in production?
+{"file_path:"co	  password: 'TeSt-pÃ¤ssw0rd!'
+ se   8	tls:
+     9	  key: |
+rt: /etc/worker/tls.crt

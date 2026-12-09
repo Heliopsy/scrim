@@ -1,0 +1,6 @@
+ghp_eStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿώPIs the payments secVUUUUUUhe staging namespace set correctly?
+{"command"\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\σσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσσ\\\\\\\\\\\\\\\que
+data:
+  API_KEY: {{secret_b64:api-key}}
+  DB_PASSWORD: {{secret_b64:db-password}}
+  WEBHOOK_SECREÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿT: {{secret_b64:short-password}}

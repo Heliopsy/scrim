@@ -1,0 +1,5 @@
+TeStÿÒ-w kkplanetscale-tokeÿ9ocdtuion.yaml"}
+,     1	database:
+     2	  host: db.internal
+     3	  user: workÿÿÿÿÿÿÿer
+  cert: /etc/worker/tls.crt

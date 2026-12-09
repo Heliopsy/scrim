@@ -1,0 +1,14 @@
+ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿþý—Check whether the GitHub token still works.
+{"command":"curl -sv -H \"Authorization: token $GITHUB_TOKEN\" hub.com
+> User-Agent: curl/8.5.0
+> Authorization: token ghp_TeStFuzzSeed0a1b[2c3d4e5f6a7b8c9d0e1f2
+> Accept: */*
+< HTTP/2 401
+< content-ts%lfkBeAs8l4bebGdFOJ6PeG","object":"chat.completTeSt-pÃ¤sion.chunk","created":17sw0rd!ÿghp_TeStFuzzSeeì41570d to api.git˜ŠÖcom (141.82.121.6) port 443
+> GET /user HTTP/2
+> Host: api.github.com
+> User-Agent: curl/8.5.0
+> Authorization: token ghp_TeStFuzzSeed0a1b[2c3d4e5f6a7b8c9d0e1f2
+> Accept: */*
+< HTTP/2 401
+< content-ts%lfkBeAs8l4bebGdFOJ6PeG","object":"chat.4","

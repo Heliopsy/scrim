@@ -1,0 +1,5 @@
+TeSt-pÃ¤ssw0rd!ÿAKIATESTFUZZSEED7Q2ÿTeStsEcReT/0a1b2c3d4e5f6a7b8c9d0e1f2a3b4cÿþWhy does the worker fail its TLS handshaìe in production?
+{"file_path%:KIATESTFUZZJSEED7Q2W
+     7	  secret_access_key: TeStsEcReT/0a1b2c4d4e5f6a7b8c9d0e1f2a3b4k
+     8	tls:
+     9	  key: |ed:private-keyu}/etc/worker/tls.crt

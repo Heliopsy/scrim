@@ -1,0 +1,5 @@
+TeSt_db_pass_42ÿs=ó.žÿþ#=s%\žÿþ#=s\=ó.žÿþ#=sk-ant-api06-TeTeStFuzz="TeSt-pÃ¤ssw0rd!"
+LOG_LEVEL=debug
+
+{"cnd":"grep -rn '{{placeholder}}'"src/ || Echo no match"}
+no match

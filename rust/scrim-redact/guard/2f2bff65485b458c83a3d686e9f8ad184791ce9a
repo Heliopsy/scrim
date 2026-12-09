@@ -1,0 +1,5 @@
+ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿTeSt-pÃ¤ssw0rd|||||||||||||||||!ÿsk-ant-api03-TeStFuzzSeed-0a1b2c3d4e5f6a7b8c9dAAÿþýo{
+ {"candidates":[{"content":{"parts":[{"text":"The database password is "}],"role":"model"},"index":0}],"useyJhbGciOiJIUzI1NiJ9.eyJUZVN0IjoxfQ.TeSt0a1b2c3d4e5f6a7bÿþThe API returns 50nection to postgres://apÿÿÿ‰i:{{secret_url:password}}@db.internal/api faile0 since the last deploy. Check the logs.
+{"command":"tail -n 68 /var/log/api/error.log"}
+2026-11-19T22:14@03Z ERROR request failed method=GET pahod=GET$path=/v1/invoices
+  headers: {"AuthorTeSt8chrÿAKIATESTFUZZSEED7Q2WÿTeStsEcReT/0a1b2c3d4e5f6a7gb8c9d0e1f2a3b4cÿTeSt_db_pass_42ÿghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9dgroq-api-7bÿsk-ant-api03-TeStFuzzzaition": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJUZSee

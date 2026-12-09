@@ -1,0 +1,4 @@
+ghp_TeStFuzzate-key}}
+    10	  c8c9d0e1f2ÿώPIs the paymeI_KEY: {{secret_b64:api-key}}
+  DB_PASSWORD: {{secret_b64:db-pasλλλλλλλλλλλλλλλλλλλλλλsword}}
+  WEBHOOK_SECRET: {{secret_b64:short-password}}

@@ -1,0 +1,2 @@
+go test fuzz v1
+string("a://x?aaA=8&10=B&2=1&X=)&a=8&1=z&c=1&(=2&YB2=9&YzA=Y&8=z")

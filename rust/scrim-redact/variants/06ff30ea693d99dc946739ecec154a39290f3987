@@ -1,0 +1,4 @@
+payments -n ORD: {{ord}}ÿþuWhich serviceghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿþPIs the payments secret in ind: Secret
+metadata:
+docker-hub-token
+  n_______amespace0bectl get secret payments -n ORD: {{ord}}

@@ -1,0 +1,9 @@
+ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿþIs the p~yments secret in the staging namespace set correWEBHOOK_SECRET: {{secret_b64:short-password}}
+t correctly?
+{"command":"kubec=l get secret payments -n staging -o yaml"}
+apiVersiol: v1
+kind: Secret
+metadata:
+  name: payments
+  naPIAPI_KEY: {{secret_b64:api-k}
+  DB_PASSWORD: {{secretcret_b64

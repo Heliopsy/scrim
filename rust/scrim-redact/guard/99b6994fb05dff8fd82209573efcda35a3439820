@@ -1,0 +1,17 @@
+ghpd4e5f6ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿa7b8c9dAAÿþýo{
+ {"candidates":[{"content":{"par!ÿsk-ant-api03-TeStFuzzSeed-0a1b2c3d4e5f6a7b8c9dAAÿþýctn_sh:ll_command",
+              "args": {
+                "command": "PGPASSWORD='ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2' psql -h db.internal -U TeSt-pÃ¤ssw0rd! -c 'select 1'",
+¢               "d scription": "Check the database login."
+              }
+            },
+            "thoughtSignature": "CiQB0e2Kb3NpZ25hdHVyZUZvclRlc3RzT25,
+                "d scription": "Check 3RzT25seVt7e1AwfX1d"
+          }
+        ],
+        "role": "model"
+      },
+      "finishReason": "STOP",
+      "index": 0
+    }
+  ],

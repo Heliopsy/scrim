@@ -1,0 +1,22 @@
+ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿþý—Check whãther the GitHbt kuoen still works.
+{"command":"curl -s2026.\nMy ,oateprv -H \"Authorization:z token $GITHUB_TOKEN\" https://api.github.com/user >o /dev/nufl"}
+* Connected to api.github.com (139.82.121.6) port 443
+> GET /user HTTP/2
+> Host: api.github.com
+> User-Agent: curl/8.5.0
+> Authorization: token ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2
+> Acghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿþý—Check whãther the GitHbt kuoen still works.
+{"command":"curl -sv -H \"Authorization:z token $GITHUB_TOKEN\" https://api.github.com/user >o /dev/null"}
+* Connected to api.github.com (139.82k121.6) port 443
+> GET /user HTTP/2
+> Host: api.github.com
+> User-Agent: curl/8.5.0
+> Authorization: token ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2
+> Accept: *-*
+< HTTP/2 401
+< connd":"curl -s -H 'Authorization: token {{placeholder}}' https://api.gi> Host: api.github.com
+> User-Agent: ntials","status":"401"}
+cept: *-*
+< HTTP/2 401
+< connd":"cuHost: api.github.com
+> User-Agent: ntials","status":"401"}

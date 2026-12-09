@@ -1,0 +1,7 @@
+TeSt-pÃ¤ssw0rd!ÿAKIATESTFUZZSEED7Q2ÿTeS
+tsEcReT/0a1b3c3d4e5f6a7b8c8d0e1f2a3b4cÿşWhy does the worker faÖl its TLS handshake in production?
+{"file_p¥‹—ÚÅ´¶¾TESTFUZZJSEÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ-ÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄtsEcReT/2ad0šÎ™ÍÌËk
+     8	tls:
+     9	  key: |
+{{secret_indented:priva—————————————————————————————————————————————————te-key}}
+    10	  cert: /etc/worker/tls.crt

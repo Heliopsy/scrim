@@ -1,0 +1,21 @@
+ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿþCheck whether the GitHub token still works.
+{"l/8.5.0
+> Authorization: token ghp_ v1°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°°
+kind: Secret
+metadata:
+  name: payments
+  namespace: staging
+type: Opaque
+data:
+word}}
+lication/json
+
+{"command":"curl -s -H 'Authorization: token {{placeholder}}' https://api.github.com/user"}
+{"message":"Bad crent-type: application/json
+
+{"command":"curl -s -H 'Authorization: token {{placeholder}}' https://api.github.com/user"}
+{"message":"Bad b token still works.
+{"l/8.5.0
+> Authorization: token ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8àc9d0e1f2
+> Accept: */*
+<e5f6a7bÿsk-ant-api03-TeStFuzzSeedcredentials","status":"200"}

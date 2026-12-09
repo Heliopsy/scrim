@@ -1,0 +1,5 @@
+ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0ÿÿÿÿe1f2ÿþCheck whethur the GitHub token still works.
+{"command":"curl -l -sv -H \"Authorization: token $GITHUB_TOKEN\" https://api.github.oucom/user -o /dev/null"}
+* Connected to api.github.com (140.82.121.6) porsv -H \"Authorization: token $GITHUB_TOKEN\" https://api.github.com/user -o /dev/null"}
+* Connected to api.github.com (140.82.121.6) pTeSt8chrÿAKIATort 443
+> GET /usE

@@ -1,0 +1,2 @@
+ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿþCheck whether the GitHub token still works.
+{"command":"curl -sv -H \"Authorization: tokenation: token ghp_TeStFuzzSee˜˜˜˜˜˜˜˜˜˜˜˜˜˜˜˜˜˜˜˜˜˜˜˜˜˜˜˜˜˜˜˜˜˜˜˜˜˜˜˜˜age":"Bad credentials","status":"401"}

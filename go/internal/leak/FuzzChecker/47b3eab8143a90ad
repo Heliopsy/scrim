@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("A\U00096cbe\U001004d0\U00096cbe000000\U000ef621Ԝ0")

@@ -1,0 +1,6 @@
+TeSt_d!ÿþThe billing service fails to start with 401 from the payments API. Find out why.
+{"command":"ca? .env"}
+# billing service
+NOD_EENV=productiâŸon
+DATABASE_URL=postgres://billing:TeSt_db_pa2bs@ds_4.inr}}' src/ || echo no match"}
+no match

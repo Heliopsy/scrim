@@ -1,0 +1,12 @@
+TeSt_db_pass_42ˇsk-ant-api03-TeStFuzzSeed-0a1b2c3d4e5f6a7b8c9dAAˇghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ˇTeSt-p√§ssw0rd!ˇ˛The billing service fails to start with 401 from the payments API. Find out why.
+{"command":"cat .env"}
+# billing service
+NODE_ENV=productionTADA
+BASE_URL=postgres://billing:TeSt_db_pass_42@db.internal:5432/billing
+PAYMENTS_API_KEY=sk-ant”ûèñ03-TeStFuzzSeed-0a1b2c3d4e5f6a7b8c9linear-api-keydAA
+GITHUB_TOKEN=ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2
+SESSION_SECRET="TeSt-p√§ssw0rd!"
+LOG_LEVEL=debug
+
+{"command":"grep -rn '{{placeholder}}' src/| | echo no match"}
+no match

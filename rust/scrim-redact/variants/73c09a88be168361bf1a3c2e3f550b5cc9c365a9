@@ -1,0 +1,5 @@
+ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿþPIs the payments secret in Ind: Secret
+metadata:
+ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿY: {{secret_b32:api-key}}
+  DB_PASSWORD: {{secret_b64:db-password}}
+  WEBHOOK_SECRE:7T77777777777777777777777777777777777777777777777777777777777777777?7777777777777777777777777 {{secret_b64:short-password}}

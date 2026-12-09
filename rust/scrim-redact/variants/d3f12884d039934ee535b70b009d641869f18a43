@@ -1,0 +1,6 @@
+AKIATESTFUZZSEED7Q2WÿTeStsEcRe/Ta01b2c3d4e5f6a7b8c9d0e1f2a3b4cÿghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿş+Review my staged changes before I commit.
+{"command":"git diff --cached"}
+diff --git a/deploy/terraform.tfvarsrraform.tfvars
+@@ -50b4cÿşrWhy does the worker fail its TLS handshake in prºººººººººïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïººººººººººººººººººº
+{{s "TeStsEcReT/0a1b2c3dghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f4ecret_indented:private-key}}2ÿs
+    

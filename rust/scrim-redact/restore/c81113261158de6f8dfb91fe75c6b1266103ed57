@@ -1,0 +1,24 @@
+ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿTeSt-pÃ¤ssw0rd!ÿsk-ant-api03-TeStFuzzSeed-0a1b2c3d4e5f6a7b8c9dAAÿþ{
+  "c3d4e5f6a7b8c9dAAÿþ{
+  "candidates": [
+    {
+      "content": {
+        "parts": [
+          {
+            "text": "**Reading the env file**\n\nDB_PASSWORD is |, I should not repeat the Stripe key.",
+            "thought": true
+          },
+          {
+            "text": "The service reads `DB_PASSWORD=|` for user` |`. The Stripe key | is unused here."
+          },
+          {
+            "functionCall": {
+              "name": "run_shell_command",
+      {
+    "promptTokenCount": 2214,
+    "candidatesTokenCount": 64,
+    "totalTokenCount": 2389,
+    "cachedContentTokenCount": 1800,
+    "thoughtsTokenCount": 111
+  },
+  "modelVe

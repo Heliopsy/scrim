@@ -1,0 +1,4 @@
+TeSt-pÃ¤ssw0rd!ÿAKIATESTFUZZSEED7Q2WÿTeStsEcRe¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨T/0a1b2c3d4e5f6a7b8c9d0e1f2a3b4cÿþe:
+     2	  host: db.inte  key: |
+{{secret_indented:private-key}}
+    10	  cert: /etc/worker/tls.crt

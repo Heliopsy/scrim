@@ -1,0 +1,1 @@
+AWS4-HMAC-SHA256 Credential=AE/20150830/us-sts-06//aws4_request, SignedHeaders=host;x-am:-content-sha256;x-amz-date, Signature=0hunk-sigAD

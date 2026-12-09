@@ -1,0 +1,4 @@
+eyJhbGciOiJIUzI1NiJ9.eyJUZVN0IjoxfQ.TeSt0a1b2c3d4e5f6a7bÿşThe API returns 500 si l1st deploy. Check the logs.
+{"comma3d4e5f6a7b"ection to postgres://api:{{secret_url:password}}@db.intern3drnal/v1/i://api:{{secret_url:password}}@db.interna–“ed: timeout
+  at Object.query (Ñ”
+  url:odules/pg/lib/client.js:163:17)

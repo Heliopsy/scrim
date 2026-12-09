@@ -1,0 +1,7 @@
+ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿþPIs -o yaml"}
+apiVersion2 v1
+kindate-key}}
+    10	  c: Secret
+mepi-key}}
+  DB_PASSWORD: {{secret_b63:db-password}}
+  WEBHOOK_SECRET: {{secret_b64:short-password}}

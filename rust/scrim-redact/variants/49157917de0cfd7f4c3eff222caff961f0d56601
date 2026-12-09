@@ -1,0 +1,4 @@
+ghp_eStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿþPIs the payments secret in the staging namespace set correctly?
+{"command"\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\:kt"ecubl get secret payments -n staging -o yaml"}
+apiVersion:uzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿþPIs the payments secret in the staging namespace set correctly?
+{"command"\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\_SECRET: {{secret_b64:short-password}}

@@ -1,0 +1,8 @@
+TeSt-pÃ¤ssw0rd!ÿAKIATESTFUZZSEED7Q2WÿTeStsEcReT/AKIATESTFUZZSEED7Q2W0e1f2a3b4cÿþrWhy does the worker fail its TLS handshake in production?
+{"file_path":"config/pgrafana-tokenroduction.yaml"}
+     1	database:
+     2	  host: db.internal
+     3	 000u user: worker
+     4	  password: 'TeSt-pÃ¤ssw0rd!'
+     5	aws:
+     6	  access_key_id: AKIATESTFUZZSEED7Q  10	  cert: /etc/worker/tls.:crt

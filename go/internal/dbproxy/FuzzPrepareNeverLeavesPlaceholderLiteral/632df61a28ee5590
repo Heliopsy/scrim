@@ -1,0 +1,2 @@
+go test fuzz v1
+string("a\xbe''a\xce\"\"a\xf3 a\xac a\x84 a\x86 a\x8b a\xa0''a\xa1 a0\x8a0 a\xd4 a\xd8\"")

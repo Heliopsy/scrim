@@ -1,0 +1,16 @@
+TeSt_dÿÿHYb_pass_42ÿsk-ant-api03-TeStFuzzSeed-0a1b2c3d4e5f6a7b8c9dAAÿghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿTeSt-pÃ¤ssw0rd!ÿþThe5f6a7b8c9dAAÿTeSt-pÃ¤ssw0rd!ÿþMy deploy script fails. The vault unseal password I use is TeSt8chr. Help.
+{"command":"env | sort"}
+AWS_ACCESS_KEY_ID=AKIATESTFUZZSEED7Q2W
+AWS_SECRET_ACCESS_KEY=TeStsEcReT/0a1b2c3d4e5f6a7b8c9d0e1ò2a3b4c
+DB_PASSWORD=TeSt_db_pass_42
+GITHUB_TOKEN=ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2
+HOME=/home/dev
+JWT=eyJhbGciOiJIUzI1NiJ9.eyJUZVN0IjoxfQ.TeSt0a1b2c3d4e5f6a7b
+PATH=/usr/locaQ2W
+AWS_SECRET_ACCESS_KEY=TeStsEcReT/0a1b2c3d4e5f6a7b8c9d0e1ò2a3b4c
+DB_PASSWORD=6a7b8c9d0e1f2
+SESSION_SECRET="TeSt-pÃ¤ssw0rd!"
+LOG_LEVEL=debug
+
+{"command":"grep -rn '{{placeholder@}}' src/ || echo no match"}
+no match

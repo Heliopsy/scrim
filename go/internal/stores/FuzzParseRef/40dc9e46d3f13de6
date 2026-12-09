@@ -1,0 +1,2 @@
+go test fuzz v1
+string("c://C?x(x=1&*7=b&b=)&2= &z=7&0=c&*=//C+xY&X0=x&!=ya1&y=2&Y.=2&A(=x&A=Y")

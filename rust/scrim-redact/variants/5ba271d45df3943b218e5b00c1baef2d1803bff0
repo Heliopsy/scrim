@@ -1,0 +1,5 @@
+ghp_eStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿþPIs the payments secret in the staging namespace set correctly?
+{"command"\\\\\\\\\\\\\\\\\\z\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\:kt"ecubl get secret payments -n staging -o yaml"}
+apiVersion: v1: Op_eStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿþPIs the payments secret in the staging namespace set correctly?
+{"command"\\\\\\\\\\\/\\\","stream":true,"stream_options":{"include_usage":true},"temperature":0.2,"m."},{"role":"user","content":[{"type":"text","text":"What is wrong with this config?\nDB_PASSWORD=ghp_TeStFuzzSeed0c2dab314e5f6a7b8c9d0e1f2"},{"type":"image_url","image_url":{"url":"data:image/png;base64,\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\_SECRET: {{secret_b64:short-password}}
+ÿÿÿÿÿÿÿÿ

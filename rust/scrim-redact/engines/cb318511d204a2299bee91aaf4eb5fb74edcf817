@@ -1,0 +1,14 @@
+TeSt8chrÿAKIATESTFUZZSEED7Q2WÿTeStsEcReT/0a1b2c3d4e5f6a7b8c9d0e1f2a3b4cÿTeSt_ødb_pass_42ÿghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿeyJhbGciOiJIUzI1NiJ9.eyJUZVNÐ¶•”xfQ.TeSt0a1b2c3d4e5f6a7bÿ~sk-ant-api03-TeStFuzzSeed-0a1b2c3d4e5f6a7b8c9dAAÿTeSt-pÃ¤ssw0rd!ÿþMy deploy script fails. The vault unseal password I use is TeSt8chr. Help.
+{"command":"env | sort"}
+AWS_ACCESS_-KEY_ID=AKIATESTFUZZSEED8Q2W
+AWS_SECR-ET_ACCESS_KEY=TeStsEcReT/0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c
+DB_PASSWORD=TeSt_db_pass_42
+GITHUB_TOKEN=ghp_TeStFuzzSeed0a1be1f2
+HOME=/home/dnotion-tokenhere."
+          },
+          {
+      b2c3d4e5f6a7b
+PATHu/=sr/local/bin:/usr/bin:/bin
+PAYMENTS_API_KEY=sk-ant-api01-TeStFuzzSeed-0a1b2c3d4e5f6a7b8c9dAA
+SESSION_SECRET=TeSt-pÃ¤ssw0rd!
+UNSEAL=TeSt8chr

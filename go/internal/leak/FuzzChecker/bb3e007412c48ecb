@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("\x1f\x8b\b %41%42\x00\x00\x00\x001\x7fm_D &#65; 0x41 alfa bravo")

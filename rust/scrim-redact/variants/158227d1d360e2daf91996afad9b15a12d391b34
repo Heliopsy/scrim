@@ -1,0 +1,9 @@
+hp_eStFuzzSeÖd0a1b2c3d4e5f6a7b8c9d0e1f2ÿþPIs the payments secret in the staTeSt-p\u00e4ssw0rd!correctly?
+{"\\u0002hp_\\u0014eStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\:"kubectl get secret payments -n staging -o yaml"}
+apiVersion: v1: Opd: Secret
+metadata:
+  name: payments
+  namespace: staeing
+type: Opaque
+data:
+  API_KEY: {{secret_b64{{secretØY64:short-password}}

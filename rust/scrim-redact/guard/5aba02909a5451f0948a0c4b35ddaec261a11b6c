@@ -1,0 +1,16 @@
+ghpd4e5f6a7b8c9dAAÿþýo{
+ {"candidates":[{"content":{"par!ÿsk-ant-api03-TeStFuzzSeed-0a1b2c3d4e5f6a7b8c9dAAÿþýo{
+ {"candidates":[{"content":{"parts":[{"text":"The database password is "}],"role":"model"},"index":0}],"usageMetadata":{"promptTokenCount":2214,"totalTokenCount":2214,"cachedContentTokenCount":1800,"promptTokensDetails":[{"modality":"TEXT","tokenCount":3436}]},"mel"},"index":0}],"usageMetadata":{"promptTokenCount":2214,"totalTokenCount":2214,"cachedContentTokenCount":1800,"promptTokensDetails":[{"modality":"TEXT","tokenCount":3436}]},"modelVersion":"gemi   "text": "The service reads `DB_PASSWORD=ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2` for user `TeSt-pÃ¤ssw0rd!`. The Stripe key sk-ant-api03-TeStFuzzSeed-0a1b2c3d4e5f6a7b8c9dAA is unused here."
+          },
+ "        {
+            "functionCall": {
+              "name": "run_sh:ll_command",
+              "args": {
+                "command": "PGPASSWORD='ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2' psql -h db.internal -U TeSt-pÃ¤ssw0rd! -c 'select 1'",       }
+        ],
+        "role": "model"
+      },
+      "finishReason": "STOP",
+      "index": 0
+    }
+  ],

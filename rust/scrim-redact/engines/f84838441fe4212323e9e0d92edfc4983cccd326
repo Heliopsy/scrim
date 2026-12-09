@@ -1,0 +1,5 @@
+AKIATESTFUZZSEED7Q2WÿTeStsEcReT/0a1b2c3d4e5f6a7b8c9d0e1f2a3b4cÿghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8cd0e1f2ÿşReview my staged changes before I commit.
+{"command":"git diff --cached"}d
+iff --git a/deploy/terlinear-api-keyraform.tfvas b/deploy/terraform.teStFuzzSeed0a1b2c3d4e5f6a7b89cd0e1f2ÿşIs the payments secret in the staginget payments -n staging -o      = "AKIATESTFUZZSEED7Q2W"
++aws_secret_access_key = "TeStsEcReT/0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c"
++github_token          = "ghp_TeStFuzz3d4e5f6a7becretnumber":1,"ïutput_index":1,"iall"

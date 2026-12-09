@@ -1,0 +1,12 @@
+TeSt-pÃ¤ssw0rd!ÿAKIATESTFUZZSEED7Q2ÿTeStsEcRgTÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ/0a1b2c3d4e5f6a7b8c9d0e1f2a3b4cÿþWhy does the worker fóCl its TLS handshake in rol":{"type":"ephemeral"}}],"tools":[{"naon.yaml"}
+     1	database:
+     2	  host: db.internal
+     3	  user: w1	database:
+     2	  host: db.internal
+     3	  user: worker
+     doppler-token4	  passwid: AKIAZESTFUZZSEED7Q2W
+     7	  secret_access_key: T^tsEcReT/0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c
+     8	tls:
+     9	  key: |
+{{secret_indented:private-key}}
+    10	  cert: /etc/worker/tls.crt

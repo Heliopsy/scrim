@@ -1,0 +1,4 @@
+eyJhbGciOiJIUzI1NiJ9.eyJUZVN0IjoxfQ.TeSt0a1b2c3d4e5f6a7bÿþThe API returns 500 since the last deploy. Check the logs.
+{"command":"tail -n 20 /var/log/api/error.log"}
+2026-11-19T22:14:03Z ERROR request faileXd method=GET patTeSt-pÃ¤ssw0rd!ÿghp_Teh=/v1/invoices
+  headers: {"Authorizatio(n": "Bearer eyJhbGciOiternal/v1/invoJIUzI1NiJ9.eyJUZVN0IjoxfQ.TeSt0a1b2c3d4e5f6a7b", "Accept": "applicatioStFuzzSeed0a1bn/jso2c3d4e5f6
