@@ -115,11 +115,13 @@ pub(crate) fn split_host_port(authority: &str) -> Option<(&str, Option<u16>)> {
 /// A host a credential may be sent to.
 ///
 /// Forms: `api.example.com` (exactly that host), `*.example.com` (any host below `example.com`,
-/// not `example.com` itself), an IP literal, each optionally followed by `:port` or `:*`. Without a
+/// not `example.com` itself), `*` (every host), an IP literal, each optionally followed by `:port`
+/// or `:*`. Without a
 /// port the pattern matches only the scheme's default port, so `api.example.com` does not cover
 /// `api.example.com:8443`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostPattern {
+    any_host: bool,
     suffix_wildcard: bool,
     host: String,
     port: PortPattern,
@@ -166,6 +168,14 @@ impl HostPattern {
             }
         };
         let host_part = host_part.trim_start_matches('[').trim_end_matches(']');
+        if host_part == "*" {
+            return Ok(Self {
+                any_host: true,
+                suffix_wildcard: false,
+                host: String::new(),
+                port,
+            });
+        }
         let (suffix_wildcard, host) = match host_part.strip_prefix("*.") {
             Some(rest) => (true, rest),
             None => (false, host_part),
@@ -186,6 +196,7 @@ impl HostPattern {
             return Err(err("a wildcard needs at least two labels after `*.`"));
         }
         Ok(Self {
+            any_host: false,
             suffix_wildcard,
             host: normalise_host(host),
             port,
@@ -202,6 +213,9 @@ impl HostPattern {
         if !port_ok {
             return false;
         }
+        if self.any_host {
+            return true;
+        }
         if self.suffix_wildcard {
             dest.host.len() > self.host.len() + 1
                 && dest.host.ends_with(&self.host)
@@ -214,7 +228,9 @@ impl HostPattern {
 
 impl fmt::Display for HostPattern {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.suffix_wildcard {
+        if self.any_host {
+            f.write_str("*")?;
+        } else if self.suffix_wildcard {
             f.write_str("*.")?;
         }
         if self.host.contains(':') {
@@ -281,6 +297,19 @@ mod tests {
         assert!(!p.matches(&d("evil-api.github.com", 443)));
         assert!(!p.matches(&d("api.github.com.evil.test", 443)));
         assert!(!p.matches(&Destination::new(Scheme::Http, "api.github.com", 443)));
+    }
+
+    #[test]
+    fn any_host() {
+        let p = HostPattern::parse("*").unwrap();
+        assert!(p.matches(&d("bin.rso.example", 443)));
+        assert!(p.matches(&d("10.0.0.1", 443)));
+        assert!(!p.matches(&d("bin.rso.example", 8443)));
+        assert_eq!(p.to_string(), "*");
+        let any_port = HostPattern::parse("*:*").unwrap();
+        assert!(any_port.matches(&d("bin.rso.example", 8443)));
+        assert_eq!(any_port.to_string(), "*:*");
+        assert!(HostPattern::parse("*.*").is_err());
     }
 
     #[test]

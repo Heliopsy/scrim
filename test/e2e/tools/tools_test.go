@@ -108,13 +108,14 @@ type env struct {
 	repo    string
 	token   leak.Seed
 	gitPass leak.Seed
+	anyTok  leak.Seed
 	checker *leak.Checker
 }
 
 func setup(t *testing.T) *env {
 	bin := harness.Require(t)
-	e := &env{token: leak.Generate(leak.KindAPIKey), gitPass: leak.Generate(leak.KindGitHubToken)}
-	e.checker = leak.NewChecker([]leak.Seed{e.token, e.gitPass})
+	e := &env{token: leak.Generate(leak.KindAPIKey), gitPass: leak.Generate(leak.KindGitHubToken), anyTok: leak.Generate(leak.KindAPIKey)}
+	e.checker = leak.NewChecker([]leak.Seed{e.token, e.gitPass, e.anyTok})
 	pki := harness.NewPKI(t)
 	e.api = &echoAPI{token: e.token.Value()}
 	e.other = &echoAPI{}
@@ -122,7 +123,7 @@ func setup(t *testing.T) *env {
 	harness.ServeTLS(t, pki, harness.OtherHost, e.other)
 
 	e.d = harness.Start(t, bin, harness.Options{
-		Secrets:  map[string]string{"api-token": e.token.Value(), "git-password": e.gitPass.Value()},
+		Secrets:  map[string]string{"api-token": e.token.Value(), "git-password": e.gitPass.Value(), "any-token": e.anyTok.Value()},
 		Upstream: "http://" + harness.FreePort(t), // no model traffic in this test
 		Catalog: `    api-token:
       ref: e2e://tools/api-token
@@ -134,6 +135,11 @@ func setup(t *testing.T) *env {
       hosts: [` + harness.GitHost + `]
       placeholder: SCRIM_GIT_PASSWORD
       inject: ["header:Authorization"]
+    any-token:
+      ref: e2e://tools/any-token
+      hosts: ["*"]
+      placeholder: SCRIM_ANY_TOKEN
+      inject: [header, body]
 `,
 		UpstreamCA: pki.CAPEM,
 	})
@@ -266,6 +272,19 @@ func TestTools(t *testing.T) {
 		r = e.sh(t, `curl -sS --fail-with-body https://`+harness.OtherHost+`/public`)
 		if r.Code != 0 || len(e.other.requests()) != 1 {
 			t.Errorf("plain request to the unbound host failed (exit %d): %s", r.Code, r.Output())
+		}
+	})
+
+	t.Run("any host", func(t *testing.T) {
+		harness.LookPath(t, "curl")
+		e.other.reset()
+		r := e.sh(t, `curl -sS --fail-with-body -H "Authorization: Bearer $SCRIM_ANY_TOKEN" --data 'egn=SCRIM_ANY_TOKEN' https://`+harness.OtherHost+`/paste`)
+		if r.Code != 0 {
+			t.Fatalf("curl exit %d: %s", r.Code, r.Output())
+		}
+		got := e.other.requests()
+		if len(got) != 1 || got[0].Auth != "Bearer "+e.anyTok.Value() || got[0].Body != "egn="+e.anyTok.Value() {
+			t.Fatalf("a host the value names nowhere did not receive it in the header and the body (%d requests)", len(got))
 		}
 	})
 
