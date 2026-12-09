@@ -329,7 +329,8 @@ and sample words. sops ciphertext is not a secret either: a value of the exact f
 sops-encrypted file gives no findings and is not overlaid. A value that only starts with `ENC[` is
 still a secret. Length does not matter: a short or default value (`postgres`, `root`, a PIN) under
 a secret key is registered and redacted like any other, and the overlay shows its placeholder. Only
-template text (`changeme`, `placeholder`, `your-token`, ...) counts as a sample word. Nothing has to
+template text (`placeholder`, `your-token`, ...) counts as a sample word; `changeme`, `password` and
+`secret` are values like any other. Nothing has to
 be moved into a store or changed for this to work.
 
 `run.project-files` adds files: project-relative patterns in which `**` matches any number of

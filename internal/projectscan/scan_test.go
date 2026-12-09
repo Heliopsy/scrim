@@ -196,7 +196,8 @@ func TestSecretValue(t *testing.T) {
 		{"API_TOKEN", "true", false},
 		{"API_TOKEN", "/run/secrets/token", false},
 		{"API_TOKEN", "${OTHER}", false},
-		{"API_TOKEN", "changeme", false},
+		{"API_TOKEN", "your-token", false},
+		{"API_TOKEN", "changeme", true},
 		{"TOKEN_URL", v, false},
 		{"PLAIN", v, false},
 	} {
@@ -226,7 +227,7 @@ func TestShortAndWeakValuesRegistered(t *testing.T) {
 	write(t, dir, ".env", "POSTGRES_PASSWORD=postgres\nDB_PASSWORD=root\nADMIN_PASSWORD=admin\nPIN_SECRET=1234\n"+
 		"TINY_TOKEN=ab7\nTWO_KEY=x9\nDATABASE_URL=postgres://app:pg@db.internal/app\n"+
 		"EMPTY_SECRET=\nREF_TOKEN={{scrim:bao://kv/a#b}}\nINTERP_SECRET=${OTHER}\nVAR_TOKEN=$OTHER\nBOOL_SECRET=true\n"+
-		"SAME_PASSWORD=xxxx\nPUNCT_SECRET=--\nSAMPLE_TOKEN=changeme\nTEMPLATE_KEY=your-token\n")
+		"SAME_PASSWORD=xxxx\nPUNCT_SECRET=--\nTEMPLATE_KEY=your-token\nWEAK_PASSWORD=changeme\nPLAIN_PASSWORD=password\nWORD_SECRET=secret\n")
 	r, err := Scan(dir, Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -236,18 +237,19 @@ func TestShortAndWeakValuesRegistered(t *testing.T) {
 	for k, want := range map[string]string{
 		"POSTGRES_PASSWORD": "postgres", "DB_PASSWORD": "root", "ADMIN_PASSWORD": "admin", "PIN_SECRET": "1234",
 		"TINY_TOKEN": "ab7", "TWO_KEY": "x9", "DATABASE_URL.password": "pg",
+		"WEAK_PASSWORD": "changeme", "PLAIN_PASSWORD": "password", "WORD_SECRET": "secret",
 	} {
 		if !slices.Equal(got[".env#"+k], []string{want}) {
 			t.Errorf("%s: found %d values, want its %d-byte value", k, len(got[".env#"+k]), len(want))
 		}
 	}
 	for _, k := range []string{"EMPTY_SECRET", "REF_TOKEN", "INTERP_SECRET", "VAR_TOKEN", "BOOL_SECRET", "SAME_PASSWORD",
-		"PUNCT_SECRET", "SAMPLE_TOKEN", "TEMPLATE_KEY"} {
+		"PUNCT_SECRET", "TEMPLATE_KEY"} {
 		if _, ok := got[".env#"+k]; ok {
 			t.Errorf("%s is not a secret value but was registered", k)
 		}
 	}
-	if n := len(r.Movable()); n != 7 {
-		t.Errorf("%d movable findings, want 7", n)
+	if n := len(r.Movable()); n != 10 {
+		t.Errorf("%d movable findings, want 10", n)
 	}
 }

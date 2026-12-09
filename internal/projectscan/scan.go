@@ -658,7 +658,7 @@ const (
 // with allKeys, is registered unless it is empty, a reference or
 // placeholder, a boolean, ciphertext, punctuation or one repeated
 // character; for a secret key also unless it is a sample word (template
-// text such as `changeme`) or a path. Its length does not matter: a short
+// text such as `your-token`) or a path. Its length does not matter: a short
 // or weak value (`postgres`, a PIN) is still the secret the file holds.
 func classify(v []byte, keySecret, allKeys bool) verdict {
 	if len(v) == 0 || !keySecret && !allKeys || reference(v) || boolean(v) || SopsCiphertext(v) {
@@ -859,8 +859,10 @@ func valueSpan(l []byte, i int) (start, end int, quote byte, ok bool) {
 // deliberately not listed: they are registered like any other.
 var sampleWords = func() [][]byte {
 	var out [][]byte
-	for _, w := range []string{"changeme", "change-me", "change_me", "password", "secret", "true", "false", "null",
-		"none", "undefined", "placeholder", "redacted", "your-token", "your_token", "your-key", "your_api_key"} {
+	// Template text and null words only. Weak real passwords (`password`, `secret`, `changeme`) are
+	// values like any other and are redacted.
+	for _, w := range []string{"true", "false", "null", "none", "undefined", "placeholder", "redacted",
+		"your-token", "your_token", "your-key", "your_api_key"} {
 		out = append(out, []byte(w))
 	}
 	return out

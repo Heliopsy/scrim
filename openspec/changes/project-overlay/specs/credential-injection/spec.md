@@ -225,8 +225,8 @@ punctuation.
 A value under a secret key in a project file SHALL be registered for redaction and shown in the
 overlay with its placeholder however short it is. The scan SHALL skip only what is not a secret
 value: empty values, references and placeholders, booleans, sops ciphertext, one repeated
-character, punctuation, paths and template text (`changeme`, `your-token`). Weak or default
-passwords SHALL NOT be skipped.
+character, punctuation, paths and template text (`placeholder`, `your-token`). Weak or default
+passwords, including `changeme`, `password` and `secret`, SHALL NOT be skipped.
 
 #### Scenario: Short password
 
