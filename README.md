@@ -149,6 +149,27 @@ explains the parts.
 
 Details per platform: [docs/run.md](docs/run.md) and [docs/install.md](docs/install.md#windows).
 
+## Using your secrets with an API
+
+A value from `.env` goes back in on its own toward the host scrim can tell it belongs to (the
+`ACME_API_URL` next to `ACME_API_KEY`, `api.github.com` for `GITHUB_TOKEN`). Everywhere else the
+request is refused until you say where it may go. One entry in `~/.config/scrim/config.yaml` covers
+every value in a project's `.env`:
+
+```yaml
+catalog:
+  entries:
+    my-project:
+      ref: project://.env              # every key in the project's .env
+      hosts: ["*.example.com", api.partner.test]   # or ["*"] for every host
+```
+
+Restart the session (`scrim run claude` again) to apply it. The value is put in wherever the
+placeholder stands: header, query string or body, so uploads and form posts work too. `["*"]` is
+convenient for values you would give any service anyway; the host list is what stops a prompt
+injection from sending your value to a stranger's server, so keep it short for anything that
+matters. [docs/catalog.md](docs/catalog.md) has every option.
+
 ## Good to know
 
 - Programs the agent starts get placeholders too. A tool that logs in itself, such as `psql` with

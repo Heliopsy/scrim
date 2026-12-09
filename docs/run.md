@@ -447,9 +447,9 @@ other host. A value's hosts come from, in this order:
 4. none: the value is injected nowhere, and a request carrying its placeholder is refused
    (`credential_unavailable` or `unbound_destination`).
 
-An inferred binding injects into headers (Basic authentication included), as a catalog entry
-without `inject` does. Add a catalog entry for a value that goes in a query string or a body, or to
-another host.
+An inferred binding injects anywhere in a request to its hosts (headers, Basic authentication,
+query string, body), as a catalog entry without `inject` does. Add a catalog entry for a value that
+goes to another host.
 
 Before the agent starts, `scrim run` prints each overlaid file and key with its hosts, never a
 value:
