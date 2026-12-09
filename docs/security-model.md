@@ -44,8 +44,8 @@ The model, the agent, the agent's tools and anything they fetch from the network
   least half the value is caught; within one request, pieces of at least the minimum length are
   joined.
 - Secrets that no configured store holds and the fallback detectors miss.
-- Fragments of values shorter than the minimum length (8 bytes by default). Those are matched only
-  whole.
+- Part of a short value. A value shorter than 8 bytes is always replaced whole, in any case and
+  encoding, but a piece of it (three digits of a six-digit PIN) is not caught.
 - Clients that pin certificates. Under TLS interception they fail to connect rather than leak.
 
 [limitations.md](limitations.md) lists every known limitation, including the ones in
