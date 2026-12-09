@@ -24,19 +24,43 @@ func prepare(b Binary, fallback bool) (*executable, error) {
 	if !fallback {
 		f, err := memfd(b.Image)
 		if err == nil {
-			return &executable{path: fdPath(f), keep: f, how: "memfd"}, nil
+			f, err = aboveChildFDs(f)
 		}
-		return nil, err
+		if err != nil {
+			return nil, err
+		}
+		return &executable{path: fdPath(f), keep: f, how: "memfd"}, nil
 	}
 	dir, err := fallbackDir()
 	if err != nil {
 		return nil, err
 	}
 	f, err := writeVerified(dir, b)
+	if err == nil {
+		f, err = aboveChildFDs(f)
+	}
 	if err != nil {
 		return nil, err
 	}
 	return &executable{path: fdPath(f), keep: f, how: "file"}, nil
+}
+
+// aboveChildFDs moves f above ChildFD. The child is executed through
+// /proc/self/fd/N, which is resolved after exec has placed the channel on
+// ChildFD; were N that number, the kernel would be asked to execute the
+// socket (EACCES). This happens when few descriptors are open, as in
+// `scrim doctor`.
+func aboveChildFDs(f *os.File) (*os.File, error) {
+	if f.Fd() > ChildFD {
+		return f, nil
+	}
+	fd, err := unix.FcntlInt(f.Fd(), unix.F_DUPFD_CLOEXEC, ChildFD+1)
+	name := f.Name()
+	_ = f.Close()
+	if err != nil {
+		return nil, fmt.Errorf("moving the data plane descriptor: %w", err)
+	}
+	return os.NewFile(uintptr(fd), name), nil
 }
 
 func fdPath(f *os.File) string { return "/proc/self/fd/" + strconv.Itoa(int(f.Fd())) }
