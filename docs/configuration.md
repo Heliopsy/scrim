@@ -549,6 +549,7 @@ is out of date.
 | [`network.upstream-proxy.password`](#networkupstream-proxypassword) | secret-ref | empty | hot |
 | [`network.upstream-proxy.url`](#networkupstream-proxyurl) | string | `""` | hot |
 | [`network.upstream-proxy.username`](#networkupstream-proxyusername) | string | `""` | hot |
+| [`notify.desktop.enabled`](#notifydesktopenabled) | string | `auto` | hot |
 | [`notify.ntfy.priority`](#notifyntfypriority) | int | `4` | hot |
 | [`notify.ntfy.token`](#notifyntfytoken) | secret-ref | empty | hot |
 | [`notify.ntfy.topic`](#notifyntfytopic) | string | `""` | hot |
@@ -2555,6 +2556,19 @@ User name sent to the upstream proxy (Basic Proxy-Authorization on every CONNECT
 | Reload | hot |
 
 ### notify
+
+#### `notify.desktop.enabled`
+
+Show each approval request as a desktop notification on the daemon's session bus: auto (when the daemon runs as a user other than root and a notification server is on its session bus), on (fail at startup without one) or off. Allow and Deny buttons are offered only for approvals of scrim run sessions whose network is closed, which cannot reach the bus to press them. See docs/approvals.md.
+
+| | |
+|---|---|
+| Type | string |
+| Default | `auto` |
+| Environment | `SCRIM_NOTIFY_DESKTOP_ENABLED` |
+| Flag | none |
+| Reload | hot |
+| Values | `auto`, `on`, `off` |
 
 #### `notify.ntfy.priority`
 

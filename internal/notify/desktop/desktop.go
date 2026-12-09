@@ -1,0 +1,322 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Package desktop is the notifier that shows approvals as freedesktop
+// notifications on the daemon's session bus (specs/policy-approvals "Desktop
+// notifications"). A notification carries "Allow once", "Deny" and, for an
+// egress approval, "Always" buttons; pressing one settles the approval as
+// operator desktop:<user>.
+//
+// Buttons are offered only for approvals of a `scrim run` session whose
+// network is closed (run.network scrim or proxy-only): those sessions cannot
+// reach the session bus, so they cannot press a button themselves. Every
+// other approval gets the text and the `scrim approve` commands only.
+// Button presses are accepted only from the bus name that owns
+// org.freedesktop.Notifications, never from another client of the bus.
+package desktop
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/godbus/dbus/v5"
+
+	"github.com/heliopsy/scrim/internal/config"
+	"github.com/heliopsy/scrim/internal/notify"
+)
+
+// Values of notify.desktop.enabled.
+const (
+	EnabledAuto = "auto"
+	EnabledOn   = "on"
+	EnabledOff  = "off"
+)
+
+// Enabled turns the desktop notifier on.
+var Enabled = config.Register(config.Spec[string]{
+	Key:     "notify.desktop.enabled",
+	Default: EnabledAuto,
+	Enum:    []string{EnabledAuto, EnabledOn, EnabledOff},
+	Description: "Show each approval request as a desktop notification on the daemon's session bus: auto (when the daemon " +
+		"runs as a user other than root and a notification server is on its session bus), on (fail at startup without " +
+		"one) or off. Allow and Deny buttons are offered only for approvals of scrim run sessions whose network is " +
+		"closed, which cannot reach the bus to press them. See docs/approvals.md.",
+})
+
+// D-Bus names of the freedesktop notification specification.
+const (
+	busName   = "org.freedesktop.Notifications"
+	busPath   = dbus.ObjectPath("/org/freedesktop/Notifications")
+	busIface  = "org.freedesktop.Notifications"
+	appName   = "scrim"
+	actionKey = "actions"
+)
+
+// Action keys of the buttons.
+const (
+	keyApprove = "approve"
+	keyAlways  = "always"
+	keyDeny    = "deny"
+)
+
+// Settle decides an approval: approve or deny, and for an egress approval
+// approve always.
+type Settle func(ctx context.Context, approvalID string, approve, always bool) error
+
+// Closed reports whether a session's network is closed, so that nothing in
+// it can reach the session bus.
+type Closed func(ctx context.Context, session string) bool
+
+// Options configure [New].
+type Options struct {
+	// Conn is the bus; nil connects to the session bus.
+	Conn *dbus.Conn
+	// Settle decides an approval when a button is pressed.
+	Settle Settle
+	Log    *slog.Logger
+}
+
+// Notifier shows approvals as desktop notifications.
+type Notifier struct {
+	conn    *dbus.Conn
+	own     bool
+	settle  Settle
+	log     *slog.Logger
+	actions bool
+	signals chan *dbus.Signal
+
+	mu      sync.Mutex
+	closed  Closed
+	pending map[uint32]string // notification id -> approval id
+	done    chan struct{}
+	stop    sync.Once
+}
+
+// ErrNoServer is returned by [New] when no notification server owns its
+// name on the bus.
+var ErrNoServer = errors.New("no desktop notification server on the session bus")
+
+// SessionBusReachable reports whether the daemon has a session bus to
+// connect to without starting one: DBUS_SESSION_BUS_ADDRESS is set or the
+// standard socket exists.
+func SessionBusReachable() bool {
+	if os.Getenv("DBUS_SESSION_BUS_ADDRESS") != "" {
+		return true
+	}
+	_, err := os.Stat("/run/user/" + strconv.Itoa(os.Getuid()) + "/bus")
+	return err == nil
+}
+
+// New connects to the bus, checks a notification server is there and starts
+// listening for its button presses. Close stops it.
+func New(o Options) (*Notifier, error) {
+	if o.Settle == nil {
+		return nil, errors.New("desktop notifier: no settle function")
+	}
+	if o.Log == nil {
+		o.Log = slog.New(slog.DiscardHandler)
+	}
+	n := &Notifier{conn: o.Conn, settle: o.Settle, log: o.Log, pending: map[uint32]string{}, done: make(chan struct{})}
+	if n.conn == nil {
+		c, err := dbus.ConnectSessionBus()
+		if err != nil {
+			return nil, fmt.Errorf("connecting to the session bus: %w", err)
+		}
+		n.conn, n.own = c, true
+	}
+	var has bool
+	if err := n.conn.BusObject().Call("org.freedesktop.DBus.NameHasOwner", 0, busName).Store(&has); err != nil || !has {
+		n.Close()
+		return nil, ErrNoServer
+	}
+	var caps []string
+	if err := n.conn.Object(busName, busPath).Call(busIface+".GetCapabilities", 0).Store(&caps); err != nil {
+		n.Close()
+		return nil, fmt.Errorf("reading the notification server's capabilities: %w", err)
+	}
+	for _, c := range caps {
+		if c == actionKey {
+			n.actions = true
+		}
+	}
+	if n.actions {
+		for _, member := range []string{"ActionInvoked", "NotificationClosed"} {
+			if err := n.conn.AddMatchSignal(dbus.WithMatchSender(busName), dbus.WithMatchObjectPath(busPath),
+				dbus.WithMatchInterface(busIface), dbus.WithMatchMember(member)); err != nil {
+				n.Close()
+				return nil, fmt.Errorf("listening for notification buttons: %w", err)
+			}
+		}
+		n.signals = make(chan *dbus.Signal, 16)
+		n.conn.Signal(n.signals)
+		go n.listen()
+	}
+	return n, nil
+}
+
+// SetSessions sets how the notifier learns whether a session's network is
+// closed. Until it is set, no notification gets buttons.
+func (n *Notifier) SetSessions(f Closed) {
+	n.mu.Lock()
+	n.closed = f
+	n.mu.Unlock()
+}
+
+// Actions reports whether the server shows buttons.
+func (n *Notifier) Actions() bool { return n.actions }
+
+// Name implements notify.Notifier.
+func (*Notifier) Name() string { return "desktop" }
+
+// buttons reports whether r may get buttons: its session's network is closed.
+func (n *Notifier) buttons(ctx context.Context, r notify.Request) bool {
+	n.mu.Lock()
+	closed := n.closed
+	n.mu.Unlock()
+	return n.actions && closed != nil && r.Agent.Session != "" && closed(ctx, r.Agent.Session)
+}
+
+// Notify implements notify.Notifier.
+func (n *Notifier) Notify(ctx context.Context, r notify.Request) error {
+	buttons := n.buttons(ctx, r)
+	var actions []string
+	if buttons {
+		actions = append(actions, keyApprove, "Allow once")
+		if r.Summary.Action.IsEgress() {
+			actions = append(actions, keyAlways, "Always")
+		}
+		actions = append(actions, keyDeny, "Deny")
+	}
+	timeout := int32(-1)
+	if !r.ExpiresAt.IsZero() {
+		ms := time.Until(r.ExpiresAt).Milliseconds()
+		timeout = int32(max(1, min(ms, int64(1<<31-1))))
+	}
+	hints := map[string]dbus.Variant{
+		"urgency":       dbus.MakeVariant(byte(2)),
+		"desktop-entry": dbus.MakeVariant(appName),
+	}
+	var id uint32
+	// Hold the lock across the call so a button pressed at once finds the
+	// mapping.
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	err := n.conn.Object(busName, busPath).CallWithContext(ctx, busIface+".Notify", 0,
+		appName, uint32(0), "dialog-password", "scrim approval: "+notify.Title(r), Body(r, buttons),
+		actions, hints, timeout).Store(&id)
+	if err != nil {
+		return fmt.Errorf("desktop notification: %w", err)
+	}
+	if buttons {
+		n.pending[id] = r.ApprovalID
+	}
+	return nil
+}
+
+// Body is the notification text: the approval's fields and, without
+// buttons, the commands that decide it. Notification servers read a small
+// markup subset, so the text is escaped.
+func Body(r notify.Request, buttons bool) string {
+	var b strings.Builder
+	b.WriteString(notify.Text(r))
+	if !buttons {
+		fmt.Fprintf(&b, "\n\nscrim approve %s", r.ApprovalID)
+		if r.Summary.Action.IsEgress() {
+			fmt.Fprintf(&b, "\nscrim approve --always %s", r.ApprovalID)
+		}
+		fmt.Fprintf(&b, "\nscrim deny %s", r.ApprovalID)
+	}
+	return escape(b.String())
+}
+
+func escape(s string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
+}
+
+// listen settles approvals on button presses from the notification server.
+func (n *Notifier) listen() {
+	for {
+		select {
+		case <-n.done:
+			return
+		case sig, ok := <-n.signals:
+			if !ok {
+				return
+			}
+			n.handle(sig)
+		}
+	}
+}
+
+func (n *Notifier) handle(sig *dbus.Signal) {
+	if sig == nil || sig.Path != busPath || len(sig.Body) < 2 {
+		return
+	}
+	id, ok := sig.Body[0].(uint32)
+	if !ok {
+		return
+	}
+	if !n.fromServer(sig.Sender) {
+		n.log.Warn("ignored a desktop notification signal from a bus client that is not the notification server", "sender", sig.Sender)
+		return
+	}
+	n.mu.Lock()
+	approvalID, found := n.pending[id]
+	delete(n.pending, id)
+	n.mu.Unlock()
+	if !found {
+		return
+	}
+	switch sig.Name {
+	case busIface + ".NotificationClosed":
+		return
+	case busIface + ".ActionInvoked":
+	default:
+		return
+	}
+	key, _ := sig.Body[1].(string)
+	var approve, always bool
+	switch key {
+	case keyApprove:
+		approve = true
+	case keyAlways:
+		approve, always = true, true
+	case keyDeny:
+	default:
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := n.settle(ctx, approvalID, approve, always); err != nil {
+		n.log.Warn("settling an approval from a desktop notification failed", "approval", approvalID, "err", err)
+	}
+}
+
+// fromServer reports whether sender is the unique name that owns the
+// notification server's name now.
+func (n *Notifier) fromServer(sender string) bool {
+	var owner string
+	if err := n.conn.BusObject().Call("org.freedesktop.DBus.GetNameOwner", 0, busName).Store(&owner); err != nil {
+		return false
+	}
+	return sender != "" && sender == owner
+}
+
+// Close stops listening and closes a bus connection New opened.
+func (n *Notifier) Close() {
+	n.stop.Do(func() {
+		close(n.done)
+		if n.signals != nil {
+			n.conn.RemoveSignal(n.signals)
+		}
+		if n.own && n.conn != nil {
+			_ = n.conn.Close()
+		}
+	})
+}

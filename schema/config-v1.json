@@ -1661,6 +1661,25 @@
     "notify": {
       "additionalProperties": false,
       "properties": {
+        "desktop": {
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "default": "auto",
+              "description": "Show each approval request as a desktop notification on the daemon's session bus: auto (when the daemon runs as a user other than root and a notification server is on its session bus), on (fail at startup without one) or off. Allow and Deny buttons are offered only for approvals of scrim run sessions whose network is closed, which cannot reach the bus to press them. See docs/approvals.md.",
+              "enum": [
+                "auto",
+                "on",
+                "off"
+              ],
+              "type": "string",
+              "x-scrim-env": "SCRIM_NOTIFY_DESKTOP_ENABLED",
+              "x-scrim-restart-required": false,
+              "x-scrim-weakening": false
+            }
+          },
+          "type": "object"
+        },
         "ntfy": {
           "additionalProperties": false,
           "properties": {

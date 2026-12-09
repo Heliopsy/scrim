@@ -329,6 +329,9 @@ func (a *App) Close() error {
 		for _, n := range a.PolicyParts.plugins {
 			errs = append(errs, n.Close())
 		}
+		if a.PolicyParts.Desktop != nil {
+			a.PolicyParts.Desktop.Close()
+		}
 	}
 	errs = append(errs, a.closeAuditSinks(), a.RateLimits.Close())
 	if a.State != nil {

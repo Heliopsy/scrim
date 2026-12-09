@@ -195,6 +195,22 @@ Any other channel can be added as a notifier plugin, a separate executable confi
 `notify.plugins.<name>`. It gets the same summary and decision links as the built-in notifiers and,
 like them, only delivers. See [plugins.md](plugins.md).
 
+### Desktop
+
+With `notify.desktop.enabled: auto` (the default) a daemon running as your own user shows each
+approval as a desktop notification, through the notification server on its session bus (GNOME,
+KDE Plasma, dunst, mako and most others). `on` makes a missing server an error at startup; `off`
+turns it off. A daemon running as root, or without a session bus, has none.
+
+The notification carries the same fields as the other notifiers, never a value. It gets buttons,
+"Allow once", "Deny" and, for an egress approval, "Always", only when the approval belongs to a
+`scrim run` session whose network is closed (`run.network: scrim` or `proxy-only`): the session bus
+is masked in such a session, so nothing in it can press a button. For any other approval, and on a
+notification server without buttons, the notification shows the `scrim approve` and `scrim deny`
+commands instead. A button press settles the approval as the operator `desktop:<user>`, through the
+same path as `scrim approve` (`--always` for "Always"); a press is accepted only from the bus name
+that owns `org.freedesktop.Notifications`, never from another program on the bus.
+
 ### Terminal
 
 With `notify.terminal.enabled` (default on) the control plane prints each approval to its terminal:

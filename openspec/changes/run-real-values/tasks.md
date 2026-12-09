@@ -20,7 +20,7 @@
 - [x] 4.1 daemon: watched values (`egress_watch`) for project and environment values the session sees in clear, length and letters-only rules
 - [x] 4.2 daemon: value fingerprints (HMAC with the placeholder key) for egress asks
 - [x] 4.3 approvals and grants: approve with `always` (admin API, `scrim approve --always`); grants without expiry for `egress` and `egress.raw`; `grants.max-ttl` not applied to them
-- [ ] 4.4 notify/desktop: freedesktop notifications with actions, `notify.desktop.enabled` (auto, on, off); tests against a fake notification server on a private bus
+- [x] 4.4 notify/desktop: freedesktop notifications with actions, `notify.desktop.enabled` (auto, on, off); tests against a fake notification server on a private bus
 - [x] 4.5 localapi: `GET /v1/sessions/self/approvals` (session root only, polled)
 - [ ] 4.6 localapi: `POST /v1/sessions/self/egress/name`, with the session DNS
 

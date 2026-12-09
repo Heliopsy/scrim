@@ -148,7 +148,7 @@ api: {socket: %[1]s/api.sock}
 admin: {url: "unix:%[1]s/admin.sock"}
 redaction: {placeholder-key-dir: %[1]s/keys}
 tool-proxy: {ca: {dir: %[1]s/ca}}
-notify: {terminal: {enabled: false}}
+notify: {terminal: {enabled: false}, desktop: {enabled: "off"}}
 dataplane:
   path: %[3]s
   push-debounce: 10ms

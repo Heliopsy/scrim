@@ -643,3 +643,25 @@ func TestSessionRootIsTheMinterOnly(t *testing.T) {
 		t.Error("a process that reused the root's PID counts as the root")
 	}
 }
+
+func TestMintNetworkClosed(t *testing.T) {
+	ctx := context.Background()
+	mgr, _ := newManager(t, machine())
+	who := peerID("dev", 1000, 200)
+	// A minter's own label of that name is not taken over.
+	who.Labels = map[string]string{LabelNetwork: NetworkClosed}
+	for _, closed := range []bool{false, true} {
+		m, err := mgr.Mint(ctx, who, MintRequest{NetworkClosed: closed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Token.Wipe()
+		got, err := mgr.Get(ctx, m.Session.ID)
+		if err != nil || got.NetworkClosed() != closed {
+			t.Errorf("closed %v: %+v, %v", closed, got.Labels, err)
+		}
+		if err := mgr.Revoke(ctx, m.Session.ID, RevokeEnded); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

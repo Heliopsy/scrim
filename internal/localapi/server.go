@@ -528,6 +528,9 @@ type MintInput struct {
 	// empty for the configured one, "none" for none, else a URL the daemon
 	// allows (proxy.chain.url or proxy.chain.allowed). Fixed at mint.
 	Chain string `json:"chain,omitempty"`
+	// NetworkClosed says the session runs in a network of its own that
+	// cannot reach the session bus (run.network scrim or proxy-only).
+	NetworkClosed bool `json:"network_closed,omitempty"`
 }
 
 // SessionInfo describes a session without its token.
@@ -561,7 +564,7 @@ func (s *Server) mint(w http.ResponseWriter, r *http.Request, id identity.Identi
 		return
 	}
 	m, err := s.Sessions.Mint(r.Context(), id, identity.MintRequest{Name: in.Name,
-		TTL: time.Duration(in.TTLSeconds) * time.Second, Scopes: in.Scopes, Chain: in.Chain})
+		TTL: time.Duration(in.TTLSeconds) * time.Second, Scopes: in.Scopes, Chain: in.Chain, NetworkClosed: in.NetworkClosed})
 	entry := agenttools.AuditEntry{Agent: id.Agent, Principal: id.Principal(), Source: string(id.Source),
 		UID: id.Peer.UID, PID: id.Peer.PID, Tool: "session_mint", Outcome: agenttools.OutcomeOK}
 	if err != nil {

@@ -552,6 +552,13 @@ func Start(ctx context.Context, o Options) (_ *Daemon, err error) {
 	})
 	d.runtime.SetSessionApprovals(sessionApprovals(pp.Approvals))
 	d.runtime.SetEgressName(d.egressName)
+	if pp.Desktop != nil {
+		// Buttons only for sessions that cannot reach the session bus.
+		pp.Desktop.SetSessions(func(ctx context.Context, id string) bool {
+			s, err := d.runtime.Sessions.Get(ctx, id)
+			return err == nil && s.Active(time.Now()) && s.NetworkClosed()
+		})
+	}
 	// Asks name their caller by transport; the gate verifies sessions and
 	// maps peers with the agent API's resolver. Set before anything runs.
 	pp.Gate.Callers = d.runtime.Resolver

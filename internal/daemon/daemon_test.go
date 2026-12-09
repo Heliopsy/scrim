@@ -115,6 +115,7 @@ approvals:
   timeout: 2s
 notify:
   terminal: {enabled: false}
+  desktop: {enabled: "off"}
 api:
   socket: ` + filepath.Join(sock, "api.sock") + `
 admin:
