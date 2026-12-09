@@ -1108,14 +1108,14 @@ impl Redactor {
             let hay = Hay::raw(input);
             return Ok(self.redact_pass_in(hay, out, on_hit, ms, widen, inner, pieces));
         }
-        let run = |low: &mut Vec<u8>| {
-            lower_into(input, low);
+        let run = |buf: &mut Vec<u8>| {
+            let low = lower_into(input, buf);
             let hay = Hay { raw: input, low };
             let st = self.redact_pass_in(hay, out, on_hit, ms, widen, inner, pieces);
-            // The copy holds the request's bytes: zero it, keeping its capacity.
-            low.fill(0);
-            std::hint::black_box(&low);
-            low.clear();
+            // The copy holds the request's bytes: zero it. The buffer keeps its length (all
+            // zero between passes), so the next pass writes each byte once.
+            buf[..input.len()].fill(0);
+            std::hint::black_box(&buf);
             st
         };
         Ok(LOWER.with(|cell| match cell.try_borrow_mut() {
@@ -2081,6 +2081,7 @@ mod tests {
     fn lowered(hay: &[u8]) -> Vec<u8> {
         let mut low = Vec::new();
         lower_into(hay, &mut low);
+        low.truncate(hay.len());
         low
     }
 

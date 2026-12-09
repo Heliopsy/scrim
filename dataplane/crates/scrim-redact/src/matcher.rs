@@ -303,10 +303,18 @@ impl<'a> Hay<'a> {
     }
 }
 
-/// Writes `src` ASCII-lowercased into `dst` (cleared first).
-pub(crate) fn lower_into(src: &[u8], dst: &mut Vec<u8>) {
-    dst.clear();
-    dst.extend(src.iter().map(u8::to_ascii_lowercase));
+/// Writes `src` ASCII-lowercased over the start of `dst`, growing it if it is shorter, and
+/// returns that part. `dst` keeps its length between calls, so a reused buffer is written once
+/// per byte (no copy then a second pass); the caller zeroes what it used.
+pub(crate) fn lower_into<'a>(src: &[u8], dst: &'a mut Vec<u8>) -> &'a [u8] {
+    if dst.len() < src.len() {
+        dst.resize(src.len(), 0);
+    }
+    let low = &mut dst[..src.len()];
+    for (d, s) in low.iter_mut().zip(src) {
+        *d = s.to_ascii_lowercase();
+    }
+    low
 }
 
 /// A matching engine over a [`PatternSet`]. Implementations must return the same matches:
@@ -587,7 +595,39 @@ fn load8(b: &[u8]) -> u64 {
 
 /// Orders byte strings by their bytes with bit 5 cleared.
 fn cmp_case(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
-    a.iter().map(|c| c & 0xDF).cmp(b.iter().map(|c| c & 0xDF))
+    // Eight bytes at a time, big-endian so the first differing byte decides.
+    let mut ca = a.chunks_exact(8);
+    let mut cb = b.chunks_exact(8);
+    for (x, y) in ca.by_ref().zip(cb.by_ref()) {
+        let x = u64::from_be_bytes([x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]]) & CASE;
+        let y = u64::from_be_bytes([y[0], y[1], y[2], y[3], y[4], y[5], y[6], y[7]]) & CASE;
+        if x != y {
+            return x.cmp(&y);
+        }
+    }
+    let i = a.len().min(b.len()) / 8 * 8;
+    a[i..]
+        .iter()
+        .map(|c| c & 0xDF)
+        .cmp(b[i..].iter().map(|c| c & 0xDF))
+}
+
+/// Whether `a` and `b` (of one length) are equal with bit 5 of every byte cleared: a cheap
+/// rejection before [`<[u8]>::eq_ignore_ascii_case`].
+fn eq_case(a: &[u8], b: &[u8]) -> bool {
+    let mut ca = a.chunks_exact(8);
+    let mut cb = b.chunks_exact(8);
+    for (x, y) in ca.by_ref().zip(cb.by_ref()) {
+        let x = u64::from_le_bytes([x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]]);
+        let y = u64::from_le_bytes([y[0], y[1], y[2], y[3], y[4], y[5], y[6], y[7]]);
+        if (x ^ y) & CASE != 0 {
+            return false;
+        }
+    }
+    ca.remainder()
+        .iter()
+        .zip(cb.remainder())
+        .all(|(x, y)| (x ^ y) & 0xDF == 0)
 }
 
 /// Whether `a` starts with `p`, bit 5 of every byte cleared.
@@ -707,6 +747,7 @@ impl HashWindowEngine {
             let p = self.sorted[c as usize];
             let pb = set.get(p);
             if text.len() >= pb.len()
+                && eq_case(&text[..pb.len()], pb)
                 && text[..pb.len()].eq_ignore_ascii_case(pb)
                 && set.accepts(p, &text[..pb.len()])
             {
@@ -944,13 +985,10 @@ mod tests {
     }
 
     fn all(e: &dyn Engine, s: &PatternSet, hay: &[u8]) -> Vec<(usize, usize, u32)> {
-        let mut low = Vec::new();
-        lower_into(hay, &mut low);
+        let mut buf = Vec::new();
+        let low = lower_into(hay, &mut buf);
         let h = if e.lowers() {
-            Hay {
-                raw: hay,
-                low: &low,
-            }
+            Hay { raw: hay, low }
         } else {
             Hay::raw(hay)
         };
