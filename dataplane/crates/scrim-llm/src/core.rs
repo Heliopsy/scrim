@@ -25,9 +25,9 @@ use scrim_redact as rc;
 use crate::codec::PlanCache;
 
 use crate::engine::{
-    BinaryPolicy, EngineError, Guard, GuardVerdict, PlaceholderMatch, Placeholders, RedactReport,
-    Redactor, RemotePolicy, Resolved, RestorePolicy, ScopedRedaction, SecretRef, SecretValue,
-    Snapshot, ValueClass,
+    BinaryPolicy, EngineError, Guard, GuardRefusal, GuardVerdict, PlaceholderMatch, Placeholders,
+    RedactReport, Redactor, RemotePolicy, Resolved, RestorePolicy, ScopedRedaction, SecretRef,
+    SecretValue, Snapshot, ValueClass,
 };
 
 struct Inner {
@@ -190,7 +190,20 @@ impl Guard for CoreGuard {
                     bytes: bytes.to_vec(),
                     refs: refs_of(inner, findings),
                 },
-                rc::Verdict::Withhold(_) => GuardVerdict::Refused { refs: Vec::new() },
+                rc::Verdict::Withhold(reason) => {
+                    let (findings, needed) = scratch.withheld();
+                    let why = match reason {
+                        rc::WithholdReason::TooManyInterventions => GuardRefusal::TooManyRepairs {
+                            needed,
+                            limit: inner.snap.guard().max_repairs(),
+                        },
+                        rc::WithholdReason::RepairIncomplete => GuardRefusal::StillPresent,
+                    };
+                    GuardVerdict::Refused {
+                        refs: refs_of(inner, findings),
+                        why,
+                    }
+                }
             };
             scratch.wipe();
             verdict

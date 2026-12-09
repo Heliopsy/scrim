@@ -9,7 +9,8 @@
 //! | `malformed_body`       | 422    | body cannot be parsed well enough to redact            |
 //! | `redactor_failed`      | 422    | the redactor returned an error                         |
 //! | `guard_failed`         | 422    | the guard returned an error                            |
-//! | `guard_refused`        | 422    | the guard found a value it could not repair            |
+//! | `guard_refused`        | 422    | the guard found a value it could not repair: the       |
+//! |                        |        | message says why, names the references and a next step |
 //! | `unscannable_content`  | 422    | binary part under `block`, or undecodable under `scan` |
 //! | `secret_in_binary`     | 422    | `scan` found a secret value inside a binary part       |
 //! | `remote_attachment`    | 422    | an attachment reference the remote policy refuses      |
@@ -32,12 +33,14 @@
 //! mistaken for a provider answer, and its body has the provider's error shape so agents
 //! display the message. Messages never contain request content or secret values.
 
+use std::fmt::Write as _;
+
 use bytes::Bytes;
 use http::{HeaderValue, Response, StatusCode};
 
 use crate::audit::RefusalReason;
 use crate::codec::Api;
-use crate::engine::SecretRef;
+use crate::engine::{GuardRefusal, SecretRef};
 
 /// Header naming the reason on every response scrim generates itself.
 pub const ERROR_HEADER: &str = "x-scrim-error";
@@ -51,7 +54,13 @@ pub struct Refusal {
     pub detail: String,
     /// Secret references involved (guard refusals). Names only.
     pub refs: Vec<SecretRef>,
+    /// Why the guard refused, for [`RefusalReason::GuardRefused`]. Counts only.
+    pub guard: Option<GuardRefusal>,
 }
+
+/// References named in a refusal message at most; the rest are counted. Audit entries and log
+/// lines carry them all.
+const MESSAGE_REFS: usize = 3;
 
 impl Refusal {
     /// A refusal with a detail message.
@@ -60,7 +69,32 @@ impl Refusal {
             reason,
             detail: detail.into(),
             refs: Vec::new(),
+            guard: None,
         }
+    }
+
+    /// A guard refusal: the guard found values it could not repair.
+    pub fn guard_refused(refs: Vec<SecretRef>, why: GuardRefusal) -> Self {
+        Self {
+            reason: RefusalReason::GuardRefused,
+            detail: String::new(),
+            refs,
+            guard: Some(why),
+        }
+    }
+
+    /// Why the guard refused, in plain words, when it did.
+    pub fn guard_reason(&self) -> Option<String> {
+        self.guard.map(GuardRefusal::describe)
+    }
+
+    /// Every reference involved, comma-separated (empty when none).
+    pub fn refs_joined(&self) -> String {
+        self.refs
+            .iter()
+            .map(SecretRef::as_str)
+            .collect::<Vec<_>>()
+            .join(",")
     }
 
     /// HTTP status for the reason.
@@ -147,6 +181,10 @@ impl Refusal {
             }
         };
         let mut m = what.to_string();
+        if let Some(why) = self.guard {
+            m.push_str(": ");
+            m.push_str(&why.describe());
+        }
         if !self.detail.is_empty() {
             m.push_str(" (");
             m.push_str(&self.detail);
@@ -154,14 +192,29 @@ impl Refusal {
         }
         if !self.refs.is_empty() {
             m.push_str("; references: ");
-            m.push_str(
-                &self
-                    .refs
-                    .iter()
-                    .map(SecretRef::as_str)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            );
+            let shown: Vec<&str> = self
+                .refs
+                .iter()
+                .take(MESSAGE_REFS)
+                .map(SecretRef::as_str)
+                .collect();
+            m.push_str(&shown.join(", "));
+            if self.refs.len() > MESSAGE_REFS {
+                let _ = write!(m, " and {} more", self.refs.len() - MESSAGE_REFS);
+            }
+        }
+        if let Some(why) = self.guard {
+            m.push_str("; next step: ");
+            m.push_str(match why {
+                GuardRefusal::TooManyRepairs { .. } => {
+                    "start a new conversation, or remove the text that repeats this value; \
+                     see docs/troubleshooting.md in the scrim repository"
+                }
+                GuardRefusal::StillPresent => {
+                    "remove the text that holds this value from the conversation; \
+                     see docs/troubleshooting.md in the scrim repository"
+                }
+            });
         }
         m
     }
@@ -246,11 +299,7 @@ mod tests {
 
     #[test]
     fn shapes_and_statuses() {
-        let r = Refusal {
-            reason: RefusalReason::GuardRefused,
-            detail: String::new(),
-            refs: vec![SecretRef::new("db/pw")],
-        };
+        let r = Refusal::guard_refused(vec![SecretRef::new("db/pw")], GuardRefusal::StillPresent);
         let a = r.to_response(Api::AnthropicMessages);
         assert_eq!(a.status(), 422);
         assert_eq!(a.headers()[ERROR_HEADER], "guard_refused");

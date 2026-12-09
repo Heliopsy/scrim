@@ -26,7 +26,9 @@
 use http::header::{HeaderMap, HeaderName, HeaderValue};
 
 use crate::audit::RefusalReason;
-use crate::engine::{GuardVerdict, PlaceholderMatch, RedactReport, SecretRef, Snapshot};
+use crate::engine::{
+    GuardRefusal, GuardVerdict, PlaceholderMatch, RedactReport, SecretRef, Snapshot,
+};
 use crate::error::Refusal;
 
 /// Request headers forwarded byte for byte, never redacted or guarded: the agent's own provider
@@ -116,7 +118,10 @@ pub fn prepare_with(
             }
         }
         if !target_clean(snap, method, &segs, query.is_some(), &pairs, creds)? {
-            return Err(guard_refused(Vec::new()));
+            return Err(Refusal::guard_refused(
+                Vec::new(),
+                GuardRefusal::StillPresent,
+            ));
         }
     }
     head.path = utf8(segs.join(&b'/'))?;
@@ -161,12 +166,17 @@ pub fn prepare_with(
                     head.repaired(refs);
                     *v = ascii_placeholders(snap, bytes);
                 }
-                GuardVerdict::Refused { refs } => return Err(guard_refused(refs)),
+                GuardVerdict::Refused { refs, why } => {
+                    return Err(Refusal::guard_refused(refs, why));
+                }
             }
         }
         // Still found: in a header name, or split across headers. Nothing to repair.
         if !headers_clean(snap, &values)? {
-            return Err(guard_refused(Vec::new()));
+            return Err(Refusal::guard_refused(
+                Vec::new(),
+                GuardRefusal::StillPresent,
+            ));
         }
     }
     for (name, v, _) in values {
@@ -226,14 +236,6 @@ fn guard(snap: &Snapshot, bytes: &[u8]) -> Result<GuardVerdict, Refusal> {
         .map_err(|e| Refusal::new(RefusalReason::GuardFailed, e.message().to_string()))
 }
 
-fn guard_refused(refs: Vec<SecretRef>) -> Refusal {
-    Refusal {
-        reason: RefusalReason::GuardRefused,
-        detail: String::new(),
-        refs,
-    }
-}
-
 fn utf8(b: Vec<u8>) -> Result<String, Refusal> {
     // Every byte outside printable ASCII is percent-encoded by `escape`.
     String::from_utf8(b).map_err(|_| {
@@ -280,7 +282,7 @@ fn guard_component(
             head.repaired(refs);
             *cur = escape(&bytes);
         }
-        GuardVerdict::Refused { refs } => return Err(guard_refused(refs)),
+        GuardVerdict::Refused { refs, why } => return Err(Refusal::guard_refused(refs, why)),
     }
     for &plus in readings(cur, syn) {
         let Some(d) = decode(cur, plus) else {
@@ -292,7 +294,7 @@ fn guard_component(
                 head.repaired(refs);
                 *cur = encode(&bytes);
             }
-            GuardVerdict::Refused { refs } => return Err(guard_refused(refs)),
+            GuardVerdict::Refused { refs, why } => return Err(Refusal::guard_refused(refs, why)),
         }
     }
     Ok(())

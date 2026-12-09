@@ -162,7 +162,44 @@ pub enum GuardVerdict {
     Refused {
         /// References involved.
         refs: Vec<SecretRef>,
+        /// Why the repair could not complete.
+        why: GuardRefusal,
     },
+}
+
+/// Why the guard refused a request. Counts only, never a value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuardRefusal {
+    /// A known value was still present after repair (or where nothing can be repaired, such as
+    /// a header name).
+    StillPresent,
+    /// More places needed repair than the guard repairs in one request.
+    TooManyRepairs {
+        /// Places that needed repair.
+        needed: usize,
+        /// The most the guard repairs in one request.
+        limit: usize,
+    },
+}
+
+impl GuardRefusal {
+    /// The reason in plain words, for error messages, logs and audit entries.
+    pub fn describe(self) -> String {
+        match self {
+            Self::StillPresent => "a value was still present after repair".to_owned(),
+            Self::TooManyRepairs { needed, limit } => {
+                format!("too many places needed repair ({needed}, limit {limit})")
+            }
+        }
+    }
+
+    /// Stable machine-readable code: `still_present` or `too_many_repairs`.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::StillPresent => "still_present",
+            Self::TooManyRepairs { .. } => "too_many_repairs",
+        }
+    }
 }
 
 /// Independent second check over the exact bytes that would leave (design D4). It must not share

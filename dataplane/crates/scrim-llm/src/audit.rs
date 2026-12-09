@@ -2,7 +2,7 @@
 
 //! Audit events the proxy emits. Metadata only: never a value, a header value or body content.
 
-use crate::engine::SecretRef;
+use crate::engine::{GuardRefusal, SecretRef};
 
 /// Why a request was refused. Stable identifiers, also used as the `code` in error bodies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -108,6 +108,8 @@ pub enum AuditEvent {
         reason: RefusalReason,
         /// Secret references involved, for guard refusals.
         refs: Vec<SecretRef>,
+        /// Why the guard refused, for guard refusals. Counts only.
+        guard: Option<GuardRefusal>,
     },
     /// A response finished; placeholder resolution counters.
     Restored {
