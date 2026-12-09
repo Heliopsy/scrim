@@ -15,7 +15,9 @@ scrim approve <approval-id> [flags]
 Flags:
 
 ```text
-      --json[=true|false]   print the result as JSON
-      --reason string       reason recorded in the audit log
-      --ttl duration        grant duration (default: the rule's grant ttl; capped at its maximum)
+      --always[=true|false]   for an egress approval: allow this value (or connection) toward this host from now
+                              on, without expiry
+      --json[=true|false]     print the result as JSON
+      --reason string         reason recorded in the audit log
+      --ttl duration          grant duration (default: the rule's grant ttl; capped at its maximum)
 ```

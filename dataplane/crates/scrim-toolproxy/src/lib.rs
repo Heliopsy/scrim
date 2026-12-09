@@ -59,6 +59,7 @@ mod codec;
 mod credential;
 mod decide;
 mod digest;
+mod egress;
 mod engine;
 mod error;
 mod host;
@@ -94,6 +95,7 @@ pub use decide::{
     KUBERNETES_USER, KubernetesToken, SessionVerifier, is_session_id, parse_kubernetes_token,
     parse_session_token,
 };
+pub use egress::{Egress, EgressRequest, WatchedValue};
 pub use engine::{RequestSigner, Snapshot, ToolProxyConfig};
 pub use error::{ErrorCode, Refusal};
 pub use host::{Destination, HostPattern, HostPatternError, Scheme};

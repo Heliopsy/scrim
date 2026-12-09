@@ -48,6 +48,7 @@ hyper-util = { version = "0.1.21", features = ["tokio"] }
 tower = { version = "0.5.3", features = ["util"] }
 scrim-llm = { path = "../scrim-llm", features = ["test-util", "intercept", "redact"] }
 scrim-upstream-proxy = { path = "../scrim-upstream-proxy", features = ["test-util"] }
+base64 = "0.23"
 bytes = "1"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "server", "http1"] }

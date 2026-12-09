@@ -5,6 +5,8 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	mrand "math/rand/v2"
 	"strings"
 	"testing"
 
@@ -265,6 +267,55 @@ proxy:
 			if g, ok := got[ref]; !ok || g != w {
 				t.Errorf("on=%v %s: restore sessions %q (present %v), want %q", on, ref, g, ok, w)
 			}
+		}
+	}
+}
+
+// TestProjectValuesEgressWatch checks which session values the tool proxy
+// watches on egress (specs/credential-injection "Which session values are
+// watched"): every value a session registers, from files or the
+// environment, but not short values or short words of letters, and never a
+// store value.
+func TestProjectValuesEgressWatch(t *testing.T) {
+	long, env, inStore := seed(t, "pw-"), seed(t, "tok-"), seed(t, "store-")
+	digits := fmt.Sprintf("%010d", mrand.Int64N(1e10))
+	store := &fakeValues{store: "bao", vals: []fakeValue{
+		{refresh.Source{Ref: stores.MustParseRef("bao://kv/app#key")}, secret.FromString(inStore)},
+	}}
+	cfg := buildConfig(t, "proxy:\n  listen: 127.0.0.1:9790\n")
+	p := newProjectValues(nil)
+	b := &SnapshotBuilder{Config: func() *config.Config { return cfg }, Values: []ValueSource{store, p}}
+	b.SetKeys(testRing(t))
+	if _, err := p.set(context.Background(), "sess-1", []localapi.NamedValue{
+		{Name: ".env#DB_PASSWORD", Value: secret.FromString(long)},
+		{Name: ".env#EGN", Value: secret.FromString(digits)},
+		{Name: ".env#DB_USER", Value: secret.FromString("postgres")},
+		{Name: ".env#SHORT", Value: secret.FromString("x1y2z3")},
+		{Name: ".env#LONGWORD", Value: secret.FromString("correcthorsebattery")},
+		{Name: "$env#GITHUB_TOKEN", Value: secret.FromString(env)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := b.Build(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, e := range s.GetValues() {
+		got[e.GetRef()] = e.GetEgressWatch()
+	}
+	want := map[string]bool{
+		"project://.env#DB_PASSWORD":  true,
+		"project://.env#EGN":          true,
+		"project://.env#DB_USER":      false,
+		"project://.env#SHORT":        false,
+		"project://.env#LONGWORD":     true,
+		"project://$env#GITHUB_TOKEN": true,
+		"bao://kv/app#key":            false,
+	}
+	for ref, w := range want {
+		if g, ok := got[ref]; !ok || g != w {
+			t.Errorf("%s: egress_watch %v (present %v), want %v", ref, g, ok, w)
 		}
 	}
 }

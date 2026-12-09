@@ -165,6 +165,8 @@ func (g *Gate) check(ctx context.Context, req policy.Request, o Options) Verdict
 		return g.checkForward(ctx, req, o)
 	case policy.ActionToolCall:
 		return g.checkToolCall(ctx, req, o)
+	case policy.ActionEgress:
+		return g.checkEgress(ctx, req, o)
 	}
 	if g.BreakGlass != nil && g.BreakGlass.Active() {
 		return Verdict{Status: Denied, Rule: "break-glass", Reason: breakglass.ErrActive.Error()}
@@ -262,6 +264,36 @@ func (g *Gate) checkToolCall(ctx context.Context, req policy.Request, o Options)
 		if glass {
 			return Verdict{Status: Denied, Rule: d.Rule, Reason: ReasonToolCallBreakGlass}
 		}
+		return g.ask(ctx, req, d, o)
+	default:
+		return Verdict{Status: Denied, Rule: d.Rule, Reason: d.Reason}
+	}
+}
+
+// ReasonEgressDefault is why an egress no rule decides is asked.
+const ReasonEgressDefault = "no rule allows this toward this host"
+
+// checkEgress decides a session value found toward a host its binding does
+// not name (specs/policy-approvals "Egress decisions"). Deny and allow rules apply;
+// where none matches the request is asked whatever the default effect, and
+// break-glass refuses without asking. An approval releases the held request
+// only; an "always" approval leaves a grant, which [Gate.ask] honours.
+func (g *Gate) checkEgress(ctx context.Context, req policy.Request, o Options) Verdict {
+	if g.BreakGlass != nil && g.BreakGlass.Active() {
+		return Verdict{Status: Denied, Rule: "break-glass", Reason: breakglass.ErrActive.Error()}
+	}
+	d, err := g.Engine.Decide(ctx, req)
+	if err != nil {
+		g.logErr("policy evaluation failed; denying", err)
+		return Verdict{Status: Denied, Rule: d.Rule, Reason: "policy evaluation failed"}
+	}
+	if d.Rule == policy.DefaultRule {
+		d.Effect, d.Reason, d.GrantTTL = policy.Ask, ReasonEgressDefault, 0
+	}
+	switch d.Effect {
+	case policy.Allow:
+		return Verdict{Status: Allowed, Rule: d.Rule, Reason: d.Reason}
+	case policy.Ask:
 		return g.ask(ctx, req, d, o)
 	default:
 		return Verdict{Status: Denied, Rule: d.Rule, Reason: d.Reason}

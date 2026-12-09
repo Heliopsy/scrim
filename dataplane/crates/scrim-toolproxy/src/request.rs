@@ -331,6 +331,64 @@ enum BodyPlan {
 }
 
 impl Engine {
+    /// Scans the request for watched values and decides each one its destination is not
+    /// allowed (credential-injection spec, "Session values toward other hosts are decided").
+    #[allow(clippy::too_many_arguments)]
+    async fn check_egress(
+        &self,
+        egress: &dyn crate::Egress,
+        dest: &Destination,
+        method: &Method,
+        path: &str,
+        raw_path: &str,
+        query: Option<&str>,
+        parts: &Parts,
+        body: Option<&[u8]>,
+    ) -> Result<(), Refusal> {
+        let scan_failed = |e: String| {
+            Refusal::new(
+                ErrorCode::RedactionFailed,
+                format!("the request could not be scanned for session values: {e}"),
+            )
+        };
+        let mut found = egress.scan(raw_path.as_bytes()).map_err(scan_failed)?;
+        if let Some(q) = query {
+            found.extend(egress.scan(q.as_bytes()).map_err(scan_failed)?);
+        }
+        for (name, value) in &parts.headers {
+            let bytes = value.as_bytes();
+            found.extend(egress.scan(bytes).map_err(scan_failed)?);
+            if name == header::AUTHORIZATION
+                && bytes.len() > 6
+                && bytes[..6].eq_ignore_ascii_case(b"basic ")
+                && let Ok(decoded) = STANDARD.decode(bytes[6..].trim_ascii())
+            {
+                found.extend(egress.scan(&decoded).map_err(scan_failed)?);
+            }
+        }
+        if let Some(b) = body {
+            found.extend(egress.scan(b).map_err(scan_failed)?);
+        }
+        for value in crate::egress::unallowed(found, dest) {
+            let req = crate::EgressRequest {
+                value,
+                destination: dest.clone(),
+                method: method.to_string(),
+                path: path.to_owned(),
+            };
+            if let InjectionDecision::Deny(why) = egress.decide(&req, &parts.extensions).await {
+                return Err(Refusal::new(
+                    ErrorCode::EgressDenied,
+                    format!(
+                        "the request carries the value of `{}`, which may not go to {dest}: {why}; nothing was sent",
+                        req.value.reference
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     #[allow(clippy::unused_self)]
     fn refuse(
         &self,
@@ -372,7 +430,15 @@ impl Engine {
             .then(|| (parts.uri.clone(), parts.headers.clone()));
         let method = parts.method.clone();
         let raw_path = parts.uri.path().to_owned();
-        let audit_path = normalise_path(&raw_path);
+        // The path as audit records, policy requests and refusal messages show it: withheld
+        // when it carries a value a session reads in clear.
+        let audit_path = match &self.egress {
+            Some(e) if e.scan(raw_path.as_bytes()).is_ok_and(|f| f.is_empty()) => {
+                normalise_path(&raw_path)
+            }
+            Some(_) => "<withheld: the path carries a session value>".to_owned(),
+            None => normalise_path(&raw_path),
+        };
         let mut used = BTreeSet::new();
         let refuse = |used: &BTreeSet<String>, r: Refusal| {
             self.refuse(shared, dest, &method, &audit_path, used, r)
@@ -502,8 +568,13 @@ impl Engine {
                         ),
                     ));
                 }
-                let stages = if identity {
-                    vec![Stage::Scan(ScanStage::new(inj.clone(), dest_bound))]
+                let egress = self.egress.clone().map(|e| (e, dest.clone()));
+                let stages = if identity || egress.is_some() {
+                    vec![Stage::Scan(ScanStage::new(
+                        identity.then(|| inj.clone()),
+                        dest_bound,
+                        egress,
+                    ))]
                 } else {
                     Vec::new()
                 };
@@ -634,6 +705,35 @@ impl Engine {
                 }
             },
         };
+
+        // Session values in clear (credential-injection spec, "Session values are watched on
+        // egress"): every location as the agent sent it, before anything is substituted. A
+        // streamed body is scanned by its stage.
+        if let Some(egress) = &self.egress {
+            let body: Option<std::borrow::Cow<'_, [u8]>> = match (&plan, &original_body) {
+                (BodyPlan::Rewrite { decoded, .. }, _) => Some(decoded.as_slice().into()),
+                (_, Some(b)) => match &codings {
+                    Ok(cs) if !cs.0.is_empty() => Some(
+                        decode_all(b, cs, shared.settings.max_decoded_body)
+                            .map_or_else(|_| b.as_ref().into(), Into::into),
+                    ),
+                    _ => Some(b.as_ref().into()),
+                },
+                _ => None,
+            };
+            self.check_egress(
+                egress.as_ref(),
+                dest,
+                &method,
+                &audit_path,
+                &raw_path,
+                query.as_deref(),
+                &parts,
+                body.as_deref(),
+            )
+            .await
+            .map_err(|r| refuse(&used, r))?;
+        }
 
         if aws_chunked && matches!(plan, BodyPlan::Rewrite { .. }) {
             return Err(refuse(
@@ -773,7 +873,7 @@ impl Engine {
                     Refusal::new(
                         ErrorCode::UnboundDestination,
                         format!(
-                            "credential `{}` is not bound to {dest} ({method} {path_for_binding})",
+                            "credential `{}` is not bound to {dest} ({method} {audit_path})",
                             c.name
                         ),
                     ),
@@ -826,7 +926,7 @@ impl Engine {
                     reference: c.reference.clone(),
                     destination: dest.clone(),
                     method: method.to_string(),
-                    path: path_for_binding.clone(),
+                    path: audit_path.clone(),
                 };
                 if let InjectionDecision::Deny(why) = policy.decide(&req, &parts.extensions).await {
                     return Err(refuse(

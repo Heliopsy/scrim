@@ -156,7 +156,7 @@ func writeErr(w http.ResponseWriter, err error) {
 		status, code = http.StatusForbidden, "deny_all"
 	case errors.Is(err, breakglass.ErrConfigured):
 		status, code = http.StatusConflict, "deny_all_configured"
-	case errors.Is(err, errBadRequest):
+	case errors.Is(err, errBadRequest), errors.Is(err, ErrAlwaysUnsupported):
 		status, code = http.StatusBadRequest, "bad_request"
 	case errors.Is(err, errUnauthenticated):
 		status, code = http.StatusUnauthorized, "unauthenticated"
@@ -259,6 +259,9 @@ type DecideBody struct {
 	// TTL is a Go duration; empty means the rule's default.
 	TTL    string `json:"ttl,omitempty"`
 	Reason string `json:"reason,omitempty"`
+	// Always, on approving an egress, also allows the value (or connection)
+	// toward the host from now on, without expiry.
+	Always bool `json:"always,omitempty"`
 }
 
 // ReasonBody is the body of revoke and deny-all calls.
@@ -373,7 +376,7 @@ func (h *admin) decide(approve bool) func(http.ResponseWriter, *http.Request, st
 				return
 			}
 		}
-		out, err := h.s.Decide(r.Context(), r.PathValue("id"), Decision{Approve: approve, By: op, Via: "api", TTL: ttl, Reason: body.Reason})
+		out, err := h.s.Decide(r.Context(), r.PathValue("id"), Decision{Approve: approve, By: op, Via: "api", TTL: ttl, Reason: body.Reason, Always: body.Always})
 		if err != nil {
 			writeErr(w, err)
 			return

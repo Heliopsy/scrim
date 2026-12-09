@@ -42,6 +42,7 @@ impl fmt::Debug for ValueEntry {
             .field("client_certificate", &self.client_certificate)
             .field("labels", &self.labels)
             .field("restore_sessions", &self.restore_sessions)
+            .field("egress_watch", &self.egress_watch)
             .finish()
     }
 }

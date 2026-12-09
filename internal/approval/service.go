@@ -108,6 +108,9 @@ var (
 	ErrSettled = errors.New("approval: already decided")
 	// ErrExpired: the approval timed out before the decision arrived.
 	ErrExpired = errors.New("approval: expired before a decision arrived")
+	// ErrAlwaysUnsupported: "always" was asked for an approval that is not
+	// an egress.
+	ErrAlwaysUnsupported = errors.New(`approval: "always" applies to egress approvals only`)
 )
 
 // GrantPolicy returns the grant limits and settings for the rule that asked.
@@ -352,6 +355,10 @@ type Decision struct {
 	// capped at the rule's maximum.
 	TTL    time.Duration
 	Reason string
+	// Always, for an egress approval, also leaves a grant for the value (or
+	// connection) and host that does not expire. Without it an egress
+	// approval releases the held request only.
+	Always bool
 }
 
 // Outcome is what a decision did.
@@ -390,6 +397,9 @@ func (s *Service) Decide(ctx context.Context, id string, d Decision) (Outcome, e
 			expired = true
 			return state.Change{}, ErrExpired
 		}
+		if d.Always && (!d.Approve || !a.Request.Action.IsEgress()) {
+			return state.Change{}, ErrAlwaysUnsupported
+		}
 		status, action := state.ApprovalDenied, ActionDenied
 		if d.Approve {
 			status, action = state.ApprovalApproved, ActionApproved
@@ -403,7 +413,28 @@ func (s *Service) Decide(ctx context.Context, id string, d Decision) (Outcome, e
 		a.Status, a.DecidedAt, a.DecidedBy = status, now, d.By
 		out.Approval = *a
 		attrs := map[string]string{"via": d.Via}
-		if d.Approve {
+		switch {
+		case d.Approve && a.Request.Action.IsEgress():
+			// Allow once releases the held request; always leaves a grant
+			// with no expiry on the value or connection and the host.
+			if !d.Always {
+				break
+			}
+			g, err := grant.Build(a.Request, policy.ScopeHost, 0, 0, a.Rule, a.ID, now)
+			if err != nil {
+				if errors.Is(err, grant.ErrNoIdentity) || errors.Is(err, grant.ErrNoRef) {
+					break
+				}
+				return state.Change{}, err
+			}
+			g.ExpiresAt = grant.NoExpiry
+			if err := storeGrant(ctx, tx, &g, d.By); err != nil {
+				return state.Change{}, err
+			}
+			out.Grant = &g
+			attrs["grant"] = g.ID
+			attrs["always"] = "true"
+		case d.Approve:
 			limits, gs := s.o.Grants(a.Rule)
 			requested := d.TTL
 			if requested == 0 {
@@ -414,17 +445,8 @@ func (s *Service) Decide(ctx context.Context, id string, d Decision) (Outcome, e
 			g, err := grant.Build(a.Request, gs.Scope, gs.Uses, ttl, a.Rule, a.ID, now)
 			switch {
 			case err == nil:
-				if err := tx.CreateGrant(ctx, &g); err != nil {
+				if err := storeGrant(ctx, tx, &g, d.By); err != nil {
 					return state.Change{}, err
-				}
-				gc := grant.Created(&g, d.By)
-				if err := tx.AppendAudit(ctx, &gc.Audit); err != nil {
-					return state.Change{}, err
-				}
-				for i := range gc.Events {
-					if err := tx.Emit(ctx, &gc.Events[i]); err != nil {
-						return state.Change{}, err
-					}
 				}
 				out.Grant = &g
 				attrs["grant"] = g.ID
@@ -454,6 +476,23 @@ func (s *Service) Decide(ctx context.Context, id string, d Decision) (Outcome, e
 	s.observe(&out.Approval, d.Via)
 	s.wake(id)
 	return out, nil
+}
+
+// storeGrant writes g in tx with its audit entry and events.
+func storeGrant(ctx context.Context, tx state.Tx, g *state.Grant, by string) error {
+	if err := tx.CreateGrant(ctx, g); err != nil {
+		return err
+	}
+	gc := grant.Created(g, by)
+	if err := tx.AppendAudit(ctx, &gc.Audit); err != nil {
+		return err
+	}
+	for i := range gc.Events {
+		if err := tx.Emit(ctx, &gc.Events[i]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // DecideToken settles approval id with a decision-link token. The token is

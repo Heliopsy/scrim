@@ -135,9 +135,35 @@ func (b *SnapshotBuilder) projectEntries(p *projectValues, cat *catalog.Catalog,
 		if restorable(pv, bd) {
 			e.RestoreSessions = []string{pv.session}
 		}
+		e.EgressWatch = watched(e.Value)
 		out = append(out, e)
 	})
 	return out
+}
+
+// Bounds of the values watched on egress (specs/credential-injection
+// "Which session values are watched"): shorter values, and words of ASCII
+// letters only shorter than egressWordLength, show up in ordinary traffic
+// and would ask on every request.
+const (
+	egressMinLength  = 8
+	egressWordLength = 12
+)
+
+// watched reports whether a session value is watched on egress.
+func watched(v []byte) bool {
+	if len(v) < egressMinLength {
+		return false
+	}
+	if len(v) >= egressWordLength {
+		return true
+	}
+	for _, c := range v {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') {
+			return true
+		}
+	}
+	return false
 }
 
 // restorable reports whether pv may be restored for its own session

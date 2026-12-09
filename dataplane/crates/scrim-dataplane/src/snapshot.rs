@@ -251,7 +251,7 @@ pub fn build(mut snap: v1::Snapshot, applied: u64, hooks: &Hooks) -> Result<Buil
     )?;
 
     let bound_hosts: Vec<Vec<String>> = snap.values.iter().map(|v| v.bound_hosts.clone()).collect();
-    let tool_proxy = tool_proxy_snapshot(&mut snap, &keyring, &core, &decisions)?;
+    let tool_proxy = tool_proxy_snapshot(&mut snap, &keyring, &core, &decisions, &slugs, &config)?;
 
     // The LLM proxy's engine.
     let engine = llm_engine(&core, &snap.values);
@@ -418,9 +418,11 @@ fn check_entries(snap: &v1::Snapshot) -> Result<(), Rejected> {
 /// bindings for status.
 fn tool_proxy_snapshot(
     snap: &mut v1::Snapshot,
-    keyring: &rc::Keyring,
+    keyring: &Arc<rc::Keyring>,
     core: &Arc<rc::Snapshot>,
     decisions: &Arc<Decisions>,
+    slugs: &[rc::RefSlug],
+    config: &rc::Config,
 ) -> Result<scrim_toolproxy::Snapshot, Rejected> {
     if decisions.break_glass() {
         for v in &mut snap.values {
@@ -458,6 +460,10 @@ fn tool_proxy_snapshot(
     handle.store(Arc::clone(core));
     tool_proxy.redactor = Some(Arc::new(scrim_toolproxy::CoreRedactor::new(handle)));
     tool_proxy.injection = Some(decisions.injection_policy());
+    tool_proxy.egress =
+        crate::egress::Watched::build(&snap.values, slugs, keyring, config, decisions)
+            .map_err(invalid)?
+            .map(|w| Arc::new(w) as Arc<dyn scrim_toolproxy::Egress>);
     Ok(tool_proxy)
 }
 
@@ -826,6 +832,38 @@ mod tests {
             Ok(b) => b,
             Err(e) => panic!("rejected: {e}"),
         }
+    }
+
+    #[test]
+    fn watched_values_get_an_egress_scanner() {
+        use base64::Engine as _;
+        assert!(ok(snap(1)).tool_proxy.egress.is_none(), "nothing watched");
+        let mut s = snap(1);
+        let mut project = entry(b"pg-project-value-31c9e7");
+        project.r#ref = "project://app/.env#PGPASSWORD".into();
+        project.slug = "pgpassword".into();
+        project.bound_hosts.clear();
+        project.egress_watch = true;
+        s.values.push(project);
+        let b = ok(s);
+        let egress = b.tool_proxy.egress.as_ref().unwrap();
+        let found = |bytes: &[u8]| {
+            egress
+                .scan(bytes)
+                .unwrap()
+                .iter()
+                .map(|v| v.reference.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            found(b"x=pg-project-value-31c9e7&y=1"),
+            ["project://app/.env#PGPASSWORD"]
+        );
+        let b64 = base64::engine::general_purpose::STANDARD.encode("pg-project-value-31c9e7");
+        assert_eq!(found(format!("{{\"v\":\"{b64}\"}}").as_bytes()).len(), 1);
+        // A value not watched is not reported, however it is encoded.
+        assert_eq!(found(VALUE), Vec::<String>::new());
+        assert!(egress.hold() >= 6 * "pg-project-value-31c9e7".len());
     }
 
     #[test]

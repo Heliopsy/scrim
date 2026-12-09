@@ -38,7 +38,11 @@ func (n *Notifier) Notify(_ context.Context, r notify.Request) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	left := time.Until(r.ExpiresAt).Round(time.Second)
-	_, err := fmt.Fprintf(n.W, "scrim: approval %s pending (%s, rule %s, expires in %s)\n  scrim approve %s\n  scrim deny %s\n",
-		r.ApprovalID, notify.Title(r), r.Rule, left, r.ApprovalID, r.ApprovalID)
+	always := ""
+	if r.Summary.Action.IsEgress() {
+		always = fmt.Sprintf("  scrim approve --always %s\n", r.ApprovalID)
+	}
+	_, err := fmt.Fprintf(n.W, "scrim: approval %s pending (%s, rule %s, expires in %s)\n  scrim approve %s\n%s  scrim deny %s\n",
+		r.ApprovalID, notify.Title(r), r.Rule, left, r.ApprovalID, always, r.ApprovalID)
 	return err
 }

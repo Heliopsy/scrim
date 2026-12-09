@@ -38,6 +38,7 @@ pub mod asks;
 pub mod audit;
 pub mod captures;
 pub mod certchecks;
+mod egress;
 pub mod engine;
 pub mod events;
 pub mod harden;
