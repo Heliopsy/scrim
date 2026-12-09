@@ -72,7 +72,7 @@ repo="${SCRIM_IMAGE%:*}"
 tag="${SCRIM_IMAGE##*:}"
 registry="${repo%%/*}"
 repository="${repo#*/}"
-image_args=(--set "image.registry=$registry" --set "image.repository=$repository" --set "image.tag=$tag"
+image_args=(--set "image.registry=$registry" --set "image.repository=$repository" --set-string "image.tag=$tag"
   --set image.pullPolicy=Never)
 
 if [[ "${SKIP_INSTALL:-}" != 1 ]]; then
