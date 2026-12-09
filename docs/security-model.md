@@ -17,6 +17,9 @@ in [limitations.md](limitations.md).
   never reach the provider ([run.md](run.md#secrets-in-project-files)).
 - A restored display value is escaped for the language it lands in, and not restored at all where
   its output would become code.
+- A value a `scrim run` session reads in clear leaves through scrim's forward proxy only toward a
+  host it is bound to, a host a rule allows, or a host a person approved; anything else is refused
+  with `egress_denied` ([run.md](run.md#real-values-and-egress)).
 - Agents can create and update secrets but never read them back.
 - No state backend stores a secret value or a mapping from placeholder to value.
 
@@ -35,6 +38,9 @@ The model, the agent, the agent's tools and anything they fetch from the network
 
 - The agent's local transcript, memory and history files. scrim protects the wire, not the agent's
   disk.
+- Values programs in a `scrim run` session read in clear (the default), sent by a path that does
+  not go through scrim's forward proxy, or by a process started outside the session. See
+  [limitations.md](limitations.md#real-values-in-the-session).
 - Text rendered into image pixels (no OCR). Attachments referenced by URL are fetched and scanned,
   but without the agent's credentials, so a URL that needs them fails.
 - Transforms the guard does not read: spelling in other languages, look-alikes outside Unicode's

@@ -56,6 +56,7 @@ With no rules file and `policy.default: deny`, scrim does this:
 | restore of a placeholder into a tool call (`restore`) | whatever the tool policy allows | rules can only take a restore away; the default is not consulted |
 | credential injection (`inject`) | injected for an identified agent, toward a host the credential is bound to | the built-in rule `builtin.inject-bound` |
 | signing with your own ssh keys in a `scrim run` session (`ssh.sign`, `ssh.source == "user"`) | allowed, for any host | the built-in rule `builtin.user-ssh-keys` ([ssh-agent.md](ssh-agent.md#your-own-keys)) |
+| a value a `scrim run` session registered, toward a host it is not bound to (`egress`) | asked | with no rule an egress always asks, whatever `policy.default` says ([approvals.md](approvals.md#egress-approvals)) |
 | everything else (store writes, generation, grants, agent tools) | denied | `policy.default` |
 | an agent's own tool call, from scrim's tool-call hook (`tool.call`) | runs, under the agent's own permissions | only tool rules decide tool calls, and neither the default nor any other rule does ([Tool rules](#tool-rules)) |
 
@@ -105,7 +106,7 @@ makes it an ask rule; `off` removes it. Catalog `ssh_key` entries are not covere
 
 | Variable | Type | Fields |
 | --- | --- | --- |
-| `op` | string | `llm.forward`, `inject`, `restore`, `store.read`, `store.write`, `secret.gen`, `grant`, `exec`, `mcp.tool`, `secret.ask`, `ssh.sign`, `database.auth`, `tool.call` |
+| `op` | string | `llm.forward`, `inject`, `restore`, `store.read`, `store.write`, `secret.gen`, `grant`, `exec`, `mcp.tool`, `secret.ask`, `ssh.sign`, `database.auth`, `tool.call`, `egress` |
 | `agent` | object | `id`, `kind` (`peer`, `session`, `k8s`, `mtls`, empty when unknown), `known` (bool), `session`, `labels` (map) |
 | `secret` | object | `ref`, `name` (catalog name), `store`, `class`, `labels` (map, see [Labels from stores](#labels-from-stores)) |
 | `provider` | string | `anthropic`, `openai`, `gemini`, ... |

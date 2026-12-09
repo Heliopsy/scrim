@@ -145,7 +145,9 @@ explains the parts.
 | | Linux | macOS | Windows |
 | --- | --- | --- | --- |
 | Secrets removed from everything sent to the model | yes | yes | yes |
-| Agent reads `.env` files with placeholders in them | yes | no: the files are hidden from the agent | no: it reads the real file, values are still redacted |
+| Programs read the real `.env` and environment, the model never sees the values | yes | yes | yes |
+| A value sent through scrim's proxy to a host it is not bound to is asked about | yes | yes | yes |
+| Stricter mode: `.env` files shown with placeholders (`run.project-overlay: true`) | yes | no: the files are hidden from the agent | no: it reads the real file |
 | Credential files (`~/.ssh`, cloud CLI keys) hidden from the agent | yes | yes | no |
 
 Details per platform: [docs/run.md](docs/run.md) and [docs/install.md](docs/install.md#windows).
@@ -173,10 +175,12 @@ matters. [docs/catalog.md](docs/catalog.md) has every option.
 
 ## Good to know
 
-- Programs the agent starts get placeholders too. A tool that logs in itself, such as `psql` with
-  the password from `.env`, fails inside the session. Give the agent the database through scrim's
-  [database proxy](docs/databases.md), have scrim run the command with the
-  [exec broker](docs/exec-broker.md), or run it yourself in your own terminal.
+- Programs the agent starts read the real `.env` and environment, so `psql` with the password from
+  `.env` works. The model never sees the values, and when a program sends one through scrim's proxy
+  to a host it is not bound to, scrim asks first: `scrim run` prints the approval with `scrim
+  approve`, `scrim approve --always` and `scrim deny` ([docs/run.md](docs/run.md#real-values-and-egress)).
+  Traffic that bypasses the proxy is not checked yet; `run.project-overlay: true` keeps the values
+  out of the session instead.
 - scrim protects what is sent to the model, not the agent's local transcript and history files.
 - Secrets that are in neither your project files, your environment nor a configured store are
   caught only if a [detector](docs/configuration.md#fallback-detectors) recognises their format.

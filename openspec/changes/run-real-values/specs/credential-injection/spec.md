@@ -4,7 +4,7 @@
 
 Values found in project files SHALL be in force in the data plane before the agent's first request,
 SHALL be redacted from every provider request whatever their length, and SHALL leave the redaction
-set when the session ends. A value the session sees in clear SHALL be watched on egress; a value
+set when the session ends. Every value a session registers SHALL be watched on egress, and a value
 the session sees as a placeholder SHALL be injected only toward the hosts its binding names. If the
 values cannot be registered, `scrim run` SHALL NOT start the agent.
 
@@ -58,8 +58,7 @@ injected toward their bound hosts.
 
 With `run.project-overlay` on, `scrim run` SHALL show project files with placeholders, read-only,
 as the `project-overlay` change specifies, and with `run.environment-placeholders` on it SHALL give
-inherited secret-looking variables placeholders. A value the session sees only as a placeholder
-SHALL NOT be watched on egress.
+inherited secret-looking variables placeholders.
 
 #### Scenario: Overlay turned on
 
@@ -93,19 +92,18 @@ refused.
 
 ### Requirement: Which session values are watched
 
-A value SHALL be watched on egress when a program of a session can read it in clear, its length is
-at least `run.egress-min-length` (default 8), and it is not made of ASCII letters only and shorter
-than 12 bytes.
+A value SHALL be watched on egress when a `scrim run` session registered it (a project value or an
+inherited environment value), its length is at least 8 bytes, and it is not made of ASCII letters only and shorter than 12 bytes.
 
 #### Scenario: Personal number
 
 - **WHEN** `.env` holds a 10-digit personal number under `EGN`
 - **THEN** it is watched
 
-#### Scenario: Placeholder view
+#### Scenario: Catalog credential
 
-- **WHEN** `run.project-overlay` is on
-- **THEN** the project values the session sees as placeholders are not watched
+- **WHEN** a store credential is bound in the catalog and the session holds its placeholder only
+- **THEN** it is not watched; the injection rules bind it
 
 ### Requirement: Session values toward allowed hosts
 

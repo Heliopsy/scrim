@@ -40,16 +40,19 @@ protocol needs its own proxy, and values used in process (signing keys) still co
 
 ### D2. Which values are watched
 
-A value is watched on egress (`ValueEntry.egress_watch`) when a program in the session can read it
-in clear: a project value while `run.project-overlay` is off, an environment value while
-`run.environment-placeholders` is off. Store and catalog credentials are not watched: the session
+A value is watched on egress (`ValueEntry.egress_watch`) when a session registered it: a project
+value or an inherited environment value, whether the session reads it in clear or, in the stricter
+mode, as a placeholder. Watching a value the session holds only as a placeholder costs a scan and
+nothing else, since its traffic cannot carry the value, and it keeps one rule for every mode and for
+a mode the overlay could not apply in. Store and catalog credentials are not watched: the session
 holds only their placeholders, and the injection rules already bind them.
 
 Values shorter than 8 bytes, and values of only ASCII letters shorter than 12 bytes (`postgres`,
 `changeme`, `password`), are not watched: they appear in ordinary traffic (a package named
 `postgres`, a search for it) and would ask on every request, which trains the user to approve.
-They are still redacted from provider traffic. `run.egress-min-length` (default 8, at least 4)
-moves the first bound; the letters-only rule is fixed. A 10-digit personal number is watched.
+They are still redacted from provider traffic. Both bounds are fixed: a setting would only move
+the trade-off between missed short values and prompts nobody reads. A 10-digit personal number is
+watched.
 
 ### D3. How a request is scanned
 
@@ -89,13 +92,16 @@ A refusal is `403` with code `egress_denied`, naming the reference and the host,
 
 `scrim approve <id>` on an `egress` approval releases the one request (grant scope `once`).
 `scrim approve <id> --always` creates a grant with scope `host`, no expiry and no use limit, for
-the caller's agent identity, on the reference `value:<fingerprint>` and the request's host. The
+the caller's agent identity, on the reference `value://<fingerprint>` and the request's host. The
 fingerprint is `HMAC-SHA256(placeholder key, "scrim egress v1\0" || value)`, cut to 128 bits and
 written in hex: deterministic like placeholders, so every session and replica finds the same grant,
 and nothing about the value can be read from it. `grants.max-ttl` does not apply to these grants,
 since they are a stored binding chosen by the operator, not a lease; `scrim grants revoke` ends
 them. The same value in another checkout, or after the file moved, is covered; a rotated value asks
-again.
+again, and so does every value after the placeholder key rotates. The data plane computes the
+fingerprint, since it holds the value and the key, and sends it with the ask as
+`PolicyRequest.grant_ref`; rules still see the value's own reference as `secret.ref`. An "always"
+grant is stored with the expiry 9999-12-31, so every reader of grants keeps working unchanged.
 
 Alternatives: write the host into the catalog (rejected: a config edit, read-only in the session,
 needs a reload); key the grant by reference (rejected: `project://.env#KEY` names a place in some
@@ -113,9 +119,11 @@ prompt outside the session:
   the daemon runs as a user other than root with a reachable session bus, which is the case for
   `scrim install --user` and for the daemon `scrim run` starts. An action settles the approval
   through the approval service as operator `desktop:<user>`; a notification server without actions
-  gets the text and the `scrim approve` command.
+  gets the text and the `scrim approve` command. It ships with the `scrim` network and not
+  before: while the session's bus is reachable, a notification server that exposes its actions on
+  the bus (dunst's `dunstctl action`, for one) would let the agent approve its own egress.
 - `scrim run` asks the local API for its session's pending approvals (`GET
-  /v1/sessions/self/approvals`, answered to the session's root process only, long-polled) and
+  /v1/sessions/self/approvals`, answered to the session's root process only, polled every second) and
   prints each one on its terminal with the commands to approve, approve always or deny it from
   another terminal.
 - Nothing answers within `approvals.timeout`: the request is denied.
@@ -168,9 +176,10 @@ user-space TCP stack in `scrim run` (a large dependency for what nftables does i
 
 A raw connection (D7) goes to its address directly when the address is loopback, private (RFC 1918,
 `100.64.0.0/10`, link-local, `fc00::/7`, `fe80::/10`) or the name hint resolves there. Toward a
-public address the operation `egress.raw` decides, with `dest.host` the name hint or the address,
-`dest.port` the port and no secret: rules allow or deny; with no rule scrim asks, and an "always"
-answer leaves a grant on `connection:<host>:<port>` that does not expire.
+public address the operation `egress.raw` decides, with `dest.host` the name hint or the address
+and `secret.ref` `connection://<host>:<port>` (rules see the port there, so the rule language gains
+no field): rules allow or deny; with no rule scrim asks, and an "always" answer leaves a grant on
+that reference that does not expire.
 
 Why ask rather than deny: a deny default breaks ssh and git over ssh to every forge, SMTP, managed
 databases and message brokers, with no way to fix it but turning the network off; scrim cannot read

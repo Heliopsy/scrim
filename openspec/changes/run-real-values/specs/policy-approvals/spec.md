@@ -4,7 +4,7 @@
 
 The system SHALL decide a watched value toward a host its binding does not name as the operation
 `egress` (`secret.*`, `dest.*`, caller), and an unreadable connection to a public address as
-`egress.raw` (`dest.host`, `dest.port`, caller). A deny rule SHALL refuse, an allow rule SHALL let
+`egress.raw` (`dest.host`, `secret.ref` `connection://<host>:<port>`, caller). A deny rule SHALL refuse, an allow rule SHALL let
 it through, and with no matching rule the system SHALL ask, whatever `policy.default` says.
 Break-glass deny-all SHALL refuse both without asking.
 
@@ -27,8 +27,8 @@ Break-glass deny-all SHALL refuse both without asking.
 
 Approving an `egress` or `egress.raw` approval SHALL release the held operation only. Approving it
 with "always" SHALL also create a grant for the caller's agent identity with scope `host` and no
-expiry or use limit, on `value:<fingerprint>` (an HMAC of the value with the placeholder key) and
-the host for `egress`, and on `connection:<host>:<port>` for `egress.raw`. `grants.max-ttl` SHALL
+expiry or use limit, on `value://<fingerprint>` (an HMAC of the value with the placeholder key) and
+the host for `egress`, and on `connection://<host>:<port>` for `egress.raw`. `grants.max-ttl` SHALL
 NOT shorten it, and no grant SHALL contain a value.
 
 #### Scenario: Once
@@ -39,7 +39,7 @@ NOT shorten it, and no grant SHALL contain a value.
 #### Scenario: Always across sessions
 
 - **WHEN** an `egress` approval for a value toward `paste.example` is approved with "always"
-- **THEN** `scrim grants list` shows a grant on `value:<fingerprint>` toward `paste.example` with no
+- **THEN** `scrim grants list` shows a grant on `value://<fingerprint>` toward `paste.example` with no
   expiry
 - **AND** a later session of the same agent identity sends the same value there without asking,
   until the grant is revoked
