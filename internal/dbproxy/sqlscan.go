@@ -11,8 +11,10 @@ import (
 	"github.com/heliopsy/scrim/internal/placeholder"
 )
 
-// placeholderPattern finds scrim placeholders: `⟦scrim:<slug>:<vv><tag>⟧`.
-var placeholderPattern = regexp.MustCompile(`⟦scrim:[a-z0-9-]{1,48}:[0-9a-f]{18}⟧`)
+// placeholderPattern finds scrim placeholders: `⟦scrim:<slug>:<vv><tag>⟧`,
+// with the case suffix of a placeholder that replaced another case of a value
+// (`.u`, `.l` or `.<hex>`, see placeholder.SplitCase).
+var placeholderPattern = regexp.MustCompile(`⟦scrim:[a-z0-9-]{1,48}:[0-9a-f]{18}(?:\.(?:u|l|[0-9a-f]{0,15}[1-9a-f]))?⟧`)
 
 // readVerbs are the statements the tool runs, by first keyword.
 var readVerbs = map[Kind][]string{

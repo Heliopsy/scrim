@@ -116,8 +116,8 @@ Both proxies' audit events reach the Events stream as metadata only: one redacti
 forwarded LLM request (with its count), guard repairs, detector hits, restores, injections and
 every refusal with its code. Tool-proxy captures go over the Captures stream. Status reports
 readiness (bundle in force, tool proxy ready, every listener bound), each listener with its kind,
-the snapshot version, value count, the redaction engine and pattern count, short values, values
-below the floor (not protected) and the decision engine.
+the snapshot version, value count, the redaction engine and pattern count, short values, empty
+values (not protected) and the decision engine.
 
 ## Environment
 

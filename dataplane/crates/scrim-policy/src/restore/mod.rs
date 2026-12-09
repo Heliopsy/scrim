@@ -140,8 +140,8 @@ pub struct ResolvedValue<'a> {
     pub reference: &'a str,
     /// Class.
     pub class: ValueClass,
-    /// The value. Never logged or kept.
-    pub value: &'a [u8],
+    /// The value, in the case its placeholder names. Never logged or kept.
+    pub value: scrim_redact::ValueBytes<'a>,
 }
 
 impl std::fmt::Debug for ResolvedValue<'_> {
@@ -190,7 +190,7 @@ impl ValueSource for RedactValues<'_> {
         Some(ResolvedValue {
             reference: &info.reference,
             class,
-            value: r.expose(),
+            value: r.into_bytes(),
         })
     }
 }
@@ -473,7 +473,7 @@ impl RestoreEngine {
                             Some(r) => Err((Some(reference), r)),
                             None => match &o.verdict {
                                 args::Verdict::Keep(r) => Err((Some(reference), r.clone())),
-                                args::Verdict::Raw => std::str::from_utf8(rv.value)
+                                args::Verdict::Raw => std::str::from_utf8(&rv.value)
                                     .map(|v| (reference.clone(), v.to_owned()))
                                     .map_err(|_| {
                                         (
@@ -481,7 +481,7 @@ impl RestoreEngine {
                                             KeepReason::Context(Refusal::NotText),
                                         )
                                     }),
-                                args::Verdict::Escape(site) => escape::escape(site, rv.value)
+                                args::Verdict::Escape(site) => escape::escape(site, &rv.value)
                                     .map(|v| (reference.clone(), v))
                                     .map_err(|r| (Some(reference.clone()), KeepReason::Context(r))),
                             },
@@ -559,7 +559,7 @@ impl RestoreEngine {
                 continue;
             };
             let verdict = allow(info, rv.class).or_else(|| {
-                std::str::from_utf8(rv.value)
+                std::str::from_utf8(&rv.value)
                     .err()
                     .map(|_| KeepReason::Context(Refusal::NotText))
             });
@@ -567,7 +567,7 @@ impl RestoreEngine {
                 t.push_str(ph);
                 out.kept.push((Some(info.reference.clone()), r));
             } else {
-                t.push_str(std::str::from_utf8(rv.value).unwrap_or_default());
+                t.push_str(std::str::from_utf8(&rv.value).unwrap_or_default());
                 out.resolved.push(info.reference.clone());
             }
         }

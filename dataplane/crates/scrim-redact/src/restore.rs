@@ -15,9 +15,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use subtle::ConstantTimeEq;
+use zeroize::Zeroizing;
 
 use crate::placeholder::{
-    LEAD, MAX_PERCENT_PLACEHOLDER_LEN, PCT_LEAD, Parse, ParsedPlaceholder, find_placeholders,
+    Case, LEAD, MAX_PERCENT_PLACEHOLDER_LEN, PCT_LEAD, Parse, ParsedPlaceholder, find_placeholders,
     parse, percent_encode_into,
 };
 use crate::secret::{EntryMeta, SecretValue, ValueClass};
@@ -61,17 +62,49 @@ pub(crate) struct ResolverEntry {
     pub value: SecretValue,
 }
 
+/// The bytes a placeholder stands for: the stored value, or a copy of it in the ASCII case the
+/// placeholder's suffix names, wiped on drop.
+pub enum ValueBytes<'a> {
+    /// The value as stored.
+    Stored(&'a [u8]),
+    /// The value in another case.
+    Cased(Zeroizing<Vec<u8>>),
+}
+
+impl std::ops::Deref for ValueBytes<'_> {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Stored(v) => v,
+            Self::Cased(v) => v,
+        }
+    }
+}
+
+impl std::fmt::Debug for ValueBytes<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ValueBytes([redacted])")
+    }
+}
+
 /// A resolved placeholder: the entry's metadata and, behind [`Resolved::expose`], its value.
 pub struct Resolved<'a> {
     /// Entry metadata.
     pub meta: &'a EntryMeta,
-    value: &'a SecretValue,
+    bytes: ValueBytes<'a>,
 }
 
 impl<'a> Resolved<'a> {
-    /// The secret bytes.
-    pub fn expose(&self) -> &'a [u8] {
-        self.value.expose()
+    /// The bytes the placeholder stands for: the stored value, in the ASCII case its suffix
+    /// names when it has one.
+    pub fn expose(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// The bytes the placeholder stands for, kept after the resolution.
+    pub fn into_bytes(self) -> ValueBytes<'a> {
+        self.bytes
     }
 }
 
@@ -192,7 +225,7 @@ impl Resolver {
         let e = &self.entries[idx as usize];
         Some(Resolved {
             meta: &e.meta,
-            value: &e.value,
+            bytes: ValueBytes::Stored(e.value.expose()),
         })
     }
 
@@ -204,14 +237,22 @@ impl Resolver {
         let tag_ok = tag.ct_eq(&p.tag);
         let ver_ok = ver.ct_eq(&p.version);
         let slug_ok = e.meta.slug.as_str().as_bytes().ct_eq(p.slug);
-        if bool::from(tag_ok & ver_ok & slug_ok) {
-            Some(Resolved {
-                meta: &e.meta,
-                value: &e.value,
-            })
-        } else {
-            None
+        if !bool::from(tag_ok & ver_ok & slug_ok) {
+            return None;
         }
+        // A suffix only changes the case of the value's own letters.
+        let value = e.value.expose();
+        if !p.case.fits(value) {
+            return None;
+        }
+        Some(Resolved {
+            meta: &e.meta,
+            bytes: if p.case == Case::Stored {
+                ValueBytes::Stored(value)
+            } else {
+                ValueBytes::Cased(p.case.apply(value))
+            },
+        })
     }
 
     /// The span of a genuine placeholder (one that resolves with this keyring) in `bytes` that
@@ -378,13 +419,12 @@ fn process(
         match parse(&b[at..]) {
             Parse::Complete(p) => {
                 let end = at + p.len;
-                let restored = resolver.resolve_parsed(&p).and_then(|r| {
-                    if r.meta.class == ValueClass::Display && policy.allow(r.meta) {
-                        std::str::from_utf8(r.expose()).ok()
-                    } else {
-                        None
-                    }
-                });
+                let found = resolver
+                    .resolve_parsed(&p)
+                    .filter(|r| r.meta.class == ValueClass::Display && policy.allow(r.meta));
+                let restored = found
+                    .as_ref()
+                    .and_then(|r| std::str::from_utf8(r.expose()).ok());
                 if let Some(v) = restored {
                     out.push_str(&text[pos..at]);
                     if p.percent {

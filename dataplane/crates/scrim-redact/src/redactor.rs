@@ -11,14 +11,18 @@ use crate::error::{BuildError, Error};
 use crate::guard::{Guard, GuardFinding, GuardInput, GuardScratch, Verdict};
 use crate::guard_cache::{Key, SegmentCache};
 use crate::guard_tx::TransformConfig;
-use crate::matcher::{Cursor, Engine, EngineChoice, EngineKind, Match, PatternSet, build_engine};
-use crate::placeholder::{Keyring, MAX_PLACEHOLDER_LEN, write_placeholder};
+use crate::matcher::{
+    Cursor, Engine, EngineChoice, EngineKind, Hay, Match, PatternSet, PatternSetBuilder,
+    build_engine, lower_into,
+};
+use crate::placeholder::{Case, Keyring, MAX_PLACEHOLDER_LEN, write_cased, write_placeholder};
 use crate::redact_cache;
 use crate::redact_cache::ProbeCache;
 use crate::restore::{Resolver, ResolverEntry, Shaped};
 use crate::secret::{Entry, EntryId, EntryMeta, RefSlug, ValueClass};
 use crate::shape::shaped_placeholder_for;
-use crate::variants::{DEFAULT_JSON_DEPTH, MAX_JSON_DEPTH, Variant, variants};
+use crate::variants::{DEFAULT_JSON_DEPTH, MAX_JSON_DEPTH, Variant, decode, variants};
+use crate::words::Words;
 
 /// Redaction settings. Canonical configuration keys are given per field.
 #[derive(Clone, Debug, PartialEq)]
@@ -26,9 +30,10 @@ pub struct Config {
     /// `redaction.min_length` (default 8): values shorter than this are short values, matched
     /// only verbatim and in whole encodings, never as base64 fragments, and listed by status.
     pub min_len: usize,
-    /// `redaction.short_floor` (default 4, at least 4): values shorter than this cannot be matched
-    /// without wrecking traffic; they are rejected at build and listed in the
-    /// [`BuildReport::rejected`] ids.
+    /// `redaction.short_floor` (default 4, at least 4): values shorter than this would wreck
+    /// traffic matched inside other words; they are matched as whole words only (see
+    /// `words.rs`), and the guard does not look for them. Every value is matched in any ASCII
+    /// case, in every form but base64.
     pub short_floor: usize,
     /// `redaction.engine` (default `auto`).
     pub engine: EngineChoice,
@@ -101,9 +106,11 @@ pub struct BuildReport {
     pub values: usize,
     /// Entries dropped because another entry with a lower id holds the same value.
     pub duplicates: usize,
-    /// Values below [`Config::min_len`] (matched only whole).
+    /// Values below [`Config::min_len`] (matched only whole), whole-word values included.
     pub short: usize,
-    /// Entries rejected for being below [`Config::short_floor`]. These values are NOT protected.
+    /// Values below [`Config::short_floor`], matched only as whole words.
+    pub words: usize,
+    /// Entries rejected because their value is empty. These hold nothing to protect.
     pub rejected: Vec<EntryId>,
     /// Compiled patterns (values times distinct encoded variants).
     pub patterns: usize,
@@ -197,6 +204,11 @@ pub enum Hit<'a> {
 pub(crate) struct CompiledEntry {
     pub meta: EntryMeta,
     pub placeholder: Box<[u8]>,
+    /// The bracket placeholder when `placeholder` is format-preserving: what replaces another
+    /// ASCII case of the value, with the case suffix (a shaped placeholder has no room for it).
+    pub bracket: Option<Box<[u8]>>,
+    /// Below the floor: matched as a whole word in the gaps (`words`).
+    pub word: bool,
 }
 
 /// Replaces known values and detector matches with placeholders. Immutable, `Send + Sync`.
@@ -204,6 +216,8 @@ pub struct Redactor {
     entries: Vec<CompiledEntry>,
     set: PatternSet,
     engine: Box<dyn Engine>,
+    /// Values below the floor, matched as whole words between the other matches.
+    words: Option<Words>,
     kind: EngineKind,
     detectors: Detectors,
     keyring: Arc<Keyring>,
@@ -420,6 +434,9 @@ thread_local! {
         std::cell::RefCell::new(GuardScratch::new());
     /// Buffers of [`Redactor::redact_segments`].
     static SEG_SCRATCH: std::cell::RefCell<SegScratch> = std::cell::RefCell::default();
+    /// The input ASCII-lowercased, for an engine that searches it ([`Engine::lowers`]). Zeroed
+    /// after every pass, keeping its capacity.
+    static LOWER: std::cell::RefCell<Vec<u8>> = std::cell::RefCell::default();
 }
 
 /// A replacement decided by [`Redactor::widen`]: input range and entry index.
@@ -871,13 +888,26 @@ impl Redactor {
             out,
             &mut |h| {
                 seen.push(match h {
+                    // A whole-word value is replaced in the gaps, like a detector match: the
+                    // two-phase redaction finds it after its first phase, so it has no key.
+                    // So is another case of a value: its placeholder is not the entry's.
                     Hit::Known {
-                        meta, start, end, ..
+                        meta,
+                        variant,
+                        start,
+                        end,
                     } => (
                         start,
                         end,
                         self.entries
                             .binary_search_by_key(&meta.id, |e| e.meta.id)
+                            .ok()
+                            .filter(|&i| !self.entries[i].word)
+                            .filter(|&i| {
+                                variant == Variant::Enclosing
+                                    || self.case_of(i as u32, variant, &input[start..end])
+                                        == Case::Stored
+                            })
                             .map_or(u32::MAX, |i| u32::try_from(i).unwrap_or(u32::MAX)),
                     ),
                     Hit::Detected { start, end, .. } => (start, end, u32::MAX),
@@ -1080,12 +1110,46 @@ impl Redactor {
         on_hit: &mut dyn FnMut(Hit<'r>),
         ms: Option<&mut MatchScratch>,
         widen: &[Widen],
-        mut inner: Option<&mut Vec<(usize, usize, u32)>>,
-        mut pieces: Option<&mut Vec<Piece>>,
+        inner: Option<&mut Vec<(usize, usize, u32)>>,
+        pieces: Option<&mut Vec<Piece>>,
     ) -> Result<Stats, Error> {
         if input.len() > self.max_input {
             return Err(Error::InputTooLarge);
         }
+        if !self.engine.lowers() {
+            let hay = Hay::raw(input);
+            return Ok(self.redact_pass_in(hay, out, on_hit, ms, widen, inner, pieces));
+        }
+        let run = |buf: &mut Vec<u8>| {
+            let low = lower_into(input, buf);
+            let hay = Hay { raw: input, low };
+            let st = self.redact_pass_in(hay, out, on_hit, ms, widen, inner, pieces);
+            // The copy holds the request's bytes: zero it. The buffer keeps its length (all
+            // zero between passes), so the next pass writes each byte once.
+            buf[..input.len()].fill(0);
+            std::hint::black_box(&buf);
+            st
+        };
+        Ok(LOWER.with(|cell| match cell.try_borrow_mut() {
+            Ok(mut low) => run(&mut low),
+            // Re-entered on the same thread (never expected): use a fresh buffer.
+            Err(_) => run(&mut Vec::new()),
+        }))
+    }
+
+    /// [`Self::redact_pass`] over `hay`, lowercased where the engine reads it so.
+    #[allow(clippy::too_many_arguments, reason = "one pass, three optional roles")]
+    fn redact_pass_in<'r>(
+        &'r self,
+        hay: Hay<'_>,
+        out: &mut Vec<u8>,
+        on_hit: &mut dyn FnMut(Hit<'r>),
+        ms: Option<&mut MatchScratch>,
+        widen: &[Widen],
+        mut inner: Option<&mut Vec<(usize, usize, u32)>>,
+        mut pieces: Option<&mut Vec<Piece>>,
+    ) -> Stats {
+        let input = hay.raw;
         // Appending (a request body redacted piece by piece), the caller sized `out` for the
         // whole body: reserving per piece would grow it again near its end.
         if out.is_empty() {
@@ -1094,7 +1158,7 @@ impl Redactor {
         let mut st = Stats::default();
         let mut cur = match ms {
             Some(ms) if self.workers(input.len()) > 1 => {
-                self.collect_matches(input, ms);
+                self.collect_matches(hay, ms);
                 Stream::listed(&ms.list)
             }
             _ => Stream::engine(),
@@ -1105,7 +1169,7 @@ impl Redactor {
         loop {
             let next = match pending.take() {
                 Some(m) => Some(m),
-                None => cur.next(&*self.engine, &self.set, input),
+                None => cur.next(&*self.engine, &self.set, hay),
             };
             while widen.get(k).is_some_and(|w| w.end <= pos) {
                 k += 1;
@@ -1152,10 +1216,16 @@ impl Redactor {
                 continue;
             }
             self.gap_or_piece(input, pos, m.start, out, &mut st, on_hit, &mut pieces);
-            let info = self.set.info[m.pattern as usize];
+            let text = &input[m.start..m.end];
+            let info = self.set.resolve(m.pattern, text);
             let e = &self.entries[info.owner as usize];
             let out_from = out.len();
-            out.extend_from_slice(&e.placeholder);
+            let case = if self.set.exact(&info, text) {
+                Case::Stored
+            } else {
+                self.case_of(info.owner, info.variant, text)
+            };
+            self.put_placeholder(info.owner, case, out);
             match e.meta.class {
                 ValueClass::Credential => st.credential += 1,
                 ValueClass::Display => st.display += 1,
@@ -1195,7 +1265,7 @@ impl Redactor {
             pos = m.end;
         }
         self.gap_or_piece(input, pos, input.len(), out, &mut st, on_hit, &mut pieces);
-        Ok(st)
+        st
     }
 
     /// [`Self::gap`], or with `pieces` (the first phase of [`Self::redact_segments`]) a copy of
@@ -1238,12 +1308,20 @@ impl Redactor {
         let mut out = Vec::new();
         self.redact_with(input, &mut out, &mut |h| match h {
             Hit::Known {
-                meta, start, end, ..
+                meta,
+                variant,
+                start,
+                end,
             } => {
+                // Another case of the value has a longer placeholder: parsed from the output.
                 let len = self
                     .entries
                     .binary_search_by_key(&meta.id, |e| e.meta.id)
                     .ok()
+                    .filter(|&i| {
+                        variant == Variant::Enclosing
+                            || self.case_of(i as u32, variant, &input[start..end]) == Case::Stored
+                    })
                     .map(|i| self.entries[i].placeholder.len());
                 spans.push((start, end, len));
             }
@@ -1269,18 +1347,85 @@ impl Redactor {
     }
 
     /// Longest input span one replacement can cover: the longest compiled pattern, or the
-    /// longest a fallback detector matches. A streaming caller holds back this many bytes minus
-    /// one.
+    /// longest a fallback detector matches, or the longest whole-word form and the byte after
+    /// it. A streaming caller holds back this many bytes minus one, and searches what it holds
+    /// after the bytes before it, which decide whether a short value stands as a word.
     pub fn max_match_len(&self) -> usize {
         let pats = (0..self.set.len() as u32)
             .map(|i| self.set.get(i).len())
             .max()
             .unwrap_or(0);
-        pats.max(self.detectors.max_match_len())
+        // A whole word is decided by the byte after it too: hold that back with it.
+        let words = self.words.as_ref().map_or(0, |w| w.max_len() + 1);
+        pats.max(words).max(self.detectors.max_match_len())
+    }
+
+    /// The case of entry `owner`'s value that `text`, a match of form `variant`, holds:
+    /// [`Case::Stored`] for the stored bytes and for forms whose letters are not the value's.
+    fn case_of(&self, owner: u32, variant: Variant, text: &[u8]) -> Case {
+        let value = self.resolver.entries()[owner as usize].value.expose();
+        match variant {
+            Variant::Raw => Case::of(value, text),
+            _ => decode(variant, text).map_or(Case::Stored, |v| Case::of(value, &v)),
+        }
+    }
+
+    /// Appends entry `owner`'s placeholder for its value in `case`.
+    fn put_placeholder(&self, owner: u32, case: Case, out: &mut Vec<u8>) {
+        let e = &self.entries[owner as usize];
+        if case == Case::Stored {
+            out.extend_from_slice(&e.placeholder);
+        } else {
+            write_cased(out, e.bracket.as_deref().unwrap_or(&e.placeholder), case);
+        }
+    }
+
+    /// Copies `input[from..to]` with whole-word values replaced, running the fallback detectors
+    /// over the rest.
+    fn gap<'r>(
+        &'r self,
+        input: &[u8],
+        from: usize,
+        to: usize,
+        out: &mut Vec<u8>,
+        st: &mut Stats,
+        on_hit: &mut dyn FnMut(Hit<'r>),
+    ) {
+        let Some(words) = &self.words else {
+            return self.gap_rest(input, from, to, out, st, on_hit);
+        };
+        let mut at = from;
+        let mut search = from;
+        while search < to
+            && let Some(m) = words.find(input, search, to)
+        {
+            if let Some((_, pe)) = self.resolver.covering(input, m.start, m.end) {
+                // Inside a genuine placeholder: kept byte for byte.
+                search = pe.min(to).max(m.start + 1);
+                continue;
+            }
+            self.gap_rest(input, at, m.start, out, st, on_hit);
+            let e = &self.entries[m.owner as usize];
+            let case = self.case_of(m.owner, m.variant, &input[m.start..m.end]);
+            self.put_placeholder(m.owner, case, out);
+            match e.meta.class {
+                ValueClass::Credential => st.credential += 1,
+                ValueClass::Display => st.display += 1,
+            }
+            on_hit(Hit::Known {
+                meta: &e.meta,
+                variant: m.variant,
+                start: m.start,
+                end: m.end,
+            });
+            at = m.end;
+            search = m.end;
+        }
+        self.gap_rest(input, at, to, out, st, on_hit);
     }
 
     /// Copies `input[from..to]`, running the fallback detectors over it.
-    fn gap<'r>(
+    fn gap_rest<'r>(
         &'r self,
         input: &[u8],
         from: usize,
@@ -1376,7 +1521,7 @@ impl Redactor {
     /// of them ends at or before `q_r`, the true next match is the first one at or after `q_r`,
     /// so region `r`'s list continues it as is. If it ends inside region `r`, a cursor from that
     /// end runs until it yields a match region `r` also found; from there the two agree.
-    fn collect_matches(&self, input: &[u8], ms: &mut MatchScratch) {
+    fn collect_matches(&self, input: Hay<'_>, ms: &mut MatchScratch) {
         let n = input.len();
         let k = self.workers(n);
         let cut = |r: usize| r * n / k;
@@ -1386,7 +1531,7 @@ impl Redactor {
         }
         let region = |r: usize, list: &mut Vec<Match>| {
             list.clear();
-            let hay = &input[..hay_end(r)];
+            let hay = input.prefix(hay_end(r));
             let mut cur = Cursor::default();
             cur.seek(cut(r));
             while let Some(m) = self.engine.next(&self.set, hay, &mut cur) {
@@ -1412,7 +1557,7 @@ impl Redactor {
                 ms.list.extend_from_slice(part);
                 continue;
             }
-            let hay = &input[..hay_end(r)];
+            let hay = input.prefix(hay_end(r));
             let mut cur = Cursor::default();
             cur.seek(pos);
             while let Some(m) = self.engine.next(&self.set, hay, &mut cur) {
@@ -1480,7 +1625,7 @@ impl<'a> Stream<'a> {
         self.pos = self.pos.max(pos);
     }
 
-    fn next(&mut self, engine: &dyn Engine, set: &PatternSet, hay: &[u8]) -> Option<Match> {
+    fn next(&mut self, engine: &dyn Engine, set: &PatternSet, hay: Hay<'_>) -> Option<Match> {
         if self.engine.is_none() {
             let mut last_end = None;
             while let Some(m) = self.list.get(self.i)
@@ -1618,7 +1763,7 @@ impl Snapshot {
         let mut rejected = Vec::new();
         let mut duplicates = 0;
         for (i, e) in entries.iter().enumerate() {
-            if e.value.len() < config.short_floor {
+            if e.value.is_empty() {
                 rejected.push(e.meta.id);
             } else if !seen.insert(e.value.expose()) {
                 duplicates += 1;
@@ -1635,9 +1780,10 @@ impl Snapshot {
 
         let key = keyring.current();
         let mut compiled = Vec::with_capacity(kept.len());
-        let mut set = PatternSet::new();
-        let mut pat_seen: HashSet<Vec<u8>> = HashSet::new();
+        let mut set = PatternSetBuilder::new();
+        let mut word_forms = Vec::new();
         let mut short = 0;
+        let mut word_count = 0;
         let mut shaped_items: Vec<(Vec<u8>, u32)> = Vec::new();
         let mut shape_fallback = Vec::new();
         for (i, e) in kept.iter().enumerate() {
@@ -1654,33 +1800,50 @@ impl Snapshot {
             if e.shape && shaped.is_none() {
                 shape_fallback.push(e.meta.id);
             }
+            let mut bracket = None;
             match shaped {
                 Some(all) => {
                     ph.extend_from_slice(all[0].as_bytes());
                     for p in all {
                         shaped_items.push((p.into_bytes(), i as u32));
                     }
+                    let mut b = Vec::with_capacity(MAX_PLACEHOLDER_LEN);
+                    write_placeholder(&mut b, key, &e.meta.slug, e.value.expose());
+                    bracket = Some(b.into());
                 }
                 None => write_placeholder(&mut ph, key, &e.meta.slug, e.value.expose()),
             }
+            let word = e.value.len() < config.short_floor;
             compiled.push(CompiledEntry {
                 meta: e.meta.clone(),
                 placeholder: ph.into(),
+                bracket,
+                word,
             });
             let is_short = e.value.len() < config.min_len;
             short += usize::from(is_short);
+            word_count += usize::from(word);
             for (variant, bytes) in variants(e.value.expose(), is_short, config.json_depth) {
-                if pat_seen.contains(&bytes) {
-                    zeroize::Zeroize::zeroize(&mut { bytes });
+                let bytes = Zeroizing::new(bytes);
+                if word {
+                    // Hex and base64 of one to three bytes are two to six characters of the
+                    // same alphabets as ordinary words: not matched.
+                    if variant.is_textual() || variant.is_url() {
+                        word_forms.push((bytes, i as u32, variant));
+                    }
                     continue;
                 }
-                set.push(&bytes, i as u32, variant);
-                pat_seen.insert(bytes);
+                let base64 = matches!(
+                    variant,
+                    Variant::Base64 { .. } | Variant::Base64Whole { .. }
+                );
+                // Any ASCII case of the value is the value (`POSTGRES` in `POSTGRES_PASSWORD`
+                // for `postgres`). Base64 is not text: another case is other bytes.
+                set.push(&bytes, i as u32, variant, !base64);
             }
         }
-        for mut k in pat_seen.drain() {
-            zeroize::Zeroize::zeroize(&mut k);
-        }
+        let set = set.build();
+        let words = Words::build(word_forms);
 
         let kind = match config.engine {
             EngineChoice::Fixed(k) => k,
@@ -1721,10 +1884,12 @@ impl Snapshot {
         }
         let resolver = Arc::new(Resolver::new(map, res_entries, Shaped::new(shaped_items)?));
 
+        // Whole-word values are the redactor's alone: the guard would find them inside words.
         let guard_inputs: Vec<GuardInput<'_>> = resolver
             .entries()
             .iter()
             .zip(&compiled)
+            .filter(|(_, c)| !c.word)
             .map(|(e, c)| GuardInput {
                 value: e.value.expose(),
                 entry: e.meta.id,
@@ -1742,11 +1907,14 @@ impl Snapshot {
             &config.transforms,
         ));
         drop(guard_inputs);
+        // A whole-word value never lies inside a longer one's match: the longer value's own
+        // forms win where they overlap, and in the gaps the word needs boundaries around it.
         let enclosing = enclosures(
             &resolver
                 .entries()
                 .iter()
-                .map(|e| e.value.expose())
+                .zip(&compiled)
+                .map(|(e, c)| if c.word { &[][..] } else { e.value.expose() })
                 .collect::<Vec<_>>(),
         );
         let nested = enclosing.iter().any(|e| e.len > 0).then(|| Nested {
@@ -1771,6 +1939,7 @@ impl Snapshot {
             values: compiled.len(),
             duplicates,
             short,
+            words: word_count,
             rejected,
             patterns: set.len(),
             engine: kind,
@@ -1781,7 +1950,8 @@ impl Snapshot {
             && nested.is_none()
             && !resolver.has_shaped()
             && detectors.segmentable()
-            && !(0..set.len() as u32).any(|i| memchr::memmem::find(set.get(i), b",{").is_some()))
+            && !(0..set.len() as u32).any(|i| memchr::memmem::find(set.get(i), b",{").is_some())
+            && !words.as_ref().is_some_and(|w| w.any_contains(b",{")))
         .then(|| ProbeCache::new(config.redact_cache_entries));
         let det_slugs = crate::detect::builtin_rule_names()
             .into_iter()
@@ -1791,6 +1961,7 @@ impl Snapshot {
         let redactor = Redactor {
             entries: compiled,
             engine,
+            words,
             kind,
             detectors,
             keyring,
@@ -1937,7 +2108,7 @@ mod tests {
 
     /// What one cursor yields over `hay`, seeking to `seeks[k]` after the `k`-th match when
     /// given.
-    fn chain(r: &Redactor, hay: &[u8], seeks: &[usize]) -> Vec<Match> {
+    fn chain(r: &Redactor, hay: Hay<'_>, seeks: &[usize]) -> Vec<Match> {
         let mut cur = Cursor::default();
         let mut v = Vec::new();
         while let Some(m) = r.engine.next(&r.set, hay, &mut cur) {
@@ -1951,13 +2122,21 @@ mod tests {
 
     fn values() -> impl Strategy<Value = Vec<Vec<u8>>> {
         prop::collection::vec(
-            prop::collection::vec(prop::sample::select(b"ab".to_vec()), 4..14),
+            prop::collection::vec(prop::sample::select(b"abA".to_vec()), 4..14),
             1..8,
         )
     }
 
     fn hay() -> impl Strategy<Value = Vec<u8>> {
-        prop::collection::vec(prop::sample::select(b"aab".to_vec()), 0..400)
+        prop::collection::vec(prop::sample::select(b"aabAB".to_vec()), 0..400)
+    }
+
+    /// The input and its lowercased copy.
+    fn lowered(hay: &[u8]) -> Vec<u8> {
+        let mut low = Vec::new();
+        lower_into(hay, &mut low);
+        low.truncate(hay.len());
+        low
     }
 
     proptest! {
@@ -1970,9 +2149,11 @@ mod tests {
             for kind in [EngineKind::AhoCorasick, EngineKind::HashWindow] {
                 let s = snap(&vals, kind, threads, 8);
                 let r = s.redactor();
+                let low = lowered(&hay);
+                let h = Hay { raw: &hay, low: &low };
                 let mut ms = MatchScratch::default();
-                r.collect_matches(&hay, &mut ms);
-                prop_assert_eq!(&ms.list, &chain(r, &hay, &[]));
+                r.collect_matches(h, &mut ms);
+                prop_assert_eq!(&ms.list, &chain(r, h, &[]));
             }
         }
 
@@ -1987,8 +2168,10 @@ mod tests {
             for kind in [EngineKind::AhoCorasick, EngineKind::HashWindow] {
                 let s = snap(&vals, kind, 4, 8);
                 let r = s.redactor();
+                let low = lowered(&hay);
+                let h = Hay { raw: &hay, low: &low };
                 let mut ms = MatchScratch::default();
-                r.collect_matches(&hay, &mut ms);
+                r.collect_matches(h, &mut ms);
                 // Seek targets relative to each match's end, as the redactor's skip of a
                 // genuine placeholder does.
                 let mut want = Vec::new();
@@ -1996,16 +2179,16 @@ mod tests {
                 let mut stream = Stream::listed(&ms.list);
                 let mut got = Vec::new();
                 let mut k = 0;
-                while let Some(m) = r.engine.next(&r.set, &hay, &mut cur) {
+                while let Some(m) = r.engine.next(&r.set, h, &mut cur) {
                     want.push(m);
-                    let g = stream.next(&*r.engine, &r.set, &hay);
+                    let g = stream.next(&*r.engine, &r.set, h);
                     got.push(g);
                     let j = jumps.get(k).copied().unwrap_or(0);
                     k += 1;
                     cur.seek(m.end + j);
                     stream.seek(m.end + j);
                 }
-                prop_assert_eq!(stream.next(&*r.engine, &r.set, &hay), None);
+                prop_assert_eq!(stream.next(&*r.engine, &r.set, h), None);
                 let want: Vec<Option<Match>> = want.into_iter().map(Some).collect();
                 prop_assert_eq!(got, want);
             }

@@ -161,3 +161,18 @@ func stripComments(k Kind, s string) string {
 	}
 	return b.String()
 }
+
+func TestPlaceholdersWithCaseSuffix(t *testing.T) {
+	base := "⟦scrim:db:0156c54877f7f91372"
+	text := "a " + base + "⟧ b " + base + ".u⟧ c " + base + ".18⟧ d " + base + ".10⟧ e " + base + ".X⟧"
+	got := placeholdersIn(text)
+	want := []string{base + "⟧", base + ".u⟧", base + ".18⟧"}
+	if len(got) != len(want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	}
+}

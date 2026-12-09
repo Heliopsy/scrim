@@ -48,7 +48,7 @@ impl ValueSource for One {
         (placeholder == PH).then(|| ResolvedValue {
             reference: REF,
             class: ValueClass::Display,
-            value: &self.0,
+            value: scrim_redact::ValueBytes::Stored(&self.0),
         })
     }
 }

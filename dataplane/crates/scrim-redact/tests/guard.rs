@@ -322,11 +322,17 @@ fn withhold_when_too_many() {
     assert_eq!(findings.len(), 4);
     assert!(findings.iter().all(|f| f.entry == findings[0].entry));
     let mut ws = Workspace::new();
+    // The redactor replaces case variants itself: nothing reaches the guard.
+    let p = s.protect(&body, &mut ws).unwrap();
+    assert_eq!((p.guard, p.stats.credential), (GuardOutcome::Clean, 4));
+    // Base64 of the upper-cased value is a form only the guard reads.
+    let b64 = format!("{} ", common::fixtures::b64(b"REPEAT-ME-123", false, true));
     assert_eq!(
-        s.protect(&body, &mut ws).unwrap_err(),
+        s.protect(b64.repeat(4).as_bytes(), &mut ws).unwrap_err(),
         Error::Withheld(WithholdReason::TooManyInterventions)
     );
-    assert!(s.protect(&b"REPEAT-ME-123 ".repeat(3), &mut ws).is_ok());
+    let p = s.protect(b64.repeat(3).as_bytes(), &mut ws).unwrap();
+    assert_eq!(p.guard, GuardOutcome::Repaired);
 }
 
 #[test]

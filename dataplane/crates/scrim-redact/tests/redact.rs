@@ -157,15 +157,16 @@ fn minimum_length_rule() {
 }
 
 #[test]
-fn below_floor_is_rejected_and_reported() {
+fn below_floor_is_a_word_and_empty_is_rejected() {
     let s = Snapshot::build(
-        entries(&[b"abc", b"long enough value"], ValueClass::Display),
+        entries(&[b"", b"abc", b"long enough value"], ValueClass::Display),
         keyring(),
         &no_detectors(),
     )
     .unwrap();
     assert_eq!(s.report().rejected, vec![EntryId(1)]);
-    assert_eq!(s.report().values, 1);
+    assert_eq!(s.report().values, 2);
+    assert_eq!(s.report().words, 1);
     assert!(
         Snapshot::build(
             vec![],
@@ -359,20 +360,24 @@ fn protect_runs_both_checks() {
     assert_eq!(p.guard, GuardOutcome::Clean);
     assert_eq!(p.stats.display, 1);
     assert!(!contains(p.bytes, b"protect-me-please"));
-    // Uppercased: the redactor has no variant for it, the guard catches it.
+    // Uppercased: the redactor replaces it in any case.
     let p = s.protect(b"say PROTECT-ME-PLEASE", &mut ws).unwrap();
+    assert_eq!((p.guard, p.stats.display), (GuardOutcome::Clean, 1));
+    assert!(!contains(
+        &p.bytes.to_ascii_lowercase(),
+        b"protect-me-please"
+    ));
+    // Hex of the uppercased value: the redactor has no form for it, the guard catches it.
+    let body = format!("say {}", hex(b"PROTECT-ME-PLEASE"));
+    let p = s.protect(body.as_bytes(), &mut ws).unwrap();
     assert_eq!(p.guard, GuardOutcome::Repaired);
     assert_eq!(
         p.findings,
         &[GuardFinding {
             entry: EntryId(1),
-            view: GuardView::Raw
+            view: GuardView::Hex
         }]
     );
-    assert!(!contains(
-        &p.bytes.to_ascii_lowercase(),
-        b"protect-me-please"
-    ));
 }
 
 /// Nothing this crate prints contains a value, its encodings or the key.
