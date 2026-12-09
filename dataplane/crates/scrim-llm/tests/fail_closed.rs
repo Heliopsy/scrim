@@ -15,9 +15,15 @@
 
 mod common;
 
+use std::sync::Arc;
+
 use common::*;
+use scrim_llm::core::CoreEngine;
 use scrim_llm::testing::{FakeUpstream, Fault, GuardMode, Scripted};
-use scrim_llm::{AuditEvent, BinaryPolicy, RefusalReason, SecretRef};
+use scrim_llm::{
+    Api, AuditEvent, BinaryPolicy, GuardRefusal, GuardVerdict, Refusal, RefusalReason, SecretRef,
+};
+use scrim_redact as rc;
 
 const H: &[(&str, &str)] = &[
     ("content-type", "application/json"),
@@ -116,13 +122,171 @@ async fn guard_error_and_guard_refusal() {
         "guard_refused",
         "OpenAI error shape"
     );
+    let msg = r.json()["error"]["message"].as_str().unwrap().to_string();
+    assert!(
+        msg.contains(": a value was still present after repair; references: s0; next step: "),
+        "{msg}"
+    );
     match &ev[0] {
-        AuditEvent::Refused { reason, refs, .. } => {
+        AuditEvent::Refused {
+            reason,
+            refs,
+            guard,
+            ..
+        } => {
             assert_eq!(*reason, RefusalReason::GuardRefused);
             assert_eq!(refs, &vec![SecretRef::new("s0")]);
+            assert_eq!(*guard, Some(GuardRefusal::StillPresent));
         }
         e => panic!("unexpected {e:?}"),
     }
+}
+
+/// The production guard (scrim-redact) behind a redactor that misses a value written in many
+/// cases: the guard needs more repairs than its limit. The 422 says so in plain words, with the
+/// count, the limit, the reference and a next step, in every provider's error shape; the audit
+/// event carries the same; no body holds any case variant of the value.
+#[tokio::test(flavor = "multi_thread")]
+async fn too_many_repairs_names_reason_and_refs() {
+    const REF: &str = "project://eltpostgres/docker-compose.yml#POSTGRES_PASSWORD";
+    let value = scrim_llm::testing::random_value("pg_");
+    let keyring = Arc::new(rc::Keyring::new(
+        rc::PlaceholderKey::new(1, &[7u8; 32]).unwrap(),
+    ));
+    let core = rc::Snapshot::build(
+        vec![rc::Entry::new(
+            0,
+            rc::RefSlug::new("pg").unwrap(),
+            rc::ValueClass::Credential,
+            rc::SecretValue::from_slice(value.as_bytes()),
+        )],
+        keyring,
+        &rc::Config {
+            guard_max_repairs: 4,
+            ..rc::Config::default()
+        },
+    )
+    .unwrap();
+    let core = CoreEngine::new(Arc::new(core), [(rc::EntryId(0), SecretRef::new(REF))]);
+
+    // The fake redactor knows nothing (it misses every case variant); the guard is the real one.
+    let mut fx = fixture();
+    fx.redactor_misses = vec!["s0".into(), "s1".into(), "s2".into()];
+    let mut snap = fx.snapshot();
+    snap.guard = core.redaction().guard;
+    let variants = [
+        value.clone(),
+        value.to_uppercase(),
+        value.to_lowercase(),
+        value.to_uppercase(),
+        value.clone(),
+    ];
+    let text = variants.join(" and ");
+    let req = serde_json::json!({"model": "m", "messages": [{"role": "user", "content": text}]})
+        .to_string();
+    let leaked = |body: &[u8]| {
+        let b = String::from_utf8_lossy(body).to_lowercase();
+        b.contains(&value.to_lowercase())
+    };
+
+    for (path, field) in [
+        ("/anthropic/v1/messages", "/error/message"),
+        ("/openai/v1/chat/completions", "/error/message"),
+        ("/openai/v1/responses", "/error/message"),
+    ] {
+        let up = FakeUpstream::start(Scripted::json(200, "{}")).await;
+        let h = start(Some(&fx), up, |_| {}).await;
+        h.cell.store(snap.clone());
+        let r = send(&h, path, H, req.clone(), false).await;
+        assert_eq!(r.status, 422, "{}", r.text());
+        assert_eq!(r.headers[scrim_llm::ERROR_HEADER], "guard_refused");
+        assert!(
+            h.upstream.received().is_empty(),
+            "nothing reaches the upstream"
+        );
+        assert!(!leaked(&r.body), "{path}: the body holds the value");
+        let msg = r
+            .json()
+            .pointer(field)
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            msg,
+            format!(
+                "scrim: redaction failed, the request still contained a secret value: too many \
+                 places needed repair (5, limit 4); references: {REF}; next step: start a new \
+                 conversation, or remove the text that repeats this value; see \
+                 docs/troubleshooting.md in the scrim repository"
+            ),
+            "{path}"
+        );
+        match &h.audit.events()[..] {
+            [
+                AuditEvent::Refused {
+                    reason: RefusalReason::GuardRefused,
+                    refs,
+                    guard,
+                    ..
+                },
+            ] => {
+                assert_eq!(refs, &vec![SecretRef::new(REF)]);
+                assert_eq!(
+                    *guard,
+                    Some(GuardRefusal::TooManyRepairs {
+                        needed: 5,
+                        limit: 4
+                    })
+                );
+            }
+            e => panic!("unexpected {e:?}"),
+        }
+    }
+
+    // Gemini's google.rpc.Status shape and the WebSocket error event, from the same refusal.
+    let verdict = core.redaction().guard.check(text.as_bytes()).unwrap();
+    let GuardVerdict::Refused { refs, why } = verdict else {
+        panic!("not refused: {verdict:?}");
+    };
+    let refusal = Refusal::guard_refused(refs, why);
+    let gemini = refusal.to_response(Api::Gemini);
+    assert!(!leaked(gemini.body()));
+    let v: serde_json::Value = serde_json::from_slice(gemini.body()).unwrap();
+    let msg = v["error"]["message"].as_str().unwrap();
+    assert!(
+        msg.contains("too many places needed repair (5, limit 4)"),
+        "{msg}"
+    );
+    assert!(msg.contains(REF), "{msg}");
+    let ev = refusal.ws_event();
+    assert!(!leaked(ev.as_bytes()));
+    assert!(
+        ev.contains("too many places needed repair (5, limit 4)"),
+        "{ev}"
+    );
+}
+
+/// A refusal names a few references and counts the rest.
+#[test]
+fn refusal_caps_the_references_it_names() {
+    let refs = (0..5)
+        .map(|i| SecretRef::new(format!("bao://kv/r{i}#v")))
+        .collect();
+    let r = Refusal::guard_refused(refs, GuardRefusal::StillPresent);
+    let v: serde_json::Value =
+        serde_json::from_slice(r.to_response(Api::AnthropicMessages).body()).unwrap();
+    let msg = v["error"]["message"].as_str().unwrap();
+    assert!(
+        msg.contains("references: bao://kv/r0#v, bao://kv/r1#v, bao://kv/r2#v and 2 more;"),
+        "{msg}"
+    );
+    assert!(!msg.contains("r3"), "{msg}");
+    assert_eq!(
+        r.refs_joined().split(',').count(),
+        5,
+        "logs and audit keep them all"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -955,7 +955,13 @@ impl Relay {
 
     async fn refuse(&mut self, r: &Refusal, to_client: &mut Sink, to_up: &mut Sink) {
         self.refused = true;
-        tracing::info!(route = %self.route.name, reason = r.reason.code(), "websocket message refused");
+        tracing::info!(
+            route = %self.route.name,
+            reason = r.reason.code(),
+            why = r.guard_reason(),
+            refs = %r.refs_joined(),
+            "websocket message refused"
+        );
         if let Some(m) = &self.rm {
             m.refused(r.reason);
         }
@@ -963,6 +969,7 @@ impl Relay {
             route: Some(self.route.name.clone()),
             reason: r.reason,
             refs: r.refs.clone(),
+            guard: r.guard,
         });
         if let Some(ev) = self.api.error_event(r) {
             let _ = tokio::time::timeout(CLOSE_GRACE, async {

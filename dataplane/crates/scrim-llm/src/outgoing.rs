@@ -169,12 +169,8 @@ pub(crate) fn prepare_refs(
     let (out, mut guard_repaired) = match verdict {
         GuardVerdict::Clean => (out, Vec::new()),
         GuardVerdict::Repaired { bytes, refs } => (bytes, refs),
-        GuardVerdict::Refused { refs } => {
-            return Err(Refusal {
-                reason: RefusalReason::GuardRefused,
-                detail: String::new(),
-                refs,
-            });
+        GuardVerdict::Refused { refs, why } => {
+            return Err(Refusal::guard_refused(refs, why));
         }
     };
     for r in text_repaired {
@@ -300,6 +296,7 @@ fn scan_decoded(
             reason: RefusalReason::SecretInBinary,
             detail,
             refs,
+            guard: None,
         });
     }
     Ok(())
@@ -417,7 +414,7 @@ pub(crate) fn check_view(
         .map_err(|e| Refusal::new(RefusalReason::GuardFailed, e.message().to_string()))?
     {
         GuardVerdict::Clean => Ok(None),
-        GuardVerdict::Repaired { refs, .. } | GuardVerdict::Refused { refs } => {
+        GuardVerdict::Repaired { refs, .. } | GuardVerdict::Refused { refs, .. } => {
             Ok(Some((refs, Vec::new())))
         }
     }
@@ -488,12 +485,8 @@ fn redact_text_part(
             }
             bytes
         }
-        GuardVerdict::Refused { refs } => {
-            return Err(Refusal {
-                reason: RefusalReason::GuardRefused,
-                detail: String::new(),
-                refs,
-            });
+        GuardVerdict::Refused { refs, why } => {
+            return Err(Refusal::guard_refused(refs, why));
         }
     };
     let mut prefix = String::new();

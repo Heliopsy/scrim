@@ -572,6 +572,7 @@ secret-redaction guardrail in its enterprise tier, for any LLM traffic rather th
 | [docs/approvals.md](docs/approvals.md) | Approvals, notifiers, grants and break-glass |
 | [docs/kubernetes.md](docs/kubernetes.md) | The Helm chart, injection, identity and scaling |
 | [docs/leak-assurance.md](docs/leak-assurance.md) | The leak suite, the bypass matrix, the end-to-end matrix and published results |
+| [docs/troubleshooting.md](docs/troubleshooting.md) | Troubleshooting a 422: what a guard refusal says, and what to do for each reason |
 | [docs/limitations.md](docs/limitations.md) | What scrim does not protect against |
 | [ROADMAP.md](ROADMAP.md) | Decided work not yet shipped: OCR, values split across requests, next-turn latency, Windows parity, notarised macOS, live store checks |
 | [docs/performance.md](docs/performance.md) | The pull request performance gate, the latency report and its targets, and how to reproduce the numbers |

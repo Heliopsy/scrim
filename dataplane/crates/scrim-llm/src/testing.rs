@@ -32,9 +32,9 @@ use sha2::Sha256;
 
 use crate::audit::{AuditEvent, AuditSink};
 use crate::engine::{
-    BinaryPolicy, EngineError, Guard, GuardVerdict, PlaceholderMatch, Placeholders, RedactReport,
-    Redactor, RemotePolicy, Resolved, RestoreDecision, RestorePolicy, RestoreSite, SecretRef,
-    SecretValue, Snapshot, ToolMode, ValueClass,
+    BinaryPolicy, EngineError, Guard, GuardRefusal, GuardVerdict, PlaceholderMatch, Placeholders,
+    RedactReport, Redactor, RemotePolicy, Resolved, RestoreDecision, RestorePolicy, RestoreSite,
+    SecretRef, SecretValue, Snapshot, ToolMode, ValueClass,
 };
 use crate::json;
 
@@ -377,7 +377,10 @@ impl Guard for FakeGuard {
         Ok(match (refs.is_empty(), self.mode) {
             (true, _) => GuardVerdict::Clean,
             (false, GuardMode::Repair) => GuardVerdict::Repaired { bytes, refs },
-            (false, GuardMode::Refuse) => GuardVerdict::Refused { refs },
+            (false, GuardMode::Refuse) => GuardVerdict::Refused {
+                refs,
+                why: GuardRefusal::StillPresent,
+            },
         })
     }
 }

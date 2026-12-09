@@ -350,6 +350,8 @@ impl Proxy {
         tracing::info!(
             route = route.map(|r| r.name.as_str()),
             reason = r.reason.code(),
+            why = r.guard_reason(),
+            refs = %r.refs_joined(),
             "request refused"
         );
         if let Some(m) = &self.metrics {
@@ -363,6 +365,7 @@ impl Proxy {
             route: route.map(|r| r.name.clone()),
             reason: r.reason,
             refs: r.refs.clone(),
+            guard: r.guard,
         });
         r.to_response(api).map(full)
     }

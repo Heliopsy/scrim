@@ -238,6 +238,8 @@ pub struct GuardScratch {
     seg_idx: Vec<usize>,
     seg_sub: Vec<Key>,
     seg_sub_known: Vec<bool>,
+    /// Places the last withheld body needed repaired (merged occurrences).
+    withheld_repairs: usize,
 }
 
 /// Buffers of one worker, which checks one region of the body.
@@ -290,6 +292,14 @@ impl GuardScratch {
     #[cfg(test)]
     pub(crate) fn segments_known(&self) -> &[bool] {
         &self.seg_known
+    }
+
+    /// After [`Verdict::Withhold`]: the values involved and the number of places that needed
+    /// repair. For [`WithholdReason::TooManyInterventions`] the findings are every value found;
+    /// for [`WithholdReason::RepairIncomplete`] the values still present after repair. Entry ids
+    /// and a count only, never a byte of the body. Meaningless after any other verdict.
+    pub fn withheld(&self) -> (&[GuardFinding], usize) {
+        (&self.findings, self.withheld_repairs)
     }
 
     /// Wipes every buffer that may have held request bytes. Capacity is kept.
@@ -881,6 +891,7 @@ impl Guard {
         }
         repaired.extend_from_slice(&bytes[pos..]);
         scratch.hits = hits;
+        scratch.withheld_repairs = merged;
         if merged > self.max_repairs {
             scratch.repaired = repaired;
             return Verdict::Withhold(WithholdReason::TooManyInterventions);
@@ -890,6 +901,19 @@ impl Guard {
         again.clear();
         self.collect(&repaired, scratch, &mut again);
         let still = !again.is_empty();
+        if still {
+            // Report the values that survived the repair, not every value found.
+            scratch.findings.clear();
+            for h in &again {
+                let f = GuardFinding {
+                    entry: self.entry_of(h.owner),
+                    view: h.view,
+                };
+                if !scratch.findings.contains(&f) {
+                    scratch.findings.push(f);
+                }
+            }
+        }
         scratch.recheck = again;
         scratch.repaired = repaired;
         if still {
@@ -927,6 +951,12 @@ impl Guard {
         self.collect(bytes, scratch, &mut hits);
         out.extend(hits.iter().map(|h| (h.start, h.end, h.owner)));
         scratch.hits = hits;
+    }
+
+    /// The most places one body may need repaired before it is withheld
+    /// ([`crate::Config::guard_max_repairs`]).
+    pub fn max_repairs(&self) -> usize {
+        self.max_repairs
     }
 
     fn entry_of(&self, owner: u32) -> EntryId {
@@ -2327,6 +2357,13 @@ mod tests {
         assert_eq!(
             g.check(b"a first-value-123 b", &mut s),
             Verdict::Withhold(WithholdReason::RepairIncomplete)
+        );
+        // The refusal names the value still present, not the one that was replaced.
+        let (findings, repairs) = s.withheld();
+        assert_eq!(repairs, 1);
+        assert_eq!(
+            findings.iter().map(|f| f.entry).collect::<Vec<_>>(),
+            [EntryId(2)]
         );
         assert!(matches!(
             g.check(b"a second-value-456 b", &mut s),

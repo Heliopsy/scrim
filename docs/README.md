@@ -93,6 +93,7 @@ way fits which situation: [deploy/README.md](deploy/README.md).
 | [monitoring.md](monitoring.md) | Prometheus metrics behind `metrics.enabled`, every metric, alert runbooks, the Grafana dashboard, scrape config and endpoint security |
 | [leak-assurance.md](leak-assurance.md) | The leak suite, the bypass matrix, the end-to-end matrix, running it yourself and the results each release publishes |
 | [performance.md](performance.md) | The pull request performance gate (work and interleaved time against the base), the latency report each release publishes against the targets, and how to read and reproduce the numbers |
+| [troubleshooting.md](troubleshooting.md) | Troubleshooting a 422: what a guard refusal says, and what to do for each reason |
 | [limitations.md](limitations.md) | What scrim does not protect against: redaction gaps, implementation limits, identity trade-offs and what the tests do not cover |
 
 Security issues go through [SECURITY.md](../SECURITY.md), not public issues.

@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use scrim_llm::RefusalReason;
+use scrim_llm::{GuardRefusal, RefusalReason};
 use scrim_proto::v1;
 use scrim_toolproxy::{AuditEvent, AuditSink};
 
@@ -48,6 +48,44 @@ fn only(refs: &[scrim_llm::SecretRef]) -> String {
     match refs {
         [one] => one.as_str().to_owned(),
         _ => String::new(),
+    }
+}
+
+/// A refused request: a guard refusal, or an error for every other reason. A guard refusal
+/// carries why in plain words (`detail`), as a code (`why`) and, when there were too many
+/// places to repair, the count and the limit. References and counts only.
+fn refused(
+    route: Option<String>,
+    reason: RefusalReason,
+    refs: &[scrim_llm::SecretRef],
+    guard: Option<GuardRefusal>,
+) -> v1::Event {
+    let kind = if reason == RefusalReason::GuardRefused {
+        v1::EventKind::GuardRefusal
+    } else {
+        v1::EventKind::Error
+    };
+    let (repairs, limit) = match guard {
+        Some(GuardRefusal::TooManyRepairs { needed, limit }) => {
+            (needed.to_string(), limit.to_string())
+        }
+        _ => (String::new(), String::new()),
+    };
+    v1::Event {
+        kind: kind.into(),
+        effect: v1::Effect::Deny.into(),
+        target: route.unwrap_or_default(),
+        r#ref: only(refs),
+        reason: reason.code().to_owned(),
+        attrs: llm_attrs(&[
+            ("code", reason.code().to_owned()),
+            ("refs", join(refs)),
+            ("why", guard.map_or_default(|g| g.code().to_owned())),
+            ("detail", guard.map_or_default(GuardRefusal::describe)),
+            ("repairs", repairs),
+            ("repair_limit", limit),
+        ]),
+        ..Default::default()
     }
 }
 
@@ -116,22 +154,8 @@ pub fn convert_llm(event: scrim_llm::AuditEvent) -> Vec<v1::Event> {
             route,
             reason,
             refs,
-        } => {
-            let kind = if reason == RefusalReason::GuardRefused {
-                v1::EventKind::GuardRefusal
-            } else {
-                v1::EventKind::Error
-            };
-            vec![v1::Event {
-                kind: kind.into(),
-                effect: v1::Effect::Deny.into(),
-                target: route.unwrap_or_default(),
-                r#ref: only(&refs),
-                reason: reason.code().to_owned(),
-                attrs: llm_attrs(&[("code", reason.code().to_owned()), ("refs", join(&refs))]),
-                ..Default::default()
-            }]
-        }
+            guard,
+        } => vec![refused(route, reason, &refs, guard)],
         scrim_llm::AuditEvent::Restored {
             route,
             resolved,
@@ -327,15 +351,37 @@ mod tests {
         let evs = convert_llm(E::Refused {
             route: Some("openai".into()),
             reason: RefusalReason::GuardRefused,
-            refs: vec![],
+            refs: vec![
+                SecretRef::new("project://app/docker-compose.yml#POSTGRES_PASSWORD"),
+                SecretRef::new("bao://kv/c#d"),
+            ],
+            guard: Some(GuardRefusal::TooManyRepairs {
+                needed: 70,
+                limit: 64,
+            }),
         });
         assert_eq!(evs[0].kind(), v1::EventKind::GuardRefusal);
         assert_eq!(evs[0].effect(), v1::Effect::Deny);
         assert_eq!(evs[0].reason, "guard_refused");
+        let attr = |k: &str| evs[0].attrs.get(k).map(String::as_str);
+        assert_eq!(attr("why"), Some("too_many_repairs"));
+        assert_eq!(
+            attr("detail"),
+            Some("too many places needed repair (70, limit 64)")
+        );
+        assert_eq!(
+            (attr("repairs"), attr("repair_limit")),
+            (Some("70"), Some("64"))
+        );
+        assert_eq!(
+            attr("refs"),
+            Some("project://app/docker-compose.yml#POSTGRES_PASSWORD,bao://kv/c#d")
+        );
         let evs = convert_llm(E::Refused {
             route: None,
             reason: RefusalReason::NotReady,
             refs: vec![],
+            guard: None,
         });
         assert_eq!(evs[0].kind(), v1::EventKind::Error);
         let evs = convert_llm(E::Restored {

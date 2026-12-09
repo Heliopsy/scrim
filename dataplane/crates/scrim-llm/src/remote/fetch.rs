@@ -162,6 +162,7 @@ impl Fetcher {
                     reason: RefusalReason::RemoteAttachment,
                     detail: format!("reference {} (URL): the URL contains a secret value", i + 1),
                     refs: found,
+                    guard: None,
                 });
             }
             urls.push((*i, u.as_str()));

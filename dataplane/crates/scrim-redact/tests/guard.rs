@@ -316,6 +316,11 @@ fn withhold_when_too_many() {
         s.guard().check(&body, &mut gs),
         Verdict::Withhold(WithholdReason::TooManyInterventions)
     );
+    // Case variants of one value: four places, one entry, over a limit of three.
+    let (findings, repairs) = gs.withheld();
+    assert_eq!((repairs, s.guard().max_repairs()), (4, 3));
+    assert_eq!(findings.len(), 4);
+    assert!(findings.iter().all(|f| f.entry == findings[0].entry));
     let mut ws = Workspace::new();
     assert_eq!(
         s.protect(&body, &mut ws).unwrap_err(),
