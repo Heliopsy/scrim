@@ -455,20 +455,29 @@ func TestQuickstartRealisticHome(t *testing.T) {
 		}
 	}
 
-	// 3. The values that are words or short: no standalone occurrence in
-	// any case, in anything the provider received or scrim captured.
-	for _, c := range []struct{ name, value, need string }{
-		{"POSTGRES_PASSWORD", pgValue, needCaseShort},
-		{"API_KEY (3 bytes)", shortValue, needAnyLength + ", " + needCaseShort},
-		{"SESSION_SECRET (6 bytes)", h.six, needAnyLength},
+	// 3. The values that are words or short, in anything the provider
+	// received or scrim captured: a value of 4 bytes or more nowhere in any
+	// case, inside longer words too (eltpostgres, PostgreSQL); a shorter one
+	// not as a word of its own.
+	for _, c := range []struct {
+		name, value, need string
+		word              bool
+	}{
+		{"POSTGRES_PASSWORD", pgValue, needCaseShort, false},
+		{"API_KEY (3 bytes)", shortValue, needAnyLength + ", " + needCaseShort, true},
+		{"SESSION_SECRET (6 bytes)", h.six, needAnyLength, false},
 	} {
-		re := regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(c.value) + `([^A-Za-z0-9_]|$)`)
+		pat := `(?i)` + regexp.QuoteMeta(c.value)
+		if c.word {
+			pat = `(?i)(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(c.value) + `([^A-Za-z0-9_]|$)`
+		}
+		re := regexp.MustCompile(pat)
 		for i, b := range sent {
 			// A placeholder's name may spell the value (it is made from the
 			// reference, ...-yml-postgres:...); it is not a leak.
 			b = fp.DefaultPlaceholderPattern.ReplaceAllString(b, "⟦⟧")
 			if locs := re.FindAllStringIndex(b, -1); len(locs) > 0 {
-				t.Errorf("[%s] %s: %d standalone occurrences in sent body %d, first: %q", c.need, c.name, len(locs), i, around(b, locs[0]))
+				t.Errorf("[%s] %s: %d occurrences in sent body %d, first: %q", c.need, c.name, len(locs), i, around(b, locs[0]))
 			}
 		}
 	}
@@ -496,13 +505,16 @@ func TestQuickstartRealisticHome(t *testing.T) {
 		}
 	}
 
-	// 5. A short value inside a longer word, and a longer word holding a
-	// case variant of "postgres", are left alone. (The exact value inside a
-	// word, eltpostgres, may still be replaced.)
-	for _, w := range []string{"crabcakes", "abcdef", "fabric", "PostgreSQL"} {
+	// 5. A short value inside a longer word is left alone; a value of 4
+	// bytes or more is replaced inside one too, keeping the rest of the word
+	// (PostgreSQL arrives as a placeholder followed by QL).
+	for _, w := range []string{"crabcakes", "abcdef", "fabric"} {
 		if !strings.Contains(first, w) {
 			t.Errorf("[%s] %q was changed in the first request", needCaseShort, w)
 		}
+	}
+	if !regexp.MustCompile(`⟦scrim:[^⟧\s]{1,200}⟧QL`).MatchString(first) {
+		t.Errorf("[%s] PostgreSQL did not arrive as a placeholder followed by QL", needCaseShort)
 	}
 
 	// 6. The model asked for init.sql by the path it saw, with a placeholder
