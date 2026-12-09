@@ -92,7 +92,7 @@ impl ValueSource for Prefetched {
         Some(ResolvedValue {
             reference: r.reference.as_str(),
             class: class(r.class),
-            value: r.value.expose(),
+            value: scrim_redact::ValueBytes::Stored(r.value.expose()),
         })
     }
 }

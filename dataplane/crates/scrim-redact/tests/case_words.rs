@@ -21,6 +21,11 @@ fn credential(values: &[&[u8]], config: &Config) -> Snapshot {
     snapshot_with(values, ValueClass::Credential, config)
 }
 
+/// `p` (a bracket placeholder) with case suffix `suffix`.
+fn cased(p: &str, suffix: &str) -> String {
+    format!("{}.{suffix}\u{27e7}", &p[..p.len() - '\u{27e7}'.len_utf8()])
+}
+
 /// Whether any ASCII case of `needle` occurs in `out` outside the placeholders.
 fn exposed_any_case(values: &[&[u8]], out: &[u8], needle: &[u8]) -> bool {
     let low_out = out.to_ascii_lowercase();
@@ -103,7 +108,11 @@ fn short_values_match_any_case_inside_words() {
         let s = snapshot_with(&[b"test"], ValueClass::Display, &engine(kind));
         let p = String::from_utf8(ph(&s, b"test")).unwrap();
         let out = String::from_utf8(redact(&s, b"Testing TEST contest")).unwrap();
-        assert_eq!(out, format!("{p}ing {p} con{p}"), "{kind:?}");
+        assert_eq!(
+            out,
+            format!("{}ing {} con{p}", cased(&p, "1"), cased(&p, "u")),
+            "{kind:?}"
+        );
     }
 }
 
@@ -136,7 +145,12 @@ fn values_equal_but_for_case_keep_their_placeholders() {
         let a = ph(&s, b"Hunter2-pass");
         let b = ph(&s, b"hunter2-pass");
         assert_ne!(a, b);
-        assert_eq!(redact(&s, b"HUNTER2-PASS"), a, "{kind:?}");
+        let a = String::from_utf8(a).unwrap();
+        assert_eq!(
+            redact(&s, b"HUNTER2-PASS"),
+            cased(&a, "u").as_bytes(),
+            "{kind:?}"
+        );
     }
 }
 
@@ -155,7 +169,10 @@ fn three_byte_value_is_redacted_as_a_word() {
         let out = String::from_utf8(redact(&s, input.as_bytes())).unwrap();
         assert_eq!(
             out,
-            format!(r#"{{"pw":"{p}","note":"fabric abcd xabc {p} ({p}) a\n{p} %20{p} {p}_x"}}"#),
+            format!(
+                r#"{{"pw":"{p}","note":"fabric abcd xabc {} ({p}) a\n{p} %20{p} {p}_x"}}"#,
+                cased(&p, "u")
+            ),
             "{kind:?}"
         );
         // Not inside a longer value's match, and not inside a genuine placeholder.
@@ -182,7 +199,7 @@ fn tiny_values_and_symbols() {
         let q = String::from_utf8(redact(&s, b"\"q")).unwrap();
         assert_eq!(
             String::from_utf8(redact(&s, b"port 7, 17, 7a; x!y yx! X!")).unwrap(),
-            format!("port {seven}, 17, 7a; {xb}y yx! {xb}")
+            format!("port {seven}, 17, 7a; {xb}y yx! {}", cased(&xb, "u"))
         );
         // The JSON form of a value with a quote.
         assert_eq!(
@@ -229,4 +246,184 @@ fn max_match_len_covers_words() {
         .find_matches(br#"a "\"\"\"" b"#, &mut |a, b, _| spans.push((a, b)))
         .unwrap();
     assert_eq!(spans, vec![(3, 9)]);
+}
+
+/// What [`Resolver::resolve`] gives for every placeholder in `out`, spliced back: the text the
+/// placeholders replaced, if each resolves to exactly those bytes.
+fn resolve_all(s: &Snapshot, out: &[u8]) -> Vec<u8> {
+    let mut back = Vec::new();
+    let mut pos = 0;
+    for (at, p) in find_placeholders(out) {
+        back.extend_from_slice(&out[pos..at]);
+        let r = s
+            .resolver()
+            .resolve(&out[at..at + p.len])
+            .expect("every placeholder resolves");
+        back.extend_from_slice(r.expose());
+        pos = at + p.len;
+    }
+    back.extend_from_slice(&out[pos..]);
+    back
+}
+
+/// A placeholder that replaced another case of the value resolves to that case: restoring a
+/// tool call the model wrote gives back the bytes that were replaced.
+#[test]
+fn case_survives_the_round_trip() {
+    let input = "echo $POSTGRES_PASSWORD; psql PostgreSQL pOsTgReS postgres Postgres-1";
+    for kind in KINDS {
+        let s = snapshot_with(&[b"postgres"], ValueClass::Display, &engine(kind));
+        let out = redact(&s, input.as_bytes());
+        assert!(
+            !contains(&out.to_ascii_lowercase(), b"postgres"),
+            "{kind:?}"
+        );
+        let text = std::str::from_utf8(&out).unwrap();
+        let p = String::from_utf8(ph(&s, b"postgres")).unwrap();
+        assert_eq!(
+            text,
+            format!(
+                "echo ${}_PASSWORD; psql {}QL {} {p} {}-1",
+                cased(&p, "u"),
+                cased(&p, "18"),
+                cased(&p, "aa"),
+                cased(&p, "1"),
+            ),
+            "{kind:?}"
+        );
+        assert_eq!(resolve_all(&s, &out), input.as_bytes(), "{kind:?}");
+        let mut back = String::new();
+        restore_text(s.resolver(), &RestoreDisplay, text, &mut back);
+        assert_eq!(back, input, "{kind:?}");
+        // Streamed one byte at a time.
+        let mut b = BlockRestorer::new();
+        let mut streamed = String::new();
+        for ch in text.chars() {
+            b.push(
+                s.resolver(),
+                &RestoreDisplay,
+                ch.encode_utf8(&mut [0; 4]),
+                &mut streamed,
+            );
+        }
+        b.finish(&mut streamed);
+        assert_eq!(streamed, input, "{kind:?}");
+    }
+}
+
+/// The case is the value's, read through the form that matched: JSON escapes and percent
+/// escapes are decoded first, hex digits say nothing about it.
+#[test]
+fn case_is_read_through_the_form() {
+    let v: &[u8] = b"pa\"ss/Word-x";
+    for kind in KINDS {
+        let s = snapshot_with(&[v], ValueClass::Display, &engine(kind));
+        let p = String::from_utf8(ph(&s, v)).unwrap();
+        for (text, seen) in [
+            (r#"{"a":"PA\"SS/WORD-X"}"#, &b"PA\"SS/WORD-X"[..]),
+            (r#"{"a":"Pa\"ss\/word-x"}"#, b"Pa\"ss/word-x"),
+            ("q=PA%22SS%2fWORD-X&", b"PA\"SS/WORD-X"),
+        ] {
+            let out = redact(&s, text.as_bytes());
+            let (at, ph_) = find_placeholders(&out).next().expect("replaced");
+            let r = s
+                .resolver()
+                .resolve(&out[at..at + ph_.len])
+                .unwrap_or_else(|| panic!("{kind:?} {text}: {}", String::from_utf8_lossy(&out)));
+            assert_eq!(r.expose(), seen, "{kind:?} {text}");
+        }
+        let hex: String = v.iter().map(|b| format!("{b:02X}")).collect();
+        assert_eq!(
+            redact(&s, format!("x {hex} y").as_bytes()),
+            format!("x {p} y").as_bytes(),
+            "{kind:?}"
+        );
+    }
+}
+
+/// The percent form of a cased placeholder resolves to the same case, percent-encoded where it
+/// is restored; credentials are injected in the case the model saw.
+#[test]
+fn percent_form_and_injection_keep_the_case() {
+    let s = snapshot_with(&[b"postgres"], ValueClass::Credential, &no_detectors());
+    let out = String::from_utf8(redact(&s, b"POSTGRES")).unwrap();
+    let pct = percent_form(&out);
+    assert_eq!(
+        s.resolver().resolve(pct.as_bytes()).unwrap().expose(),
+        b"POSTGRES"
+    );
+    let mut injected = Vec::new();
+    let n = s.resolver().substitute_into(
+        format!("u={pct}&p={out}").as_bytes(),
+        &mut injected,
+        &|_| true,
+    );
+    assert_eq!(n, 2);
+    assert_eq!(injected, b"u=POSTGRES&p=POSTGRES");
+}
+
+/// A format-preserving placeholder has no room for a case: another case of a shaped value gets
+/// the bracket placeholder with the suffix, which resolves to it; the value's own bytes keep
+/// the shaped placeholder.
+#[test]
+fn shaped_values_take_the_bracket_form_for_another_case() {
+    let v: &[u8] = b"ghp_aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z";
+    let e = Entry::new(
+        1,
+        RefSlug::new("gh").unwrap(),
+        ValueClass::Credential,
+        SecretValue::from_slice(v),
+    )
+    .with_shape(true);
+    let s = Snapshot::build(vec![e], keyring(), &no_detectors()).unwrap();
+    let own = redact(&s, v);
+    assert!(own.starts_with(b"ghp_"), "shaped");
+    let upper = v.to_ascii_uppercase();
+    let out = redact(&s, &upper);
+    assert!(out.starts_with("\u{27e6}scrim:gh:".as_bytes()));
+    assert!(out.ends_with(".u\u{27e7}".as_bytes()));
+    assert_eq!(
+        s.resolver().resolve(&out).unwrap().expose(),
+        upper.as_slice()
+    );
+    assert_eq!(s.resolver().resolve(&own).unwrap().expose(), v);
+}
+
+/// An altered suffix gives the value in another case or nothing: it never names letters the
+/// value does not have, and a forged one is no genuine placeholder to hide text in.
+#[test]
+fn altered_case_suffix_resolves_to_the_value_or_nothing() {
+    let s = snapshot_with(
+        &[b"postgres", b"1234-5678"],
+        ValueClass::Display,
+        &no_detectors(),
+    );
+    let p = String::from_utf8(ph(&s, b"postgres")).unwrap();
+    let digits = String::from_utf8(ph(&s, b"1234-5678")).unwrap();
+    for suffix in ["u", "l", "1", "8", "ff", "5a", "c3"] {
+        let r = s.resolver().resolve(cased(&p, suffix).as_bytes()).unwrap();
+        assert!(r.expose().eq_ignore_ascii_case(b"postgres"), "{suffix}");
+    }
+    // Bit 8 and up: postgres has eight letters.
+    for suffix in ["1ff", "001", "ffffffffffffffff"] {
+        assert!(
+            s.resolver().resolve(cased(&p, suffix).as_bytes()).is_none(),
+            "{suffix}"
+        );
+    }
+    // No letters, no suffix.
+    for suffix in ["u", "l", "1"] {
+        assert!(
+            s.resolver()
+                .resolve(cased(&digits, suffix).as_bytes())
+                .is_none(),
+            "{suffix}"
+        );
+    }
+    // Text inside a forged placeholder is not shielded: a value there is still replaced.
+    let forged = cased(&p, "100");
+    assert!(s.resolver().covering(forged.as_bytes(), 3, 5).is_none());
+    let genuine = cased(&p, "1");
+    assert!(s.resolver().covering(genuine.as_bytes(), 3, 5).is_some());
+    assert_eq!(redact(&s, genuine.as_bytes()), genuine.as_bytes());
 }

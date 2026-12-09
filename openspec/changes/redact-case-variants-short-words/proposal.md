@@ -25,6 +25,18 @@ short password under a secret key reached the provider as it was.
   `fabric`. Values of 4 to 7 bytes keep substring matching: whole-word matching there would leave
   occurrences inside words to the guard, which matches substrings, and bring back the refusals.
   The guard does not look for whole-word values.
+- A placeholder that replaced another case of a value carries that case as a suffix
+  (`⟦scrim:<slug>:<vv><tag>.u⟧`, `.l` or `.<hex>` naming the flipped letters), so resolving it
+  gives back the bytes it replaced: a tool call that restores `echo $<placeholder>_PASSWORD`
+  gets `echo $POSTGRES_PASSWORD`, not `echo $postgres_PASSWORD`. The case is read through the
+  form that matched (JSON and percent escapes decoded). The resolver, the restore engine, credential
+  injection and the database tool apply it; a suffix only changes the case of the value's own
+  letters, and one that names letters the value does not have does not resolve. A value with a
+  format-preserving placeholder gets its bracket placeholder with the suffix for another case. The
+  longest placeholder grows from 79 to 96 bytes (percent form 91 to 108).
+- The tool proxy's streaming redactor searches each held chunk after the bytes before it and
+  holds back the byte after a whole word, so a chunk edge does not make `xabc` or `abcd` look like
+  the word `abc`.
 - Only empty values are rejected and listed as unprotected.
 - Engines: the Aho-Corasick engine (Teddy has no case-insensitive mode) holds lowercased patterns
   and searches a lowercased copy of the input, checking matches of forms that keep their case; the
@@ -41,5 +53,6 @@ short password under a secret key reached the provider as it was.
 - Performance: the Aho-Corasick engine (sets of up to 256 patterns) lowercases each body once and
   zeroes the copy afterwards; the hash-window engine's per-byte work is unchanged. Numbers in the
   pull request.
-- Restoring a placeholder that replaced a case variant gives the value as stored (`postgres`
-  for `POSTGRES`), as the guard's repairs already did.
+- `scrim_redact::Resolved::expose` now borrows from the `Resolved` (it may hold a re-cased copy);
+  `Resolved::into_bytes` and `ValueBytes` carry it further. The guard's own repairs still use the
+  plain placeholder.

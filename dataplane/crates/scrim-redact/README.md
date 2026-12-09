@@ -153,9 +153,17 @@ one thread produces; `redact` and `redact_with` stay on the calling thread.
 
 **Placeholders (`placeholder.rs`).** `⟦scrim:<slug>:<vv><tag>⟧`, slug `[a-z0-9-]{1,48}`, `vv` the
 key version in two hex digits, `tag` the first 8 bytes of
-`HMAC-SHA256(key, "scrim-placeholder-v1\0" || value)` in hex. At most 79 bytes. Inert in JSON,
-shell words, YAML and Markdown. The percent form `%E2%9F%A6scrim:<slug>:<vv><tag>%E2%9F%A7` (at
-most 91 bytes) is the ASCII spelling for header values and URLs; parsing, resolution, the
+`HMAC-SHA256(key, "scrim-placeholder-v1\0" || value)` in hex. A placeholder that replaced
+another ASCII case of the value carries the case before its closing bracket: `.u` (every letter
+upper case), `.l` (every letter lower case) or `.<hex>`, up to 16 lowercase hex digits, the last
+not `0`, naming the letters flipped from the stored value (letter `i` is bit `i % 4` of digit
+`i / 4`); `POSTGRES` for `postgres` becomes `⟦scrim:db:01...⟧` with `.u` before the `⟧`, and
+resolves to `POSTGRES`. The case is read through the matched form (JSON and percent escapes
+decoded; hex and base64 forms take none), a flip past the 64th letter is not written (that
+placeholder resolves to the stored case), and a suffix naming letters the value does not have
+does not resolve. A value with a format-preserving placeholder gets its bracket placeholder with
+the suffix for another case. At most 96 bytes. Inert in JSON, shell words, YAML and Markdown. The
+percent form `%E2%9F%A6scrim:<slug>:<vv><tag>%E2%9F%A7` (at most 108 bytes) is the ASCII spelling for header values and URLs; parsing, resolution, the
 restorer and `next_placeholder` accept both, and a value restored for a percent-form placeholder
 is percent-encoded. The resolver indexes the tags of every retained key, so
 placeholders from before a rotation keep resolving; acceptance compares tag and slug in constant
@@ -283,8 +291,7 @@ explicit primitive for injection at the network edge.
   percent-encoded, and only by the redactor: the guard does not check them. Values shorter than
   `min_len` are not found inside longer base64 streams.
 * Case variants are matched by the redactor in every form but base64; the base64 or hex of a
-  case variant is left to the guard. A placeholder that replaced a case variant restores to
-  the value as stored.
+  case variant is left to the guard, and the guard's repairs restore to the stored case.
 * Base64 or hex of a JSON-escaped form (a base64-encoded JSON file holding the value with a
   quote) is not compiled, and the guard does not JSON-unescape decoded base64.
 * JSON nested more deeply than `json_depth` is not unescaped further, and backslashes written just

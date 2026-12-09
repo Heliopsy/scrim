@@ -222,6 +222,12 @@ impl PatternSet {
         &self.alt_arena[a.off as usize..a.off as usize + len]
     }
 
+    /// Whether `text` is form `a`'s own bytes (not another case of them).
+    #[inline]
+    pub(crate) fn exact(&self, a: &Alt, text: &[u8]) -> bool {
+        self.alt_bytes(a, text.len()) == text
+    }
+
     /// Whether `text`, which equals pattern `i` in ASCII case, is a match of one of its forms.
     #[inline]
     pub(crate) fn accepts(&self, i: u32, text: &[u8]) -> bool {

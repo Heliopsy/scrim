@@ -4,6 +4,7 @@
 //! byte strings it turns into under the encodings agents and their tools commonly apply.
 
 use std::fmt;
+use zeroize::Zeroizing;
 
 /// Base64 alphabet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -240,6 +241,112 @@ fn json_escape_ascii(out: &mut Vec<u8>, c: u8, st: JsonStyle) {
         0..0x20 => push_u4(out, u32::from(c), st.upper),
         _ => out.push(c),
     }
+}
+
+/// What a match of form `variant` stands for: `form` decoded, escape letters and hex digits in
+/// either case. `None` for the forms whose letters are not the value's (hex, base64: their case
+/// says nothing about the value's) and for bytes that do not decode.
+pub(crate) fn decode(variant: Variant, form: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+    match variant {
+        Variant::Raw => Some(Zeroizing::new(form.to_vec())),
+        Variant::Json
+        | Variant::JsonSlash
+        | Variant::JsonAscii
+        | Variant::JsonAsciiSlash
+        | Variant::JsonAsciiUpper
+        | Variant::JsonHtml
+        | Variant::JsonHtmlGson => json_unescape(form),
+        Variant::JsonNested { depth } => {
+            let mut cur = json_unescape(form)?;
+            for _ in 1..depth {
+                cur = json_unescape(&cur)?;
+            }
+            Some(cur)
+        }
+        Variant::UrlUpper
+        | Variant::UrlLower
+        | Variant::UrlKeepSlash
+        | Variant::UrlComponent
+        | Variant::UrlForm => percent_decode(form, variant == Variant::UrlForm),
+        _ => None,
+    }
+}
+
+fn hex_digit(c: u8) -> Option<u32> {
+    char::from(c).to_digit(16)
+}
+
+fn hex4(b: &[u8]) -> Option<u32> {
+    b.iter().try_fold(0, |a, &c| Some(a << 4 | hex_digit(c)?))
+}
+
+/// One level of JSON string unescaping (escape letters in either case).
+fn json_unescape(s: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+    let mut out = Zeroizing::new(Vec::with_capacity(s.len()));
+    let mut i = 0;
+    while i < s.len() {
+        if s[i] != b'\\' {
+            out.push(s[i]);
+            i += 1;
+            continue;
+        }
+        let e = s.get(i + 1)?.to_ascii_lowercase();
+        i += 2;
+        let c = match e {
+            b'"' | b'\\' | b'/' => u32::from(e),
+            b'b' => 0x08,
+            b'f' => 0x0c,
+            b'n' => u32::from(b'\n'),
+            b'r' => u32::from(b'\r'),
+            b't' => u32::from(b'\t'),
+            b'u' => {
+                let hi = hex4(s.get(i..i + 4)?)?;
+                i += 4;
+                if (0xD800..0xDC00).contains(&hi) {
+                    if s.get(i) != Some(&b'\\') || !matches!(s.get(i + 1), Some(b'u' | b'U')) {
+                        return None;
+                    }
+                    let lo = hex4(s.get(i + 2..i + 6)?)?;
+                    if !(0xDC00..0xE000).contains(&lo) {
+                        return None;
+                    }
+                    i += 6;
+                    0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00)
+                } else {
+                    hi
+                }
+            }
+            _ => return None,
+        };
+        let mut buf = [0u8; 4];
+        out.extend_from_slice(char::from_u32(c)?.encode_utf8(&mut buf).as_bytes());
+    }
+    Some(out)
+}
+
+/// Percent-decoding (hex digits in either case); `plus` reads `+` as a space.
+fn percent_decode(s: &[u8], plus: bool) -> Option<Zeroizing<Vec<u8>>> {
+    let mut out = Zeroizing::new(Vec::with_capacity(s.len()));
+    let mut i = 0;
+    while i < s.len() {
+        match s[i] {
+            b'%' => {
+                let h = hex_digit(*s.get(i + 1)?)?;
+                let l = hex_digit(*s.get(i + 2)?)?;
+                out.push(u8::try_from(h << 4 | l).ok()?);
+                i += 3;
+            }
+            b'+' if plus => {
+                out.push(b' ');
+                i += 1;
+            }
+            c => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    Some(out)
 }
 
 /// The stable inner base64 substring of `v` placed at byte offset `k` of a stream.

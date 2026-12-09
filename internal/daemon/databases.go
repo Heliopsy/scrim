@@ -20,6 +20,7 @@ import (
 	"github.com/heliopsy/scrim/internal/identity"
 	"github.com/heliopsy/scrim/internal/localapi"
 	"github.com/heliopsy/scrim/internal/obs"
+	"github.com/heliopsy/scrim/internal/placeholder"
 	"github.com/heliopsy/scrim/internal/policy"
 	"github.com/heliopsy/scrim/internal/secret"
 	"github.com/heliopsy/scrim/internal/stores"
@@ -265,21 +266,33 @@ func (ds *databases) substitute(id identity.Identity) dbproxy.Substitute {
 	}
 }
 
-// lookup finds the value whose current placeholder is ph and returns a copy.
+// lookup finds the value whose current placeholder is ph and returns a copy,
+// in the case ph's case suffix names.
 func (ds *databases) lookup(ph string) (stores.Ref, secret.Value, bool) {
 	var (
 		ref   stores.Ref
 		out   secret.Value
 		found bool
 	)
+	ph, cs, ok := placeholder.SplitCase(ph)
+	if !ok {
+		return ref, out, false
+	}
 	for _, src := range ds.d.builder.Values {
 		src.EachValue(func(s refresh.Source, v secret.Value) {
 			if found || s.Retained || s.Pending || s.Ref.IsZero() {
 				return
 			}
 			if p, err := ds.d.builder.Placeholder(s.Ref, v); err == nil && p == ph {
-				_ = v.Expose(func(b []byte) error { out = secret.New(b); return nil })
-				ref, found = s.Ref, true
+				_ = v.Expose(func(b []byte) error {
+					c, fits := cs.Apply(b)
+					if fits {
+						out = secret.New(c)
+						ref, found = s.Ref, true
+					}
+					secret.WipeBytes(c)
+					return nil
+				})
 			}
 		})
 	}

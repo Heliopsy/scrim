@@ -15,13 +15,13 @@ use crate::matcher::{
     Cursor, Engine, EngineChoice, EngineKind, Hay, Match, PatternSet, PatternSetBuilder,
     build_engine, lower_into,
 };
-use crate::placeholder::{Keyring, MAX_PLACEHOLDER_LEN, write_placeholder};
+use crate::placeholder::{Case, Keyring, MAX_PLACEHOLDER_LEN, write_cased, write_placeholder};
 use crate::redact_cache;
 use crate::redact_cache::ProbeCache;
 use crate::restore::{Resolver, ResolverEntry, Shaped};
 use crate::secret::{Entry, EntryId, EntryMeta, RefSlug, ValueClass};
 use crate::shape::shaped_placeholder_for;
-use crate::variants::{DEFAULT_JSON_DEPTH, MAX_JSON_DEPTH, Variant, variants};
+use crate::variants::{DEFAULT_JSON_DEPTH, MAX_JSON_DEPTH, Variant, decode, variants};
 use crate::words::Words;
 
 /// Redaction settings. Canonical configuration keys are given per field.
@@ -204,6 +204,9 @@ pub enum Hit<'a> {
 pub(crate) struct CompiledEntry {
     pub meta: EntryMeta,
     pub placeholder: Box<[u8]>,
+    /// The bracket placeholder when `placeholder` is format-preserving: what replaces another
+    /// ASCII case of the value, with the case suffix (a shaped placeholder has no room for it).
+    pub bracket: Option<Box<[u8]>>,
     /// Below the floor: matched as a whole word in the gaps (`words`).
     pub word: bool,
 }
@@ -887,8 +890,12 @@ impl Redactor {
                 seen.push(match h {
                     // A whole-word value is replaced in the gaps, like a detector match: the
                     // two-phase redaction finds it after its first phase, so it has no key.
+                    // So is another case of a value: its placeholder is not the entry's.
                     Hit::Known {
-                        meta, start, end, ..
+                        meta,
+                        variant,
+                        start,
+                        end,
                     } => (
                         start,
                         end,
@@ -896,6 +903,11 @@ impl Redactor {
                             .binary_search_by_key(&meta.id, |e| e.meta.id)
                             .ok()
                             .filter(|&i| !self.entries[i].word)
+                            .filter(|&i| {
+                                variant == Variant::Enclosing
+                                    || self.case_of(i as u32, variant, &input[start..end])
+                                        == Case::Stored
+                            })
                             .map_or(u32::MAX, |i| u32::try_from(i).unwrap_or(u32::MAX)),
                     ),
                     Hit::Detected { start, end, .. } => (start, end, u32::MAX),
@@ -1204,10 +1216,16 @@ impl Redactor {
                 continue;
             }
             self.gap_or_piece(input, pos, m.start, out, &mut st, on_hit, &mut pieces);
-            let info = self.set.resolve(m.pattern, &input[m.start..m.end]);
+            let text = &input[m.start..m.end];
+            let info = self.set.resolve(m.pattern, text);
             let e = &self.entries[info.owner as usize];
             let out_from = out.len();
-            out.extend_from_slice(&e.placeholder);
+            let case = if self.set.exact(&info, text) {
+                Case::Stored
+            } else {
+                self.case_of(info.owner, info.variant, text)
+            };
+            self.put_placeholder(info.owner, case, out);
             match e.meta.class {
                 ValueClass::Credential => st.credential += 1,
                 ValueClass::Display => st.display += 1,
@@ -1290,12 +1308,20 @@ impl Redactor {
         let mut out = Vec::new();
         self.redact_with(input, &mut out, &mut |h| match h {
             Hit::Known {
-                meta, start, end, ..
+                meta,
+                variant,
+                start,
+                end,
             } => {
+                // Another case of the value has a longer placeholder: parsed from the output.
                 let len = self
                     .entries
                     .binary_search_by_key(&meta.id, |e| e.meta.id)
                     .ok()
+                    .filter(|&i| {
+                        variant == Variant::Enclosing
+                            || self.case_of(i as u32, variant, &input[start..end]) == Case::Stored
+                    })
                     .map(|i| self.entries[i].placeholder.len());
                 spans.push((start, end, len));
             }
@@ -1321,15 +1347,37 @@ impl Redactor {
     }
 
     /// Longest input span one replacement can cover: the longest compiled pattern, or the
-    /// longest a fallback detector matches. A streaming caller holds back this many bytes minus
-    /// one.
+    /// longest a fallback detector matches, or the longest whole-word form and the byte after
+    /// it. A streaming caller holds back this many bytes minus one, and searches what it holds
+    /// after the bytes before it, which decide whether a short value stands as a word.
     pub fn max_match_len(&self) -> usize {
         let pats = (0..self.set.len() as u32)
             .map(|i| self.set.get(i).len())
             .max()
             .unwrap_or(0);
-        let words = self.words.as_ref().map_or(0, Words::max_len);
+        // A whole word is decided by the byte after it too: hold that back with it.
+        let words = self.words.as_ref().map_or(0, |w| w.max_len() + 1);
         pats.max(words).max(self.detectors.max_match_len())
+    }
+
+    /// The case of entry `owner`'s value that `text`, a match of form `variant`, holds:
+    /// [`Case::Stored`] for the stored bytes and for forms whose letters are not the value's.
+    fn case_of(&self, owner: u32, variant: Variant, text: &[u8]) -> Case {
+        let value = self.resolver.entries()[owner as usize].value.expose();
+        match variant {
+            Variant::Raw => Case::of(value, text),
+            _ => decode(variant, text).map_or(Case::Stored, |v| Case::of(value, &v)),
+        }
+    }
+
+    /// Appends entry `owner`'s placeholder for its value in `case`.
+    fn put_placeholder(&self, owner: u32, case: Case, out: &mut Vec<u8>) {
+        let e = &self.entries[owner as usize];
+        if case == Case::Stored {
+            out.extend_from_slice(&e.placeholder);
+        } else {
+            write_cased(out, e.bracket.as_deref().unwrap_or(&e.placeholder), case);
+        }
     }
 
     /// Copies `input[from..to]` with whole-word values replaced, running the fallback detectors
@@ -1358,7 +1406,8 @@ impl Redactor {
             }
             self.gap_rest(input, at, m.start, out, st, on_hit);
             let e = &self.entries[m.owner as usize];
-            out.extend_from_slice(&e.placeholder);
+            let case = self.case_of(m.owner, m.variant, &input[m.start..m.end]);
+            self.put_placeholder(m.owner, case, out);
             match e.meta.class {
                 ValueClass::Credential => st.credential += 1,
                 ValueClass::Display => st.display += 1,
@@ -1751,12 +1800,16 @@ impl Snapshot {
             if e.shape && shaped.is_none() {
                 shape_fallback.push(e.meta.id);
             }
+            let mut bracket = None;
             match shaped {
                 Some(all) => {
                     ph.extend_from_slice(all[0].as_bytes());
                     for p in all {
                         shaped_items.push((p.into_bytes(), i as u32));
                     }
+                    let mut b = Vec::with_capacity(MAX_PLACEHOLDER_LEN);
+                    write_placeholder(&mut b, key, &e.meta.slug, e.value.expose());
+                    bracket = Some(b.into());
                 }
                 None => write_placeholder(&mut ph, key, &e.meta.slug, e.value.expose()),
             }
@@ -1764,6 +1817,7 @@ impl Snapshot {
             compiled.push(CompiledEntry {
                 meta: e.meta.clone(),
                 placeholder: ph.into(),
+                bracket,
                 word,
             });
             let is_short = e.value.len() < config.min_len;

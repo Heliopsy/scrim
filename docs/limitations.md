@@ -141,8 +141,11 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   as a whole word (`abc` alone, not inside `fabric`), raw, JSON-escaped or percent-encoded, and the
   guard does not check them.
 - **Case.** Values are replaced in any ASCII case (`POSTGRES` and `PostgreSQL` for `postgres`),
-  inside longer words too. A placeholder that replaced another case restores to the value as
-  stored.
+  inside longer words too, and the placeholder records the case so restoring it gives back the
+  same bytes. The case is lost only for a value with letters flipped past its 64th letter and
+  not all in one case, and where the guard (not the redactor) replaced a value: those restore to
+  the value as stored. The `scrim exec` broker does not read the case suffix and refuses a
+  command that holds one.
 - **Text in image pixels is not read.** Under the default `redaction.binary: scan`, scrim decodes
   images, PDFs and other attachments and scans their bytes, metadata and document text, and refuses
   a request whose attachment holds a secret. It does not recognise text rendered into pixels (no

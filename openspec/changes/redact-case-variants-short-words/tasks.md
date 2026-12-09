@@ -17,7 +17,15 @@
 - [x] 3.3 Matcher unit tests against a brute-force reference with mixed exact and folding forms; engine equivalence and stitching property tests with upper-case letters
 - [x] 3.4 Data plane: values below the floor are protected, `unprotected_refs` empty
 
-## 4. Docs and measurement
+## 4. Round trip and streaming
 
-- [x] 4.1 Crate README, docs/limitations.md, proto comment
-- [x] 4.2 Redact and protect throughput before and after on the bench sets
+- [x] 4.1 Case suffix in the placeholder format (raw and percent form), parsed and checked against the value's letters
+- [x] 4.2 Redactor writes the suffix for another case, read through the matched form; shaped values use the bracket form
+- [x] 4.3 Resolver, restore, injection and the database tool apply it
+- [x] 4.4 Tests: round trip of `POSTGRES_PASSWORD`, `PostgreSQL`, `pOsTgReS` through redact and resolve; altered suffixes; watched failing with the suffix off
+- [x] 4.5 Tool-proxy stream: search after the preceding bytes, hold back the byte after a word; test over every split, watched failing first
+
+## 5. Docs and measurement
+
+- [x] 5.1 Crate README, docs/limitations.md, proto comment
+- [x] 5.2 Redact and protect throughput before and after on the bench sets

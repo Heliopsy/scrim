@@ -14,7 +14,7 @@ impl ValueSource for Values {
         self.0.get(placeholder).map(|(r, c, v)| ResolvedValue {
             reference: r,
             class: *c,
-            value: v,
+            value: scrim_redact::ValueBytes::Stored(v),
         })
     }
 }

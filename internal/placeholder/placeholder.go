@@ -138,3 +138,96 @@ func Derive(k Key, slug string, value secret.Value) (string, error) {
 	}
 	return fmt.Sprintf("%s%s:%02x%s%s", Open, slug, k.Version, hex.EncodeToString(tag), Close), nil
 }
+
+// Case is the ASCII case a placeholder's value resolves to: its case suffix
+// (specs/redaction "Case suffix"), `.u` (every letter upper case), `.l`
+// (every letter lower case) or `.<hex>`, 1 to 16 lowercase hex digits, the
+// last not 0, naming the letters flipped from the stored value: letter i
+// (counting the value's ASCII letters from 0) is bit i%4 of digit i/4. The
+// data plane writes it when it replaced another case of a value than the one
+// stored (scrim-redact `Case`).
+type Case struct {
+	kind byte // 0 none, 'u', 'l' or 'f'
+	flip uint64
+}
+
+// SplitCase splits a bracket placeholder into the placeholder without its
+// case suffix and the case. ok is false when the suffix is malformed.
+func SplitCase(ph string) (base string, c Case, ok bool) {
+	body, found := strings.CutSuffix(ph, Close)
+	if !found {
+		return ph, Case{}, true
+	}
+	dot := strings.LastIndexByte(body, '.')
+	if dot < 0 {
+		return ph, Case{}, true
+	}
+	suffix := body[dot+1:]
+	base = body[:dot] + Close
+	switch suffix {
+	case "u", "l":
+		return base, Case{kind: suffix[0]}, true
+	}
+	if suffix == "" || len(suffix) > 16 || suffix[len(suffix)-1] == '0' {
+		return ph, Case{}, false
+	}
+	var m uint64
+	for i := range len(suffix) {
+		c := suffix[i]
+		var v byte
+		switch {
+		case c >= '0' && c <= '9':
+			v = c - '0'
+		case c >= 'a' && c <= 'f':
+			v = c - 'a' + 10
+		default:
+			return ph, Case{}, false
+		}
+		m |= uint64(v) << (4 * i)
+	}
+	return base, Case{kind: 'f', flip: m}, true
+}
+
+func isLetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
+
+// Apply writes v in case c into a new slice the caller wipes. ok is false
+// when the case does not fit v: a suffix needs letters, and a flip may name
+// only letters v has.
+func (c Case) Apply(v []byte) (out []byte, ok bool) {
+	n := 0
+	for _, b := range v {
+		if isLetter(b) {
+			n++
+		}
+	}
+	switch c.kind {
+	case 'u', 'l':
+		if n == 0 {
+			return nil, false
+		}
+	case 'f':
+		if c.flip == 0 || n < 64 && c.flip>>uint(n) != 0 {
+			return nil, false
+		}
+	}
+	out = make([]byte, len(v))
+	copy(out, v)
+	i := 0
+	for k, b := range out {
+		if !isLetter(b) {
+			continue
+		}
+		switch c.kind {
+		case 'u':
+			out[k] = b &^ 0x20
+		case 'l':
+			out[k] = b | 0x20
+		case 'f':
+			if i < 64 && c.flip>>uint(i)&1 == 1 {
+				out[k] = b ^ 0x20
+			}
+		}
+		i++
+	}
+	return out, true
+}

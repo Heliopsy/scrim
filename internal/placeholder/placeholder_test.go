@@ -163,3 +163,39 @@ func TestLoadFromConfigRejectsDuplicateVersion(t *testing.T) {
 		t.Fatalf("Load = %v", err)
 	}
 }
+
+func TestCaseSuffix(t *testing.T) {
+	base := "⟦scrim:db:0156c54877f7f91372⟧"
+	for _, tc := range []struct {
+		ph, want string
+		ok       bool
+	}{
+		{base, "postgres", true},
+		{"⟦scrim:db:0156c54877f7f91372.u⟧", "POSTGRES", true},
+		{"⟦scrim:db:0156c54877f7f91372.l⟧", "postgres", true},
+		{"⟦scrim:db:0156c54877f7f91372.18⟧", "PostgreS", true},
+		{"⟦scrim:db:0156c54877f7f91372.aa⟧", "pOsTgReS", true},
+		{"⟦scrim:db:0156c54877f7f91372.1ff⟧", "", false}, // bit 8: no ninth letter
+		{"⟦scrim:db:0156c54877f7f91372.10⟧", "", false},  // not canonical
+		{"⟦scrim:db:0156c54877f7f91372.A⟧", "", false},
+		{"⟦scrim:db:0156c54877f7f91372.⟧", "", false},
+	} {
+		b, c, ok := SplitCase(tc.ph)
+		if ok {
+			if b != base {
+				t.Fatalf("%s: base %s", tc.ph, b)
+			}
+			var out []byte
+			out, ok = c.Apply([]byte("postgres"))
+			if ok && string(out) != tc.want {
+				t.Fatalf("%s: got %q, want %q", tc.ph, out, tc.want)
+			}
+		}
+		if ok != tc.ok {
+			t.Fatalf("%s: ok %v, want %v", tc.ph, ok, tc.ok)
+		}
+	}
+	if _, ok := (Case{kind: 'u'}).Apply([]byte("1234")); ok {
+		t.Fatal("upper case of a value without letters")
+	}
+}
