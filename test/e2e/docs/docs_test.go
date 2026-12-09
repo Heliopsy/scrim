@@ -19,7 +19,7 @@
 // and XDG directories of their own, the scrim binary under test first on PATH,
 // stub `claude`, `codex`, `opencode` and `gemini` agents that send one request to the base URL
 // scrim gives them, and a fake model provider behind every provider route.
-// The configuration is the README quickstart's, plus a writable `bao` store
+// The configuration is docs/getting-started.md's, plus a writable `bao` store
 // for the agent-tools examples and the sandbox's sockets and upstreams.
 //
 // Modes:
@@ -70,6 +70,7 @@ import (
 // repository root.
 var Documents = []string{
 	"README.md",
+	"docs/getting-started.md",
 	"docs/install.md",
 	"docs/run.md",
 	"docs/running.md",
@@ -356,27 +357,27 @@ func newEnv(t *testing.T, bin harness.Binaries, upstream string, blocks []Block)
 	return e
 }
 
-// writeConfig writes the README quickstart's configuration (the yaml block
+// writeConfig writes docs/getting-started.md's configuration (the yaml block
 // marked "config") to ~/.config/scrim/config.yaml with the sandbox's
 // additions.
-func (e *env) writeConfig(upstream string, readme []Block) {
+func (e *env) writeConfig(upstream string, guide []Block) {
 	t := e.t
 	var base string
-	for _, b := range readme {
+	for _, b := range guide {
 		if b.Lang == "yaml" && len(b.Attrs) > 0 && b.Attrs[0] == "config" {
 			base = b.Body
 		}
 	}
 	if base == "" {
-		t.Fatal("README.md has no ```yaml config block (the quickstart configuration)")
+		t.Fatal("docs/getting-started.md has no ```yaml config block (the quickstart configuration)")
 	}
 	var cfg map[string]any
 	if err := yaml.Unmarshal([]byte(base), &cfg); err != nil {
-		t.Fatalf("the README quickstart configuration is not YAML: %v", err)
+		t.Fatalf("the getting-started configuration is not YAML: %v", err)
 	}
 	stores, _ := cfg["stores"].(map[string]any)
 	if stores == nil {
-		t.Fatal("the README quickstart configuration has no stores")
+		t.Fatal("the getting-started configuration has no stores")
 	}
 	// The agent-tools examples use references under bao://kv/agents/.
 	stores["bao"] = map[string]any{"kind": "memory"}
@@ -624,7 +625,7 @@ func TestDocumentedCommands(t *testing.T) {
 	var seeds []leak.Seed
 	for _, f := range Documents {
 		t.Run(f, func(t *testing.T) {
-			e := newEnv(t, bin, provider.URL, docs["README.md"])
+			e := newEnv(t, bin, provider.URL, docs["docs/getting-started.md"])
 			seeds = append(seeds, e.seed)
 			defer e.stopProxy()
 			for _, b := range docs[f] {

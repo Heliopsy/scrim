@@ -9,6 +9,9 @@ that are implemented but not archived yet.
 
 | Page | Covers |
 | --- | --- |
+| [features.md](features.md) | Everything scrim does, by area, with the interception modes and how configuration works |
+| [security-model.md](security-model.md) | The invariants, what scrim trusts and what it does not protect |
+| [comparison.md](comparison.md) | scrim next to OneCLI, Infisical Agent Vault, fnox, veil, tokenizer and the Claude Code sandbox |
 | [architecture.md](architecture.md) | Components, the data plane boundary, request, tool, approval and snapshot flows, trust boundaries and deployments, with diagrams |
 | [interception.md](interception.md) | The seven ways agent traffic reaches scrim, managed settings as enforcement, CA trust per runtime, choosing and combining methods, verifying |
 
@@ -16,6 +19,7 @@ that are implemented but not archived yet.
 
 | Page | Covers |
 | --- | --- |
+| [getting-started.md](getting-started.md) | A first configuration: redact a store's secrets, inject one toward its API, check what the provider received |
 | [install.md](install.md) | Release archives, signature and provenance checks, container images, reproducible builds |
 | [running.md](running.md) | `scrim proxy`: the daemon, its listeners and sockets, snapshots, capture mode, shutdown, a systemd unit |
 | [kubernetes.md](kubernetes.md) | The Helm chart: central and sidecar modes, Kyverno injection, NetworkPolicy, CA and keys, identity, scaling, monitoring, troubleshooting |

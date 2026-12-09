@@ -10,6 +10,35 @@ request is compared with its base, both built and measured in the same job: firs
 alternating so that the machine's noise lands on both. Absolute latencies are measured at release
 and reported against the targets; they do not gate.
 
+## Summary
+
+The shipping matcher hashes each 8-byte window, so throughput stays near constant as the secret set
+grows (design D13). The performance spec targets p99 added
+latency under 5 ms for a 1 MB body with 1,000 secrets and under 10 ms with 10,000, and under 50 µs
+per streamed chunk. A pull request that changes the data plane is compared with its base in the
+same job: it fails when a hot path executes more instructions or allocates more than the base, or
+runs slower than the base with high confidence in interleaved timing rounds. Each release measures
+the absolute latencies against the targets and publishes them; they do not gate. An agent's
+next request resends the whole conversation, so the guard, the redactor and the codec plan keep
+hashes of what they already went through (never bytes or values) and only the new parts are
+parsed, redacted and checked: the request targets apply to that next-turn measurement. On a loaded
+reference runner it takes about 7 ms at p99 with 1,000 secrets, so the 5 ms target is not met
+reliably there. A 1 MB body seen for the first time takes 10 to 27 ms
+([limitations.md](limitations.md#implementation)).
+
+Each release attaches the numbers measured for it: `scrim_<version>_results_latency-report.md` and
+`.json` (every measurement against its target, with the machine it ran on),
+`scrim_<version>_results_latency-trend.md` and `_work-trend.md` (the change against the previous
+release in latency and in instructions and allocations per operation) and
+`scrim_<version>_results_redact-bench.txt` (redaction throughput for 10, 1,000 and 10,000 secrets
+at 100 KB, 1 MB and 4 MB). The multi-replica load test at 1,000 concurrent streams
+is described in [state-and-observability.md](state-and-observability.md#load-test).
+
+The data plane language was picked by [`bench/redact-bench`](../bench/redact-bench/), which ran the
+same prototype redactor and stream restorer in Go and Rust; its tables are in
+[results/summary.md](../bench/redact-bench/results/summary.md). Those are numbers for the prototype, a
+plain Aho-Corasick matcher, not for the shipping engine.
+
 ## Pull request gate
 
 The workflow `.github/workflows/perf.yaml` runs one job, "Performance against the base", on a

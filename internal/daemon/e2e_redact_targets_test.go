@@ -84,7 +84,7 @@ func sendMessagesWith(t *testing.T, ctx context.Context, d *Daemon, body string,
 	return resp.StatusCode
 }
 
-// TestQuickstartGlobRedactsEndToEnd is the README quickstart on the real
+// TestQuickstartGlobRedactsEndToEnd is the docs/getting-started.md configuration on the real
 // data plane: an env store with `redact: [local://SCRIM_SECRET_*]`. v0.1.0
 // read the glob as one secret named `SCRIM_SECRET_*`, loaded nothing and
 // forwarded SCRIM_SECRET_X to the provider in the clear.

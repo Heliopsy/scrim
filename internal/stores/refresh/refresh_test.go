@@ -623,7 +623,7 @@ func (m mapEnv) Environ() []string {
 	return out
 }
 
-// TestGlobTargetLoadsByNamePrefix is the README quickstart: an env store
+// TestGlobTargetLoadsByNamePrefix is the docs/getting-started.md configuration: an env store
 // with `redact: [local://SCRIM_SECRET_*]`. The trailing `*` matches names
 // by prefix; it is not a secret literally named SCRIM_SECRET_*.
 func TestGlobTargetLoadsByNamePrefix(t *testing.T) {
