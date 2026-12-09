@@ -20,14 +20,14 @@ import (
 // EnvironmentPlaceholders gives secret-looking inherited variables
 // placeholders (specs/credential-injection "Secrets in the environment").
 var EnvironmentPlaceholders = config.Register(config.Spec[bool]{
-	Key:     "run.environment-placeholders",
-	Default: true,
-	Description: "Give the agent a placeholder in place of each inherited environment variable whose name says it holds " +
-		"a secret (GITHUB_TOKEN, HCLOUD_TOKEN, ...), with the value rules of run.scan-project: the value is registered " +
-		"for redaction and injected toward the hosts it is bound to, like a project value. Variables scrim run sets or " +
-		"removes itself, SCRIM_* and the provider key variables an agent sends its own key in are left alone. scrim run " +
-		"refuses to start the agent when the values cannot be registered. Off, inherited variables reach the agent as " +
-		"they are. Read when scrim run starts. See docs/run.md.",
+	Key: "run.environment-placeholders",
+	Description: "The stricter mode for the environment: give the agent a placeholder in place of each inherited " +
+		"environment variable whose name says it holds a secret (GITHUB_TOKEN, HCLOUD_TOKEN, ...), injected toward " +
+		"the hosts it is bound to. Off (the default), the variables keep their values. Either way, with the value " +
+		"rules of run.scan-project, their values are registered for redaction and watched on egress like project " +
+		"values; variables scrim run sets or removes itself, SCRIM_* and the provider key variables an agent sends its " +
+		"own key in are left alone. scrim run refuses to start the agent when the values cannot be registered. Read " +
+		"when scrim run starts. See docs/run.md.",
 	Flag: true,
 })
 
@@ -122,7 +122,7 @@ func (p *Prepared) envRefusal() string {
 	if len(p.envVars) == 0 {
 		return ""
 	}
-	return "; run.environment-placeholders=false skips the environment"
+	return "; unset the variables or set run.scan-project=false to skip them"
 }
 
 // registerEnvironment registers the environment values when no project
@@ -133,7 +133,7 @@ func (p *Prepared) registerEnvironment(ctx context.Context) error {
 	}
 	_, env, err := p.register(ctx, p.project)
 	if err != nil {
-		return refused("registering the secret values of environment variables failed: %v (run.environment-placeholders=false skips them)", err)
+		return refused("registering the secret values of environment variables failed: %v (unset the variables to skip them)", err)
 	}
 	p.applyEnv(env, true)
 	return nil
@@ -145,7 +145,7 @@ func (p *Prepared) registerEnvironment(ctx context.Context) error {
 // is nil from a daemon too old to answer with placeholders, or in a dry run.
 func (p *Prepared) applyEnv(reg []localapi.RegisteredValue, registered bool) {
 	p.envApplied = true
-	if len(p.envVars) == 0 {
+	if len(p.envVars) == 0 || !p.opts.EnvironmentPlaceholders {
 		return
 	}
 	plan := p.Plan

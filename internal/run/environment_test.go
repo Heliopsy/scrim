@@ -110,20 +110,25 @@ func TestRunGivesSecretEnvironmentPlaceholders(t *testing.T) {
 	}
 }
 
+// With placeholders off (the default) the variables keep their values, and
+// the values are still registered for redaction and egress watching.
 func TestRunEnvironmentPlaceholdersOff(t *testing.T) {
 	gh := leak.Generate(leak.KindGitHubToken)
 	env, stderr, calls, err := envRun(t, Options{ScanProject: true}, &registry{}, "GITHUB_TOKEN="+gh.Value())
 	if err != nil {
 		t.Fatalf("run: %v\nstderr: %s", err, stderr)
 	}
-	if len(calls) != 0 {
-		t.Errorf("%d registrations with the setting off", len(calls))
+	if len(calls) != 1 {
+		t.Errorf("%d registrations with the setting off, want 1", len(calls))
 	}
 	if env["GITHUB_TOKEN"] != gh.Value() {
 		t.Error("GITHUB_TOKEN changed with the setting off")
 	}
-	if !strings.Contains(stderr, "run.environment-placeholders is off") {
-		t.Errorf("no protections line for the setting:\n%s", stderr)
+	if !strings.Contains(stderr, "1 secret-looking environment variables keep their real values") {
+		t.Errorf("no protections line for the environment:\n%s", stderr)
+	}
+	if strings.Contains(stderr, gh.Value()) {
+		t.Error("scrim run printed an environment value")
 	}
 }
 
@@ -136,8 +141,8 @@ func TestRunRefusesWhenEnvironmentValuesCannotBeRegistered(t *testing.T) {
 		Environ: baseEnv(t, "GITHUB_TOKEN="+leak.Generate(leak.KindGitHubToken).Value()), Dir: t.TempDir(),
 		Daemon: h.daemon(), RuntimeDir: t.TempDir(), EnvironmentPlaceholders: true,
 	})
-	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "run.environment-placeholders=false") {
-		t.Fatalf("run: %v, want refused naming the setting", err)
+	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "unset the variables") {
+		t.Fatalf("run: %v, want refused with a way out", err)
 	}
 	if _, err := os.Stat(marker); err == nil {
 		t.Error("the agent started although its environment values were not registered")

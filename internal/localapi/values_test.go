@@ -112,3 +112,24 @@ func TestSessionValuesRoute(t *testing.T) {
 		t.Errorf("SessionEnded got %v, want the ended session", ended)
 	}
 }
+
+func TestSessionApprovalsRoute(t *testing.T) {
+	h := startWith(t, func(s *Server) {
+		s.SessionApprovals = func(_ context.Context, sid string) ([]PendingApproval, error) {
+			return []PendingApproval{{ID: "ap-" + sid, Action: "egress", Host: "paste.example", Always: true}}, nil
+		}
+	})
+	if _, err := h.peer.SessionApprovals(bg); codeOf(t, err) != agenttools.CodeForbidden {
+		t.Fatalf("peer: %v", err)
+	}
+	m, err := h.peer.Mint(bg, MintInput{Name: "agent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := NewClient(h.socket, m.Token)
+	defer c.Close()
+	got, err := c.SessionApprovals(bg)
+	if err != nil || len(got) != 1 || got[0].ID != "ap-"+m.Session.ID || !got[0].Always {
+		t.Fatalf("session: %v %+v", err, got)
+	}
+}

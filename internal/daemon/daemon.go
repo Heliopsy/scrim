@@ -550,6 +550,7 @@ func Start(ctx context.Context, o Options) (_ *Daemon, err error) {
 			d.pusher.Trigger()
 		}
 	})
+	d.runtime.SetSessionApprovals(sessionApprovals(pp.Approvals))
 	// Asks name their caller by transport; the gate verifies sessions and
 	// maps peers with the agent API's resolver. Set before anything runs.
 	pp.Gate.Callers = d.runtime.Resolver

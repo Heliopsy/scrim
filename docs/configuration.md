@@ -624,7 +624,7 @@ is out of date.
 | [`restore.display-mode`](#restoredisplay-mode) | string | `values` | hot |
 | [`run.allow-unredacted-start`](#runallow-unredacted-start) | bool | `false` | hot |
 | [`run.chain`](#runchain) | string | `""` | hot |
-| [`run.environment-placeholders`](#runenvironment-placeholders) | bool | `true` | hot |
+| [`run.environment-placeholders`](#runenvironment-placeholders) | bool | `false` | hot |
 | [`run.fs-view`](#runfs-view) | string | `auto` | hot |
 | [`run.fs-view-allow-readable-own-files`](#runfs-view-allow-readable-own-files) | bool | `false` | hot |
 | [`run.fs-view-hide`](#runfs-view-hide) | list | `[".ssh/id_*","!.ssh/id_*.pub","**/.env","**/.env.*","**/*.env","!**/*.example","!**/*.sample","!**/*.template","!**/*.dist","!**/*.defaults","!**/*.tmpl","!**/*.tpl"]` | hot |
@@ -633,7 +633,7 @@ is out of date.
 | [`run.placeholder-env`](#runplaceholder-env) | bool | `true` | hot |
 | [`run.profiles`](#runprofiles) | list | `["auto"]` | hot |
 | [`run.project-files`](#runproject-files) | list | `[]` | hot |
-| [`run.project-overlay`](#runproject-overlay) | bool | `true` | hot |
+| [`run.project-overlay`](#runproject-overlay) | bool | `false` | hot |
 | [`run.restore-project-values`](#runrestore-project-values) | bool | `true` | hot |
 | [`run.scan-interval`](#runscan-interval) | duration | `10s` | hot |
 | [`run.scan-project`](#runscan-project) | bool | `true` | hot |
@@ -3497,12 +3497,12 @@ The chained upstream (for example caveman) of the session's provider requests: e
 
 #### `run.environment-placeholders`
 
-Give the agent a placeholder in place of each inherited environment variable whose name says it holds a secret (GITHUB_TOKEN, HCLOUD_TOKEN, ...), with the value rules of run.scan-project: the value is registered for redaction and injected toward the hosts it is bound to, like a project value. Variables scrim run sets or removes itself, SCRIM_* and the provider key variables an agent sends its own key in are left alone. scrim run refuses to start the agent when the values cannot be registered. Off, inherited variables reach the agent as they are. Read when scrim run starts. See docs/run.md.
+The stricter mode for the environment: give the agent a placeholder in place of each inherited environment variable whose name says it holds a secret (GITHUB_TOKEN, HCLOUD_TOKEN, ...), injected toward the hosts it is bound to. Off (the default), the variables keep their values. Either way, with the value rules of run.scan-project, their values are registered for redaction and watched on egress like project values; variables scrim run sets or removes itself, SCRIM_* and the provider key variables an agent sends its own key in are left alone. scrim run refuses to start the agent when the values cannot be registered. Read when scrim run starts. See docs/run.md.
 
 | | |
 |---|---|
 | Type | bool |
-| Default | `true` |
+| Default | `false` |
 | Environment | `SCRIM_RUN_ENVIRONMENT_PLACEHOLDERS` |
 | Flag | `--run-environment-placeholders` |
 | Reload | hot |
@@ -3608,12 +3608,12 @@ More project files run.scan-project reads and run.project-overlay shows with pla
 
 #### `run.project-overlay`
 
-Show the agent each project file holding secret values (the files run.scan-project reads) as a read-only copy in which every value is replaced by its placeholder, so the agent never reads the real value; programs it starts send the placeholder, and scrim's forward proxy injects the value toward the hosts it is bound to. Needs the namespace filesystem view (Linux); elsewhere the values are only redacted. Off, project values are only redacted, as before. Read when scrim run starts. See docs/run.md.
+The stricter mode: show the agent each project file holding secret values (the files run.scan-project reads) as a read-only copy in which every value is replaced by its placeholder, so programs in the session never read the real value; they send the placeholder, and scrim's forward proxy injects the value toward the hosts it is bound to. Needs the namespace filesystem view (Linux). Off (the default), programs read the real files: the values are redacted from provider traffic and watched on egress, and a request carrying one toward a host its binding does not name is asked about. Read when scrim run starts. See docs/run.md.
 
 | | |
 |---|---|
 | Type | bool |
-| Default | `true` |
+| Default | `false` |
 | Environment | `SCRIM_RUN_PROJECT_OVERLAY` |
 | Flag | `--run-project-overlay` |
 | Reload | hot |
