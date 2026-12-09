@@ -147,11 +147,10 @@ trip"), at most 96 bytes.
 ### Requirement: Percent-form placeholders
 
 Where only ASCII may go (an HTTP request header value or request target), a placeholder SHALL be
-written in its percent form `%E2%9F%A6scrim:<slug>:<vv><tag>%E2%9F%A7` (with its case suffix, if
-any, before the closing bracket), at most 108 bytes: the two brackets percent-encoded, either hex
-case accepted, nothing else changed. The percent form SHALL name the same entry: it SHALL resolve
-wherever the placeholder resolves, the redactor and guard SHALL treat it as that placeholder, and a
-value restored in its place SHALL be percent-encoded.
+written in its percent form `%E2%9F%A6scrim:<slug>:<vv><tag>%E2%9F%A7`, at most 108 bytes: the
+two brackets percent-encoded in either hex case, a case suffix kept before the closing bracket,
+nothing else changed. It SHALL resolve wherever the placeholder resolves, the redactor and guard
+SHALL treat it as that placeholder, and a value restored in its place SHALL be percent-encoded.
 
 #### Scenario: Placeholder in a request header
 
