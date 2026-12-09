@@ -79,8 +79,10 @@ impl Snapshot {
                 paths: entry.bound_paths.clone(),
                 allow_plaintext_http: entry.allow_plaintext_http,
             });
+            // Without declared locations the host binding is the limit: the value goes wherever
+            // in a request to a bound host the placeholder is.
             let inject = if entry.inject_locations.is_empty() {
-                vec!["header".to_owned()]
+                vec!["anywhere".to_owned()]
             } else {
                 entry.inject_locations.clone()
             };

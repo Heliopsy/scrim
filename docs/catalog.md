@@ -74,7 +74,7 @@ entries:
 | `hosts` | Hosts the credential may be sent to. `*.example.com` matches subdomains only; `*` matches every host (`*:*` every port too). Without hosts a credential is never injected. |
 | `placeholder` | Declared placeholder: `SCRIM_` followed by upper-case words joined by `_`. Unique across the catalog. |
 | `class` | `credential` (default): injected at the network edge toward bound hosts only. `display`: data the agent may see, restored by the tool policy. |
-| `inject` | Injection locations, for example `header:Authorization`, `query:key`, `env`. |
+| `inject` | Where in a request the value may go: `header`, `header:<name>`, `cookie`, `query`, `path`, `body` or `anywhere`. Default `anywhere`: the host binding is the limit. Narrow it for a token that only ever travels in one header. |
 | `tools` | Tool profiles that use this secret (`gh`, or `aws.secret-access-key` for a profile's other credentials). An entry naming one takes the profile's hosts and injection locations when it sets none, and the placeholder `SCRIM_<NAME>` when it declares none; see [cli-tools.md](cli-tools.md). |
 | `placeholder_format` | `shape`: a format-preserving placeholder that keeps the value's known prefix (`ghp_`, `AKIA`, `xoxb-`, ...), length and alphabet, for clients that check a token's shape. Credentials only; a value without a shape keeps the bracket form. |
 | `aws_sigv4` | On the entry holding an AWS secret access key: `access_key_id` (the entry holding the access key id), `regions` and `services` the request may be signed for. The tool proxy re-signs requests made with the placeholder keys. |

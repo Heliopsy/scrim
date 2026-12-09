@@ -139,7 +139,6 @@ func setup(t *testing.T) *env {
       ref: e2e://tools/any-token
       hosts: ["*"]
       placeholder: SCRIM_ANY_TOKEN
-      inject: [header, body]
 `,
 		UpstreamCA: pki.CAPEM,
 	})
@@ -284,7 +283,7 @@ func TestTools(t *testing.T) {
 		}
 		got := e.other.requests()
 		if len(got) != 1 || got[0].Auth != "Bearer "+e.anyTok.Value() || got[0].Body != "egn="+e.anyTok.Value() {
-			t.Fatalf("a host the value names nowhere did not receive it in the header and the body (%d requests)", len(got))
+			t.Fatalf("a host the value names nowhere did not receive it in the header and the body, with no inject list (%d requests)", len(got))
 		}
 	})
 
