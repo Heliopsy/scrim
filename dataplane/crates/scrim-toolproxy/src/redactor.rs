@@ -7,7 +7,9 @@
 //! to keep the proxy fail-closed on its own.
 //!
 //! [`StreamRedactor`] makes any redactor work over a stream: it holds back the last
-//! `max_match_len - 1` bytes of each chunk, so a value split across chunks is still found.
+//! `max_match_len - 1` bytes of each chunk, so a value split across chunks is still found, and
+//! searches the held bytes after the stream's preceding bytes, so a value matched only as a
+//! whole word is judged by its real neighbours, not by a chunk edge.
 
 use std::sync::Arc;
 
@@ -113,6 +115,12 @@ impl RedactorChain {
 pub struct StreamRedactor {
     inner: Arc<dyn Redactor>,
     pending: Vec<u8>,
+    /// The input bytes just before `pending`, already emitted: searched with it so a match at
+    /// its start sees what precedes it (a whole word after `x` is no word). Up to twice the
+    /// longest match.
+    before: Vec<u8>,
+    /// `before` then `pending`, the haystack of one search.
+    hay: Vec<u8>,
     replaced: usize,
 }
 
@@ -122,6 +130,8 @@ impl StreamRedactor {
         Self {
             inner,
             pending: Vec::new(),
+            before: Vec::new(),
+            hay: Vec::new(),
             replaced: 0,
         }
     }
@@ -146,8 +156,7 @@ impl StreamRedactor {
         // Every match starting before `boundary` lies wholly inside `pending`, because no match is
         // longer than `max`. Matches starting at or after it may still grow and wait.
         let boundary = len - (max - 1);
-        let mut matches = Vec::new();
-        self.inner.find(&self.pending, &mut matches)?;
+        let matches = self.find_pending()?;
         let mut at = 0;
         for m in matches.iter().filter(|m| m.start < boundary) {
             if m.start < at || m.end > len || m.start >= m.end {
@@ -162,22 +171,77 @@ impl StreamRedactor {
         }
         let emit_to = boundary.max(at);
         out.extend_from_slice(&self.pending[at..emit_to]);
+        self.before.extend_from_slice(&self.pending[..emit_to]);
+        let keep = 2 * max;
+        if self.before.len() > keep {
+            let cut = self.before.len() - keep;
+            wipe(&mut self.before[..cut]);
+            self.before.drain(..cut);
+        }
+        wipe(&mut self.pending[..emit_to]);
         self.pending.drain(..emit_to);
         Ok(())
     }
 
     /// Flushes the held-back tail at the end of the stream.
     pub fn finish(&mut self, out: &mut Vec<u8>) -> Result<(), RedactError> {
-        let rest = std::mem::take(&mut self.pending);
-        match redact_all(self.inner.as_ref(), &rest)? {
-            Some((red, n)) => {
-                self.replaced += n;
-                out.extend_from_slice(&red);
+        let matches = self.find_pending()?;
+        let mut at = 0;
+        for m in &matches {
+            if m.start < at || m.end > self.pending.len() || m.start >= m.end {
+                return Err(RedactError(
+                    "redactor returned overlapping or out-of-range matches".into(),
+                ));
             }
-            None => out.extend_from_slice(&rest),
+            out.extend_from_slice(&self.pending[at..m.start]);
+            out.extend_from_slice(&m.replacement);
+            at = m.end;
+            self.replaced += 1;
         }
+        out.extend_from_slice(&self.pending[at..]);
+        wipe(&mut self.pending);
+        self.pending.clear();
+        wipe(&mut self.before);
+        self.before.clear();
         Ok(())
     }
+
+    /// The matches in `pending`, searched after `before`. A match the stream already passed
+    /// (inside `before`) is dropped. One that starts in `before` and runs into `pending` cannot
+    /// come from the whole stream, where every match starting there was applied whole; it can
+    /// only come from cutting `before` short, and then `pending` is searched on its own, which
+    /// at worst replaces a short value next to the cut.
+    fn find_pending(&mut self) -> Result<Vec<RedactMatch>, RedactError> {
+        let mut matches = Vec::new();
+        if self.before.is_empty() {
+            self.inner.find(&self.pending, &mut matches)?;
+            return Ok(matches);
+        }
+        let skip = self.before.len();
+        self.hay.clear();
+        self.hay.extend_from_slice(&self.before);
+        self.hay.extend_from_slice(&self.pending);
+        let found = self.inner.find(&self.hay, &mut matches);
+        wipe(&mut self.hay);
+        self.hay.clear();
+        found?;
+        if matches.iter().any(|m| m.start < skip && m.end > skip) {
+            matches.clear();
+            self.inner.find(&self.pending, &mut matches)?;
+            return Ok(matches);
+        }
+        matches.retain(|m| m.start >= skip);
+        for m in &mut matches {
+            m.start -= skip;
+            m.end -= skip;
+        }
+        Ok(matches)
+    }
+}
+
+/// Overwrites bytes that held stream data with zeros.
+fn wipe(b: &mut [u8]) {
+    zeroize::Zeroize::zeroize(b);
 }
 
 /// The redaction core behind the seam: every replacement the current `scrim-redact` snapshot
@@ -438,6 +502,76 @@ mod tests {
             s.push(&input[split..], &mut out).unwrap();
             s.finish(&mut out).unwrap();
             assert_eq!(out, expected, "split at {split}");
+        }
+    }
+
+    fn core_with(values: &[&[u8]], detectors: bool) -> Arc<dyn Redactor> {
+        use scrim_redact as core;
+        let handle = Arc::new(core::SnapshotHandle::new());
+        let kr = Arc::new(core::Keyring::new(
+            core::PlaceholderKey::new(1, &[3; 32]).unwrap(),
+        ));
+        let entries = values
+            .iter()
+            .enumerate()
+            .map(|(i, v)| {
+                core::Entry::new(
+                    i as u64 + 1,
+                    core::RefSlug::new(&format!("v{i}")).unwrap(),
+                    core::ValueClass::Credential,
+                    core::SecretValue::from_slice(v),
+                )
+            })
+            .collect();
+        let config = core::Config {
+            detectors: core::DetectorConfig {
+                rules_enabled: detectors,
+                ..Default::default()
+            },
+            ..core::Config::default()
+        };
+        handle.store(Arc::new(
+            core::Snapshot::build(entries, kr, &config).unwrap(),
+        ));
+        Arc::new(CoreRedactor::new(handle))
+    }
+
+    /// Values below the floor are whole words: a chunk edge next to one must not make it look
+    /// like one (`xabc` cut before `abc`, `abcd` cut after `abc`), nor hide one.
+    #[test]
+    fn whole_words_stream_like_whole_buffer() {
+        let input: &[u8] =
+            b"abc xabc abcd ABC fabric (abc) a\\nabc %20abc abc_x 9abc abc9 long-value-1abc abc";
+        for (values, detectors) in [
+            (&[&b"abc"[..]][..], false),
+            (&[b"abc", b"long-value-1"], false),
+            (&[b"abc", b"long-value-1"], true),
+        ] {
+            let r = core_with(values, detectors);
+            let (expected, _) = redact_all(r.as_ref(), input).unwrap().unwrap();
+            for split in 0..=input.len() {
+                for split2 in split..=input.len() {
+                    let mut s = StreamRedactor::new(r.clone());
+                    let mut out = Vec::new();
+                    s.push(&input[..split], &mut out).unwrap();
+                    s.push(&input[split..split2], &mut out).unwrap();
+                    s.push(&input[split2..], &mut out).unwrap();
+                    s.finish(&mut out).unwrap();
+                    assert_eq!(
+                        String::from_utf8_lossy(&out),
+                        String::from_utf8_lossy(&expected),
+                        "{} values, split at {split}/{split2}",
+                        values.len()
+                    );
+                }
+            }
+            let mut s = StreamRedactor::new(r.clone());
+            let mut out = Vec::new();
+            for b in input {
+                s.push(std::slice::from_ref(b), &mut out).unwrap();
+            }
+            s.finish(&mut out).unwrap();
+            assert_eq!(out, expected, "byte by byte");
         }
     }
 
