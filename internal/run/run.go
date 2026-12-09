@@ -211,6 +211,10 @@ type Prepared struct {
 	opts     Options
 	instance Instance
 	token    secret.Value
+	// containersRoot is the session's container store, removed at Close.
+	containersRoot string
+	// forwardProxy is scrim's forward proxy URL, for the session network.
+	forwardProxy string
 	client   *localapi.Client
 	project  *projectscan.Result
 	stopSSH  func()
@@ -629,10 +633,10 @@ func (p *Prepared) unprotected(cause error) (*Prepared, error) {
 	if !p.opts.AllowUnredacted {
 		return nil, fmt.Errorf("%w: %w; refusing to start it without redaction (run.allow-unredacted-start weakens this)", ErrRefused, cause)
 	}
-	if p.opts.Network.Mode == NetworkProxyOnly {
-		// proxy-only promises that nothing leaves except through scrim;
+	if m := p.opts.Network.Mode; m == NetworkProxyOnly || m == NetworkScrim {
+		// proxy-only and scrim promise that nothing leaves except through scrim;
 		// without scrim the agent would have no way out, or an open one.
-		return nil, fmt.Errorf("%w: %w; run.network is proxy-only, so the agent is not started without scrim even with run.allow-unredacted-start", ErrRefused, cause)
+		return nil, fmt.Errorf("%w: %w; run.network is %s, so the agent is not started without scrim even with run.allow-unredacted-start", ErrRefused, cause, m)
 	}
 	p.opts.say("WARNING: %v", cause)
 	p.opts.say("WARNING: run.allow-unredacted-start is set: starting %s WITHOUT scrim; its traffic reaches providers unredacted", filepath.Base(p.opts.Command[0]))
@@ -656,6 +660,7 @@ func (p *Prepared) Close(ctx context.Context) {
 		p.client.Close()
 		p.client = nil
 	}
+	p.removeContainersRoot()
 	p.token.Wipe()
 	p.project.Wipe()
 	p.project = nil
@@ -715,7 +720,7 @@ func (p *Prepared) Start(ctx context.Context) error {
 	}
 	view := !p.Unprotected && v.Active() && v.Mode == fsview.ModeNamespace
 	netPlan := p.Plan.Network
-	if p.Unprotected || !netPlan.ProxyOnly() {
+	if p.Unprotected || !netPlan.Namespaced() {
 		netPlan = nil
 	}
 	if view || netPlan != nil {
@@ -723,8 +728,12 @@ func (p *Prepared) Start(ctx context.Context) error {
 		var targets map[string]string
 		what := "session filesystem view"
 		if netPlan != nil {
-			fn, targets = netPlan.fsNetwork()
-			what = "agent network namespace (run.network: proxy-only)"
+			keeperDir := ""
+			if !view {
+				keeperDir = p.Dir
+			}
+			fn, targets = netPlan.fsNetwork(keeperDir)
+			what = "agent network namespace (run.network: " + netPlan.Mode + ")"
 			if !view {
 				v = nil
 			}
@@ -741,13 +750,30 @@ func (p *Prepared) Start(ctx context.Context) error {
 			if err := launch.Started(); err != nil {
 				return refused("%s: %v", what, err)
 			}
+			var sn *sessionNet
+			if netPlan.Scrim() {
+				var err error
+				if sn, err = p.newSessionNet(launch, func() int { return cmd.Process.Pid }); err != nil {
+					_ = cmd.Process.Kill()
+					return refused("%s: %v", what, err)
+				}
+			}
 			for _, ln := range launch.Listeners() {
-				target, ok := targets[ln.Addr]
+				target, ok := targets[listenerKey(ln.Addr, ln.Packet != nil)]
 				if !ok {
 					_ = cmd.Process.Kill()
 					return refused("%s: the helper bound an unexpected address %s", what, ln.Addr)
 				}
-				go serveBridge(ln.Listener, target)
+				switch {
+				case target == roleEgress && sn != nil:
+					go sn.serveEgress(ln.Listener)
+				case target == roleDNS && sn != nil && ln.Packet != nil:
+					go sn.serveDNSPacket(ln.Packet)
+				case target == roleDNS && sn != nil:
+					go sn.serveDNSStream(ln.Listener)
+				case ln.Listener != nil:
+					go serveBridge(ln.Listener, target)
+				}
 			}
 			return nil
 		}
@@ -833,8 +859,19 @@ func (p *Prepared) protections() []string {
 	}
 	if n != nil {
 		switch {
+		case n.Scrim():
+			line := "protections: network scrim: every connection goes through scrim; systemd --user, D-Bus and other outside services' sockets are masked"
+			if n.Containers != nil {
+				line += "; podman runs in the session with its own store"
+			} else if n.NoContainers != "" {
+				line += "; podman does not run in the session: " + n.NoContainers
+			}
+			out = append(out, line)
 		case n.ProxyOnly():
 			out = append(out, "protections: network proxy-only: outside services' sockets are masked")
+		case n.Fallback != "":
+			out = append(out, "protections: network open ("+n.Fallback+"): a program that ignores HTTPS_PROXY reaches hosts directly, "+
+				"and systemd --user, D-Bus and container engines can start commands outside the session")
 		case v != nil && v.Overlaid > 0:
 			out = append(out, "protections: network open: commands in the session can still read the real project files "+
 				"through services outside it (container engines, systemd --user, D-Bus); run.network: proxy-only closes this")

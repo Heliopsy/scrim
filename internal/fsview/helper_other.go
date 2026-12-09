@@ -7,6 +7,7 @@ package fsview
 import (
 	"context"
 	"errors"
+	"net"
 	"os/exec"
 	"runtime"
 )
@@ -64,3 +65,17 @@ func (*Launch) Ensure([]Entry) error { return errors.New("the namespace filesyst
 
 // Close does nothing.
 func (*Launch) Close() {}
+
+// Dial is never reached.
+func (*Launch) Dial(string) (net.Conn, error) {
+	return nil, errors.New("the session network needs Linux")
+}
+
+// EnvIDMapSocket exists for the session network on Linux only.
+const EnvIDMapSocket = "SCRIM_IDMAP_SOCKET"
+
+// SubordinateRanges reports none: there are no user namespaces here.
+func SubordinateRanges(string, int, int) (uids, gids []IDRange) { return nil, nil }
+
+// Mapped reports false: there are no user namespaces here.
+func Mapped(string, []IDRange) bool { return false }

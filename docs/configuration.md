@@ -629,7 +629,7 @@ is out of date.
 | [`run.fs-view-allow-readable-own-files`](#runfs-view-allow-readable-own-files) | bool | `false` | hot |
 | [`run.fs-view-hide`](#runfs-view-hide) | list | `[".ssh/id_*","!.ssh/id_*.pub","**/.env","**/.env.*","**/*.env","!**/*.example","!**/*.sample","!**/*.template","!**/*.dist","!**/*.defaults","!**/*.tmpl","!**/*.tpl"]` | hot |
 | [`run.mcp`](#runmcp) | bool | `true` | hot |
-| [`run.network`](#runnetwork) | string | `open` | hot |
+| [`run.network`](#runnetwork) | string | `auto` | hot |
 | [`run.placeholder-env`](#runplaceholder-env) | bool | `true` | hot |
 | [`run.profiles`](#runprofiles) | list | `["auto"]` | hot |
 | [`run.project-files`](#runproject-files) | list | `[]` | hot |
@@ -3559,16 +3559,16 @@ Register scrim mcp with the agent for this session (Claude Code --mcp-config, Co
 
 #### `run.network`
 
-The agent's network under scrim run: open (the host's network; proxy and base URL settings steer clients that honour them through scrim) or proxy-only (Linux: a network namespace with loopback only, in which scrim's LLM base URL and forward proxy are the only reachable addresses, so a command that ignores HTTPS_PROXY or dials a provider directly fails; scrim run refuses to start the agent when the namespace cannot be created). See docs/run.md.
+The agent's network under scrim run: auto (scrim where the host can create the session network, open elsewhere), scrim (Linux: a network namespace in which every connection goes through scrim, DNS included; outside services' sockets such as the session bus and systemd --user are masked; rootless podman keeps working where the user has subordinate IDs; scrim run refuses to start the agent when the namespace cannot be created), open (the host's network; proxy and base URL settings steer clients that honour them through scrim) or proxy-only (Linux: a network namespace with loopback only, in which scrim's LLM base URL and forward proxy are the only reachable addresses). See docs/run.md.
 
 | | |
 |---|---|
 | Type | string |
-| Default | `open` |
+| Default | `auto` |
 | Environment | `SCRIM_RUN_NETWORK` |
 | Flag | `--run-network` |
 | Reload | hot |
-| Values | `open`, `proxy-only` |
+| Values | `auto`, `scrim`, `open`, `proxy-only` |
 
 #### `run.placeholder-env`
 

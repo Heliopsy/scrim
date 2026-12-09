@@ -35,8 +35,16 @@ type NetworkOptions struct {
 
 // NetworkPlan is the agent's network for one session.
 type NetworkPlan struct {
-	// Mode is run.network: open or proxy-only.
+	// Mode is the network in effect: open, proxy-only or scrim (auto is
+	// resolved to one of them).
 	Mode string `json:"mode"`
+	// Fallback says why run.network: auto left the network open.
+	Fallback string `json:"fallback,omitempty"`
+	// Containers are the subordinate ID ranges mapped for rootless podman
+	// in the session (scrim), nil without.
+	Containers *fsview.Containers `json:"containers,omitempty"`
+	// NoContainers says why podman cannot run in the session (scrim).
+	NoContainers string `json:"no_containers,omitempty"`
 	// Bridges are scrim's listeners reachable inside the agent's network
 	// namespace, at the same address as outside it (proxy-only).
 	Bridges []Bridge `json:"bridges,omitempty"`
@@ -48,8 +56,23 @@ type NetworkPlan struct {
 	Gaps []string `json:"gaps,omitempty"`
 }
 
-// ProxyOnly reports whether the agent gets a network namespace.
+// ProxyOnly reports whether the agent gets a network namespace with
+// loopback only.
 func (n *NetworkPlan) ProxyOnly() bool { return n != nil && n.Mode == NetworkProxyOnly }
+
+// Scrim reports whether every connection of the agent goes through scrim.
+func (n *NetworkPlan) Scrim() bool { return n != nil && n.Mode == NetworkScrim }
+
+// Namespaced reports whether the agent gets a network namespace of its own
+// with the outside services' sockets masked.
+func (n *NetworkPlan) Namespaced() bool { return n.ProxyOnly() || n.Scrim() }
+
+// Ports inside the session network: privileged, so nothing the agent
+// starts can take them.
+const (
+	egressPort = 1
+	dnsPort    = 53
+)
 
 // Bridge is one of scrim's listeners served inside the agent's network
 // namespace.
@@ -75,12 +98,22 @@ var (
 		"the system and session buses, X11 and Wayland are masked: GUI programs, the clipboard, notifications, the Secret Service keyring and NetworkManager's CLI do not work in the session",
 		"your ssh-agent and gpg-agent are masked: gpg signing does not work in the session; with run.ssh-agent, ssh and SSH commit signing use your keys through scrim's agent",
 	}
+	gapsNetworkScrim = []string{
+		"files something outside the session runs later (shell rc files, systemd user units, autostart entries, git hooks of other repositories) can carry a value out once the session is over",
+		"Unix sockets at paths not on the mask list, or created after the session starts, can still reach a service outside the session",
+		"a value split across connections, or encrypted by the program before it leaves, is not recognised; a connection scrim cannot read is asked about by address, not by content",
+		"the system and session buses, X11 and Wayland are masked: GUI programs, the clipboard, notifications and the Secret Service keyring do not work in the session",
+		"your ssh-agent and gpg-agent are masked: gpg signing does not work in the session; with run.ssh-agent, ssh and SSH commit signing use your keys through scrim's agent",
+	}
 )
 
 // NetworkGaps lists what a run.network mode does not stop.
 func NetworkGaps(mode string) []string {
-	if mode == NetworkProxyOnly {
+	switch mode {
+	case NetworkProxyOnly:
 		return append([]string(nil), gapsNetworkProxyOnly...)
+	case NetworkScrim:
+		return append([]string(nil), gapsNetworkScrim...)
 	}
 	return append([]string(nil), gapsNetworkOpen...)
 }
@@ -92,27 +125,46 @@ func (p *Prepared) buildNetwork(ctx context.Context, ep Endpoints) error {
 	o := p.opts
 	mode := o.Network.Mode
 	if mode == "" {
-		mode = NetworkOpen
+		mode = NetworkAuto
 	}
-	n := &NetworkPlan{Mode: mode, Gaps: NetworkGaps(mode)}
+	n := &NetworkPlan{Mode: mode}
 	p.Plan.Network = n
-	switch mode {
-	case NetworkOpen:
-		return nil
-	case NetworkProxyOnly:
-	default:
-		return refused("run.network %q is not one of %s, %s", mode, NetworkOpen, NetworkProxyOnly)
+	p.forwardProxy = ep.ForwardProxy
+	auto := mode == NetworkAuto
+	if auto {
+		n.Mode = NetworkScrim
 	}
+	// open falls back from auto: the reason is said, nothing is refused.
+	open := func(format string, a ...any) error {
+		n.Mode, n.Fallback, n.Bridges, n.Masked = NetworkOpen, fmt.Sprintf(format, a...), nil, nil
+		n.Gaps = NetworkGaps(NetworkOpen)
+		return nil
+	}
+	switch n.Mode {
+	case NetworkOpen:
+		n.Gaps = NetworkGaps(NetworkOpen)
+		return nil
+	case NetworkProxyOnly, NetworkScrim:
+	default:
+		return refused("run.network %q is not one of %s, %s, %s, %s", mode, NetworkAuto, NetworkScrim, NetworkOpen, NetworkProxyOnly)
+	}
+	n.Gaps = NetworkGaps(n.Mode)
 	if runtime.GOOS != "linux" {
-		return refused("run.network is proxy-only, which needs Linux network namespaces; %s has none (set run.network: open)", runtime.GOOS)
+		if auto {
+			return open("%s has no network namespaces", runtime.GOOS)
+		}
+		return refused("run.network is %s, which needs Linux network namespaces; %s has none (set run.network: open)", n.Mode, runtime.GOOS)
+	}
+	if auto && ep.ForwardProxy == "" {
+		return open("scrim has no forward proxy")
 	}
 	add := func(raw, what string) error {
 		u, err := url.Parse(raw)
 		if err != nil || u.Host == "" {
-			return refused("run.network is proxy-only, but scrim's %s %q is not a URL", what, raw)
+			return refused("run.network is %s, but scrim's %s %q is not a URL", n.Mode, what, raw)
 		}
 		if !loopbackHost(u.Hostname()) {
-			return refused("run.network is proxy-only, but scrim's %s listens on %s, not on loopback: only loopback listeners can be served inside the agent's network namespace", what, u.Host)
+			return refused("run.network is %s, but scrim's %s listens on %s, not on loopback: only loopback listeners can be served inside the agent's network namespace", n.Mode, what, u.Host)
 		}
 		addr := u.Host
 		if u.Port() == "" {
@@ -126,12 +178,38 @@ func (p *Prepared) buildNetwork(ctx context.Context, ep Endpoints) error {
 		return nil
 	}
 	if err := add(ep.LLMBaseURL, "LLM base URL"); err != nil {
+		if auto {
+			return open("%v", errors.Unwrap(err))
+		}
 		return err
 	}
 	if ep.ForwardProxy == "" {
+		if n.Scrim() {
+			return refused("run.network is scrim, but scrim has no forward proxy to send the session's connections through")
+		}
 		p.Plan.Warnings = append(p.Plan.Warnings, "run.network is proxy-only and scrim has no forward proxy: tools in the session have no network at all")
 	} else if err := add(ep.ForwardProxy, "forward proxy"); err != nil {
+		if auto {
+			return open("%v", errors.Unwrap(err))
+		}
 		return err
+	}
+	probe := o.Network.Probe
+	if probe == nil {
+		probe = fsview.ProbeNetwork
+	}
+	if a := probe(ctx, o.FSView.helper()); !a.Namespace {
+		if auto {
+			why := "this host cannot give the agent a network namespace of its own: " + a.Reason
+			if a.Fix != "" {
+				why += "; to fix it once: " + a.Fix
+			}
+			return open("%s", why)
+		}
+		if a.Fix != "" {
+			return refused("run.network is %s, but this host cannot give the agent a network namespace of its own: %s; to fix it once: %s", n.Mode, a.Reason, a.Fix)
+		}
+		return refused("run.network is %s, but this host cannot give the agent a network namespace of its own: %s", n.Mode, a.Reason)
 	}
 	n.Masked = launcherSockets(envMap(o.environ()), os.Getuid(), p.keepSockets())
 	// scrim's own runtime directory is kept for the agent API, but its
@@ -140,7 +218,7 @@ func (p *Prepared) buildNetwork(ctx context.Context, ep Endpoints) error {
 		n.Masked = append(n.Masked, a)
 	}
 	if o.Log != nil {
-		o.Log.Debug("run.network is proxy-only: paths masked for the agent", "masked", n.Masked)
+		o.Log.Debug("the agent's network namespace: paths masked for the agent", "mode", n.Mode, "masked", n.Masked)
 	}
 	// The display sockets are masked; clients that find no display fail
 	// at once instead of trying a TCP display.
@@ -151,15 +229,8 @@ func (p *Prepared) buildNetwork(ctx context.Context, ep Endpoints) error {
 		}
 	}
 	slices.Sort(p.Plan.Unset)
-	probe := o.Network.Probe
-	if probe == nil {
-		probe = fsview.ProbeNetwork
-	}
-	if a := probe(ctx, o.FSView.helper()); !a.Namespace {
-		if a.Fix != "" {
-			return refused("run.network is proxy-only, but this host cannot give the agent a network namespace of its own: %s; to fix it once: %s", a.Reason, a.Fix)
-		}
-		return refused("run.network is proxy-only, but this host cannot give the agent a network namespace of its own: %s", a.Reason)
+	if n.Scrim() {
+		p.planContainers(n)
 	}
 	return nil
 }
@@ -361,9 +432,24 @@ func (p *Prepared) keepSockets() []string {
 
 // fsNetwork is what the namespace helper needs: each bridge's addresses
 // (both halves of localhost) and the masks.
-func (n *NetworkPlan) fsNetwork() (*fsview.Network, map[string]string) {
+func (n *NetworkPlan) fsNetwork(keeperDir string) (*fsview.Network, map[string]string) {
 	fn := &fsview.Network{Mask: n.Masked}
 	targets := map[string]string{}
+	if n.Scrim() {
+		r := &fsview.Redirect{Egress: egressPort, DNS: dnsPort}
+		for _, b := range n.Bridges {
+			if _, port, err := net.SplitHostPort(b.Addr); err == nil {
+				if v, err := strconv.ParseUint(port, 10, 16); err == nil && !slices.Contains(r.Keep, uint16(v)) {
+					r.Keep = append(r.Keep, uint16(v))
+				}
+			}
+		}
+		fn.Redirect, fn.KeeperDir, fn.Containers = r, keeperDir, n.Containers
+		for _, l := range sessionListeners() {
+			fn.Listen = append(fn.Listen, l.Listen)
+			targets[l.key()] = l.role
+		}
+	}
 	for _, b := range n.Bridges {
 		host, port, _ := net.SplitHostPort(b.Addr)
 		if host == "localhost" {
@@ -376,6 +462,45 @@ func (n *NetworkPlan) fsNetwork() (*fsview.Network, map[string]string) {
 		targets[b.Addr] = b.Addr
 	}
 	return fn, targets
+}
+
+// Roles of the session network's own listeners in fsNetwork's targets.
+const (
+	roleEgress = "egress"
+	roleDNS    = "dns"
+)
+
+// sessionListener is one of the session network's own listeners.
+type sessionListener struct {
+	fsview.Listen
+	role string
+}
+
+func (l sessionListener) key() string { return listenerKey(l.Addr, l.UDP) }
+
+// listenerKey tells a UDP listener from a TCP one on the same address.
+func listenerKey(addr string, udp bool) string {
+	if udp {
+		return "udp " + addr
+	}
+	return addr
+}
+
+// sessionListeners are the egress and DNS listeners of the session network,
+// on both halves of loopback (IPv6 optional).
+func sessionListeners() []sessionListener {
+	var out []sessionListener
+	for _, host := range []string{"127.0.0.1", "::1"} {
+		v6 := host == "::1"
+		egress := net.JoinHostPort(host, strconv.Itoa(egressPort))
+		dns := net.JoinHostPort(host, strconv.Itoa(dnsPort))
+		out = append(out,
+			sessionListener{fsview.Listen{Addr: egress, Optional: v6}, roleEgress},
+			sessionListener{fsview.Listen{Addr: dns, Optional: v6}, roleDNS},
+			sessionListener{fsview.Listen{Addr: dns, Optional: v6, UDP: true}, roleDNS},
+		)
+	}
+	return out
 }
 
 // serveBridge accepts connections on a listener inside the agent's network
@@ -423,6 +548,9 @@ func closeWrite(c net.Conn) {
 
 // Summary is the one-line description print-env shows.
 func (n *NetworkPlan) Summary() string {
+	if n.Scrim() {
+		return fmt.Sprintf("scrim (network namespace; every connection goes through scrim, %d of scrim's listeners reachable as they are)", len(n.Bridges))
+	}
 	if n.ProxyOnly() {
 		return fmt.Sprintf("proxy-only (network namespace with loopback only; %d of scrim's listeners reachable)", len(n.Bridges))
 	}

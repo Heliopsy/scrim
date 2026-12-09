@@ -77,6 +77,10 @@ type Server struct {
 	// SessionApprovals, when set, serves GET /v1/sessions/self/approvals:
 	// the pending approvals of a session, for its scrim run to print.
 	SessionApprovals func(ctx context.Context, sessionID string) ([]PendingApproval, error)
+	// EgressName, when set, serves POST /v1/sessions/self/egress/name:
+	// whether a name the session's DNS resolves carries a value the session
+	// watches on egress.
+	EgressName func(ctx context.Context, sessionID, name string) (EgressName, error)
 	// SessionEnded, when set, is called with the ID of every session this
 	// API revokes or sweeps.
 	SessionEnded func(id string)
@@ -366,6 +370,7 @@ func (s *Server) Handler() http.Handler {
 	authed("DELETE "+v+"/sessions/{id}", s.revoke)
 	authed("PUT "+v+"/sessions/self/values", s.sessionValues)
 	authed("GET "+v+"/sessions/self/approvals", s.sessionApprovals)
+	authed("POST "+v+"/sessions/self/egress/name", s.egressName)
 	authed("GET "+v+"/secrets", s.list)
 	authed("POST "+v+"/secrets/request", s.request)
 	authed("POST "+v+"/secrets/generate", s.generate)

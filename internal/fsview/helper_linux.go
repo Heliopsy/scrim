@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -115,6 +116,10 @@ func Main() {
 		os.Exit(probe())
 	case KeeperName:
 		os.Exit(keeper())
+	case "newuidmap", "newgidmap":
+		if os.Getenv(EnvIDMapSocket) != "" {
+			os.Exit(idmapShim())
+		}
 	}
 }
 
@@ -184,7 +189,11 @@ func helper() int {
 	}
 	if s.KeepDir != "" {
 		// startKeeper closes the helper's end: the agent never inherits it.
-		if err := startKeeper(s.KeepDir); err != nil {
+		idmap := ""
+		if s.Network != nil && s.Network.Containers != nil {
+			idmap = s.Network.Containers.Socket
+		}
+		if err := startKeeper(s.KeepDir, idmap); err != nil {
 			return fail("starting the filesystem view's keeper failed: %v", err)
 		}
 	}
@@ -287,9 +296,12 @@ func readOnly(d DirRef) error {
 // (it holds a capability the agent does not); its channel is held by it and
 // scrim run only. When the channel closes it exits.
 
-// keepRequest asks the keeper to make sure each mount covers its target.
+// keepRequest asks the keeper to make sure each mount covers its target, or
+// to connect to Dial (a loopback address) inside the namespace and send the
+// socket back.
 type keepRequest struct {
-	Mounts []mount `json:"mounts"`
+	Mounts []mount `json:"mounts,omitempty"`
+	Dial   string  `json:"dial,omitempty"`
 }
 
 // keepReply says which mounts failed.
@@ -300,12 +312,12 @@ type keepReply struct {
 // startKeeper starts the keeper in the helper's namespaces, detached: the
 // first keeper process starts the second and exits, so the agent (which
 // replaces the helper) never has it as a child.
-func startKeeper(dir string) error {
+func startKeeper(dir, idmap string) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(exe, "detach", dir) //nolint:gosec // scrim's own executable
+	cmd := exec.Command(exe, "detach", dir, idmap) //nolint:gosec // scrim's own executable
 	cmd.Args[0] = KeeperName
 	keep := os.NewFile(fdKeep, "keep")
 	if keep == nil {
@@ -338,7 +350,7 @@ func closeOnExecExcept(keep int) {
 }
 
 func keeper() int {
-	if len(os.Args) != 3 {
+	if len(os.Args) != 4 {
 		return 2
 	}
 	switch os.Args[1] {
@@ -347,7 +359,7 @@ func keeper() int {
 		if err != nil {
 			return 1
 		}
-		cmd := exec.Command(exe, "serve", os.Args[2]) //nolint:gosec // scrim's own executable
+		cmd := exec.Command(exe, "serve", os.Args[2], os.Args[3]) //nolint:gosec // scrim's own executable
 		cmd.Args[0] = KeeperName
 		cmd.Env = []string{}
 		closeOnExecExcept(fdKeeperIn)
@@ -360,6 +372,11 @@ func keeper() int {
 	case "serve":
 		_ = unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0)
 		_ = unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
+		if os.Args[3] != "" {
+			if err := serveIDMaps(os.Args[3]); err != nil {
+				return 1
+			}
+		}
 		serveKeeper(fdKeeperIn, os.Args[2])
 		return 0
 	}
@@ -381,6 +398,12 @@ func serveKeeper(fd int, dir string) {
 		if err := json.Unmarshal(buf[:n], &req); err != nil {
 			reply.Errors = append(reply.Errors, "malformed request")
 		}
+		if req.Dial != "" {
+			if !sendDialed(fd, req.Dial) {
+				return
+			}
+			continue
+		}
 		for _, m := range req.Mounts {
 			if err := ensure(m, dir); err != nil {
 				reply.Errors = append(reply.Errors, err.Error())
@@ -391,6 +414,53 @@ func serveKeeper(fd int, dir string) {
 			return
 		}
 	}
+}
+
+// sendDialed connects to addr, a loopback address, with the bypass mark and
+// sends the socket on fd, or the error. It reports whether fd still works.
+func sendDialed(fd int, addr string) bool {
+	var reply keepReply
+	var oob []byte
+	c, err := dialMarked(addr)
+	if err != nil {
+		reply.Errors = []string{err.Error()}
+	} else {
+		defer func() { _ = unix.Close(c) }()
+		oob = unix.UnixRights(c)
+	}
+	out, _ := json.Marshal(reply)
+	return unix.Sendmsg(fd, out, oob, nil, 0) == nil
+}
+
+// dialMarked connects to a loopback address in the namespace with
+// [BypassMark], which the redirect leaves alone.
+func dialMarked(addr string) (int, error) {
+	ap, err := netAddrPort(addr)
+	if err != nil {
+		return -1, err
+	}
+	if !ap.Addr().IsLoopback() {
+		return -1, fmt.Errorf("%s is not a loopback address", addr)
+	}
+	family := unix.AF_INET6
+	var sa unix.Sockaddr = &unix.SockaddrInet6{Port: int(ap.Port()), Addr: ap.Addr().As16()}
+	if ap.Addr().Is4() {
+		family = unix.AF_INET
+		sa = &unix.SockaddrInet4{Port: int(ap.Port()), Addr: ap.Addr().As4()}
+	}
+	c, err := unix.Socket(family, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return -1, err
+	}
+	if err := unix.SetsockoptInt(c, unix.SOL_SOCKET, unix.SO_MARK, BypassMark); err != nil {
+		_ = unix.Close(c)
+		return -1, fmt.Errorf("marking the connection: %w", err)
+	}
+	if err := unix.Connect(c, sa); err != nil {
+		_ = unix.Close(c)
+		return -1, err
+	}
+	return c, nil
 }
 
 // ensure mounts m again unless its target already shows its source. A
@@ -476,6 +546,14 @@ func network(n *Network) string {
 	if err := loopbackUp(); err != nil {
 		return err.Error()
 	}
+	if n.Redirect != nil {
+		if err := defaultRoutes(); err != nil {
+			return fmt.Sprintf("routing the agent's network namespace through loopback failed: %v", err)
+		}
+		if err := installRedirect(n.Redirect); err != nil {
+			return fmt.Sprintf("installing the agent's network redirect failed: %v", err)
+		}
+	}
 	if len(n.Listen) > maxListeners {
 		return fmt.Sprintf("%d listeners asked for, at most %d", len(n.Listen), maxListeners)
 	}
@@ -485,7 +563,7 @@ func network(n *Network) string {
 			_ = unix.Close(fd)
 		}
 	}()
-	var bound []string
+	var bound []Listen
 	for _, l := range n.Listen {
 		fd, err := listenFD(l)
 		if err != nil {
@@ -495,7 +573,7 @@ func network(n *Network) string {
 			return fmt.Sprintf("listening on %s in the agent's network namespace failed: %v", l.Addr, err)
 		}
 		fds = append(fds, fd)
-		bound = append(bound, l.Addr)
+		bound = append(bound, Listen{Addr: l.Addr, UDP: l.UDP})
 	}
 	payload, err := json.Marshal(bound)
 	if err != nil {
@@ -572,7 +650,11 @@ func listenFD(l Listen) (int, error) {
 		family = unix.AF_INET
 		sa = &unix.SockaddrInet4{Port: int(ap.Port()), Addr: ap.Addr().As4()}
 	}
-	fd, err := unix.Socket(family, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	typ := unix.SOCK_STREAM
+	if l.UDP {
+		typ = unix.SOCK_DGRAM
+	}
+	fd, err := unix.Socket(family, typ|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
 		return -1, err
 	}
@@ -583,6 +665,9 @@ func listenFD(l Listen) (int, error) {
 	if err := unix.Bind(fd, sa); err != nil {
 		_ = unix.Close(fd)
 		return -1, err
+	}
+	if l.UDP {
+		return fd, nil
 	}
 	if err := unix.Listen(fd, unix.SOMAXCONN); err != nil {
 		_ = unix.Close(fd)
@@ -661,6 +746,15 @@ func unavailable(reason string, denied bool, h apparmor.Host, exe string) Availa
 }
 
 func sysProcAttr(withNet bool) *syscall.SysProcAttr {
+	return sysProcAttrFor(withNet, false)
+}
+
+// sysProcAttrFor is sysProcAttr; with subordinate set, the user namespace
+// is created without ID maps, which scrim run writes with the host's
+// newuidmap and newgidmap before the helper reads its spec, and the helper
+// (and so the keeper) also holds CAP_SETUID and CAP_SETGID to write the
+// maps of user namespaces the session creates.
+func sysProcAttrFor(withNet, subordinate bool) *syscall.SysProcAttr {
 	uid, gid := os.Getuid(), os.Getgid()
 	a := &syscall.SysProcAttr{
 		Cloneflags:                 syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS,
@@ -673,12 +767,20 @@ func sysProcAttr(withNet bool) *syscall.SysProcAttr {
 		a.Cloneflags |= syscall.CLONE_NEWNET
 		a.AmbientCaps = append(a.AmbientCaps, unix.CAP_NET_ADMIN, unix.CAP_NET_BIND_SERVICE)
 	}
+	if subordinate {
+		a.UidMappings, a.GidMappings = nil, nil
+		a.AmbientCaps = append(a.AmbientCaps, unix.CAP_SETUID, unix.CAP_SETGID)
+	}
 	return a
 }
 
 // Launch is a command wrapped by [Wrap].
 type Launch struct {
-	spec, status *os.File // the parent's ends
+	mu           sync.Mutex // the keeper's channel
+	cmd          *exec.Cmd
+	data         []byte      // the spec, written by Started when maps come first
+	containers   *Containers // ID maps Started writes first
+	spec, status *os.File    // the parent's ends
 	net          *os.File // the parent's end of fdNet, with a network
 	keep         *os.File // the parent's end of the keeper's channel, with a view
 	plan         *Plan
@@ -702,18 +804,24 @@ func Wrap(cmd *exec.Cmd, exe string, p *Plan, n *Network) (*Launch, error) {
 	if p != nil {
 		s.Mounts = p.mounts(p.Entries)
 		s.KeepDir = p.dir
+	} else if n != nil && n.KeeperDir != "" {
+		s.KeepDir = n.KeeperDir
 	}
-	l, err := launch(cmd, exe, s, n != nil, p)
+	var containers *Containers
+	if n != nil {
+		containers = n.Containers
+	}
+	l, err := launch(cmd, exe, s, n != nil, s.KeepDir != "", p, containers)
 	if err != nil {
 		return nil, err
 	}
-	cmd.SysProcAttr = sysProcAttr(n != nil)
+	cmd.SysProcAttr = sysProcAttrFor(n != nil, containers != nil)
 	return l, nil
 }
 
 // launch hands s to the helper on a pipe and points cmd at the helper. With
 // p it also opens the keeper's channel.
-func launch(cmd *exec.Cmd, exe string, s spec, withNet bool, p *Plan) (*Launch, error) {
+func launch(cmd *exec.Cmd, exe string, s spec, withNet, keep bool, p *Plan, containers *Containers) (*Launch, error) {
 	data, err := json.Marshal(s)
 	if err != nil {
 		return nil, err
@@ -728,7 +836,7 @@ func launch(cmd *exec.Cmd, exe string, s spec, withNet bool, p *Plan) (*Launch, 
 		_ = specW.Close()
 		return nil, err
 	}
-	l := &Launch{spec: specW, status: statusR, child: []*os.File{specR, statusW}}
+	l := &Launch{cmd: cmd, containers: containers, spec: specW, status: statusR, child: []*os.File{specR, statusW}}
 	if len(cmd.ExtraFiles) > 0 {
 		l.Close()
 		return nil, errors.New("the filesystem view cannot wrap a command with extra descriptors")
@@ -742,7 +850,7 @@ func launch(cmd *exec.Cmd, exe string, s spec, withNet bool, p *Plan) (*Launch, 
 		l.net = os.NewFile(uintptr(fds[0]), "net")
 		l.child = append(l.child, os.NewFile(uintptr(fds[1]), "net-child"))
 	}
-	if p != nil {
+	if keep {
 		if !withNet {
 			l.child = append(l.child, nil) // no fdNet
 		}
@@ -759,10 +867,11 @@ func launch(cmd *exec.Cmd, exe string, s spec, withNet bool, p *Plan) (*Launch, 
 		l.plan = p
 		l.child = append(l.child, os.NewFile(uintptr(fds[1]), "keep-child"))
 	}
-	go func() {
-		_, _ = specW.Write(data)
-		_ = specW.Close()
-	}()
+	if containers == nil {
+		go l.writeSpec(data)
+	} else {
+		l.data = data
+	}
 	cmd.Path, cmd.Args = exe, []string{HelperName}
 	cmd.ExtraFiles = l.child
 	return l, nil
@@ -793,7 +902,7 @@ func WrapReadOnly(cmd *exec.Cmd, exe string, dirs []DirRef, dir *DirRef) (*Launc
 		a.Cloneflags |= userns.Cloneflags
 		a.UidMappings, a.GidMappings, a.GidMappingsEnableSetgroups = userns.UidMappings, userns.GidMappings, false
 	}
-	l, err := launch(cmd, exe, spec{Path: cmd.Path, Args: cmd.Args, ReadOnly: dirs, Dir: dir}, false, nil)
+	l, err := launch(cmd, exe, spec{Path: cmd.Path, Args: cmd.Args, ReadOnly: dirs, Dir: dir}, false, false, nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -808,6 +917,14 @@ func (l *Launch) Started() error {
 		_ = f.Close()
 	}
 	l.child = nil
+	if l.containers != nil {
+		if err := writeIDMaps(l.cmd.Process.Pid, l.containers); err != nil {
+			_ = l.spec.Close()
+			_ = l.status.Close()
+			return err
+		}
+		l.writeSpec(l.data)
+	}
 	b, err := io.ReadAll(l.status)
 	_ = l.status.Close()
 	if err != nil {
@@ -825,6 +942,12 @@ func (l *Launch) Started() error {
 		b = b[1:]
 	}
 	return errors.New(strings.TrimPrefix(string(b), string(rune(statusFailed))))
+}
+
+// writeSpec hands the spec to the helper and closes the pipe.
+func (l *Launch) writeSpec(data []byte) {
+	_, _ = l.spec.Write(data)
+	_ = l.spec.Close()
 }
 
 // receive takes the listening sockets the helper sent before it executed
@@ -850,7 +973,7 @@ func (l *Launch) receive() error {
 			fds = append(fds, got...)
 		}
 	}
-	var addrs []string
+	var addrs []Listen
 	if err := json.Unmarshal(buf[:n], &addrs); err != nil || len(addrs) != len(fds) {
 		for _, fd := range fds {
 			_ = unix.Close(fd)
@@ -859,15 +982,21 @@ func (l *Launch) receive() error {
 	}
 	for i, fd := range fds {
 		f := os.NewFile(uintptr(fd), "listener")
-		ln, err := net.FileListener(f)
+		got := Listener{Addr: addrs[i].Addr}
+		var err error
+		if addrs[i].UDP {
+			got.Packet, err = net.FilePacketConn(f)
+		} else {
+			got.Listener, err = net.FileListener(f)
+		}
 		_ = f.Close()
 		if err != nil {
 			for _, fd := range fds[i+1:] {
 				_ = unix.Close(fd)
 			}
-			return fmt.Errorf("using the listener for %s: %w", addrs[i], err)
+			return fmt.Errorf("using the listener for %s: %w", addrs[i].Addr, err)
 		}
-		l.listeners = append(l.listeners, Listener{Addr: addrs[i], Listener: ln})
+		l.listeners = append(l.listeners, got)
 	}
 	return nil
 }
@@ -886,6 +1015,8 @@ func (l *Launch) Ensure(entries []Entry) error {
 	if len(entries) == 0 {
 		return nil
 	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	data, err := json.Marshal(keepRequest{Mounts: l.plan.mounts(entries)})
 	if err != nil {
 		return err
@@ -909,6 +1040,69 @@ func (l *Launch) Ensure(entries []Entry) error {
 	return nil
 }
 
+// Dial connects to addr, a loopback address inside the agent's network
+// namespace (a server the session listens on), through the keeper: the
+// connection is not redirected to scrim.
+func (l *Launch) Dial(addr string) (net.Conn, error) {
+	if l.keep == nil {
+		return nil, errors.New("the session has no keeper")
+	}
+	data, err := json.Marshal(keepRequest{Dial: addr})
+	if err != nil {
+		return nil, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	_ = l.keep.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := l.keep.Write(data); err != nil {
+		return nil, fmt.Errorf("the session's keeper is gone: %w", err)
+	}
+	raw, err := l.keep.SyscallConn()
+	if err != nil {
+		return nil, err
+	}
+	buf := make([]byte, 4096)
+	oob := make([]byte, unix.CmsgSpace(4))
+	var n, oobn int
+	var rerr error
+	if err := raw.Read(func(fd uintptr) bool {
+		n, oobn, _, _, rerr = unix.Recvmsg(int(fd), buf, oob, unix.MSG_CMSG_CLOEXEC)
+		return rerr != unix.EAGAIN
+	}); err != nil {
+		return nil, err
+	}
+	if rerr != nil {
+		return nil, fmt.Errorf("the session's keeper did not answer: %w", rerr)
+	}
+	var reply keepReply
+	if err := json.Unmarshal(buf[:n], &reply); err != nil {
+		return nil, errors.New("the session's keeper sent a malformed answer")
+	}
+	var fds []int
+	if oobn > 0 {
+		msgs, err := unix.ParseSocketControlMessage(oob[:oobn])
+		if err == nil {
+			for _, m := range msgs {
+				if got, err := unix.ParseUnixRights(&m); err == nil {
+					fds = append(fds, got...)
+				}
+			}
+		}
+	}
+	if len(reply.Errors) > 0 || len(fds) != 1 {
+		for _, fd := range fds {
+			_ = unix.Close(fd)
+		}
+		if len(reply.Errors) > 0 {
+			return nil, errors.New(strings.Join(reply.Errors, "; "))
+		}
+		return nil, errors.New("the session's keeper sent no connection")
+	}
+	f := os.NewFile(uintptr(fds[0]), "dialed")
+	defer func() { _ = f.Close() }()
+	return net.FileConn(f)
+}
+
 // Close releases the descriptors and closes the listeners.
 func (l *Launch) Close() {
 	for _, f := range append(l.child, l.spec, l.status, l.net, l.keep) {
@@ -917,7 +1111,12 @@ func (l *Launch) Close() {
 		}
 	}
 	for _, ln := range l.listeners {
-		_ = ln.Listener.Close()
+		if ln.Listener != nil {
+			_ = ln.Listener.Close()
+		}
+		if ln.Packet != nil {
+			_ = ln.Packet.Close()
+		}
 	}
 	l.child, l.listeners = nil, nil
 }

@@ -202,16 +202,21 @@ func ReportChecks(r Report) []Check {
 		checks = append(checks, Check{Name: "run-network", Run: func(context.Context) []Finding {
 			switch {
 			case n.Refused():
-				return []Finding{{Outcome: Fail, Message: "run.network is proxy-only, but this host cannot give an agent a network namespace of its own: " + n.Reason,
+				return []Finding{{Outcome: Fail, Message: "run.network is " + n.Requested + ", but this host cannot give an agent a network namespace of its own: " + n.Reason,
 					Fix: orDefault(n.Fix, "allow unprivileged user namespaces on this host") + "; or set run.network: open"}}
-			case n.Requested == "proxy-only":
+			case n.Effective == "proxy-only":
 				return nil
+			case n.Effective == "scrim":
+				return []Finding{{Outcome: Pass, Message: "run.network is " + n.Requested + ": every connection of a scrim run session goes through scrim, and outside services' sockets are masked"}}
+			case n.Requested == "auto":
+				return []Finding{{Outcome: Warn, Message: "run.network is auto, but this host cannot give an agent a network namespace of its own, so sessions get the open network: " + n.Reason,
+					Fix: orDefault(n.Fix, "allow unprivileged user namespaces on this host")}}
 			case n.Available:
 				return []Finding{{Outcome: Pass, Message: "run.network is open: a command in a scrim run session that ignores the proxy settings reaches the network directly; " +
-					"run.network: proxy-only works on this host and stops that"}}
+					"run.network: scrim works on this host and stops that"}}
 			}
 			return []Finding{{Outcome: Pass, Message: "run.network is open: a command in a scrim run session that ignores the proxy settings reaches the network directly; " +
-				"run.network: proxy-only is not available on this host: " + n.Reason}}
+				"run.network: scrim is not available on this host: " + n.Reason}}
 		}})
 	}
 	for _, s := range r.Stores {
