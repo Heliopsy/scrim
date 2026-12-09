@@ -155,7 +155,7 @@ func placer(res *projectscan.Result, reg []localapi.RegisteredValue) func(projec
 		decoded   bool
 	}
 	idx := map[id]int{}
-	for i, f := range registrable(res) {
+	for i, f := range res.Findings {
 		idx[id{f.File, f.Key, f.Line, f.Decoded()}] = i
 	}
 	return func(f projectscan.Finding) (string, error) {
@@ -164,25 +164,17 @@ func placer(res *projectscan.Result, reg []localapi.RegisteredValue) func(projec
 			return "", errors.New("no placeholder was registered for the value")
 		}
 		rv := reg[i]
+		if rv.Unprotected {
+			// The data plane does not redact it, so no placeholder stands
+			// for it: the copy hides it without suggesting otherwise.
+			return strings.Repeat("*", f.Value.Len()), nil
+		}
 		preferred := rv.Declared
 		if preferred == "" {
 			preferred = rv.Shaped
 		}
 		return projectscan.Fit(f, preferred, rv.Placeholder), nil
 	}
-}
-
-// registrable are the findings registered with the daemon, in order: every
-// one but the masked values, which are too short to redact and are shown as
-// asterisks.
-func registrable(res *projectscan.Result) []projectscan.Finding {
-	out := make([]projectscan.Finding, 0, len(res.Findings))
-	for _, f := range res.Findings {
-		if !f.Masked() {
-			out = append(out, f)
-		}
-	}
-	return out
 }
 
 // overlays are the copies for the view.

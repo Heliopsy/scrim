@@ -1,8 +1,9 @@
 ## 1. Scan and copies
 
 - [x] 1.1 projectscan: keep scanned content, record URL hosts and value contexts, skip generated placeholders
-- [x] 1.3 dotenv reader, masking of short values, fail-closed files; `TestDotenvFormatMatrix`, `TestDotenvUnparsedFailsClosed`, `TestYAMLBlockScalarFailsClosed`, `TestAllKeys`, `TestParsePattern`
+- [x] 1.3 dotenv reader, fail-closed files; `TestDotenvFormatMatrix`, `TestDotenvUnparsedFailsClosed`, `TestYAMLBlockScalarFailsClosed`, `TestAllKeys`, `TestParsePattern`
 - [x] 1.4 sops ciphertext and metadata skipped; `TestSopsCiphertextIsNotASecret`, `TestSopsMixedAndLookalike`
+- [x] 1.5 no minimum length: every value under a secret key is registered and gets a placeholder; values the data plane reports unprotected are named in a warning and shown as asterisks; `scrim doctor` passes project values; `TestShortAndWeakValuesRegistered`, `TestProjectValuesReportUnprotected`, `TestRunRegistersShortProjectValues`, `TestOverlayHidesUnprotectedValues`, `TestDoctorPassesProjectValues`
 - [x] 1.2 `Result.Render` and `Fit`; `TestRenderReplacesOnlyTheValues`, `TestRenderFailsClosed`, `TestFitPercentEncodesAURLPassword`, `TestPlaceholdersAreNotValues`, `TestScanRecordsURLHosts`
 
 ## 2. Bindings

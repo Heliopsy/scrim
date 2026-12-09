@@ -479,6 +479,7 @@ func Start(ctx context.Context, o Options) (_ *Daemon, err error) {
 	d.builder.SetKeys(ring)
 	d.cleanup = append(d.cleanup, func() { d.builder.SetKeys(nil) })
 	d.project.report = d.builder.projectReport
+	d.project.unprotected = d.unprotectedRefs
 	// The redaction set is loaded with each store's own credentials; only
 	// the weakening setting narrows it per agent.
 	if redactscope.LimitToAgentIdentity.Get(cfg) {
@@ -1101,6 +1102,24 @@ func (d *Daemon) pushNow(ctx context.Context) error {
 		}
 	}
 	return d.sup.Push(ctx)
+}
+
+// unprotectedRefs are the references the data plane holds but does not
+// redact, from its status; nil when it cannot say.
+func (d *Daemon) unprotectedRefs(ctx context.Context) map[string]bool {
+	st, err := d.sup.Status(ctx)
+	if err != nil {
+		return nil
+	}
+	refs := st.GetRedaction().GetUnprotectedRefs()
+	if len(refs) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(refs))
+	for _, r := range refs {
+		out[r] = true
+	}
+	return out
 }
 
 // App returns the composition root, for callers embedding the daemon.

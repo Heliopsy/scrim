@@ -191,7 +191,7 @@ func TestSecretValue(t *testing.T) {
 		want       bool
 	}{
 		{"GITHUB_TOKEN", v, true},
-		{"GITHUB_TOKEN", v[:6], false},
+		{"GITHUB_TOKEN", v[:6], false}, // shorter than EnvMinLength
 		{"GITHUB_TOKEN", "", false},
 		{"API_TOKEN", "true", false},
 		{"API_TOKEN", "/run/secrets/token", false},
@@ -215,5 +215,39 @@ func TestSecretKey(t *testing.T) {
 		if got := SecretKey(k); got != want {
 			t.Errorf("SecretKey(%q) = %v, want %v", k, got, want)
 		}
+	}
+}
+
+// TestShortAndWeakValuesRegistered: every value under a secret key in a
+// project file is registered, however short or weak; only what is not a
+// value at all is skipped.
+func TestShortAndWeakValuesRegistered(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, ".env", "POSTGRES_PASSWORD=postgres\nDB_PASSWORD=root\nADMIN_PASSWORD=admin\nPIN_SECRET=1234\n"+
+		"TINY_TOKEN=ab7\nTWO_KEY=x9\nDATABASE_URL=postgres://app:pg@db.internal/app\n"+
+		"EMPTY_SECRET=\nREF_TOKEN={{scrim:bao://kv/a#b}}\nINTERP_SECRET=${OTHER}\nVAR_TOKEN=$OTHER\nBOOL_SECRET=true\n"+
+		"SAME_PASSWORD=xxxx\nPUNCT_SECRET=--\nSAMPLE_TOKEN=changeme\nTEMPLATE_KEY=your-token\n")
+	r, err := Scan(dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Wipe()
+	got := found(r)
+	for k, want := range map[string]string{
+		"POSTGRES_PASSWORD": "postgres", "DB_PASSWORD": "root", "ADMIN_PASSWORD": "admin", "PIN_SECRET": "1234",
+		"TINY_TOKEN": "ab7", "TWO_KEY": "x9", "DATABASE_URL.password": "pg",
+	} {
+		if !slices.Equal(got[".env#"+k], []string{want}) {
+			t.Errorf("%s: found %d values, want its %d-byte value", k, len(got[".env#"+k]), len(want))
+		}
+	}
+	for _, k := range []string{"EMPTY_SECRET", "REF_TOKEN", "INTERP_SECRET", "VAR_TOKEN", "BOOL_SECRET", "SAME_PASSWORD",
+		"PUNCT_SECRET", "SAMPLE_TOKEN", "TEMPLATE_KEY"} {
+		if _, ok := got[".env#"+k]; ok {
+			t.Errorf("%s is not a secret value but was registered", k)
+		}
+	}
+	if n := len(r.Movable()); n != 7 {
+		t.Errorf("%d movable findings, want 7", n)
 	}
 }

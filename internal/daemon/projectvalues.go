@@ -41,6 +41,10 @@ type projectValues struct {
 	// report describes a session's values once they are applied; nil
 	// reports nothing.
 	report func(values []projectValue) []localapi.RegisteredValue
+	// unprotected returns the references the data plane holds but does
+	// not redact (an older data plane refuses values shorter than 4
+	// bytes); nil asks nothing.
+	unprotected func(ctx context.Context) map[string]bool
 }
 
 type projectValue struct {
@@ -116,9 +120,9 @@ func (p *projectValues) set(ctx context.Context, session string, values []locala
 		p.sessions[session] = vs
 	}
 	p.mu.Unlock()
+	actx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	if p.apply != nil {
-		actx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
 		if err := p.apply(actx); err != nil {
 			return nil, err
 		}
@@ -126,9 +130,20 @@ func (p *projectValues) set(ctx context.Context, session string, values []locala
 	if p.report == nil {
 		return nil, nil
 	}
+	var unprotected map[string]bool
+	if p.unprotected != nil {
+		unprotected = p.unprotected(actx)
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.report(p.sessions[session]), nil
+	vs = p.sessions[session]
+	out := p.report(vs)
+	for i := range out {
+		if i < len(vs) && unprotected[vs[i].ref.String()] {
+			out[i].Unprotected = true
+		}
+	}
+	return out, nil
 }
 
 // projectRef is project://<file>#<key>; a name without a file or key falls

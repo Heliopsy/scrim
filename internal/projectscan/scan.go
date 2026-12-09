@@ -43,9 +43,10 @@ const placeholderOpen = "\u27e6scrim:"
 
 // Limits and defaults.
 const (
-	// DefaultMinLength is the shortest value registered; shorter ones are
-	// too likely to be ordinary words.
-	DefaultMinLength = 8
+	// EnvMinLength is the shortest value of an inherited environment
+	// variable SecretValue accepts. Project files have no minimum: every
+	// value under a secret key in them is registered, however short.
+	EnvMinLength = 8
 	// DefaultMaxDepth is how many directory levels below the root are
 	// walked.
 	DefaultMaxDepth = 4
@@ -59,8 +60,6 @@ const (
 
 // Options tune a scan.
 type Options struct {
-	// MinLength is the shortest value kept; zero is DefaultMinLength.
-	MinLength int
 	// MaxDepth is the directory depth walked; zero is DefaultMaxDepth.
 	MaxDepth int
 	// KeepContent keeps each scanned file's bytes, wiped with the result,
@@ -183,13 +182,7 @@ type Finding struct {
 	quote byte
 	// inURL is set for the password of a URL.
 	inURL bool
-	// mask is set for a value too short to register: it is shown as
-	// asterisks and never injected.
-	mask bool
 }
-
-// Masked reports whether f is shown as asterisks rather than a placeholder.
-func (f Finding) Masked() bool { return f.mask }
 
 // Name is the finding's stable name, `<file>#<key>`, used as its reference
 // path and in messages.
@@ -316,9 +309,6 @@ func Scan(dir string, o Options) (*Result, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, err
-	}
-	if o.MinLength <= 0 {
-		o.MinLength = DefaultMinLength
 	}
 	if o.MaxDepth <= 0 {
 		o.MaxDepth = DefaultMaxDepth
@@ -454,10 +444,11 @@ func SecretKey(key string) bool {
 // SecretValue reports whether a value set under key is registered as a
 // secret: key says it holds one (SecretKey) and the value is one the scan
 // would register under such a key in a project file (not empty, a
-// reference, a boolean, a sample word, a path or ciphertext, and at least
-// DefaultMinLength bytes). It does not keep v.
+// reference, a boolean, a sample word, a path or ciphertext) and at least
+// EnvMinLength bytes. It is the test for inherited environment variables;
+// project files register shorter values too. It does not keep v.
 func SecretValue(key string, v []byte) bool {
-	return SecretKey(key) && classify(v, true, false, Options{MinLength: DefaultMinLength}) == registerValue
+	return SecretKey(key) && len(v) >= EnvMinLength && classify(v, true, false) == registerValue
 }
 
 // scanned is one file's scan: its findings, the hosts of its URL values,
@@ -598,10 +589,10 @@ func scanLine(l []byte, base int, rel string, n int, o Options, allKeys bool) ([
 	}
 	var sc findingSet
 	if bytes.Contains(v, []byte("://")) && !allKeys {
-		sc.urlPassword(v, base+start, rel, n, key, quote, o)
+		sc.urlPassword(v, base+start, rel, n, key, quote)
 		return sc.out, u, ""
 	}
-	sc.add(rel, n, key, base+start, base+end, quote, v, classify(v, keySecret, allKeys, o))
+	sc.add(rel, n, key, base+start, base+end, quote, v, classify(v, keySecret, allKeys))
 	return sc.out, u, ""
 }
 
@@ -661,17 +652,15 @@ const (
 	skipValue verdict = iota
 	// registerValue is registered and replaced by its placeholder.
 	registerValue
-	// maskValue is too short to register for redaction (it would match
-	// unrelated text) and is replaced by asterisks of the same length.
-	maskValue
 )
 
 // classify decides a value's fate. A value of a secret key, or of any key
-// with allKeys, is hidden unless it is empty, a reference or placeholder,
-// a boolean, punctuation or one repeated character; for a secret key also
-// unless it is a sample word or a path. Values of at least MinLength bytes
-// are registered, shorter ones masked.
-func classify(v []byte, keySecret, allKeys bool, o Options) verdict {
+// with allKeys, is registered unless it is empty, a reference or
+// placeholder, a boolean, ciphertext, punctuation or one repeated
+// character; for a secret key also unless it is a sample word (template
+// text such as `changeme`) or a path. Its length does not matter: a short
+// or weak value (`postgres`, a PIN) is still the secret the file holds.
+func classify(v []byte, keySecret, allKeys bool) verdict {
 	if len(v) == 0 || !keySecret && !allKeys || reference(v) || boolean(v) || SopsCiphertext(v) {
 		return skipValue
 	}
@@ -690,9 +679,6 @@ func classify(v []byte, keySecret, allKeys bool, o Options) verdict {
 	}
 	if !allKeys && (sample(v) || pathLike(v)) {
 		return skipValue
-	}
-	if len(v) < o.MinLength {
-		return maskValue
 	}
 	return registerValue
 }
@@ -762,11 +748,8 @@ func (fs *findingSet) add(rel string, n int, key string, start, end int, quote b
 	if v == skipValue {
 		return
 	}
-	f := Finding{File: rel, Line: n, Key: key, Value: secret.New(raw), start: start, end: end, quote: quote, mask: v == maskValue}
+	f := Finding{File: rel, Line: n, Key: key, Value: secret.New(raw), start: start, end: end, quote: quote}
 	fs.out = append(fs.out, f)
-	if v == maskValue {
-		return
-	}
 	if dec := decode(raw, quote); !bytes.Equal(dec, raw) {
 		f.Value, f.decoded = secret.Adopt(dec), true
 		fs.out = append(fs.out, f)
@@ -777,7 +760,7 @@ func (fs *findingSet) add(rel string, n int, key string, start, end int, quote b
 
 // urlPassword records the password of the URL value v, which starts at
 // offset at in the file.
-func (fs *findingSet) urlPassword(v []byte, at int, rel string, n int, key string, quote byte, o Options) {
+func (fs *findingSet) urlPassword(v []byte, at int, rel string, n int, key string, quote byte) {
 	last := bytes.LastIndexByte(v, '@')
 	scheme := bytes.Index(v, []byte("://"))
 	if last < 0 || scheme < 0 || last < scheme {
@@ -794,7 +777,7 @@ func (fs *findingSet) urlPassword(v []byte, at int, rel string, n int, key strin
 	}
 	ps := at + scheme + 3 + colon + 1
 	before := len(fs.out)
-	fs.add(rel, n, key+".password", ps, ps+len(pw), quote, pw, classify(pw, true, false, o))
+	fs.add(rel, n, key+".password", ps, ps+len(pw), quote, pw, classify(pw, true, false))
 	for i := before; i < len(fs.out); i++ {
 		fs.out[i].inURL = true
 	}
@@ -871,6 +854,9 @@ func valueSpan(l []byte, i int) (start, end int, quote byte, ok bool) {
 	return i, end, 0, true
 }
 
+// sampleWords are template text a file ships before anyone fills it in.
+// Weak or default passwords (postgres, root, admin) are real values and are
+// deliberately not listed: they are registered like any other.
 var sampleWords = func() [][]byte {
 	var out [][]byte
 	for _, w := range []string{"changeme", "change-me", "change_me", "password", "secret", "true", "false", "null",

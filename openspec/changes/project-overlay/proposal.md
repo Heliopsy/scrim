@@ -31,8 +31,9 @@ other names stay readable too.
   and covers a path again when `scrim run` sees it replaced (an editor's save renames a new file
   over it, which detaches the mount). If it cannot, `scrim run` stops the agent.
 - **More files, every key.** `run.project-files` adds project-relative patterns (with `**`); an
-  `all-keys:` entry treats every value in matching files as secret. Values under 8 bytes are shown
-  as asterisks and not registered.
+  `all-keys:` entry treats every value in matching files as secret. Values of any length are
+  registered and get placeholders; only an older data plane that refuses values under 4 bytes
+  leaves them as asterisks, with a warning.
 - **Dotenv reader that fails closed.** `.env`-style files are read with multi-line quoted values,
   `export`, CRLF, a byte order mark, comments and duplicate keys; a file that cannot be read with
   confidence is hidden, never copied.

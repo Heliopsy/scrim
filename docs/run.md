@@ -327,8 +327,10 @@ and sample words. sops ciphertext is not a secret either: a value of the exact f
 `ENC[<cipher>,data:...,iv:...,tag:...,type:...]` is skipped, as is the metadata sops writes (the
 `sops:` block of YAML and JSON, the `[sops]` section of INI, `sops_*` keys in dotenv), so a fully
 sops-encrypted file gives no findings and is not overlaid. A value that only starts with `ENC[` is
-still a secret. A value shorter than 8 characters is not registered (it would match unrelated text
-in model traffic); in the overlay it is shown as asterisks of the same length.
+still a secret. Length does not matter: a short or default value (`postgres`, `root`, a PIN) under
+a secret key is registered and redacted like any other, and the overlay shows its placeholder. Only
+template text (`changeme`, `placeholder`, `your-token`, ...) counts as a sample word. Nothing has to
+be moved into a store or changed for this to work.
 
 `run.project-files` adds files: project-relative patterns in which `**` matches any number of
 directories. An entry starting with `all-keys:` makes every value in matching files secret, whatever
@@ -398,8 +400,9 @@ and found no value in are left as they are.
 
 The copies are mounted read-only. An agent that edits an overlaid file gets "Read-only file system"
 instead of overwriting it, so nothing the agent writes is lost silently and the real file never
-receives placeholders. Edit such a file outside the session, or move its secrets into a store with
-`scrim project move`: a file without values is not overlaid and stays writable.
+receives placeholders. Edit such a file outside the session. A file without values is not overlaid
+and stays writable, so moving its values into a store with `scrim project move` (optional) also
+makes it writable in the session.
 
 While the agent runs:
 
@@ -469,14 +472,16 @@ What injection cannot do, and you should know before relying on the overlay:
   entry).
 - **Values the scan does not find**: a secret under a key whose name does not say so, in a file
   not listed with `all-keys:`. It stays in the copy as written.
-- **Short values**: a value under 8 characters is shown as asterisks and is never injected.
+- **Short values on an older data plane**: a data plane that does not redact values shorter than 4
+  characters reports them, and `scrim run` warns that they are NOT redacted, naming file, line and
+  key. The overlay shows such a value as asterisks instead of a placeholder.
 
-`scrim project scan` lists what the scan finds (file, line, key; never the value), `scrim doctor`
-lists each finding with the offer to move it, and `scrim project move` writes each value into a store
-through the agent API (policy and audit apply) and replaces it in the file with a `{{scrim:<ref>}}`
-reference, asking before each one. Nothing is written or rewritten without a yes (`--yes` answers yes
-to all). Add a catalog entry for the reference so its placeholder is injected where the file's value
-was sent.
+`scrim project scan` lists what the scan finds (file, line, key; never the value) and `scrim doctor`
+counts it as a pass, since `scrim run` redacts every value. Moving values into a store is optional:
+`scrim project move` writes each value into a store through the agent API (policy and audit apply)
+and replaces it in the file with a `{{scrim:<ref>}}` reference, asking before each one. Nothing is
+written or rewritten without a yes (`--yes` answers yes to all). Add a catalog entry for the
+reference so its placeholder is injected where the file's value was sent.
 
 If the values cannot be registered, or a copy cannot be written, `scrim run` refuses to start the
 agent (exit 125); `run.scan-project=false` skips the scan and `run.project-overlay=false` keeps the
@@ -534,7 +539,7 @@ CI token, whatever a shell rc sources from a secrets file. `scrim run` treats th
 project values. Before the agent starts it takes every inherited variable whose name says it holds a
 secret, by the same rule as a key in a project file (`TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `DSN`,
 `AUTH`, ...; not `..._FILE`, `..._URL`, `..._PATH`), with a value the scan would register (not empty,
-a reference, a boolean, a path, a sample word or sops ciphertext, and at least 8 characters). It
+a reference, a boolean, a path, a sample word or sops ciphertext) and at least 8 characters long. It
 registers each value with the session's project values, as `project://$env#<NAME>`, and gives the
 agent the placeholder scrim returns for it (the catalog's declared placeholder, else the
 format-preserving one, else the bracket form) in place of the value.

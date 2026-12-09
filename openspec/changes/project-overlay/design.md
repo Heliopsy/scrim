@@ -14,8 +14,8 @@ A writable copy would let the agent edit a file whose placeholders no longer mat
 rescan would then have to choose between dropping the agent's edit (silent) and writing the edit
 back with the placeholders turned into values. The second restores credential values into an
 agent's file edit, which AGENTS.md forbids. So the copy is mounted read-only: an edit fails with
-`EROFS`, loudly, and the real file is never touched. To let the agent edit a file, move its secrets
-into a store (`scrim project move`); a file without values is not overlaid.
+`EROFS`, loudly, and the real file is never touched. A file without values is not overlaid, so
+moving its secrets into a store (`scrim project move`, optional) also lets the agent edit it.
 
 Only files with at least one value are overlaid. Compose files and `config/*.yaml` match the scan
 too, and agents edit those; leaving value-free files alone keeps them writable.
@@ -145,11 +145,15 @@ skipped: a PIN, an account number or a numeric password is the secret in some fi
 said every value is. Comments are never values. A URL is replaced whole, not only its password: a
 webhook URL carries its token in the path.
 
-Minimum length, for secret keys and under `all-keys` alike: a value of at least 8 bytes
-(`projectscan.DefaultMinLength`, the redaction floor) is registered and gets a placeholder that
-resolves and is injected. A shorter one is not registered, because the redaction set would then
-replace those few characters wherever they occur in model traffic; it is shown as asterisks of the
-same length and never injected. Before this change such values were left in the file as written.
+No minimum length. A value under a secret key, or under `all-keys`, is registered and gets a
+placeholder whatever its length: a short or default password (`postgres`, `root`, a PIN) is still
+the secret the file holds, and the user should not have to move it into a store or change it before
+scrim hides it. The cost is that the redaction set replaces those few characters where they occur in
+model traffic; the data plane matches short values as whole words to keep that narrow. An older
+data plane refuses values under 4 bytes and reports them as unprotected; the daemon passes that on
+per value, `scrim run` warns naming file, line and key, and the overlay shows such a value as
+asterisks rather than a placeholder that stands for nothing. An earlier revision of this change
+left values under 8 bytes unregistered and showed them as asterisks.
 
 ### D12. Dotenv readings
 

@@ -31,14 +31,16 @@ type OverlayKey struct {
 	Line  int      `json:"line"`
 	Hosts []string `json:"hosts,omitempty"`
 	Via   string   `json:"via,omitempty"`
-	// Masked is set for a value too short to register: shown as asterisks.
-	Masked bool `json:"masked,omitempty"`
+	// Unprotected is set for a value the data plane does not redact (an
+	// older data plane refuses values shorter than 4 bytes): shown as
+	// asterisks.
+	Unprotected bool `json:"unprotected,omitempty"`
 }
 
 // String is the line scrim run prints for the key.
 func (k OverlayKey) String() string {
-	if k.Masked {
-		return fmt.Sprintf("%s (line %d): shorter than %d characters, shown as asterisks, injected nowhere", k.Key, k.Line, projectscan.DefaultMinLength)
+	if k.Unprotected {
+		return fmt.Sprintf("%s (line %d): NOT redacted, this data plane does not redact values shorter than 4 characters; shown as asterisks", k.Key, k.Line)
 	}
 	if len(k.Hosts) == 0 {
 		return fmt.Sprintf("%s (line %d): unbound, injected nowhere", k.Key, k.Line)
@@ -111,10 +113,29 @@ func (p *Prepared) scanProject(ctx context.Context) error {
 		p.Plan.Overlay = describe(res, reg)
 	}
 	if n := len(p.Plan.Project); n > 0 {
-		p.Plan.Warnings = append(p.Plan.Warnings, fmt.Sprintf(
-			"%d secret values in project files are redacted for this session; `scrim project move` moves them into a store", n))
+		p.Plan.Warnings = append(p.Plan.Warnings, fmt.Sprintf("%d secret values in project files are redacted for this session", n))
+	}
+	if w := unprotectedWarning(res, reg); w != "" {
+		p.Plan.Warnings = append(p.Plan.Warnings, w)
 	}
 	return nil
+}
+
+// unprotectedWarning names the findings the data plane holds but does not
+// redact: an older data plane refuses values shorter than 4 bytes. Empty
+// when there are none.
+func unprotectedWarning(res *projectscan.Result, reg []localapi.RegisteredValue) string {
+	var names []string
+	for i, f := range res.Findings {
+		if i < len(reg) && reg[i].Unprotected && !f.Decoded() {
+			names = append(names, f.String())
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d secret values in project files are NOT redacted: this scrim's data plane does not redact values "+
+		"shorter than 4 characters (%s); upgrade scrim", len(names), strings.Join(names, ", "))
 }
 
 // register sends the session's whole set, which replaces the one registered
@@ -126,7 +147,7 @@ func (p *Prepared) scanProject(ctx context.Context) error {
 func (p *Prepared) register(ctx context.Context, res *projectscan.Result) (project, env []localapi.RegisteredValue, err error) {
 	var fs []projectscan.Finding
 	if res != nil {
-		fs = registrable(res)
+		fs = res.Findings
 	}
 	values := make([]localapi.NamedValue, 0, len(fs)+len(p.envVars))
 	for _, f := range fs {
@@ -184,20 +205,16 @@ func hintHosts(res *projectscan.Result, f projectscan.Finding) ([]string, string
 // in a dry run.
 func describe(res *projectscan.Result, reg []localapi.RegisteredValue) []OverlayFile {
 	var out []OverlayFile
-	i := -1
-	for _, f := range res.Findings {
-		if !f.Masked() {
-			i++
-		}
+	for i, f := range res.Findings {
 		if f.Decoded() || slices.ContainsFunc(res.Unparsed, func(u projectscan.Unparsed) bool { return u.File == f.File }) {
 			continue
 		}
 		if len(out) == 0 || out[len(out)-1].File != f.File {
 			out = append(out, OverlayFile{File: f.File})
 		}
-		k := OverlayKey{Key: f.Key, Line: f.Line, Masked: f.Masked()}
-		if !f.Masked() && i < len(reg) {
-			k.Hosts, k.Via = reg[i].Hosts, reg[i].Via
+		k := OverlayKey{Key: f.Key, Line: f.Line}
+		if i < len(reg) {
+			k.Hosts, k.Via, k.Unprotected = reg[i].Hosts, reg[i].Via, reg[i].Unprotected
 		}
 		last := &out[len(out)-1]
 		last.Keys = append(last.Keys, k)
@@ -269,6 +286,9 @@ func (p *Prepared) rescan(ctx context.Context, view *viewWatch) {
 			return
 		}
 		reg = r
+		if w := unprotectedWarning(res, reg); w != "" {
+			p.opts.say("WARNING: %s", w)
+		}
 		if p.opts.Log != nil {
 			p.opts.Log.Info("project files changed; their secret values were registered again", "values", len(res.Findings))
 		}

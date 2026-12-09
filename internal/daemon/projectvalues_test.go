@@ -168,3 +168,29 @@ proxy:
 		}
 	}
 }
+
+// TestProjectValuesReportUnprotected: a value the data plane holds but
+// reports unprotected (an older one refuses values shorter than 4 bytes)
+// is marked so in the report; the registration itself succeeds.
+func TestProjectValuesReportUnprotected(t *testing.T) {
+	p := newProjectValues(func(context.Context) error { return nil })
+	p.report = func(values []projectValue) []localapi.RegisteredValue {
+		out := make([]localapi.RegisteredValue, 0, len(values))
+		for _, v := range values {
+			out = append(out, localapi.RegisteredValue{Name: v.ref.Path + "#" + v.ref.Field, Placeholder: "ph"})
+		}
+		return out
+	}
+	p.unprotected = func(context.Context) map[string]bool { return map[string]bool{"project://.env#PIN_SECRET": true} }
+	got, err := p.set(context.Background(), "sess-1", []localapi.NamedValue{
+		{Name: ".env#API_TOKEN", Value: secret.FromString(seed(t, "proj-long-"))},
+		{Name: ".env#PIN_SECRET", Value: secret.FromString("q7z")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Unprotected || !got[1].Unprotected {
+		t.Fatalf("report = %+v, want only PIN_SECRET unprotected", got)
+	}
+	p.close()
+}

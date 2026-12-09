@@ -26,7 +26,7 @@ func (f Finding) Decoded() bool { return f.decoded }
 func (r *Result) Movable() []Finding {
 	var out []Finding
 	for _, f := range r.Findings {
-		if !f.decoded && !f.mask {
+		if !f.decoded {
 			out = append(out, f)
 		}
 	}
