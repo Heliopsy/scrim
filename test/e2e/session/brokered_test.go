@@ -20,9 +20,14 @@ import (
 
 // TestMain doubles as the brokered MCP server: scrim starts this test
 // binary with FAKE_MCP_SERVER=1 in the server's configured environment.
+// With SCRIM_E2E_QUICKSTART_AGENT=1 it is the fake claude of
+// TestQuickstartRealisticHome.
 func TestMain(m *testing.M) {
 	if os.Getenv(fakemcp.EnvMode) == "1" {
 		fakemcp.Main()
+	}
+	if os.Getenv(envQuickstartAgent) == "1" {
+		os.Exit(quickstartAgent())
 	}
 	os.Exit(m.Run())
 }
