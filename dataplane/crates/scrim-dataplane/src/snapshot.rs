@@ -103,7 +103,8 @@ impl fmt::Debug for Applied {
 }
 
 impl Applied {
-    /// References whose values are below the redaction floor and so are not protected.
+    /// References whose values are empty and so are not protected. Values below the redaction
+    /// floor are redacted as whole words.
     pub fn unprotected_refs(&self) -> Vec<String> {
         self.redaction
             .report()
@@ -1169,7 +1170,7 @@ mod tests {
     }
 
     #[test]
-    fn short_values_are_reported_not_protected() {
+    fn values_below_the_floor_are_protected_as_words() {
         let mut s = snap(1);
         s.values.push({
             let mut e = entry(b"abc");
@@ -1178,10 +1179,18 @@ mod tests {
             e
         });
         let b = ok(s);
-        assert_eq!(b.applied.unprotected_refs(), vec!["env://SHORT"]);
+        assert_eq!(b.applied.unprotected_refs(), Vec::<String>::new());
         let st = b.applied.redaction_status();
-        assert_eq!(st.unprotected_refs, vec!["env://SHORT"]);
+        assert_eq!(st.unprotected_refs, Vec::<String>::new());
         assert_eq!(st.engine, "aho-corasick");
+        let mut out = Vec::new();
+        b.applied
+            .redaction
+            .redactor()
+            .redact(b"pw abc, fabric", &mut out)
+            .unwrap();
+        assert!(out.starts_with(b"pw \xe2\x9f\xa6scrim:"));
+        assert!(out.ends_with(b", fabric"));
     }
 
     #[test]

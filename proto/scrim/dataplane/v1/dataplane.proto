@@ -1044,8 +1044,8 @@ message RedactionStatus {
   // short_values counts values below the minimum length, matched only
   // whole.
   uint32 short_values = 3;
-  // unprotected_refs are references whose values are below the floor and
-  // are not redacted.
+  // unprotected_refs are references whose values are empty and so are not
+  // redacted. Values below the floor are redacted as whole words.
   repeated string unprotected_refs = 4;
   // duplicates counts entries whose value another entry already holds.
   uint32 duplicates = 5;

@@ -4781,8 +4781,8 @@ type RedactionStatus struct {
 	// short_values counts values below the minimum length, matched only
 	// whole.
 	ShortValues uint32 `protobuf:"varint,3,opt,name=short_values,json=shortValues,proto3" json:"short_values,omitempty"`
-	// unprotected_refs are references whose values are below the floor and
-	// are not redacted.
+	// unprotected_refs are references whose values are empty and so are not
+	// redacted. Values below the floor are redacted as whole words.
 	UnprotectedRefs []string `protobuf:"bytes,4,rep,name=unprotected_refs,json=unprotectedRefs,proto3" json:"unprotected_refs,omitempty"`
 	// duplicates counts entries whose value another entry already holds.
 	Duplicates    uint32 `protobuf:"varint,5,opt,name=duplicates,proto3" json:"duplicates,omitempty"`

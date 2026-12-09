@@ -35,9 +35,13 @@
 //! * Matches are non-overlapping and leftmost-longest. Both engines ([`EngineKind`]) produce
 //!   byte-identical output; the choice is only about speed.
 //! * Values classed [`ValueClass::Credential`] are never restored by [`BlockRestorer`].
+//! * Every value is matched in any ASCII case in every form but base64 (`POSTGRES` and
+//!   `PostgreSQL` for `postgres`), as the guard reads it, so ordinary text with a case variant
+//!   is redacted rather than left to the guard's repair limit.
 //! * Values shorter than [`Config::min_len`] are matched only whole (verbatim and in complete
-//!   encodings). Values shorter than [`Config::short_floor`] are rejected and reported in
-//!   [`BuildReport::rejected`]: they are not protected.
+//!   encodings). Values shorter than [`Config::short_floor`] are matched only as whole words
+//!   (`abc` alone, not inside `fabric`) and are not checked by the guard; only empty values are
+//!   rejected ([`BuildReport::rejected`]).
 //!
 //! # Thread safety
 //!
@@ -113,6 +117,7 @@ mod restore;
 mod secret;
 mod shape;
 mod variants;
+mod words;
 
 pub use detect::{
     DetectorConfig, ENTROPY_RULE, EntropyConfig, builtin_rule_names, default_off_rule_names,

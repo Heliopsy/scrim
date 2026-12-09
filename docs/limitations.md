@@ -137,7 +137,12 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
 - **Short values.** Values shorter than the minimum length (8 bytes by default) are matched only
   whole and in their encoded forms, never as fragments (`redaction.min-value-length`). scrim does
   not name them: `scrim status` and the admin API's `GET /v1/daemon` report only how many there
-  are (`data_plane.short_values`).
+  are (`data_plane.short_values`). Values of one to three bytes are replaced only where they stand
+  as a whole word (`abc` alone, not inside `fabric`), raw, JSON-escaped or percent-encoded, and the
+  guard does not check them.
+- **Case.** Values are replaced in any ASCII case (`POSTGRES` and `PostgreSQL` for `postgres`),
+  inside longer words too. A placeholder that replaced another case restores to the value as
+  stored.
 - **Text in image pixels is not read.** Under the default `redaction.binary: scan`, scrim decodes
   images, PDFs and other attachments and scans their bytes, metadata and document text, and refuses
   a request whose attachment holds a secret. It does not recognise text rendered into pixels (no

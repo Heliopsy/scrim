@@ -62,7 +62,28 @@ nested, see below); the stable inner base64 substring at byte offsets 0, 1 and 2
 URL-safe; hex lower and upper; percent-encoding (`%2F`, `%2f`, form encoding, Python `quote`,
 JavaScript `encodeURIComponent`). Duplicates are removed. Values below `min_len` (default 8) are
 short: matched verbatim and in whole encodings only (the full base64 of the value alone, padded and
-unpadded, instead of inner fragments). Values below `short_floor` (4) are rejected and reported.
+unpadded, instead of inner fragments). Values below `short_floor` (4) are matched as whole words
+(below). Only empty values are rejected and reported.
+
+**Case.** Every form but base64 is matched in any ASCII case, wherever its exact bytes would be,
+inside longer words too: for `postgres`, `POSTGRES_PASSWORD` becomes the placeholder and
+`_PASSWORD`, `PostgreSQL` the placeholder and `QL`. The guard reads values in any case, so before
+this a request quoting a common value in other cases (a Claude Code request carries the whole
+conversation) went to its repairs and was withheld past `guard_max_repairs`. Base64 keeps its case:
+another case is other bytes. Patterns are kept lowercased, one per distinct lowercased string, each
+with the forms it stands for; a match is reported for the form with exactly the matched bytes, else
+the first form that takes any case, so two values equal but for case keep their own placeholders.
+
+**Whole words (`words.rs`).** A value of one to three bytes is matched, in any ASCII case, raw,
+JSON-escaped and percent-encoded, only where it stands alone: a form whose first byte is a letter
+or digit needs one before it that is not (or the start, or the end of a `\n`, `\uXXXX` or `%XX`
+escape), a form whose last byte is one needs one after it that is not (or the end). `abc` is
+replaced in `"abc"` and `(abc)`, not in `fabric`. Bytes outside ASCII are boundaries. The words are
+matched in the gaps between the other values' matches, before the detectors, and boundaries are
+read from the input, so a word next to a replaced value is judged by that value's bytes. The guard
+does not look for them (it would find them inside words), so they are the redactor's alone. Values
+of 4 to 7 bytes keep substring matching: matched as words, their occurrences inside words would go
+to the guard, which matches substrings, and bring back the refusals.
 
 JSON text inside a JSON string (tool-call `arguments`, a tool result holding `JSON.stringify`
 output, an MCP text block wrapping JSON) escapes a value once per level. Each value is compiled
@@ -81,10 +102,14 @@ on a body made only of nested tool turns, the third JSON view costs the guard ab
 
 **Matching (`matcher.rs`).** Non-overlapping leftmost-longest over the raw bytes; the request is
 never decoded or re-serialised. Two engines, byte-identical output, chosen by pattern count
-(`engine_threshold`, default 256):
+(`engine_threshold`, default 256). Both report a candidate only where one of its forms matches:
+a form that keeps its case (base64) is compared with the input, and when it does not match, the
+longest shorter candidate at the same start is looked for with the input cut before the rejected
+end, then the search goes on one byte later.
 
-* Aho-Corasick. Its SIMD (Teddy) prefilter only applies up to 64 patterns, and throughput falls
-  about tenfold past that. Sets of up to 128 patterns use the crate's packed Teddy searcher
+* Aho-Corasick. Teddy has no case-insensitive mode, so the automata hold the lowercased patterns
+  and search a lowercased copy of the input (one pass per request, zeroed afterwards). Its SIMD
+  (Teddy) prefilter only applies up to 64 patterns, and throughput falls about tenfold past that. Sets of up to 128 patterns use the crate's packed Teddy searcher
   directly, with its heuristic 64-pattern limit lifted (one pass); larger sets of up to 256
   patterns, or CPUs without SSSE3, are split into automata of 64 whose matches are merged.
 * Hash-window (D13). Every pattern of eight bytes or more is keyed by its first eight bytes. A
@@ -94,8 +119,10 @@ never decoded or re-serialised. Two engines, byte-identical output, chosen by pa
   (one word, two bits). A window hit is looked up in a prefix table pointing at the
   lexicographically sorted patterns with that prefix; the longest pattern that is a prefix of the
   input is the predecessor found by binary search, or one of its precomputed longest-proper-prefix
-  ancestors. Patterns shorter than
-  eight bytes go to a small Aho-Corasick tier merged by the same rule.
+  ancestors. Grams, windows and the prefix table use the bytes with bit 5 cleared, which both
+  cases of a letter share (free in the gram load's mask), and the order and prefix links are taken
+  over those bytes; a candidate is then compared in ASCII case. Patterns shorter than eight bytes go
+  to a small case-insensitive Aho-Corasick tier merged by the same rule.
 
 A genuine placeholder already in the input (one that resolves) is copied byte for byte, so an
 unchanged conversation prefix redacts to identical bytes and prompt caching keeps working.
@@ -252,8 +279,12 @@ explicit primitive for injection at the network edge.
 
 ## Limitations
 
-* Values shorter than 4 bytes are not protected; values shorter than `min_len` are not found
-  inside longer base64 streams.
+* Values shorter than 4 bytes are matched only as whole words, only raw, JSON-escaped and
+  percent-encoded, and only by the redactor: the guard does not check them. Values shorter than
+  `min_len` are not found inside longer base64 streams.
+* Case variants are matched by the redactor in every form but base64; the base64 or hex of a
+  case variant is left to the guard. A placeholder that replaced a case variant restores to
+  the value as stored.
 * Base64 or hex of a JSON-escaped form (a base64-encoded JSON file holding the value with a
   quote) is not compiled, and the guard does not JSON-unescape decoded base64.
 * JSON nested more deeply than `json_depth` is not unescaped further, and backslashes written just

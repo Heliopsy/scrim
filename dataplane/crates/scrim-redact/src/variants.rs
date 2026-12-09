@@ -96,6 +96,20 @@ impl Variant {
     }
 }
 
+impl Variant {
+    /// Whether the form is one of the percent-encodings.
+    pub(crate) fn is_url(self) -> bool {
+        matches!(
+            self,
+            Self::UrlUpper
+                | Self::UrlLower
+                | Self::UrlForm
+                | Self::UrlKeepSlash
+                | Self::UrlComponent
+        )
+    }
+}
+
 impl fmt::Display for Variant {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let s = match self {

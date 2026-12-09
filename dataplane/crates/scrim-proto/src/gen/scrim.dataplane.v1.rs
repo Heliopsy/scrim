@@ -1112,8 +1112,8 @@ pub struct RedactionStatus {
     /// whole.
     #[prost(uint32, tag = "3")]
     pub short_values: u32,
-    /// unprotected_refs are references whose values are below the floor and
-    /// are not redacted.
+    /// unprotected_refs are references whose values are empty and so are not
+    /// redacted. Values below the floor are redacted as whole words.
     #[prost(string, repeated, tag = "4")]
     pub unprotected_refs: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     /// duplicates counts entries whose value another entry already holds.
