@@ -29,8 +29,9 @@ added. What scrim does not protect against is in [docs/limitations.md](docs/limi
 
 ## Quick start for agents
 
-Install scrim ([docs/install.md](docs/install.md)) and a config ([Quickstart](#quickstart)), then
-start the agent through it:
+Install scrim ([docs/install.md](docs/install.md)), `cd` into your project and start the agent
+through it. No config file is needed: secrets in the project's `.env` files and in your environment
+are redacted as they are.
 
 <!-- docs-test: skip: needs each agent CLI installed; Quickstart step 3 runs scrim run under test -->
 
