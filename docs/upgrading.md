@@ -11,6 +11,7 @@ and scrim watches where the values go instead of hiding them. `run.project-overl
 | Project files under `scrim run` | read-only copies with placeholders (Linux, namespace view) | the real files, writable; values redacted from the model and watched on egress | nobody needs to act: `psql`, signing keys and other programs that use a value themselves start working | `run.project-overlay: true` |
 | Secret-looking inherited variables | placeholders | their real values, registered for redaction and watched on egress | the same | `run.environment-placeholders: true` |
 | A session value in a request to a host it is not bound to | the placeholder was sent as text (the request failed upstream) | the request is held and asked about; denied or unanswered: `403 egress_denied` | a script that posts a value to a host scrim does not know: approve it once, `--always`, or add an `egress` allow rule | none needed |
+| `run.network` | `open`: the host's network | `auto`: the scrim network on Linux where the host allows it (every connection and DNS query goes through scrim, a connection scrim cannot read to a public address is asked about), else `open` | `systemctl --user`, `systemd-run --user`, D-Bus, GUI programs, tmux and gpg inside the session; servers the session starts are not reachable from your browser; podman pulls images again into a store of the session | `run.network: open` |
 
 What stays as it was: store and catalog credentials (the session holds only their placeholders, and
 they are injected toward their bound hosts), every catalog binding (`project://...` entries
@@ -21,11 +22,16 @@ configuring; answer them from another terminal with `scrim approve <id>`, `scrim
 <id>` or `scrim deny <id>` ([approvals.md](approvals.md#egress-approvals)). An "always" answer is a
 grant without expiry on the value's fingerprint and the host, listed by `scrim grants list`.
 
-Only requests that go through scrim's forward proxy are checked. Until the session network that
-sends all of a session's traffic through scrim lands, a program that ignores `HTTPS_PROXY` reaches
-hosts directly under `run.network: open`. If that matters more to you than programs that use a
-value themselves, keep the 2.2 behaviour with the two settings above, or use `run.network:
-proxy-only` ([limitations.md](limitations.md#real-values-in-the-session)).
+Approvals also show as a desktop notification (`notify.desktop.enabled: auto`), with Allow and
+Deny buttons for sessions on the scrim network, which cannot reach the session bus to press them
+([approvals.md](approvals.md#desktop)).
+
+Under the scrim network every connection of the session is checked, whether or not the program
+uses `HTTPS_PROXY` ([run.md](run.md#the-scrim-network)). Where the host cannot give it (macOS,
+Linux without unprivileged user namespaces) `run.network: auto` is `open`: a program that ignores
+`HTTPS_PROXY` reaches hosts directly, and `scrim run` says so. If that matters more to you than
+programs that use a value themselves, keep the 2.2 behaviour with the two settings above
+([limitations.md](limitations.md#real-values-in-the-session)).
 
 ## Upgrading from 1.x to 2.0
 

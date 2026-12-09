@@ -27,7 +27,7 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
 - **Brokered MCP servers that run as the agent's user.** A server under `mcp.servers` with `as:
   scrim`, with scrim running as the agent's user, holds its secrets in its environment, which
   `/proc/<pid>/environ` shows to processes of that user in the same user namespace. The namespace
-  view and `run.network: proxy-only` put the session in a user namespace of its own, where the
+  view and the `scrim` and `proxy-only` networks put the session in a user namespace of its own, where the
   kernel refuses the read; with the home mirror or `run.fs-view: off` the session can read it, and
   `scrim run` warns. The Seatbelt view (macOS) does not separate processes either: `ps eww` shows
   the server's environment to the session. There is no PID namespace: the session sees the
@@ -53,9 +53,9 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   session that has the home mirror, no view, or `run.network: open`, the agent can reach processes
   outside its session, such as a user service or a container engine, and get approvals decided
   there. `scrim run` prints this as a warning when it starts such a session, and `scrim doctor` as
-  `approvals-reach`. For approvals that hold, use `run.fs-view: namespace` with `run.network:
-  proxy-only` (Linux), or run scrim as its own user: `sudo scrim install --system --agent-user
-  $USER`.
+  `approvals-reach`. For approvals that hold, use `run.fs-view: namespace` with the `scrim` or
+  `proxy-only` network (Linux; the default where the host allows them), or run scrim as its own
+  user: `sudo scrim install --system --agent-user $USER`.
 
   The admin API refuses processes of a `scrim run` session: the session's root and its
   descendants, matched by process ID and start time, with or without the session token
@@ -63,9 +63,10 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   does not recognise a process of that user that left the tree: one a user service or container
   engine starts for the agent (`systemd-run --user`, ssh to localhost), one that outlives its parent
   and is adopted outside the session, or one still running after its session ended. The namespace
-  view and `run.network: proxy-only` keep the admin socket out of the agent's mount namespace,
-  which every process the agent starts stays in, and proxy-only also masks the user's service
-  manager and container engine sockets and leaves no network for ssh. The Seatbelt view (macOS)
+  view and the `scrim` and `proxy-only` networks keep the admin socket out of the agent's mount
+  namespace, which every process the agent starts stays in; both networks also mask the user's
+  service manager and container engine sockets, and ssh to localhost reaches only the session's own
+  loopback. The Seatbelt view (macOS)
   denies the admin socket to the session, but not to a process the agent has a service of that user
   start (`launchctl`). On Windows only the process tree check applies.
 - **The agent's own disk.** Transcripts, memory and history files hold whatever the agent read, in
@@ -75,9 +76,9 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   and Linux hosts without unprivileged user namespaces, where project files stay readable and are
   only redacted on the wire; values the project scan does not find (a key whose name does not say
   secret, unless its file is listed with `all-keys:` in `run.project-files`); files other than
-  those the scan, `run.project-files` and `run.fs-view-hide` name; with `run.network: open` (the
-  default), a service outside the session (a container engine, `systemd --user`) reading the files
-  for a command in it;
+  those the scan, `run.project-files` and `run.fs-view-hide` name; with `run.network: open`, a
+  service outside the session (a container engine, `systemd --user`) reading the files for a
+  command in it;
   a project file in the short time between its creation or replacement outside the session and the
   next check; and anything the agent gets another way (a command's output, a file it is shown).
   Keep agent state on an encrypted disk.
@@ -183,13 +184,14 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
 
 - **The wrapper, base URL and forward proxy modes rely on the agent using the settings it is
   given.** They stop accidents, not an agent or a prompt-injected command that sets out to reach
-  the provider directly. `scrim run` with `run.network: proxy-only` (Linux, no root), transparent
+  the provider directly. `scrim run` with the `scrim` or `proxy-only` network (Linux, no root), transparent
   mode, Kubernetes injection with a NetworkPolicy and managed agent settings enforce; DNS override
   is bypassed by connecting to an address; hooks see tool results and prompts, never the model
   traffic. [interception.md](interception.md) has the table.
-- **`run.network: proxy-only` is off by default, Linux only, and masks Unix sockets by list.** The
-  default `open` keeps the gap above. `proxy-only` needs unprivileged user namespaces and is not
-  available on macOS or Windows. The macOS Seatbelt view hides files, not the network: a Seatbelt
+- **The `scrim` and `proxy-only` networks are Linux only, and mask Unix sockets by list.** They
+  need unprivileged user namespaces; where there are none, and on macOS and Windows, the default
+  `auto` is `open`, which keeps the gap above. They are not available on macOS or Windows. The
+  macOS Seatbelt view hides files, not the network: a Seatbelt
   rule set that only lets scrim's listeners through would still leave name resolution and XPC
   services reachable ([run.md](run.md#agent-network)). Inside it, the well-known sockets of programs that would act
   outside the session are masked (buses, name resolvers, displays, container engines, tmux and
@@ -198,8 +200,8 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   Because of the masks, tools that talk over the buses (`nmcli`, `resolvectl`, `timedatectl`,
   desktop notifications, the Secret Service keyring), GUI programs, the clipboard, and signing
   with gpg do not work inside the session (ssh keys sign through scrim's agent). ssh and git over
-  ssh cannot connect, and scrim's database proxies and chained upstreams are not reachable from
-  the session ([run.md](run.md#agent-network)).
+  under `proxy-only` ssh and git over ssh cannot connect, and scrim's database proxies and chained
+  upstreams are not reachable from the session ([run.md](run.md#agent-network)).
 - **`scrim run` hides scrim's own files from the whole session.** A file or sops store's `root` (or
   the listed `files` of a sops `files` store), the target of every `file:` reference and scrim's key
   and state directories are covered for the agent and every process it starts, so a tool that reads
@@ -409,19 +411,37 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
 
 Programs in a `scrim run` session read the real values of the project's files and the environment
 by default ([run.md](run.md#real-values-and-egress)). The model never sees them, but the programs
-can send them anywhere they can reach, and scrim checks only part of that:
+can send them anywhere they can reach, and under the [scrim network](run.md#the-scrim-network)
+every connection and DNS query of the
+session goes through scrim. What it does not cover:
 
-- **Only traffic through scrim's forward proxy is checked.** A program that ignores `HTTPS_PROXY`
-  (most Go and Rust binaries built without proxy support, `nc`, a raw socket), a protocol other than
-  HTTP (a database protocol, SMTP, ssh), DNS queries and UDP go out directly under `run.network:
-  open`, the default. `run.network: proxy-only` closes them for the agent's own namespace
-  ([run.md](run.md#agent-network)), at the price of breaking those programs and rootless podman. A
-  session network that sends everything through scrim and keeps podman working is specified in
-  `openspec/changes/run-real-values` (D7 to D9) and is not implemented yet.
-- **The session can still start processes outside it** under `run.network: open`: `systemd-run
-  --user`, a D-Bus activated service, a container through the podman or docker socket. Such a
-  process reads the files as you do and is not watched. `run.network: proxy-only` masks those
-  sockets.
+- **Where the host cannot give the scrim network, only traffic through the forward proxy is
+  checked.** On macOS, Windows and Linux without unprivileged user namespaces `run.network: auto`
+  is `open`: a program that ignores `HTTPS_PROXY` (most Go and Rust binaries built without proxy
+  support, `nc`, a raw socket), a protocol other than HTTP, DNS queries and UDP go out directly, and
+  the session can start processes outside it (`systemd-run --user`, a D-Bus activated service, a
+  container through the podman or docker socket) that read the files as you do and are not watched.
+  `scrim run` says so when it starts such a session.
+- **A connection scrim cannot read is decided by address, not by content.** TLS without a server
+  name, ssh, a database protocol or any other protocol that is not HTTP or TLS: to a loopback or
+  private address it goes through unchecked, to a public address it is asked about once per address
+  (an "always" answer lets every later connection to it through). A value carried that way, or to a
+  private address (a host on your LAN, a VPN peer in a private range), is not seen. A client that
+  pins its own certificate fails its first connection to a host; later connections to that host are
+  treated as unreadable and decided by address.
+- **UDP other than DNS and ICMP do not leave the session.** QUIC falls back to TCP in most clients;
+  a program that needs another UDP protocol (WireGuard, a game, mDNS) does not work in the session.
+- **DNS answers are checked by name only.** A queried name is refused when it carries a watched
+  value as written; a value split over labels, encoded (hex, base32) or spread across queries is not
+  recognised.
+- **What stays outside the session.** Files the session writes for something outside to run later
+  (shell rc files, systemd user units, autostart entries, git hooks of other repositories) carry a
+  value out once the session is over; a Unix socket at a path not on the mask list, or one created
+  after the session starts, still reaches a service outside it. A server the session starts listens
+  on its own loopback, which the host cannot reach.
+- **Podman in the session pulls its images again.** Its store is the session's own and is removed
+  when the session ends; a container cannot reach the podman socket of the host, and docker is not
+  available in the session.
 - **A value split across requests, or encoded in a way the guard does not read** (encrypted,
   compressed unless `redaction.guard.enable` names it, spelled out), leaves unnoticed, as for
   provider traffic ([Redaction](#redaction)).
@@ -434,9 +454,11 @@ can send them anywhere they can reach, and scrim checks only part of that:
 - **"Always" grants follow the value, not the file.** They stop matching when the value changes or
   the placeholder key rotates, and they keep matching the same value in another project.
 - **An approval is only as strong as the approver's channel.** Approve from a terminal outside the
-  session ([approvals.md](approvals.md#admin-api)); a notifier the session can reach (for example a
-  desktop notification daemon whose actions it can invoke over the session bus) is not a safe
-  channel.
+  session ([approvals.md](approvals.md#admin-api)). Desktop notifications get buttons only for
+  sessions on the `scrim` or `proxy-only` network, which cannot reach the session bus; for any
+  other session they show the commands instead ([approvals.md](approvals.md#desktop)). Another
+  program of your user outside the session that can talk to the notification server can still
+  dismiss a notification, but cannot press its buttons.
 
 The stricter mode, `run.project-overlay: true` and `run.environment-placeholders: true`, keeps the
 values out of the session altogether on Linux with the namespace view, at the price of programs
@@ -474,7 +496,8 @@ These pages list their own limits in more detail:
 - **On Ubuntu 23.10 and later the namespace view needs an AppArmor profile for scrim.** With
   `kernel.apparmor_restrict_unprivileged_userns=1` (the default there) and no profile, `scrim run`
   falls back to the home mirror, which a tool that opens a credential file by its real path gets
-  around, and `run.network: proxy-only` is not available. `scrim run` and `scrim doctor` name the
+  around, and the `scrim` and `proxy-only` networks are not available (`auto` is `open`). `scrim
+  run` and `scrim doctor` name the
   cause and the fix, `sudo <path of scrim> install --apparmor`
   ([install.md](install.md#ubuntu-apparmor-and-the-namespace-view)); `scrim install --system` writes
   it for `/usr/local/bin/scrim`. The profile is bound to one path: a binary moved elsewhere has none

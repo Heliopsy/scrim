@@ -9,6 +9,7 @@ of their own: they are an add-on that keeps methods 1 and 2 from being skipped.
 | # | Method | Set up with | Coverage | Can the agent bypass it? |
 | --- | --- | --- | --- | --- |
 | 1 | [Wrapper (`scrim run`)](#1-wrapper-scrim-run), with base URL underneath | `scrim run` | full | yes, by ignoring or clearing its environment |
+| 1s | Wrapper, [scrim network](run.md#the-scrim-network) (Linux, no root) | `scrim run` (`run.network: auto`, the default where the host allows it, or `scrim`) | full, and every other connection and DNS query of the session is scanned | no, inside the session; except through other programs' Unix sockets that run commands outside it |
 | 1p | [Wrapper, proxy-only network](#proxy-only-network) (Linux, no root) | `scrim run --run-network proxy-only` (`run.network`) | full | no, inside the session; except through other programs' Unix sockets that run commands outside it |
 | 2 | [Forward proxy](#2-forward-proxy) (`HTTPS_PROXY` and CA) | `proxy.forward-listen` | full | yes, by ignoring the proxy variables |
 | 3 | [Transparent, machine-wide](#3-transparent-machine-wide) (nftables; eBPF variant) | `scrim install --system --transparent`; eBPF variant: `scrim install --system --ebpf` or `scrim ebpf attach` | full | no, inside the covered users or cgroups |
@@ -22,8 +23,9 @@ Full coverage means every model request from the covered agent is redacted, and 
 proxy its tool traffic gets credential injection and response redaction. Methods 1 and 2 rely on
 the agent using the settings it is given: they stop accidents, such as a secret a tool printed or a
 file the agent read, from reaching the provider, but they do not stop an agent or a prompt-injected
-command that sets out to reach the provider directly. Method 1 with `run.network: proxy-only`
-(1p), methods 3 and 5, and managed settings for the agent's own endpoint, enforce. See [Combining
+command that sets out to reach the provider directly. Method 1 with the scrim network (1s, the
+default on Linux where the host allows it) or `run.network: proxy-only` (1p), methods 3 and 5, and
+managed settings for the agent's own endpoint, enforce. See [Combining
 methods](#combining-methods).
 
 Spec: `openspec/specs/interception`, with design D5, D8 and D11 and the
@@ -1203,7 +1205,7 @@ are not ([ca.md](ca.md)).
 
 | Situation | Start with | Add for enforcement |
 | --- | --- | --- |
-| Laptop, one agent, you start it | 1, wrapper (`scrim run -- claude`) | 1p, `run.network: proxy-only` (Linux); managed settings |
+| Laptop, one agent, you start it | 1, wrapper (`scrim run -- claude`); 1s on Linux by default | 1p, `run.network: proxy-only` (Linux); managed settings |
 | Several agents on one machine | 1, wrapper per agent, each with its own session | 3, transparent per UID or cgroup |
 | CI job | 1, wrapper around the agent step, or a base URL in the job | 3 on self-managed runners, 5 on Kubernetes runners |
 | VM or workstation service | `scrim proxy` as a service with 2, forward proxy, or a base URL | 3, transparent |
@@ -1293,7 +1295,7 @@ scrim run -- claude               # every session
 ```
 
 `scrim status` then shows the hooks with the project directory and, while the agent runs, the
-wrapper session. For enforcement add `run.network: proxy-only` (1p, Linux) or [managed agent
+wrapper session. The scrim network (1s, Linux) enforces by default; elsewhere add [managed agent
 settings](#managed-agent-settings-enforcement-add-on). To have the hooks for every project instead,
 use `scrim install --hooks` without `--project`.
 
@@ -1302,6 +1304,7 @@ use `scrim install --hooks` without `--project`.
 | Method | scrim stopped or failing | Can the agent fall back to the provider? |
 | --- | --- | --- |
 | 1. Wrapper | agent not started (status 125); a running agent gets connection errors | only by ignoring its environment |
+| 1s. Wrapper, scrim network | agent not started (status 125); under `auto`, the network is `open` when the namespace cannot be created; a running agent gets connection errors | no, except through other programs' Unix sockets |
 | 1p. Wrapper, proxy-only | agent not started (status 125), also when the namespace cannot be created; a running agent gets connection errors | no, except through other programs' Unix sockets |
 | 2. Forward proxy | `CONNECT` fails; uninspectable tunnels are closed | only by ignoring the proxy variables |
 | 3. Transparent (nftables or eBPF) | redirect and deny stay in place; connections fail | no |

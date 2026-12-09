@@ -214,8 +214,13 @@ setuid `newuidmap` gains nothing in it. In the `scrim` network:
 - `CONTAINERS_CONF_OVERRIDE` and `CONTAINERS_STORAGE_CONF` point at session files: `cgroupfs` (no
   systemd user manager), file events, `k8s-file` logs, a runroot and static directory in the
   session, a graph root under `$XDG_CACHE_HOME/scrim/sessions/<id>/containers` removed with the
-  session (by the keeper, which owns the mapped IDs), and the user's own graph root as an
-  additional, read-only image store, so images already pulled outside are used without copying.
+  session (with `podman unshare`, which owns the mapped IDs), and `http_proxy = false` so
+  containers do not inherit the session's loopback proxy address. The user's own graph root is not
+  shared as an additional image store: podman takes a write lock on additional stores, which a
+  store in use outside refuses, so images are pulled again in each session (through scrim);
+- the rootless pause process directory (`$XDG_RUNTIME_DIR/libpod`), which no configuration moves,
+  is bind-mounted from the session directory in the session's mount namespace, so the session's
+  podman never joins the pause process of the podman outside.
 
 Containers' traffic leaves through pasta or slirp4netns, which run in the session's network
 namespace, so it is redirected to scrim like any other connection. To let TLS clients in containers

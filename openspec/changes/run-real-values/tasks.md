@@ -22,29 +22,29 @@
 - [x] 4.3 approvals and grants: approve with `always` (admin API, `scrim approve --always`); grants without expiry for `egress` and `egress.raw`; `grants.max-ttl` not applied to them
 - [x] 4.4 notify/desktop: freedesktop notifications with actions, `notify.desktop.enabled` (auto, on, off); tests against a fake notification server on a private bus
 - [x] 4.5 localapi: `GET /v1/sessions/self/approvals` (session root only, polled)
-- [ ] 4.6 localapi: `POST /v1/sessions/self/egress/name`, with the session DNS
+- [x] 4.6 localapi: `POST /v1/sessions/self/egress/name`, with the session DNS
 
 ## 5. scrim run
 
 - [x] 5.1 defaults: `run.project-overlay` and `run.environment-placeholders` off; protections lines and listings say the session reads real values
-- [ ] 5.2 `run.network` `auto` and `scrim`; fallback to `open` under `auto` with a protections line
-- [ ] 5.3 fsview helper: default routes over loopback, nftables redirect table over netlink, egress and DNS listeners, keeper dial with the bypass mark
-- [ ] 5.4 egress acceptor: original destination, `CONNECT` with the session and the name hint, in-session loopback through the keeper
-- [ ] 5.5 DNS forwarder: host resolvers, name check, answers remembered for name hints
-- [ ] 5.6 rootless podman: subordinate ID maps with `newuidmap`/`newgidmap`, `newuidmap`/`newgidmap` shims served by the keeper, containers.conf and storage.conf overrides, per-session store removed at the end
+- [x] 5.2 `run.network` `auto` and `scrim`; fallback to `open` under `auto` with a protections line
+- [x] 5.3 fsview helper: default routes over loopback, nftables redirect table over netlink, egress and DNS listeners, keeper dial with the bypass mark
+- [x] 5.4 egress acceptor: original destination, `CONNECT` with the session and the name hint, in-session loopback through the keeper
+- [x] 5.5 DNS forwarder: host resolvers, name check, answers remembered for name hints
+- [x] 5.6 rootless podman: subordinate ID maps with `newuidmap`/`newgidmap`, `newuidmap`/`newgidmap` shims served by the keeper, containers.conf and storage.conf overrides, per-session store removed at the end
 - [x] 5.7 terminal prompt: pending approvals of the session printed with their commands
 - [x] 5.8a unit tests: prompts, defaults, environment registration
-- [ ] 5.8b unit tests: network plan, nftables rules, acceptor, DNS check, podman configuration
+- [x] 5.8b unit tests: network plan, nftables rules, acceptor, DNS check, podman configuration
 
 ## 6. End to end
 
 - [x] 6.1 test/e2e/session (TestRealValuesInTheSession): a psql-like program reads the real `.env` value; the provider never receives it; a request with it to an allowed host passes; to a new host it asks and is refused when denied; scrim run prints the prompt
-- [ ] 6.2 test/e2e/session: `systemd-run --user` from the session fails, rootless podman works, a program ignoring `HTTPS_PROXY` is redirected
+- [x] 6.2 test/e2e/session: `systemd-run --user` from the session fails, a program ignoring `HTTPS_PROXY` is redirected, a raw connection to a public address is asked about, a DNS name carrying a value is refused (rootless podman in the session is checked by hand: the e2e sandbox has no subordinate IDs)
 
 ## 7. Docs
 
 - [x] 7.1 run.md, README.md (Good to know, Platforms), security-model.md, limitations.md, upgrading.md, approvals.md, policy.md, configuration.md and CLI reference (generated)
-- [ ] 7.2 docs for the session network, podman in the session and the desktop notifier
+- [x] 7.2 docs for the session network, podman in the session and the desktop notifier
 
 ## Delivery
 

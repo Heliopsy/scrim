@@ -19,7 +19,13 @@ in [limitations.md](limitations.md).
   its output would become code.
 - A value a `scrim run` session reads in clear leaves through scrim's forward proxy only toward a
   host it is bound to, a host a rule allows, or a host a person approved; anything else is refused
-  with `egress_denied` ([run.md](run.md#real-values-and-egress)).
+  with `egress_denied` ([run.md](run.md#real-values-and-egress)). Under the scrim network (Linux,
+  the default where the host allows it) every TCP connection and DNS query of the session reaches
+  scrim: a connection scrim cannot read leaves for a public address only when a person or a rule
+  allowed that address, and a name that carries a watched value is not resolved
+  ([run.md](run.md#the-scrim-network)). The session cannot reach the systemd user manager, the
+  D-Bus session bus or the container engines' sockets, so it cannot have a process started outside
+  it. What this leaves open is in [limitations.md](limitations.md#real-values-in-the-session).
 - Agents can create and update secrets but never read them back.
 - No state backend stores a secret value or a mapping from placeholder to value.
 
