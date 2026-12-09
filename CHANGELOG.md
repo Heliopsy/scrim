@@ -1,5 +1,22 @@
 # Changelog
 
+## [2.2.0](https://github.com/Heliopsy/scrim/compare/v2.1.0...v2.2.0) (2026-12-09)
+
+
+### Features
+
+* **guard:** say why a request was withheld and which references ([#267](https://github.com/Heliopsy/scrim/issues/267)) ([e63cfcc](https://github.com/Heliopsy/scrim/commit/e63cfcced3a066a80773cbada5a5200ac80b6239))
+* **run:** restore a session's own project values in its tool calls ([#268](https://github.com/Heliopsy/scrim/issues/268)) ([c400117](https://github.com/Heliopsy/scrim/commit/c400117537428e0a75a19aeeafdb29aa80a4edf6))
+
+
+### Bug Fixes
+
+* **chart:** pass the CI image tag as a string ([#271](https://github.com/Heliopsy/scrim/issues/271)) ([1816b31](https://github.com/Heliopsy/scrim/commit/1816b3179ba6982f8c95e628e5eff3cbba6a441f))
+* **dataplane:** keep the executable's descriptor above the child's ([#263](https://github.com/Heliopsy/scrim/issues/263)) ([8f69ba3](https://github.com/Heliopsy/scrim/commit/8f69ba339cff6f35ee49a4fee72bb59e82420476))
+* **redact:** replace case variants and short values as whole words ([#270](https://github.com/Heliopsy/scrim/issues/270)) ([097f61f](https://github.com/Heliopsy/scrim/commit/097f61f3fb57817f5e07b65eb1287922eaaebf53))
+* **refresh:** read the store again when a watch begins ([#261](https://github.com/Heliopsy/scrim/issues/261)) ([0c80898](https://github.com/Heliopsy/scrim/commit/0c808989b7952f2d17edc6e397b26bacb0febe4e))
+* **run:** redact project file values of any length ([#266](https://github.com/Heliopsy/scrim/issues/266)) ([af8c107](https://github.com/Heliopsy/scrim/commit/af8c1076a5c55757c1e4fa178dd4d3f1920e9bef))
+
 ## [2.1.0](https://github.com/Heliopsy/scrim/compare/v2.0.0...v2.1.0) (2026-12-08)
 
 
