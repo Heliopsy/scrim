@@ -59,6 +59,11 @@ func newUpdateFixture(t *testing.T, euid int) *updateFixture {
 	if err := os.WriteFile(f.bin, []byte("old scrim"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// The path update reports is the resolved one; on Windows the temporary
+	// directory comes as an 8.3 short name that resolving expands.
+	if r, err := filepath.EvalSymlinks(f.bin); err == nil {
+		f.bin = r
+	}
 	archive := func() []byte {
 		var buf bytes.Buffer
 		gz := gzip.NewWriter(&buf)
