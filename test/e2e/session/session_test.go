@@ -9,7 +9,8 @@
 // scrim's MCP tool. Every request the provider received, and scrim's capture
 // of them, must hold zero seeded values. TestCodexSession, TestOpenCodeSession
 // and TestGeminiSession do the same with the Codex CLI, OpenCode and Gemini CLI. Run them with `just e2e-session`; each is skipped when its
-// agent is not installed.
+// agent is not installed. TestQuickstartRealisticHome needs no agent: a fake
+// claude sends a large request from a home without scrim configuration.
 package session
 
 import (
