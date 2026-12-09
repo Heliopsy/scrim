@@ -236,6 +236,26 @@ pub struct Resolved {
     pub class: ValueClass,
     /// The value.
     pub value: Arc<SecretValue>,
+    /// The `scrim run` sessions this credential is restored for as a display value: a project
+    /// value those sessions registered (`ValueEntry.restore_sessions`, redaction spec "Project
+    /// values are restored for their own session"). Empty for every other value.
+    pub restore_sessions: Arc<[Arc<str>]>,
+}
+
+impl Resolved {
+    /// The class the restore path uses for this value in the response to `policy`'s request: a
+    /// credential is display when the request proved one of its [`Resolved::restore_sessions`]
+    /// ([`RestorePolicy::session`]); every other value keeps its class.
+    pub fn class_for(&self, policy: &dyn RestorePolicy) -> ValueClass {
+        if self.class == ValueClass::Credential
+            && let Some(s) = policy.session()
+            && self.restore_sessions.iter().any(|r| r.as_ref() == s)
+        {
+            ValueClass::Display
+        } else {
+            self.class
+        }
+    }
 }
 
 /// Placeholder syntax and resolution (design D3).
@@ -294,7 +314,8 @@ pub enum ToolMode {
 /// Per-tool restore policy (design D5, redaction spec "Resolution follows tool policy").
 ///
 /// Thinking, reasoning and signature content is never offered to the policy: it stays
-/// byte-identical. Values of class [`ValueClass::Credential`] are never offered either.
+/// byte-identical. Values of class [`ValueClass::Credential`] are never offered either, except a
+/// session's own project values, offered as display values ([`RestorePolicy::session`]).
 pub trait RestorePolicy: Send + Sync {
     /// Decides one placeholder.
     fn decide(
@@ -326,6 +347,13 @@ pub trait RestorePolicy: Send + Sync {
         values: &dyn Placeholders,
     ) -> Option<ToolInputRestore> {
         let _ = (tool, arguments, values);
+        None
+    }
+
+    /// The `scrim run` session the request proved it holds the token of, if any. A credential
+    /// whose [`Resolved::restore_sessions`] names it is offered as a display value
+    /// ([`Resolved::class_for`]). `None` (the default) offers no credential.
+    fn session(&self) -> Option<&str> {
         None
     }
 }

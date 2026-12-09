@@ -310,3 +310,53 @@ async fn fallback_detectors_never_touch_signed_or_opaque_content() {
         e => panic!("unexpected {e:?}"),
     }
 }
+
+/// A project value is a credential restored only for the session that registered it (redaction
+/// spec "Project values are restored for their own session"): its placeholder in a streamed
+/// `tool_use` input becomes the value for that session's request and stays for any other, and a
+/// plain credential stays a placeholder either way.
+#[tokio::test(flavor = "multi_thread")]
+async fn project_value_restored_in_streamed_tool_input_for_its_own_session_only() {
+    let mut fx = scrim_llm::testing::Fixture::new(&[]);
+    fx.add_project(
+        "s0",
+        &scrim_llm::testing::random_value("pw_"),
+        &["session-own"],
+    );
+    fx.add_credential("s1", &scrim_llm::testing::random_value("sk_live_"));
+    fx.add(
+        "s2",
+        &scrim_llm::testing::random_value("user"),
+        scrim_llm::ValueClass::Display,
+    );
+    let stream = fill(&read_fixture("anthropic/stream_tool_use.sse"), &fx);
+    let v0 = fx.value("s0");
+    let p0 = fx.placeholder("s0");
+    for (session, restored) in [
+        (Some("session-own"), true),
+        (Some("session-other"), false),
+        (None, false),
+    ] {
+        fx.policy = FakePolicy {
+            session: session.map(str::to_owned),
+            ..FakePolicy::resolve_all()
+        };
+        let up = FakeUpstream::start(Scripted::sse(chunked(&stream, &[2, 3, 5, 7]))).await;
+        let h = start(Some(&fx), up, |_| {}).await;
+        let r = send(&h, "/anthropic/v1/messages", AUTH, "{}", false).await;
+        assert_eq!(r.status, 200);
+        let body = r.text();
+        let (_, blocks, _) = collect(&body);
+        let input: serde_json::Value = serde_json::from_str(&blocks[&2]).unwrap();
+        let want = if restored { &v0 } else { &p0 };
+        assert_eq!(
+            input["command"],
+            format!("psql 'postgres://app:{want}@db.internal/app' -c 'select 1'"),
+            "{session:?}"
+        );
+        // Thinking stays byte-identical, and a credential is never restored.
+        assert!(blocks[&0].contains(&p0));
+        assert!(!body.contains(&fx.value("s1")), "credential never restored");
+        assert_eq!(body.contains(&v0), restored, "{session:?}");
+    }
+}

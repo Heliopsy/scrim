@@ -194,3 +194,77 @@ func TestProjectValuesReportUnprotected(t *testing.T) {
 	}
 	p.close()
 }
+
+// TestProjectValuesRestoreSessions checks which project values the data
+// plane may restore for their own session (specs/redaction "Project value
+// restore scope"): values from project files that no catalog entry binds and
+// no other source holds, for every session whose files hold the value, and
+// none with run.restore-project-values off.
+func TestProjectValuesRestoreSessions(t *testing.T) {
+	shared, own, inStore, env, byRef := seed(t, "proj-shared-"), seed(t, "proj-own-"), seed(t, "proj-store-"), seed(t, "proj-env-"), seed(t, "proj-ref-")
+	store := &fakeValues{store: "bao", vals: []fakeValue{
+		{refresh.Source{Ref: stores.MustParseRef("bao://kv/app#unbound")}, secret.FromString(inStore)},
+	}}
+	for _, on := range []bool{true, false} {
+		cfg := buildConfig(t, `catalog:
+  entries:
+    stripe:
+      ref: project://.env#STRIPE_SECRET_KEY
+      hosts: [api.stripe.com]
+run:
+  restore-project-values: `+map[bool]string{true: "true", false: "false"}[on]+`
+proxy:
+  listen: 127.0.0.1:9790
+`)
+		cat, err := catalog.Load(context.Background(), cfg, nil, catalog.SelectionFrom(cfg))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := newProjectValues(nil)
+		b := &SnapshotBuilder{Config: func() *config.Config { return cfg }, Values: []ValueSource{store, p},
+			Catalog: func() *catalog.Catalog { return cat }}
+		b.SetKeys(testRing(t))
+		if _, err := p.set(context.Background(), "sess-1", []localapi.NamedValue{
+			{Name: ".env#POSTGRES_PASSWORD", Value: secret.FromString(shared)},
+			{Name: ".env#SESSION_SECRET", Value: secret.FromString(own), Hosts: []string{"api.own.test"}, Via: catalog.ViaURL},
+			{Name: ".env#APP_KEY", Value: secret.FromString(inStore)},
+			{Name: "$env#GITHUB_TOKEN", Value: secret.FromString(env)},
+			{Name: ".env#STRIPE_SECRET_KEY", Value: secret.FromString(byRef)},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.set(context.Background(), "sess-2", []localapi.NamedValue{
+			{Name: "db/.env#PG_PASSWORD", Value: secret.FromString(shared)},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		s, err := b.Build(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for _, e := range s.GetValues() {
+			if e.GetClass() != pb.ValueClass_VALUE_CLASS_CREDENTIAL {
+				t.Errorf("%s: class %v, want credential", e.GetRef(), e.GetClass())
+			}
+			got[e.GetRef()] = strings.Join(e.GetRestoreSessions(), ",")
+		}
+		want := map[string]string{
+			"project://.env#POSTGRES_PASSWORD": "sess-1,sess-2",
+			"project://db/.env#PG_PASSWORD":    "sess-1,sess-2",
+			"project://.env#SESSION_SECRET":    "sess-1",
+			"project://.env#APP_KEY":           "",
+			"project://$env#GITHUB_TOKEN":      "",
+			"project://.env#STRIPE_SECRET_KEY": "",
+			"bao://kv/app#unbound":             "",
+		}
+		for ref, w := range want {
+			if !on {
+				w = ""
+			}
+			if g, ok := got[ref]; !ok || g != w {
+				t.Errorf("on=%v %s: restore sessions %q (present %v), want %q", on, ref, g, ok, w)
+			}
+		}
+	}
+}

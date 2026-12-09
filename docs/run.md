@@ -489,6 +489,49 @@ agent (exit 125); `run.scan-project=false` skips the scan and `run.project-overl
 scan but not the copies. A working directory that is the home directory or `/` is not scanned.
 `run.project-overlay` is read when `scrim run` starts; changing it applies to the next session.
 
+### Placeholders in tool calls
+
+Every value the scan registers is redacted, whatever its strength, so a development password such
+as `POSTGRES_PASSWORD=postgres` changes ordinary text the model sees: a folder `eltpostgres`
+reaches it as `elt⟦scrim:...⟧`. With `run.restore-project-values` on (the
+default), scrim restores the placeholders of the session's own project values in the responses to
+that session's requests, so a path, a folder name or a command the model writes back keeps working:
+the agent receives `eltpostgres` in its Read, Edit or shell call.
+
+They are restored as [display values](catalog.md) are, by the tool policy: read and search tools
+get them, shell tools where the escaping analysis keeps them data (`ls`, `cat`, `grep`; not `sh -c`
+of an unknown command, not a redirection target), edit tools in paths and where the call shows the
+value is already in the file, write, network and unknown tools never; assistant text under
+`restore.display-mode: values`; nothing under break-glass, and a deny or ask rule on
+`op == "restore"` keeps the placeholder (`secret.class` is still `credential`, `secret.store` is
+`scrim-project`). Format-preserving placeholders, which values of 16 characters or more get, are
+not found in responses and stay as they are.
+
+Only these values are restored, and only for the session that registered them:
+
+- values read from the session's project files; not the [environment's](#secrets-in-the-environment)
+  `project://$env#...` values;
+- values no catalog entry binds, by its reference or by holding the same value: those are that
+  credential, which is never restored;
+- values no other source of scrim holds (a store, a session token), so a store credential's
+  placeholder never resolves through a project value;
+- in responses to requests that carry the session's token (`scrim run` sets it up); a bare session
+  id, another session's token or another caller keeps the placeholder, even for the same
+  `project://.env#KEY` of another checkout.
+
+The value is still redacted from every request to the provider, including the output of the
+command it was restored into, and still injected only toward its bound hosts.
+
+What this gives up: the [overlay](#the-overlay) keeps the real value away from the agent's
+processes, and restoring it into tool calls lets them have it back. Anything that can steer the
+model, the agent itself or a prompt injection in a file it reads, can ask for
+`echo <placeholder> > /tmp/x` and read the value from the file. The value is one written into the
+session's own working tree (without the namespace view the session reads that file anyway), it
+still never reaches the provider, and no other session or store value is exposed. If a project file
+holds a value the agent must not have, turn the setting off (`run.restore-project-values: false`,
+read by the scrim that serves the session) or move the value into a store with `scrim project
+move`. Spec: `openspec/changes/restore-project-values`.
+
 ### A workstation, start to finish
 
 One config file, `~/.config/scrim/config.yaml`:

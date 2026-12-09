@@ -122,11 +122,13 @@ impl Identity {
     }
 
     /// The restore engine's caller: an unknown caller (`agent.known` false) when the transport
-    /// carried nothing, else an agent the data plane cannot place (agent fields unknown).
+    /// carried nothing, else an agent the data plane cannot place (agent fields unknown). The
+    /// session is left out: only [`crate::sessions::Sessions::proven`] sets it.
     pub fn caller(&self, provider: Option<&str>) -> Caller {
         Caller {
             agent: self.is_anonymous().then(Agent::default),
             provider: provider.map(str::to_owned),
+            session: None,
         }
     }
 

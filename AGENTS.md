@@ -16,7 +16,10 @@ Rules for anyone, human or agent, changing scrim. Terse by design. Read before w
 - Fields of a provider request that are not known configuration are redacted by default.
 - A credential is injected only on connections to the hosts it is bound to. It is never restored
   into an agent's command, file edit or tool argument unless the tool policy names that tool and
-  that destination.
+  that destination. The one exception is a `scrim run` session's own project values
+  while `run.restore-project-values` is on: restored as display values, only in responses to
+  requests that prove that session's token (specs/redaction "Project values are restored for their
+  own session").
 - A restored value is escaped for every language layer it lands in (shell, heredoc, interpreter
   `-c` strings, SQL, JSON, YAML). Where its output would itself become code, it is not restored.
 - Placeholders are deterministic (HMAC of the value), so prompt caching and multiple replicas work

@@ -145,6 +145,17 @@ impl Sessions {
         }
     }
 
+    /// The live session `who` proved it holds the token of, if any: what lets a response restore
+    /// that session's own project values (redaction spec "Project value restore scope"). A bare
+    /// session id, another session's token or a session the snapshot does not list proves none.
+    pub fn proven(&self, who: &Identity) -> Option<String> {
+        let (Some(id), Some(ver)) = (who.session.as_deref(), who.verifier.as_ref()) else {
+            return None;
+        };
+        let s = self.by_session.get(id)?;
+        same(s.verifier.as_bytes(), ver.as_bytes()).then(|| id.to_owned())
+    }
+
     /// How many live sessions the snapshot lists.
     pub fn len(&self) -> usize {
         self.by_session.len()
@@ -285,6 +296,13 @@ mod tests {
                 matches!(sessions.chain_for(&who), ChainChoice::Route),
                 "{what}"
             );
+            if what != "default" {
+                assert_eq!(sessions.proven(&who), None, "{what}");
+            }
+        }
+        // Only a live session's own token proves it (project value restore).
+        for (id, tok) in ids.iter().zip(&toks) {
+            assert_eq!(sessions.proven(&caller(tok)).as_deref(), Some(id.as_str()));
         }
 
         let creds = creds.unwrap();

@@ -97,6 +97,8 @@ pub struct Entry {
     pub value: Arc<SecretValue>,
     /// Placeholder text.
     pub placeholder: String,
+    /// Sessions this credential is restored for ([`Resolved::restore_sessions`]).
+    pub restore_sessions: Arc<[Arc<str>]>,
 }
 
 /// Placeholder table built from the fixture's entries.
@@ -192,6 +194,7 @@ impl Placeholders for FakePlaceholders {
             reference: e.reference.clone(),
             class: e.class,
             value: e.value.clone(),
+            restore_sessions: e.restore_sessions.clone(),
         })
     }
 }
@@ -401,6 +404,8 @@ pub struct FakePolicy {
     pub buffered: Vec<String>,
     /// Sites seen, for assertions: (tool or "", had full arguments).
     pub seen: Arc<Mutex<Vec<Seen>>>,
+    /// The session the request proved ([`RestorePolicy::session`]).
+    pub session: Option<String>,
 }
 
 impl FakePolicy {
@@ -460,6 +465,10 @@ impl RestorePolicy for FakePolicy {
         } else {
             ToolMode::Stream
         }
+    }
+
+    fn session(&self) -> Option<&str> {
+        self.session.as_deref()
     }
 }
 
@@ -549,12 +558,21 @@ impl Fixture {
             class,
             value: Arc::new(SecretValue::new(value.as_bytes().to_vec())),
             placeholder,
+            restore_sessions: Arc::from([]),
         });
     }
 
     /// Adds a credential-class value.
     pub fn add_credential(&mut self, reference: &str, value: &str) {
         self.add(reference, value, ValueClass::Credential);
+    }
+
+    /// Adds a credential-class project value restored for `sessions`.
+    pub fn add_project(&mut self, reference: &str, value: &str, sessions: &[&str]) {
+        self.add(reference, value, ValueClass::Credential);
+        if let Some(e) = self.entries.last_mut() {
+            e.restore_sessions = sessions.iter().map(|s| Arc::from(*s)).collect();
+        }
     }
 
     /// Entries.

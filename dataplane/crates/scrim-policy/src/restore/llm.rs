@@ -154,6 +154,10 @@ impl scrim_llm::RestorePolicy for LlmRestorePolicy {
             values,
         ))
     }
+
+    fn session(&self) -> Option<&str> {
+        self.caller.session.as_deref()
+    }
 }
 
 /// The engine with an unknown caller.

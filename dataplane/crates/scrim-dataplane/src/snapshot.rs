@@ -254,7 +254,7 @@ pub fn build(mut snap: v1::Snapshot, applied: u64, hooks: &Hooks) -> Result<Buil
     let tool_proxy = tool_proxy_snapshot(&mut snap, &keyring, &core, &decisions)?;
 
     // The LLM proxy's engine.
-    let engine = CoreEngine::new(Arc::clone(&core), entry_refs(&snap.values));
+    let engine = llm_engine(&core, &snap.values);
     // The snapshot-wide policy is for an unknown caller; the gate binds it to each request's.
     let mut llm = engine.snapshot(
         snap.version,
@@ -480,8 +480,35 @@ fn value_index(
             traits: scrim_policy::escape::ValueTraits::of(&e.value),
             labels: labels.labels(&e.labels, value_labels),
         });
+        ix.restore_for(&e.r#ref, scrim_policy::project_restore_sessions(e));
     }
     ix
+}
+
+/// The LLM proxy's engine over `core`: each entry's reference, and the sessions each project
+/// value is restored for.
+fn llm_engine(core: &Arc<rc::Snapshot>, values: &[v1::ValueEntry]) -> CoreEngine {
+    CoreEngine::with_restore_sessions(
+        Arc::clone(core),
+        entry_refs(values),
+        restore_sessions(values),
+    )
+}
+
+/// The sessions each project value is restored for (`ValueEntry.restore_sessions`), by entry id,
+/// for the entries the data plane accepts it on ([`scrim_policy::project_restore_sessions`]).
+fn restore_sessions(
+    values: &[v1::ValueEntry],
+) -> impl Iterator<Item = (rc::EntryId, Arc<[Arc<str>]>)> + '_ {
+    values.iter().enumerate().filter_map(|(i, v)| {
+        let s = scrim_policy::project_restore_sessions(v);
+        (!s.is_empty()).then(|| {
+            (
+                rc::EntryId(i as u64),
+                s.iter().map(|x| Arc::from(x.as_str())).collect(),
+            )
+        })
+    })
 }
 
 /// Narrower cores for the sessions of `redaction_scopes`, with the same entry ids as the core, so

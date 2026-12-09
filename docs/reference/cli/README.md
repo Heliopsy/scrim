@@ -320,6 +320,19 @@ Every command accepts these.
                                                             the values are only redacted. Off, project values are
                                                             only redacted, as before. Read when scrim run starts.
                                                             See docs/run.md. (default true)
+      --run-restore-project-values[=true|false]             Restore the placeholders of a scrim run session's own
+                                                            project values (values read from its project files,
+                                                            not the environment, and bound by no catalog entry) in
+                                                            the responses to that session's requests, as display
+                                                            values are: paths, folder names and commands that
+                                                            contain such a value keep working. The value is still
+                                                            redacted from every provider request and injected only
+                                                            toward its bound hosts. A process in the session can
+                                                            then obtain the value by having the model write its
+                                                            placeholder into a command. Off, project values are
+                                                            never restored, as any credential. Read by the scrim
+                                                            that serves the session, whose reload applies it to
+                                                            running sessions. See docs/run.md. (default true)
       --run-scan-interval string                            How often scrim run rescans the project files while
                                                             the agent runs and registers changed values; 0 scans
                                                             once at start. (default "10s")

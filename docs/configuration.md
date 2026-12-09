@@ -634,6 +634,7 @@ is out of date.
 | [`run.profiles`](#runprofiles) | list | `["auto"]` | hot |
 | [`run.project-files`](#runproject-files) | list | `[]` | hot |
 | [`run.project-overlay`](#runproject-overlay) | bool | `true` | hot |
+| [`run.restore-project-values`](#runrestore-project-values) | bool | `true` | hot |
 | [`run.scan-interval`](#runscan-interval) | duration | `10s` | hot |
 | [`run.scan-project`](#runscan-project) | bool | `true` | hot |
 | [`run.ssh-agent`](#runssh-agent) | bool | `true` | hot |
@@ -3418,7 +3419,7 @@ Networks (an IP address or CIDR range) that redaction.remote-attachments inline 
 
 #### `restore.allow-reveal-credentials`
 
-Glob patterns over store references of credentials that scrim reveal may resolve locally. Empty means reveal never resolves a credential. Restore into responses never resolves credentials, whatever this holds.
+Glob patterns over store references of credentials that scrim reveal may resolve locally. Empty means reveal never resolves a credential. Restore into responses never resolves credentials, whatever this holds, except a session's own project values (run.restore-project-values).
 
 | | |
 |---|---|
@@ -3615,6 +3616,18 @@ Show the agent each project file holding secret values (the files run.scan-proje
 | Default | `true` |
 | Environment | `SCRIM_RUN_PROJECT_OVERLAY` |
 | Flag | `--run-project-overlay` |
+| Reload | hot |
+
+#### `run.restore-project-values`
+
+Restore the placeholders of a scrim run session's own project values (values read from its project files, not the environment, and bound by no catalog entry) in the responses to that session's requests, as display values are: paths, folder names and commands that contain such a value keep working. The value is still redacted from every provider request and injected only toward its bound hosts. A process in the session can then obtain the value by having the model write its placeholder into a command. Off, project values are never restored, as any credential. Read by the scrim that serves the session, whose reload applies it to running sessions. See docs/run.md.
+
+| | |
+|---|---|
+| Type | bool |
+| Default | `true` |
+| Environment | `SCRIM_RUN_RESTORE_PROJECT_VALUES` |
+| Flag | `--run-restore-project-values` |
 | Reload | hot |
 
 #### `run.scan-interval`

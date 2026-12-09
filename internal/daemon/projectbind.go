@@ -132,9 +132,76 @@ func (b *SnapshotBuilder) projectEntries(p *projectValues, cat *catalog.Catalog,
 			declared[bd.Placeholder] = true
 			e.DeclaredPlaceholders = []string{bd.Placeholder}
 		}
+		if restorable(pv, bd) {
+			e.RestoreSessions = []string{pv.session}
+		}
 		out = append(out, e)
 	})
 	return out
+}
+
+// restorable reports whether pv may be restored for its own session
+// (specs/redaction "Project value restore scope"): a value read from a
+// project file, not the environment, that no catalog entry binds. A value
+// the catalog binds is that credential, which is never restored.
+// restoreProjectValues narrows it further once every entry is known.
+func restorable(pv projectValue, bd catalog.Binding) bool {
+	return pv.session != "" && pv.ref.Path != envValuePath && bd.Name == pv.ref.String() &&
+		bd.Class != catalog.ClassDisplay
+}
+
+// envValuePath is the file part of an environment value's reference
+// (project://$env#<NAME>, internal/run).
+const envValuePath = "$env"
+
+// restoreProjectValues finishes the entries' restore_sessions: with
+// run.restore-project-values off it clears them; on, it clears them on a
+// value another source of the snapshot holds too (a store or catalog
+// credential, a session token), so its placeholder cannot be resolved
+// through the project value, and gives each remaining entry every session
+// whose project values hold the same value, since the redactor writes one
+// entry's placeholder for a value whichever session sent it.
+func restoreProjectValues(values []*pb.ValueEntry, on bool) {
+	var marked []*pb.ValueEntry
+	for _, e := range values {
+		if len(e.GetRestoreSessions()) > 0 {
+			if on {
+				marked = append(marked, e)
+			} else {
+				e.RestoreSessions = nil
+			}
+		}
+	}
+	if len(marked) == 0 {
+		return
+	}
+	sessions := make([][]string, len(marked))
+	for i, m := range marked {
+		if sharedOutsideProject(values, m) {
+			continue
+		}
+		for _, o := range marked {
+			if subtle.ConstantTimeCompare(o.GetValue(), m.GetValue()) == 1 {
+				sessions[i] = append(sessions[i], o.GetRestoreSessions()...)
+			}
+		}
+		slices.Sort(sessions[i])
+		sessions[i] = slices.Compact(sessions[i])
+	}
+	for i, m := range marked {
+		m.RestoreSessions = sessions[i]
+	}
+}
+
+// sharedOutsideProject reports whether an entry that is not a project value
+// holds m's value.
+func sharedOutsideProject(values []*pb.ValueEntry, m *pb.ValueEntry) bool {
+	for _, e := range values {
+		if e.GetStore() != projectValueStore && subtle.ConstantTimeCompare(e.GetValue(), m.GetValue()) == 1 {
+			return true
+		}
+	}
+	return false
 }
 
 // namedBinding is bd as SlugFor reads it: a binding without a catalog name

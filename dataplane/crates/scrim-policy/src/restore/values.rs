@@ -83,12 +83,30 @@ impl LabelInterner {
     }
 }
 
+/// The store project values carry (`internal/daemon`, `scrim-project`).
+pub const PROJECT_STORE: &str = "scrim-project";
+
+/// The sessions `e` is restored for as a display value (`ValueEntry.restore_sessions`), or none
+/// when `e` is not a project value `scrim run` read from a project file: a credential of store
+/// [`PROJECT_STORE`] whose reference is `project://<file>#<key>`, the environment's
+/// `project://$env#...` excluded (redaction spec "Project value restore scope"). The control plane
+/// sets the field only there; this is the data plane's own check.
+pub fn project_restore_sessions(e: &pb::ValueEntry) -> &[String] {
+    let project = e.store == PROJECT_STORE
+        && ValueClass::from_proto(e.class) == ValueClass::Credential
+        && e.r#ref.starts_with("project://")
+        && !e.r#ref.starts_with("project://$env#");
+    if project { &e.restore_sessions } else { &[] }
+}
+
 /// Every value of a snapshot, by reference and by slug.
 #[derive(Clone, Debug, Default)]
 pub struct ValueIndex {
     items: Vec<ValueInfo>,
     by_ref: HashMap<Arc<str>, usize>,
     by_slug: HashMap<Arc<str>, Vec<usize>>,
+    /// Per reference, the sessions a credential with that reference is restored for.
+    restore: HashMap<Arc<str>, Vec<Arc<str>>>,
 }
 
 impl ValueIndex {
@@ -115,8 +133,30 @@ impl ValueIndex {
                 traits: ValueTraits::of(&e.value),
                 labels: labels.labels(&e.labels, value_labels),
             });
+            ix.restore_for(&e.r#ref, project_restore_sessions(e));
         }
         ix
+    }
+
+    /// Lets a credential with reference `reference` be restored as a display value for
+    /// `sessions` (project values, [`project_restore_sessions`]).
+    pub fn restore_for(&mut self, reference: &str, sessions: &[String]) {
+        if sessions.is_empty() {
+            return;
+        }
+        let list = self.restore.entry(reference.into()).or_default();
+        for s in sessions {
+            if !s.is_empty() && !list.iter().any(|x| x.as_ref() == s) {
+                list.push(s.as_str().into());
+            }
+        }
+    }
+
+    /// Whether some credential with reference `reference` is restored for `session`.
+    pub fn restores_for(&self, reference: &str, session: &str) -> bool {
+        self.restore
+            .get(reference)
+            .is_some_and(|l| l.iter().any(|s| s.as_ref() == session))
     }
 
     /// Adds one value. A reference seen before keeps its first position for lookups by

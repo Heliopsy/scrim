@@ -403,8 +403,10 @@ impl RequestGate for LlmGate {
             if !v.allowed {
                 return Admission::Deny { detail: v.reason };
             }
+            let mut caller = who.caller(Some(info.provider));
+            caller.session = self.2.proven(&who);
             Admission::Forward {
-                policy: Arc::new(d.restore_policy(who.caller(Some(info.provider)))),
+                policy: Arc::new(d.restore_policy(caller)),
                 redaction: self.1.for_caller(&who),
                 chain: self.2.chain_for(&who),
             }
