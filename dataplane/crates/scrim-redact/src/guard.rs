@@ -869,21 +869,23 @@ impl Guard {
         let mut merged = 0usize;
         while i < hits.len() {
             let h = hits[i];
-            let mut end = h.end;
+            // A repair takes whole escapes and whole characters: cutting either leaves a body
+            // the provider rejects as invalid JSON.
+            let (start, mut end) = crate::variants::widen_to_whole(bytes, h.start.max(pos), h.end);
             scratch.findings.push(GuardFinding {
                 entry: self.entry_of(h.owner),
                 view: h.view,
             });
             i += 1;
             while i < hits.len() && hits[i].start < end {
-                end = end.max(hits[i].end);
+                end = crate::variants::widen_to_whole(bytes, start, end.max(hits[i].end)).1;
                 scratch.findings.push(GuardFinding {
                     entry: self.entry_of(hits[i].owner),
                     view: hits[i].view,
                 });
                 i += 1;
             }
-            let start = h.start.max(pos);
+            let start = start.max(pos);
             repaired.extend_from_slice(&bytes[pos..start]);
             repaired.extend_from_slice(&self.placeholders[h.owner as usize]);
             pos = end.max(pos);

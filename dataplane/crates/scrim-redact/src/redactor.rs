@@ -22,7 +22,7 @@ use crate::restore::{Resolver, ResolverEntry, Shaped};
 use crate::secret::{Entry, EntryId, EntryMeta, RefSlug, ValueClass};
 use crate::shape::shaped_placeholder_for;
 use crate::variants::{DEFAULT_JSON_DEPTH, MAX_JSON_DEPTH, Variant, decode, variants};
-use crate::words::Words;
+use crate::words::{WordMatch, Words};
 
 /// Redaction settings. Canonical configuration keys are given per field.
 #[derive(Clone, Debug, PartialEq)]
@@ -1215,13 +1215,16 @@ impl Redactor {
                 cur.seek(pe);
                 continue;
             }
-            if crate::variants::splits_json_escape(input, m.start, m.end) {
-                // Inside an escape such as `\u0441`: the escaped character is not this text, and
-                // a placeholder there would leave invalid JSON. The bytes stay in the gap.
+            // The replaced span takes in whole any escape the match cuts; a match inside the
+            // digits of `\u0441` is not text and stays in the gap.
+            let Some((start, end)) = crate::variants::align_to_escapes(input, m.start, m.end)
+                .filter(|&(start, _)| start >= pos)
+            else {
                 continue;
-            }
-            self.gap_or_piece(input, pos, m.start, out, &mut st, on_hit, &mut pieces);
+            };
             let text = &input[m.start..m.end];
+            let m = Match { start, end, ..m };
+            self.gap_or_piece(input, pos, m.start, out, &mut st, on_hit, &mut pieces);
             let info = self.set.resolve(m.pattern, text);
             let e = &self.entries[info.owner as usize];
             let out_from = out.len();
@@ -1409,9 +1412,17 @@ impl Redactor {
                 search = pe.min(to).max(m.start + 1);
                 continue;
             }
+            let Some((start, end)) = crate::variants::align_to_escapes(input, m.start, m.end)
+                .filter(|&(start, end)| start >= at && end <= to)
+            else {
+                // Inside the digits of `\u0441`, or an escape reaching past this gap.
+                search = m.start + 1;
+                continue;
+            };
+            let case = self.case_of(m.owner, m.variant, &input[m.start..m.end]);
+            let m = WordMatch { start, end, ..m };
             self.gap_rest(input, at, m.start, out, st, on_hit);
             let e = &self.entries[m.owner as usize];
-            let case = self.case_of(m.owner, m.variant, &input[m.start..m.end]);
             self.put_placeholder(m.owner, case, out);
             match e.meta.class {
                 ValueClass::Credential => st.credential += 1,

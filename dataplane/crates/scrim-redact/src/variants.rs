@@ -885,49 +885,90 @@ mod tests {
     }
 }
 
-/// Whether `hay[start..end]` cuts a JSON `\uXXXX` escape in two: it starts inside the four hex
-/// digits or ends inside them. Replacing such a span leaves an escape no JSON parser accepts
-/// (`\u` followed by a placeholder), and the escape does not hold the text it seems to: `\u0441`
-/// is one letter (Cyrillic es), not the digits `0441`. Two-byte escapes (`\n`) are left to the
-/// usual rules. Outside JSON the same bytes count the same way, which only leaves such hex
-/// digits unreplaced where they follow a `\u`.
-pub(crate) fn splits_json_escape(hay: &[u8], start: usize, end: usize) -> bool {
-    // A `\u` cuts the span's start if it begins in the 5 bytes before it, and its end if it
-    // begins in the last 5 bytes of the span: at most 10 positions, whatever the span's length.
+/// The span to replace for a match at `hay[start..end]` so that no JSON string escape is cut, or
+/// `None` when the match lies inside the hex digits of a `\uXXXX` escape.
+///
+/// The digits of `\u0441` spell no text: the escape is one character (Cyrillic es), and a
+/// placeholder in place of `0441` would leave `\u` before it, which no JSON parser accepts. A
+/// two-byte escape (`\\`, `\"`, `\n`) that the match starts or ends inside is taken in whole
+/// instead, so the value is still replaced and the escape does not lose its backslash or its
+/// character. An escape starts at a backslash preceded by an even run of backslashes. Outside
+/// JSON the same bytes count the same way, which at most widens a replacement by a backslash.
+pub(crate) fn align_to_escapes(hay: &[u8], start: usize, end: usize) -> Option<(usize, usize)> {
     let end = end.min(hay.len());
-    let near_end = end.saturating_sub(5).max(start);
-    (start.saturating_sub(5)..start.min(end))
-        .chain(near_end..end)
-        .any(|p| unicode_escape_at(hay, p))
+    let mut s = start;
+    if let Some((p, _)) = escape_holding(hay, start) {
+        if hay.get(p + 1) == Some(&b'u') {
+            return None;
+        }
+        s = p;
+    }
+    let e = escape_holding(hay, end).map_or(end, |(_, pe)| pe);
+    Some((s, e))
 }
 
-/// Whether a `\uXXXX` escape begins at `p`: a backslash preceded by an even run of backslashes,
-/// then `u`.
-fn unicode_escape_at(hay: &[u8], p: usize) -> bool {
-    hay[p] == b'\\'
-        && hay.get(p + 1) == Some(&b'u')
-        && hay[..p].iter().rev().take_while(|&&c| c == b'\\').count() % 2 == 0
+/// `hay[start..end]` widened to whole JSON escapes and whole UTF-8 characters, for a repair that
+/// must replace what it found: a value found inside the digits of `\u0441` takes the escape.
+pub(crate) fn widen_to_whole(hay: &[u8], start: usize, end: usize) -> (usize, usize) {
+    let cont = |b: u8| b & 0xC0 == 0x80;
+    let mut s = escape_holding(hay, start).map_or(start, |(p, _)| p);
+    let mut e = escape_holding(hay, end.min(hay.len())).map_or(end.min(hay.len()), |(_, pe)| pe);
+    while s > 0 && s < hay.len() && cont(hay[s]) {
+        s -= 1;
+    }
+    while e < hay.len() && cont(hay[e]) {
+        e += 1;
+    }
+    (s, e)
+}
+
+/// The escape that holds byte `q` past its backslash, as (backslash, end of the escape). An escape
+/// starts at a backslash preceded by an even run of backslashes; only the 5 bytes before `q` can
+/// start one that holds it.
+fn escape_holding(hay: &[u8], q: usize) -> Option<(usize, usize)> {
+    (q.saturating_sub(5)..q.min(hay.len())).find_map(|p| {
+        let starts =
+            hay[p] == b'\\' && hay[..p].iter().rev().take_while(|&&c| c == b'\\').count() % 2 == 0;
+        let len = if hay.get(p + 1) == Some(&b'u') { 6 } else { 2 };
+        (starts && p + len > q).then_some((p, (p + len).min(hay.len())))
+    })
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
-mod json_escape_split_tests {
-    use super::splits_json_escape as s;
+mod escape_alignment_tests {
+    use super::align_to_escapes as a;
 
     #[test]
     fn spans_and_escapes() {
-        let h = br"a \u0441 b \n c \\u0441 d";
-        // "0441" inside \u0441.
-        assert!(s(h, 4, 8));
-        // "u0441".
-        assert!(s(h, 3, 8));
-        // The whole escape is fine.
-        assert!(!s(h, 2, 8));
-        // Two-byte escapes are left to the usual rules.
-        assert!(!s(h, 12, 13));
-        // After an escaped backslash, \\u0441 is a backslash and the text u0441.
-        assert!(!s(h, 19, 23));
+        let h = br"a \u0441 b \n c \\u0441 d \\\u0441";
+        // "0441" and "u0441" inside \u0441 spell no text.
+        assert_eq!(a(h, 4, 8), None);
+        assert_eq!(a(h, 3, 8), None);
+        // The whole escape is replaced as it is.
+        assert_eq!(a(h, 2, 8), Some((2, 8)));
+        // "n" after the backslash of \n takes the backslash too.
+        assert_eq!(a(h, 12, 13), Some((11, 13)));
+        // A match ending on that backslash takes its character.
+        assert_eq!(a(h, 9, 12), Some((9, 13)));
+        // After an escaped backslash, u0441 is text.
+        assert_eq!(a(h, 18, 23), Some((18, 23)));
+        // A match starting on the second backslash of \\ takes the first.
+        assert_eq!(a(h, 27, 34), Some((26, 34)));
         // Plain text.
-        assert!(!s(h, 0, 1));
+        assert_eq!(a(h, 0, 1), Some((0, 1)));
+    }
+
+    #[test]
+    fn widened_repairs() {
+        use super::widen_to_whole as w;
+        let h = br"a \u0441 b \n c";
+        assert_eq!(w(h, 4, 8), (2, 8));
+        assert_eq!(w(h, 12, 13), (11, 13));
+        assert_eq!(w(h, 9, 12), (9, 13));
+        let u = "xи€y".as_bytes();
+        // Inside и (bytes 1..3) and € (bytes 3..6).
+        assert_eq!(w(u, 2, 4), (1, 6));
+        assert_eq!(w(u, 0, 1), (0, 1));
     }
 }

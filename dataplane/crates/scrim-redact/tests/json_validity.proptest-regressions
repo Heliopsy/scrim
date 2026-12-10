@@ -1,0 +1,12 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 6bc6c94f32d55366df231f77e8a6a36c9d2d93f9fef74fbb2672222cb1d2e552 # shrinks to values = ["\""], pieces = [], display = false
+cc 3962213138f46014d702461c2bbcc8f5a1f764e255033f8b9aecf483f104fca8 # shrinks to values = ["с"], pieces = ["\\", "Име"], display = false
+cc 0643043bf16212d63b59711a0fab4a4a5c36d29fec5ea98b855a2e6a919aa249 # shrinks to values = ["иван€"], pieces = ["иван"], display = false
+cc 816f2e943e23ec9de920859bf5801be24e9d9b71b0870c283ae2fde85706b648 # shrinks to values = [":"], pieces = [], display = false
+cc 792f1ba652dede1f4a741913f5a35987764b08463b0e5a3543ed34ce6d9fbc49 # shrinks to values = ["\"Ivan"], pieces = ["Ivan"], display = false
+cc 6410046ba1175e5b93bd3938f1c8ec9294d2191b663e9ff8145c26e24241c2d4 # shrinks to values = ["aиван"], pieces = ["Име", "Име", "Име", "Име", "Име", "Име", "\n", "иван"], display = false

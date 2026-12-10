@@ -1466,6 +1466,25 @@ fn base32(b: &[u8], s: &mut TxScratch) {
 
 // ---------------------------------------------------------------------------- fragments
 
+/// `v[start..end]` trimmed to whole UTF-8 characters: a fragment that ends on the first byte of
+/// `€` holds no `€`, and repairing it would cut the character it shares that byte with (the `⟦`
+/// of a placeholder starts with the same byte). A whole value never needs this: a value that is
+/// valid UTF-8 starts and ends on character boundaries wherever it occurs in valid UTF-8.
+fn whole_chars(v: &[u8], mut start: usize, mut end: usize) -> (usize, usize) {
+    let cont = |b: u8| b & 0xC0 == 0x80;
+    while start < end && cont(v[start]) {
+        start += 1;
+    }
+    if end < v.len() && cont(v[end]) {
+        // `end` is inside a character: drop its bytes before `end`, lead byte included.
+        while end > start && cont(v[end - 1]) {
+            end -= 1;
+        }
+        end = end.saturating_sub(1).max(start);
+    }
+    (start, end)
+}
+
 struct FragValue {
     value: Zeroizing<Vec<u8>>,
     owner: u32,
@@ -1726,12 +1745,16 @@ impl Fragments {
             while p + r < v.len() && off + r < val.len() && lower(v[p + r]) == lower(val[off + r]) {
                 r += 1;
             }
-            let m = l + r;
-            let vo = off - l;
+            let (start, end) = whole_chars(v, p - l, p + r);
+            if end <= start {
+                continue;
+            }
+            let m = end - start;
+            let vo = off - l + (start - (p - l));
             let secret = (fv.secret[vo + m] - fv.secret[vo]) as usize;
             if m >= fv.min as usize && (m == val.len() || secret >= self.min_len) {
-                out.push((p - l, p + r, fv.owner));
-                *last = (fv.owner, p + r);
+                out.push((start, end, fv.owner));
+                *last = (fv.owner, end);
             } else if m >= self.min_len
                 && secret >= self.min_len
                 && let Some(sh) = short.as_deref_mut()
@@ -1741,8 +1764,8 @@ impl Fragments {
                     form: vi,
                     off: vo as u32,
                     len: m as u32,
-                    start: p - l,
-                    end: p + r,
+                    start,
+                    end,
                 };
                 if sh.last() != Some(&f) {
                     sh.push(f);
