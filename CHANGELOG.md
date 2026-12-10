@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.0.1](https://github.com/Heliopsy/scrim/compare/v3.0.0...v3.0.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **redact:** keep JSON bodies valid UTF-8 and whole escapes ([#286](https://github.com/Heliopsy/scrim/issues/286)) ([fa1c252](https://github.com/Heliopsy/scrim/commit/fa1c2526a37f457282862d82a7fea8c6dbb2c8c4))
+
 ## [3.0.0](https://github.com/Heliopsy/scrim/compare/v2.3.0...v3.0.0) (2026-12-10)
 
 
