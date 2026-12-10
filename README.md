@@ -28,7 +28,8 @@ agent keeps working; Anthropic, OpenAI or Google never see your passwords and ke
 ## Quick start
 
 1. Install scrim: download a release and check its signature as in
-   [docs/install.md](docs/install.md). On Ubuntu 23.10 and later, also run
+   [docs/install.md](docs/install.md); later, `scrim update` installs a new release after checking
+   the same signature. On Ubuntu 23.10 and later, also run
    `sudo "$(command -v scrim)" install --apparmor` once
    ([why](docs/install.md#ubuntu-apparmor-and-the-namespace-view)).
 2. Go to your project and start your agent through scrim:

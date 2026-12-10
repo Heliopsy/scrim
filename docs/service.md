@@ -193,7 +193,10 @@ Install prints this reminder when lingering is off; it does not turn it on for y
 
 ## Upgrade
 
-Install the new binary the same way: run `scrim install` again with the new release. Changes
+`scrim update` replaces the binary with a verified release and restarts the user service, or says
+what to run for the system service and Quadlet ([install.md](install.md#upgrading)).
+
+Or install the new binary the same way: run `scrim install` again with the new release. Changes
 already recorded stay; files whose content changed (the binary, the unit) are replaced and the
 service is restarted:
 
