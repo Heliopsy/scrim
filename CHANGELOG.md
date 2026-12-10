@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.0.0](https://github.com/Heliopsy/scrim/compare/v2.3.0...v3.0.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* **run:** run.network defaults to auto, which is scrim on Linux hosts that allow unprivileged user namespaces. Programs in a session can no longer reach the session bus, systemd --user, container engine sockets, tmux, ssh-agent or gpg-agent sockets other than scrim's, X11 or Wayland, and connections to public addresses that scrim cannot read are asked about. Set run.network: open to keep the previous network.
+* **run:** run.project-overlay and run.environment-placeholders default to off. Programs in a scrim run session read the real project files and inherited variables; the values stay redacted from the model, and a request carrying one toward a host it is not bound to is asked about and refused with 403 egress_denied when denied. To keep the 2.2 behaviour set run.project-overlay: true and run.environment-placeholders: true.
+
+### Features
+
+* **run:** real values in sessions, ask before they leave through scrim ([#277](https://github.com/Heliopsy/scrim/issues/277)) ([8323aa6](https://github.com/Heliopsy/scrim/commit/8323aa6d23f3c5d02d1cdc20ad8e8a8c1f6ad88d))
+* **run:** the scrim session network, all egress and DNS through scrim ([#280](https://github.com/Heliopsy/scrim/issues/280)) ([9edb956](https://github.com/Heliopsy/scrim/commit/9edb956647f20983ec900e85d4290b1ab214f873))
+
 ## [2.3.0](https://github.com/Heliopsy/scrim/compare/v2.2.0...v2.3.0) (2026-12-10)
 
 

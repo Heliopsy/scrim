@@ -17,4 +17,4 @@ replicas:
     count: 2
 images:
   - name: ghcr.io/heliopsy/scrim
-    newTag: 2.3.0 # x-release-please-version
+    newTag: 3.0.0 # x-release-please-version
