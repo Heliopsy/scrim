@@ -223,19 +223,14 @@ impl Words {
             let mut i = from;
             while i < to {
                 i += memchr::memchr3(a, b, c, &hay[i..to])?;
-                if let Some(m) = self.at(hay, i, to)
-                    && !crate::variants::splits_json_escape(hay, m.start, m.end)
-                {
+                if let Some(m) = self.at(hay, i, to) {
                     return Some(m);
                 }
                 i += 1;
             }
             return None;
         }
-        (from..to).find_map(|i| {
-            self.at(hay, i, to)
-                .filter(|m| !crate::variants::splits_json_escape(hay, m.start, m.end))
-        })
+        (from..to).find_map(|i| self.at(hay, i, to))
     }
 }
 
