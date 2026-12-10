@@ -27,6 +27,7 @@ import (
 	"github.com/heliopsy/scrim/internal/config"
 	"github.com/heliopsy/scrim/internal/policy"
 	"github.com/heliopsy/scrim/internal/state"
+	"github.com/heliopsy/scrim/internal/stores"
 )
 
 // Audit actions and event kinds.
@@ -106,19 +107,33 @@ func (l Limits) TTL(requested time.Duration) (ttl time.Duration, capped bool) {
 	return requested, false
 }
 
+// NoExpiry is the expiry of a grant an "always" approval leaves: it does not
+// expire, and grants.max-ttl does not apply to it.
+var NoExpiry = time.Date(9999, time.December, 31, 0, 0, 0, 0, time.UTC)
+
+// Ref is the reference grants for req are kept under: its GrantRef when
+// set, its Ref otherwise.
+func Ref(req policy.Request) stores.Ref {
+	if !req.GrantRef.IsZero() {
+		return req.GrantRef
+	}
+	return req.Ref
+}
+
 // Build makes the grant for req: bound to the agent and reference, scoped
 // per the rule's scope setting. It does not store it.
 func Build(req policy.Request, scope policy.GrantScope, uses int, ttl time.Duration, rule, approvalID string, now time.Time) (state.Grant, error) {
 	if req.Agent.ID == "" || req.Agent.Kind == policy.IdentityUnknown {
 		return state.Grant{}, ErrNoIdentity
 	}
-	if req.Ref.IsZero() {
+	ref := Ref(req)
+	if ref.IsZero() {
 		return state.Grant{}, ErrNoRef
 	}
 	g := state.Grant{
 		ID:         state.NewID(),
 		Agent:      req.Agent,
-		Ref:        req.Ref,
+		Ref:        ref,
 		MaxUses:    uses,
 		ApprovalID: approvalID,
 		Rule:       rule,
@@ -149,7 +164,7 @@ func Build(req policy.Request, scope policy.GrantScope, uses int, ttl time.Durat
 // Covers reports whether g applies to req at t: same agent, same reference,
 // inside the scope, not expired, revoked or used up.
 func Covers(g *state.Grant, req policy.Request, t time.Time) bool {
-	if !g.Usable(t) || req.Agent.Kind == policy.IdentityUnknown || g.Agent.ID != req.Agent.ID || g.Ref != req.Ref {
+	if !g.Usable(t) || req.Agent.Kind == policy.IdentityUnknown || g.Agent.ID != req.Agent.ID || g.Ref != Ref(req) {
 		return false
 	}
 	if len(g.Scope.Hosts) > 0 && !slices.Contains(g.Scope.Hosts, strings.ToLower(req.Host)) {
@@ -222,13 +237,13 @@ func (s *Service) Use(ctx context.Context, req policy.Request, requestID string)
 	if s.bg != nil && s.bg.Active() {
 		return nil, nil
 	}
-	if req.Agent.Kind == policy.IdentityUnknown || req.Agent.ID == "" || req.Ref.IsZero() {
+	if req.Agent.Kind == policy.IdentityUnknown || req.Agent.ID == "" || Ref(req).IsZero() {
 		return nil, nil
 	}
 	now := s.now()
 	var used *state.Grant
 	err := state.Apply(ctx, s.st, func(tx state.Tx) (state.Change, error) {
-		gs, err := tx.ListGrants(ctx, state.GrantFilter{AgentID: req.Agent.ID, Ref: req.Ref, UsableAt: now})
+		gs, err := tx.ListGrants(ctx, state.GrantFilter{AgentID: req.Agent.ID, Ref: Ref(req), UsableAt: now})
 		if err != nil {
 			return state.Change{}, err
 		}
@@ -266,13 +281,13 @@ func (s *Service) Use(ctx context.Context, req policy.Request, requestID string)
 
 // Find returns a grant that covers req without using it, or nil.
 func (s *Service) Find(ctx context.Context, req policy.Request) (*state.Grant, error) {
-	if (s.bg != nil && s.bg.Active()) || req.Agent.Kind == policy.IdentityUnknown || req.Agent.ID == "" || req.Ref.IsZero() {
+	if (s.bg != nil && s.bg.Active()) || req.Agent.Kind == policy.IdentityUnknown || req.Agent.ID == "" || Ref(req).IsZero() {
 		return nil, nil
 	}
 	now := s.now()
 	var found *state.Grant
 	err := s.st.View(ctx, func(tx state.Tx) error {
-		gs, err := tx.ListGrants(ctx, state.GrantFilter{AgentID: req.Agent.ID, Ref: req.Ref, UsableAt: now})
+		gs, err := tx.ListGrants(ctx, state.GrantFilter{AgentID: req.Agent.ID, Ref: Ref(req), UsableAt: now})
 		if err != nil {
 			return err
 		}

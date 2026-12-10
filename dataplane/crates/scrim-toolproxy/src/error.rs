@@ -65,6 +65,10 @@ pub enum ErrorCode {
     /// credential's placeholder secret (AWS `SigV4`), or presented a certificate that is not
     /// the placeholder certificate. Nothing was sent upstream. 403.
     SignatureInvalid,
+    /// A value a `scrim run` session reads in clear was found in a request toward a host its
+    /// binding does not name, and a rule or a person refused it ([`crate::Egress`]). Nothing
+    /// was sent upstream. 403.
+    EgressDenied,
 }
 
 impl ErrorCode {
@@ -89,6 +93,7 @@ impl ErrorCode {
             ErrorCode::RedactionFailed => "redaction_failed",
             ErrorCode::PolicyDenied => "policy_denied",
             ErrorCode::SignatureInvalid => "signature_invalid",
+            ErrorCode::EgressDenied => "egress_denied",
         }
     }
 
@@ -102,7 +107,8 @@ impl ErrorCode {
             | ErrorCode::UnboundDestination
             | ErrorCode::UndeclaredLocation
             | ErrorCode::PolicyDenied
-            | ErrorCode::SignatureInvalid => StatusCode::FORBIDDEN,
+            | ErrorCode::SignatureInvalid
+            | ErrorCode::EgressDenied => StatusCode::FORBIDDEN,
             ErrorCode::UnrepresentableValue | ErrorCode::ResigningUnsupported => {
                 StatusCode::UNPROCESSABLE_ENTITY
             }

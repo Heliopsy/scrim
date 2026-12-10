@@ -87,6 +87,8 @@ pub struct Snapshot {
     pub redactor: Option<Arc<dyn Redactor>>,
     /// Per-request injection decisions. `None` injects wherever the bindings allow.
     pub injection: Option<Arc<dyn InjectionPolicy>>,
+    /// Scanning and decisions for values sessions read in clear. `None` scans nothing.
+    pub egress: Option<Arc<dyn crate::Egress>>,
 }
 
 impl Snapshot {
@@ -119,6 +121,7 @@ impl Snapshot {
             capture_rules,
             redactor: None,
             injection: None,
+            egress: None,
         })
     }
 }
@@ -131,6 +134,7 @@ pub(crate) struct Engine {
     pub(crate) redactors: RedactorChain,
     pub(crate) capture_rules: Vec<CaptureRule>,
     pub(crate) injection: Option<Arc<dyn InjectionPolicy>>,
+    pub(crate) egress: Option<Arc<dyn crate::Egress>>,
     /// Public keys of the placeholder certificates of client certificate credentials.
     pub(crate) cert_keys: Vec<([u8; 32], usize)>,
 }
@@ -185,6 +189,7 @@ impl Engine {
             redactors: RedactorChain(vec![base, captured]),
             capture_rules: s.capture_rules,
             injection: s.injection,
+            egress: s.egress,
         })
     }
 

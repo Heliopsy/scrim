@@ -72,6 +72,7 @@ func decideCommand(e *Env, approve bool) *cobra.Command {
 		ttl    time.Duration
 		reason string
 		asJSON bool
+		always bool
 	)
 	verb, short := "deny", "Deny a pending approval"
 	if approve {
@@ -87,7 +88,7 @@ func decideCommand(e *Env, approve bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			res, err := cl.Decide(cmd.Context(), args[0], approve, ttl, reason)
+			res, err := cl.DecideWith(cmd.Context(), args[0], approve, approval.DecideBody{Reason: reason, Always: always}, ttl)
 			if err != nil {
 				switch {
 				case errors.Is(err, approval.ErrSettled):
@@ -101,7 +102,9 @@ func decideCommand(e *Env, approve bool) *cobra.Command {
 				return printJSON(e.Stdout, res)
 			}
 			o.f("%s %s (%s, rule %s)\n", res.Approval.ID, res.Approval.Status, res.Approval.Agent, res.Approval.Rule)
-			if res.GrantID != "" {
+			if res.GrantID != "" && always {
+				o.f("grant %s, without expiry (revoke it with scrim grants revoke %s)\n", res.GrantID, res.GrantID)
+			} else if res.GrantID != "" {
 				o.f("grant %s for %s", res.GrantID, res.GrantTTL)
 				if res.Capped {
 					o.f(" (capped at the rule's maximum)")
@@ -113,6 +116,7 @@ func decideCommand(e *Env, approve bool) *cobra.Command {
 	}
 	if approve {
 		c.Flags().DurationVar(&ttl, "ttl", 0, "grant duration (default: the rule's grant ttl; capped at its maximum)")
+		c.Flags().BoolVar(&always, "always", false, "for an egress approval: allow this value (or connection) toward this host from now on, without expiry")
 	}
 	c.Flags().StringVar(&reason, "reason", "", "reason recorded in the audit log")
 	c.Flags().BoolVar(&asJSON, "json", false, "print the result as JSON")

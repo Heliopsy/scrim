@@ -442,6 +442,15 @@ message ValueEntry {
   // log. A data plane that does not know the field restores nothing, which
   // is the safe side.
   repeated string restore_sessions = 17;
+  // egress_watch marks a value a program of a `scrim run` session reads in
+  // clear (a project or environment value while the session shows real
+  // values; credential-injection spec, "Session values are watched on
+  // egress"). The tool proxy scans every request it sends upstream for it:
+  // toward `bound_hosts` it passes, toward any other host it is decided as
+  // the operation `egress`. Safe to log. The control plane and the data
+  // plane ship in one binary; a data plane that does not know the field
+  // scans nothing.
+  bool egress_watch = 18;
 }
 
 // AwsSigV4 binds an AWS secret access key to its access key id and to the
@@ -906,6 +915,12 @@ message PolicyRequest {
   string secret_class = 14;
   map<string, string> secret_labels = 15;
   string command = 16;
+  // grant_ref is the reference a grant for this request is kept under when
+  // it differs from `ref`. For `egress` it is `value://<fingerprint>`, an
+  // HMAC of the value with the placeholder key (policy-approvals spec,
+  // "Allow once, always or deny"), so an "always" answer covers the value
+  // under any reference. Safe to log; never the value.
+  string grant_ref = 17;
 }
 
 message AskRequest {

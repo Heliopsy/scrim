@@ -196,11 +196,15 @@ func (c *Client) GetApproval(ctx context.Context, id string) (ApprovalView, erro
 
 // Decide approves or denies an approval.
 func (c *Client) Decide(ctx context.Context, id string, approve bool, ttl time.Duration, reason string) (DecisionResult, error) {
+	return c.DecideWith(ctx, id, approve, DecideBody{Reason: reason}, ttl)
+}
+
+// DecideWith is [Client.Decide] with every field of the body, for "always".
+func (c *Client) DecideWith(ctx context.Context, id string, approve bool, body DecideBody, ttl time.Duration) (DecisionResult, error) {
 	verb := "deny"
 	if approve {
 		verb = "approve"
 	}
-	body := DecideBody{Reason: reason}
 	if ttl > 0 {
 		body.TTL = ttl.String()
 	}

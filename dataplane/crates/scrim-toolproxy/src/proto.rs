@@ -129,6 +129,7 @@ impl Snapshot {
             capture_rules,
             redactor: Some(redactor),
             injection: None,
+            egress: None,
         })
     }
 }

@@ -120,7 +120,16 @@ const (
 	// ActionToolCall is an agent's own tool call, sent by its PreToolUse
 	// hook (`scrim hooks run`) before the tool runs.
 	ActionToolCall Action = "tool.call"
+	// ActionEgress is a value a `scrim run` session reads in clear, found
+	// in a request toward a host its binding does not name.
+	ActionEgress Action = "egress"
 )
+
+// IsEgress reports whether a is an egress action: no rule matching means
+// ask, an approval releases the held request only, and an "always" approval
+// leaves a grant that does not expire (policy-approvals spec, "Egress
+// decisions", "Allow once, always or deny").
+func (a Action) IsEgress() bool { return a == ActionEgress }
 
 // Request is everything a rule may look at. Fields that do not apply are
 // left empty. It never holds a value.
@@ -129,6 +138,10 @@ type Request struct {
 	Action Action
 	// Ref is the secret involved, if any.
 	Ref stores.Ref
+	// GrantRef, when set, is the reference grants for this request are
+	// kept under instead of Ref: value://<fingerprint> for ActionEgress, so a
+	// grant names a value under any reference and never the value itself.
+	GrantRef stores.Ref `json:",omitzero"`
 	// Name is the catalog name of the secret, if it has one.
 	Name string
 	// Store is the store instance name.

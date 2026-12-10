@@ -1716,8 +1716,17 @@ type ValueEntry struct {
 	// log. A data plane that does not know the field restores nothing, which
 	// is the safe side.
 	RestoreSessions []string `protobuf:"bytes,17,rep,name=restore_sessions,json=restoreSessions,proto3" json:"restore_sessions,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// egress_watch marks a value a program of a `scrim run` session reads in
+	// clear (a project or environment value while the session shows real
+	// values; credential-injection spec, "Session values are watched on
+	// egress"). The tool proxy scans every request it sends upstream for it:
+	// toward `bound_hosts` it passes, toward any other host it is decided as
+	// the operation `egress`. Safe to log. The control plane and the data
+	// plane ship in one binary; a data plane that does not know the field
+	// scans nothing.
+	EgressWatch   bool `protobuf:"varint,18,opt,name=egress_watch,json=egressWatch,proto3" json:"egress_watch,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ValueEntry) Reset() {
@@ -1867,6 +1876,13 @@ func (x *ValueEntry) GetRestoreSessions() []string {
 		return x.RestoreSessions
 	}
 	return nil
+}
+
+func (x *ValueEntry) GetEgressWatch() bool {
+	if x != nil {
+		return x.EgressWatch
+	}
+	return false
 }
 
 // AwsSigV4 binds an AWS secret access key to its access key id and to the
@@ -3966,13 +3982,19 @@ type PolicyRequest struct {
 	Path     string                 `protobuf:"bytes,8,opt,name=path,proto3" json:"path,omitempty"`
 	Tool     string                 `protobuf:"bytes,9,opt,name=tool,proto3" json:"tool,omitempty"`
 	// The rest of the request attributes rules see (docs/policy.md).
-	AgentKind     string            `protobuf:"bytes,10,opt,name=agent_kind,json=agentKind,proto3" json:"agent_kind,omitempty"`
-	Session       string            `protobuf:"bytes,11,opt,name=session,proto3" json:"session,omitempty"`
-	AgentLabels   map[string]string `protobuf:"bytes,12,rep,name=agent_labels,json=agentLabels,proto3" json:"agent_labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	Store         string            `protobuf:"bytes,13,opt,name=store,proto3" json:"store,omitempty"`
-	SecretClass   string            `protobuf:"bytes,14,opt,name=secret_class,json=secretClass,proto3" json:"secret_class,omitempty"`
-	SecretLabels  map[string]string `protobuf:"bytes,15,rep,name=secret_labels,json=secretLabels,proto3" json:"secret_labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	Command       string            `protobuf:"bytes,16,opt,name=command,proto3" json:"command,omitempty"`
+	AgentKind    string            `protobuf:"bytes,10,opt,name=agent_kind,json=agentKind,proto3" json:"agent_kind,omitempty"`
+	Session      string            `protobuf:"bytes,11,opt,name=session,proto3" json:"session,omitempty"`
+	AgentLabels  map[string]string `protobuf:"bytes,12,rep,name=agent_labels,json=agentLabels,proto3" json:"agent_labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Store        string            `protobuf:"bytes,13,opt,name=store,proto3" json:"store,omitempty"`
+	SecretClass  string            `protobuf:"bytes,14,opt,name=secret_class,json=secretClass,proto3" json:"secret_class,omitempty"`
+	SecretLabels map[string]string `protobuf:"bytes,15,rep,name=secret_labels,json=secretLabels,proto3" json:"secret_labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Command      string            `protobuf:"bytes,16,opt,name=command,proto3" json:"command,omitempty"`
+	// grant_ref is the reference a grant for this request is kept under when
+	// it differs from `ref`. For `egress` it is `value://<fingerprint>`, an
+	// HMAC of the value with the placeholder key (policy-approvals spec,
+	// "Allow once, always or deny"), so an "always" answer covers the value
+	// under any reference. Safe to log; never the value.
+	GrantRef      string `protobuf:"bytes,17,opt,name=grant_ref,json=grantRef,proto3" json:"grant_ref,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4115,6 +4137,13 @@ func (x *PolicyRequest) GetSecretLabels() map[string]string {
 func (x *PolicyRequest) GetCommand() string {
 	if x != nil {
 		return x.Command
+	}
+	return ""
+}
+
+func (x *PolicyRequest) GetGrantRef() string {
+	if x != nil {
+		return x.GrantRef
 	}
 	return ""
 }
@@ -5674,7 +5703,7 @@ const file_scrim_dataplane_v1_dataplane_proto_rawDesc = "" +
 	"\x05tools\x18\x02 \x03(\v2\x1d.scrim.dataplane.v1.ToolAliasR\x05tools\x124\n" +
 	"\x16builtin_tools_disabled\x18\x03 \x01(\bR\x14builtinToolsDisabled\x129\n" +
 	"\x19extra_shell_data_commands\x18\x04 \x03(\tR\x16extraShellDataCommands\x124\n" +
-	"\x16reveal_credential_refs\x18\x05 \x03(\tR\x14revealCredentialRefs\"\xe4\x05\n" +
+	"\x16reveal_credential_refs\x18\x05 \x03(\tR\x14revealCredentialRefs\"\x87\x06\n" +
 	"\n" +
 	"ValueEntry\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12\x12\n" +
@@ -5696,7 +5725,8 @@ const file_scrim_dataplane_v1_dataplane_proto_rawDesc = "" +
 	"\x12placeholder_format\x18\x0e \x01(\tR\x11placeholderFormat\x12-\n" +
 	"\x12client_certificate\x18\x0f \x01(\bR\x11clientCertificate\x12B\n" +
 	"\x06labels\x18\x10 \x03(\v2*.scrim.dataplane.v1.ValueEntry.LabelsEntryR\x06labels\x12)\n" +
-	"\x10restore_sessions\x18\x11 \x03(\tR\x0frestoreSessions\x1a9\n" +
+	"\x10restore_sessions\x18\x11 \x03(\tR\x0frestoreSessions\x12!\n" +
+	"\fegress_watch\x18\x12 \x01(\bR\vegressWatch\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"k\n" +
@@ -5868,7 +5898,7 @@ const file_scrim_dataplane_v1_dataplane_proto_rawDesc = "" +
 	"\n" +
 	"AttrsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x96\x05\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xb3\x05\n" +
 	"\rPolicyRequest\x12\x19\n" +
 	"\bagent_id\x18\x01 \x01(\tR\aagentId\x12\x16\n" +
 	"\x06action\x18\x02 \x01(\tR\x06action\x12\x10\n" +
@@ -5887,7 +5917,8 @@ const file_scrim_dataplane_v1_dataplane_proto_rawDesc = "" +
 	"\x05store\x18\r \x01(\tR\x05store\x12!\n" +
 	"\fsecret_class\x18\x0e \x01(\tR\vsecretClass\x12X\n" +
 	"\rsecret_labels\x18\x0f \x03(\v23.scrim.dataplane.v1.PolicyRequest.SecretLabelsEntryR\fsecretLabels\x12\x18\n" +
-	"\acommand\x18\x10 \x01(\tR\acommand\x1a>\n" +
+	"\acommand\x18\x10 \x01(\tR\acommand\x12\x1b\n" +
+	"\tgrant_ref\x18\x11 \x01(\tR\bgrantRef\x1a>\n" +
 	"\x10AgentLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a?\n" +

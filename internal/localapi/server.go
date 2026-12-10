@@ -74,6 +74,9 @@ type Server struct {
 	// each value in order, its placeholders and the hosts it is injected
 	// toward.
 	SessionValues func(ctx context.Context, sessionID string, values []NamedValue) ([]RegisteredValue, error)
+	// SessionApprovals, when set, serves GET /v1/sessions/self/approvals:
+	// the pending approvals of a session, for its scrim run to print.
+	SessionApprovals func(ctx context.Context, sessionID string) ([]PendingApproval, error)
 	// SessionEnded, when set, is called with the ID of every session this
 	// API revokes or sweeps.
 	SessionEnded func(id string)
@@ -362,6 +365,7 @@ func (s *Server) Handler() http.Handler {
 	authed("DELETE "+v+"/sessions/self", s.revokeSelf)
 	authed("DELETE "+v+"/sessions/{id}", s.revoke)
 	authed("PUT "+v+"/sessions/self/values", s.sessionValues)
+	authed("GET "+v+"/sessions/self/approvals", s.sessionApprovals)
 	authed("GET "+v+"/secrets", s.list)
 	authed("POST "+v+"/secrets/request", s.request)
 	authed("POST "+v+"/secrets/generate", s.generate)

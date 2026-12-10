@@ -258,18 +258,19 @@ Every command accepts these.
                                                             data plane is not ready or no session can be minted.
                                                             The agent then reaches providers directly and
                                                             unredacted; scrim run prints a warning.
-      --run-environment-placeholders[=true|false]           Give the agent a placeholder in place of each
-                                                            inherited environment variable whose name says it
-                                                            holds a secret (GITHUB_TOKEN, HCLOUD_TOKEN, ...), with
-                                                            the value rules of run.scan-project: the value is
-                                                            registered for redaction and injected toward the hosts
-                                                            it is bound to, like a project value. Variables scrim
-                                                            run sets or removes itself, SCRIM_* and the provider
-                                                            key variables an agent sends its own key in are left
-                                                            alone. scrim run refuses to start the agent when the
-                                                            values cannot be registered. Off, inherited variables
-                                                            reach the agent as they are. Read when scrim run
-                                                            starts. See docs/run.md. (default true)
+      --run-environment-placeholders[=true|false]           The stricter mode for the environment: give the agent
+                                                            a placeholder in place of each inherited environment
+                                                            variable whose name says it holds a secret
+                                                            (GITHUB_TOKEN, HCLOUD_TOKEN, ...), injected toward the
+                                                            hosts it is bound to. Off (the default), the variables
+                                                            keep their values. Either way, with the value rules of
+                                                            run.scan-project, their values are registered for
+                                                            redaction and watched on egress like project values;
+                                                            variables scrim run sets or removes itself, SCRIM_*
+                                                            and the provider key variables an agent sends its own
+                                                            key in are left alone. scrim run refuses to start the
+                                                            agent when the values cannot be registered. Read when
+                                                            scrim run starts. See docs/run.md.
       --run-fs-view string                                  Session filesystem view for credential files at fixed
                                                             home paths and scrim's own secret files: auto (a user
                                                             and mount namespace where the host allows it, a
@@ -311,16 +312,19 @@ Every command accepts these.
                                                             entry naming the profile in its tools list), or
                                                             `none`. Profiles a selected one requires are added.
                                                             See docs/cli-tools.md. (default "[\"auto\"]")
-      --run-project-overlay[=true|false]                    Show the agent each project file holding secret values
-                                                            (the files run.scan-project reads) as a read-only copy
-                                                            in which every value is replaced by its placeholder,
-                                                            so the agent never reads the real value; programs it
-                                                            starts send the placeholder, and scrim's forward proxy
-                                                            injects the value toward the hosts it is bound to.
-                                                            Needs the namespace filesystem view (Linux); elsewhere
-                                                            the values are only redacted. Off, project values are
-                                                            only redacted, as before. Read when scrim run starts.
-                                                            See docs/run.md. (default true)
+      --run-project-overlay[=true|false]                    The stricter mode: show the agent each project file
+                                                            holding secret values (the files run.scan-project
+                                                            reads) as a read-only copy in which every value is
+                                                            replaced by its placeholder, so programs in the
+                                                            session never read the real value; they send the
+                                                            placeholder, and scrim's forward proxy injects the
+                                                            value toward the hosts it is bound to. Needs the
+                                                            namespace filesystem view (Linux). Off (the default),
+                                                            programs read the real files: the values are redacted
+                                                            from provider traffic and watched on egress, and a
+                                                            request carrying one toward a host its binding does
+                                                            not name is asked about. Read when scrim run starts.
+                                                            See docs/run.md.
       --run-restore-project-values[=true|false]             Restore the placeholders of a scrim run session's own
                                                             project values (values read from its project files,
                                                             not the environment, and bound by no catalog entry) in

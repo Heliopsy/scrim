@@ -29,12 +29,12 @@ Spec: `openspec/specs/interception` ("Wrapper mode") and
    [ssh-agent](ssh-agent.md) socket.
 4. **Project files are scanned.** Secret values in the working directory's `.env*`, `*.tfvars`,
    application config and similar files are registered with scrim for this session and applied to the
-   data plane before the agent starts, so they are redacted from its first request. On Linux the
-   agent sees each such file as a read-only copy with placeholders in place of the values, and
-   programs it starts get the values injected toward the hosts they are bound to. See
-   [Secrets in project files](#secrets-in-project-files). Secret-looking variables of your own
-   environment (`GITHUB_TOKEN`, `HCLOUD_TOKEN`) are registered with them and reach the agent as
-   placeholders. See [Secrets in the environment](#secrets-in-the-environment).
+   data plane before the agent starts, so they are redacted from its first request. Programs in the
+   session read the real files, and scrim's forward proxy asks before one of those values leaves
+   for a host it is not bound to. See [Secrets in project files](#secrets-in-project-files) and
+   [Real values and egress](#real-values-and-egress). Secret-looking variables of your own
+   environment (`GITHUB_TOKEN`, `HCLOUD_TOKEN`) are registered with them and keep their values. See
+   [Secrets in the environment](#secrets-in-the-environment).
 5. **The agent starts as a child** with the environment and arguments below.
 6. **When the agent exits**, `scrim run` ends the session (`DELETE /v1/sessions/self`), removes the
    session directory and exits with the agent's status. If `scrim run` itself is killed, scrim
@@ -54,8 +54,8 @@ name could be read as a flag. `scrim run` flags go before it:
 | `--run-placeholder-env=false` | Do not export declared placeholders (setting `run.placeholder-env`). |
 | `--run-scan-project=false` | Do not scan the working directory for secret values (setting `run.scan-project`). |
 | `--run-scan-interval 30s` | How often project files are rescanned while the agent runs; `0` scans once (setting `run.scan-interval`, default 10s). |
-| `--run-project-overlay=false` | Do not show project files with placeholders; their values are only redacted (setting `run.project-overlay`). See [Secrets in project files](#secrets-in-project-files). |
-| `--run-environment-placeholders=false` | Pass secret-looking variables of your environment to the agent as they are (setting `run.environment-placeholders`). See [Secrets in the environment](#secrets-in-the-environment). |
+| `--run-project-overlay` | The stricter mode: show project files with placeholders, read-only (setting `run.project-overlay`, off by default). See [The overlay](#the-overlay). |
+| `--run-environment-placeholders` | The stricter mode for your environment: give secret-looking variables placeholders (setting `run.environment-placeholders`, off by default). See [Secrets in the environment](#secrets-in-the-environment). |
 | `--run-ssh-agent=false` | Do not serve scrim's ssh-agent to the session (setting `run.ssh-agent`). See [ssh-agent.md](ssh-agent.md). |
 | `--run-profiles auto` | Tool profiles to apply: names, `auto` or `none` (setting `run.profiles`). See [Tool profiles](#tool-profiles). |
 | `--run-fs-view auto\|namespace\|home\|off` | Session filesystem view (setting `run.fs-view`). See [Filesystem view](#filesystem-view). |
@@ -82,7 +82,7 @@ name could be read as a flag. `scrim run` flags go before it:
 | `SCRIM_SESSION_ID` | the session's public ID | For logs and scripts. |
 | declared placeholders | for example `SCRIM_GITHUB_TOKEN=SCRIM_GITHUB_TOKEN` | See [Declared placeholders](#declared-placeholders). |
 | provider key variables | a placeholder for each provider credential scrim holds | See [Provider keys by reference](#provider-keys-by-reference). The variables of the agent's own key for that provider are removed. |
-| secret-looking variables of your environment | for example `GITHUB_TOKEN=⟦scrim:...⟧`, a placeholder for its value | See [Secrets in the environment](#secrets-in-the-environment). Not with `run.environment-placeholders: false`. |
+| secret-looking variables of your environment | for example `GITHUB_TOKEN=⟦scrim:...⟧`, a placeholder for its value | Only with `run.environment-placeholders: true`. See [Secrets in the environment](#secrets-in-the-environment). |
 | `SSH_AUTH_SOCK` | `<session>/ssh-agent.sock` | ssh and git over SSH sign through scrim's ssh-agent, with keys from scrim's stores and with your own keys (the key files the filesystem view hides, the keys in your own agent), a policy decision per signature and an audit entry each ([ssh-agent.md](ssh-agent.md)). An inherited agent is replaced (`scrim run` still reaches it from outside the session) and `SSH_AGENT_PID` removed. Not set with `run.ssh-agent: false`, nor on Windows, where your own `SSH_AUTH_SOCK` is left as it is. |
 
 `ALL_PROXY` and `all_proxy` are removed, so nothing skips the forward proxy through them.
@@ -375,10 +375,53 @@ values are injected toward their bound hosts", "Covered paths replaced outside t
 `internal/projectscan`, `internal/run/project.go`, `internal/run/overlay.go`,
 `internal/daemon/projectbind.go`.
 
+### Real values and egress
+
+By default programs in the session read the real project files and environment: `psql` logs in
+with the password from `.env`, a test suite signs with the real JWT secret, and nothing needs
+configuring. The model still never sees the values: every provider request is redacted, whatever a
+value's length. What scrim adds is a check on where the values go.
+
+The tool proxy scans every request a program sends through it (`HTTPS_PROXY`) for the values the
+session registered: in the path, the query, every header, `Authorization: Basic` credentials and
+the decoded body, raw or in any encoding the redaction guard reads (JSON and URL escaping, base64,
+hex, the configured transforms). Values shorter than 8 bytes, and words of letters only shorter than
+12 bytes (`postgres`, `changeme`), are redacted but not watched: they appear in ordinary traffic.
+
+- Toward a host the value is bound to ([Injection toward bound hosts](#injection-toward-bound-hosts))
+  the request goes through as sent.
+- Toward any other host it is decided as the operation `egress` ([policy.md](policy.md)): an allow
+  or deny rule decides it, and with no rule scrim asks, whatever `policy.default` says.
+  `scrim run` prints the approval in its terminal with the commands that answer it, and every
+  configured notifier gets it too ([approvals.md](approvals.md#egress-approvals)):
+
+```text
+scrim run: approval 6f1c...: a request to paste.example carries the value of project://app/.env#DB_PASSWORD (rule default, 1m59s left)
+  allow once:   scrim approve 6f1c...
+  allow always: scrim approve --always 6f1c...
+  deny:  scrim deny 6f1c...
+```
+
+"Allow once" releases the held request. "Always" also allows that value toward that host from now
+on, for every session of the same agent identity, without editing configuration: it is a grant on
+the value's fingerprint (an HMAC with the placeholder key, never the value) that does not expire;
+`scrim grants list` shows it and `scrim grants revoke` ends it. A refused or unanswered request
+gets `403 egress_denied` and nothing is sent. A request body too large to hold for a decision (over
+32 MiB) that carries such a value is cut off instead.
+
+This checks what goes through scrim's forward proxy. A program that ignores `HTTPS_PROXY`, or
+speaks a protocol other than HTTP, is not checked under `run.network: open` (the default); see
+[limitations.md](limitations.md#real-values-in-the-session).
+
+Spec: `openspec/changes/run-real-values` ("Real values in the session", "Session values are
+watched on egress", "Egress decisions", "Allow once, always or deny", "Session terminal prompt").
+Code: `dataplane/crates/scrim-toolproxy/src/egress.rs`, `dataplane/crates/scrim-dataplane/src/egress.rs`,
+`internal/gate/gate.go`, `internal/run/prompt.go`.
+
 ### The overlay
 
-With `run.project-overlay` on (the default) and the [namespace view](#namespace-view-linux), the
-agent never sees the real file. Each file in which the scan found a value is replaced, for the
+The stricter mode. With `run.project-overlay: true` and the [namespace view](#namespace-view-linux),
+the agent never sees the real file. Each file in which the scan found a value is replaced, for the
 agent's process tree only, by a copy in the session directory: the same bytes, except that every
 value found is replaced by its placeholder. Comments, quotes, `export`, keys, other lines and line
 endings stay as they are, and in a URL only the password changes:
@@ -485,8 +528,8 @@ written or rewritten without a yes (`--yes` answers yes to all). Add a catalog e
 reference so its placeholder is injected where the file's value was sent.
 
 If the values cannot be registered, or a copy cannot be written, `scrim run` refuses to start the
-agent (exit 125); `run.scan-project=false` skips the scan and `run.project-overlay=false` keeps the
-scan but not the copies. A working directory that is the home directory or `/` is not scanned.
+agent (exit 125); `run.scan-project=false` skips the scan. A working directory that is the home
+directory or `/` is not scanned.
 `run.project-overlay` is read when `scrim run` starts; changing it applies to the next session.
 
 ### Placeholders in tool calls
@@ -584,9 +627,12 @@ project values. Before the agent starts it takes every inherited variable whose 
 secret, by the same rule as a key in a project file (`TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `DSN`,
 `AUTH`, ...; not `..._FILE`, `..._URL`, `..._PATH`), with a value the scan would register (not empty,
 a reference, a boolean, a path, a sample word or sops ciphertext) and at least 8 characters long. It
-registers each value with the session's project values, as `project://$env#<NAME>`, and gives the
-agent the placeholder scrim returns for it (the catalog's declared placeholder, else the
-format-preserving one, else the bracket form) in place of the value.
+registers each value with the session's project values, as `project://$env#<NAME>`: redacted from
+provider traffic and watched on egress like a project value
+([Real values and egress](#real-values-and-egress)). The variable keeps its value. With
+`run.environment-placeholders: true` (the stricter mode) the agent gets the placeholder scrim
+returns for it instead (the catalog's declared placeholder, else the format-preserving one, else the
+bracket form), injected toward its hosts as below.
 
 The hosts a value is injected toward follow the order in
 [Injection toward bound hosts](#injection-toward-bound-hosts): a catalog entry for
@@ -608,8 +654,10 @@ Left as they are:
 - values shorter than 8 characters, and every variable whose name does not look secret.
 
 The values are read again from `scrim run`'s environment for every registration (a project rescan
-replaces the whole set, so they are sent with it) and wiped once sent. Before the agent starts,
-`scrim run` lists each variable with its hosts, never a value:
+replaces the whole set, so they are sent with it) and wiped once sent. By default `scrim run`
+counts them in its protections lines (`protections: 2 secret-looking environment variables keep
+their real values: redacted from the model, watched on egress`). With placeholders on, it lists
+each variable with its hosts before the agent starts, never a value:
 
 ```text
 scrim run: environment variables shown with placeholders:
@@ -618,12 +666,11 @@ scrim run:   HCLOUD_TOKEN: unbound, redacted and injected nowhere
 scrim run: protections: 2 environment variables hold placeholders
 ```
 
-`--print-env` shows them as `GITHUB_TOKEN=<placeholder>` and registers nothing. If the values
-cannot be registered, `scrim run` refuses to start the agent (exit 125);
-`run.environment-placeholders=false` passes the variables through unchanged, as before. A program
-in the session that uses such a value itself (a database password over the database's protocol, a
-signing key) gets the placeholder and fails, as with project values; run it outside the session or
-turn the setting off for that run (`--run-environment-placeholders=false`).
+With placeholders on, `--print-env` shows them as `GITHUB_TOKEN=<placeholder>` and registers
+nothing, and a program in the session that uses such a value itself (a database password over the
+database's protocol, a signing key) gets the placeholder and fails, as with project values. If the
+values cannot be registered, `scrim run` refuses to start the agent (exit 125); unset the variables
+or set `run.scan-project=false` to skip them.
 
 Spec: `openspec/changes/project-overlay` ("Secrets in the environment"). Code:
 `internal/run/environment.go`.

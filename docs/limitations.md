@@ -405,6 +405,43 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   parsers and codecs have no fuzz target of their own; their recorded streams seed the redaction
   targets ([leak-assurance.md](leak-assurance.md#fuzzing)).
 
+## Real values in the session
+
+Programs in a `scrim run` session read the real values of the project's files and the environment
+by default ([run.md](run.md#real-values-and-egress)). The model never sees them, but the programs
+can send them anywhere they can reach, and scrim checks only part of that:
+
+- **Only traffic through scrim's forward proxy is checked.** A program that ignores `HTTPS_PROXY`
+  (most Go and Rust binaries built without proxy support, `nc`, a raw socket), a protocol other than
+  HTTP (a database protocol, SMTP, ssh), DNS queries and UDP go out directly under `run.network:
+  open`, the default. `run.network: proxy-only` closes them for the agent's own namespace
+  ([run.md](run.md#agent-network)), at the price of breaking those programs and rootless podman. A
+  session network that sends everything through scrim and keeps podman working is specified in
+  `openspec/changes/run-real-values` (D7 to D9) and is not implemented yet.
+- **The session can still start processes outside it** under `run.network: open`: `systemd-run
+  --user`, a D-Bus activated service, a container through the podman or docker socket. Such a
+  process reads the files as you do and is not watched. `run.network: proxy-only` masks those
+  sockets.
+- **A value split across requests, or encoded in a way the guard does not read** (encrypted,
+  compressed unless `redaction.guard.enable` names it, spelled out), leaves unnoticed, as for
+  provider traffic ([Redaction](#redaction)).
+- **Short values are not watched.** Values shorter than 8 bytes, and words of letters only shorter
+  than 12 bytes, are redacted from provider traffic but not checked on egress: they appear in
+  ordinary requests and would ask on each one.
+- **A request body larger than 32 MiB** that carries a watched value is cut off
+  mid-stream rather than held for an approval, so part of it may have been sent before the value
+  was found; the part with the value is not sent.
+- **"Always" grants follow the value, not the file.** They stop matching when the value changes or
+  the placeholder key rotates, and they keep matching the same value in another project.
+- **An approval is only as strong as the approver's channel.** Approve from a terminal outside the
+  session ([approvals.md](approvals.md#admin-api)); a notifier the session can reach (for example a
+  desktop notification daemon whose actions it can invoke over the session bus) is not a safe
+  channel.
+
+The stricter mode, `run.project-overlay: true` and `run.environment-placeholders: true`, keeps the
+values out of the session altogether on Linux with the namespace view, at the price of programs
+that use a value themselves.
+
 ## Limits of particular features
 
 These pages list their own limits in more detail:

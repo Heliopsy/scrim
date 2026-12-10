@@ -377,6 +377,16 @@ pub struct ValueEntry {
     /// is the safe side.
     #[prost(string, repeated, tag = "17")]
     pub restore_sessions: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// egress_watch marks a value a program of a `scrim run` session reads in
+    /// clear (a project or environment value while the session shows real
+    /// values; credential-injection spec, "Session values are watched on
+    /// egress"). The tool proxy scans every request it sends upstream for it:
+    /// toward `bound_hosts` it passes, toward any other host it is decided as
+    /// the operation `egress`. Safe to log. The control plane and the data
+    /// plane ship in one binary; a data plane that does not know the field
+    /// scans nothing.
+    #[prost(bool, tag = "18")]
+    pub egress_watch: bool,
 }
 /// AwsSigV4 binds an AWS secret access key to its access key id and to the
 /// regions and services a request's credential scope may name.
@@ -928,6 +938,13 @@ pub struct PolicyRequest {
     >,
     #[prost(string, tag = "16")]
     pub command: ::prost::alloc::string::String,
+    /// grant_ref is the reference a grant for this request is kept under when
+    /// it differs from `ref`. For `egress` it is `value://<fingerprint>`, an
+    /// HMAC of the value with the placeholder key (policy-approvals spec,
+    /// "Allow once, always or deny"), so an "always" answer covers the value
+    /// under any reference. Safe to log; never the value.
+    #[prost(string, tag = "17")]
+    pub grant_ref: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct AskRequest {

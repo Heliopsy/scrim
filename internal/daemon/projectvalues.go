@@ -10,8 +10,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/heliopsy/scrim/internal/approval"
 	"github.com/heliopsy/scrim/internal/localapi"
 	"github.com/heliopsy/scrim/internal/secret"
+	"github.com/heliopsy/scrim/internal/state"
 	"github.com/heliopsy/scrim/internal/stores"
 	"github.com/heliopsy/scrim/internal/stores/refresh"
 )
@@ -196,5 +198,30 @@ func (p *projectValues) close() {
 			v.v.Wipe()
 		}
 		delete(p.sessions, id)
+	}
+}
+
+// sessionApprovals lists the pending approvals of one session for its
+// scrim run's prompt.
+func sessionApprovals(s *approval.Service) func(ctx context.Context, sessionID string) ([]localapi.PendingApproval, error) {
+	return func(ctx context.Context, sessionID string) ([]localapi.PendingApproval, error) {
+		as, err := s.List(ctx, state.ApprovalFilter{Status: state.ApprovalPending})
+		if err != nil {
+			return nil, err
+		}
+		var out []localapi.PendingApproval
+		for _, a := range as {
+			q := a.Request
+			if q.Agent.Session != sessionID {
+				continue
+			}
+			p := localapi.PendingApproval{ID: a.ID, Action: string(q.Action), Host: q.Host, Path: q.Path, Tool: q.Tool,
+				Rule: a.Rule, Reason: a.Reason, Always: q.Action.IsEgress(), ExpiresAt: a.ExpiresAt}
+			if !q.Ref.IsZero() {
+				p.Ref = q.Ref.String()
+			}
+			out = append(out, p)
+		}
+		return out, nil
 	}
 }

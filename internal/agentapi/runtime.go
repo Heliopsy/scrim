@@ -220,6 +220,12 @@ func (r *Runtime) SetSessionValues(fn func(ctx context.Context, sessionID string
 	r.api.SessionEnded = ended
 }
 
+// SetSessionApprovals serves GET /v1/sessions/self/approvals with fn. Call
+// it before Serve.
+func (r *Runtime) SetSessionApprovals(fn func(ctx context.Context, sessionID string) ([]localapi.PendingApproval, error)) {
+	r.api.SessionApprovals = fn
+}
+
 // SetToolCalls serves POST /v1/tool-calls with fn, which redacts and decides
 // an agent's tool call for its PreToolUse hook. Call it before Serve.
 func (r *Runtime) SetToolCalls(fn localapi.ToolCallFunc) { r.api.ToolCalls = fn }

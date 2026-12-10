@@ -214,7 +214,8 @@ impl Decisions {
     /// otherwise.
     pub async fn decide(&self, req: &Request, who: &Identity, target: &str) -> Verdict {
         let d = self.table.evaluate(req);
-        self.settle(req, who, target, d.outcome, d.ask, d.by).await
+        self.settle(req, who, target, d.outcome, d.ask, d.by, "")
+            .await
     }
 
     /// Decides an `llm.forward` request: deny and ask rules apply, the default effect and
@@ -245,9 +246,32 @@ impl Decisions {
                 asked: false,
             };
         }
-        self.settle(req, who, target, d.outcome, d.ask, d.by).await
+        self.settle(req, who, target, d.outcome, d.ask, d.by, "")
+            .await
     }
 
+    /// Decides an `egress` of a watched value (policy-approvals spec, "Egress decisions"):
+    /// deny and allow rules apply, and where none matches the request is asked, whatever the
+    /// default effect. Break-glass refuses without asking. `grant_ref` is the reference an
+    /// "always" answer leaves its grant on.
+    pub async fn decide_egress(
+        &self,
+        req: &Request,
+        who: &Identity,
+        target: &str,
+        grant_ref: &str,
+    ) -> Verdict {
+        let d = self.table.evaluate(req);
+        let (outcome, ask) = if d.by == DecidedBy::Default {
+            (Outcome::ControlPlane, Some(AskReason::Rule))
+        } else {
+            (d.outcome, d.ask)
+        };
+        self.settle(req, who, target, outcome, ask, d.by, grant_ref)
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
     async fn settle(
         &self,
         req: &Request,
@@ -256,6 +280,7 @@ impl Decisions {
         outcome: Outcome,
         ask: Option<AskReason>,
         by: DecidedBy,
+        grant_ref: &str,
     ) -> Verdict {
         let rule = self.table.rule_name(by).to_owned();
         let rule_reason = self.table.reason(by).to_owned();
@@ -289,11 +314,13 @@ impl Decisions {
                 } else {
                     rule_reason
                 };
+                let mut proto = req.to_proto();
+                grant_ref.clone_into(&mut proto.grant_ref);
                 let a = self
                     .hooks
                     .asks
                     .ask_proven(
-                        req.to_proto(),
+                        proto,
                         who.ask_caller(),
                         who.verifier.as_ref(),
                         &rule,

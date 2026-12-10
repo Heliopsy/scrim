@@ -22,13 +22,13 @@ import (
 
 // ProjectOverlay turns the project file overlay on or off.
 var ProjectOverlay = config.Register(config.Spec[bool]{
-	Key:     "run.project-overlay",
-	Default: true,
-	Description: "Show the agent each project file holding secret values (the files run.scan-project reads) as a " +
-		"read-only copy in which every value is replaced by its placeholder, so the agent never reads the real value; " +
-		"programs it starts send the placeholder, and scrim's forward proxy injects the value toward the hosts it is " +
-		"bound to. Needs the namespace filesystem view (Linux); elsewhere the values are only redacted. Off, project " +
-		"values are only redacted, as before. Read when scrim run starts. See docs/run.md.",
+	Key: "run.project-overlay",
+	Description: "The stricter mode: show the agent each project file holding secret values (the files " +
+		"run.scan-project reads) as a read-only copy in which every value is replaced by its placeholder, so programs " +
+		"in the session never read the real value; they send the placeholder, and scrim's forward proxy injects the " +
+		"value toward the hosts it is bound to. Needs the namespace filesystem view (Linux). Off (the default), programs " +
+		"read the real files: the values are redacted from provider traffic and watched on egress, and a request " +
+		"carrying one toward a host its binding does not name is asked about. Read when scrim run starts. See docs/run.md.",
 	Flag: true,
 })
 

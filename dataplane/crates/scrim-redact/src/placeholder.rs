@@ -214,6 +214,24 @@ impl PlaceholderKey {
         t.copy_from_slice(&full[..TAG_BYTES]);
         t
     }
+
+    /// A 128-bit fingerprint of `value` under this key, in lower-case hex:
+    /// `HMAC-SHA256(key, "scrim egress v1\0" || value)`, truncated. It names a value in a grant
+    /// without revealing it; a value cannot be recovered from it without the key.
+    pub fn egress_fingerprint(&self, value: &[u8]) -> String {
+        use std::fmt::Write as _;
+        let mut m = <Hmac<Sha256> as KeyInit>::new_from_slice(&self.key)
+            .unwrap_or_else(|_| unreachable!("HMAC accepts keys of any length"));
+        m.update(b"scrim egress v1\0");
+        m.update(value);
+        let full = m.finalize().into_bytes();
+        full[..16]
+            .iter()
+            .fold(String::with_capacity(32), |mut s, b| {
+                let _ = write!(s, "{b:02x}");
+                s
+            })
+    }
 }
 
 impl fmt::Debug for PlaceholderKey {

@@ -103,8 +103,8 @@ type Options struct {
 	// ScanProject and the namespace view).
 	ProjectOverlay bool
 	// EnvironmentPlaceholders gives secret-looking inherited variables a
-	// placeholder and registers their values with the project's
-	// (run.environment-placeholders).
+	// placeholder (run.environment-placeholders). Their values are
+	// registered with the project's either way.
 	EnvironmentPlaceholders bool
 	// ProjectFiles are more project files to scan (run.project-files).
 	ProjectFiles []projectscan.Pattern
@@ -357,9 +357,7 @@ func (p *Prepared) build(ctx context.Context, ep Endpoints) error {
 	}
 	p.Plan = plan
 	plan.Warnings = append(plan.Warnings, notes...)
-	if o.EnvironmentPlaceholders {
-		p.envVars = secretEnv(plan, o.environ())
-	}
+	p.envVars = secretEnv(plan, o.environ())
 	if o.ScanProject {
 		if err := p.scanProject(ctx); err != nil {
 			return err
@@ -760,6 +758,9 @@ func (p *Prepared) Start(ctx context.Context) error {
 		wg.Go(func() { p.watchProject(wctx, view) })
 	}
 	defer func() { stop(); wg.Wait() }()
+	if p.client != nil && !o.dry() {
+		wg.Go(func() { p.promptApprovals(wctx, time.Second) })
+	}
 	if keeper == nil {
 		watch(nil)
 	} else {
@@ -788,7 +789,7 @@ func (p *Prepared) protections() []string {
 	case !p.opts.ScanProject:
 		out = append(out, "protections: project files NOT scanned (run.scan-project is off)")
 	case !p.opts.ProjectOverlay:
-		out = append(out, "protections: project files NOT hidden (run.project-overlay is off): their values are only redacted")
+		out = append(out, "protections: project files readable with their real values: redacted from the model, watched on egress")
 	case v != nil && v.OverlaySkipped != "":
 		out = append(out, "protections: project files NOT hidden: "+v.OverlaySkipped)
 	case v != nil && v.Overlaid > 0:
@@ -799,8 +800,10 @@ func (p *Prepared) protections() []string {
 		out = append(out, "protections: no project file holds a secret value")
 	}
 	switch n := len(p.Plan.Environment); {
+	case !p.opts.EnvironmentPlaceholders && len(p.envVars) > 0:
+		out = append(out, fmt.Sprintf("protections: %d secret-looking environment variables keep their real values: redacted from the model, watched on egress", len(p.envVars)))
 	case !p.opts.EnvironmentPlaceholders:
-		out = append(out, "protections: environment NOT checked (run.environment-placeholders is off): secret values exported in your shell reach the agent")
+		out = append(out, "protections: no inherited variable holds a secret-looking value")
 	case n > 0 && p.opts.dry():
 		out = append(out, fmt.Sprintf("protections: %d environment variables would hold placeholders", n))
 	case n > 0:

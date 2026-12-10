@@ -1,4 +1,33 @@
-# Upgrading from 1.x to 2.0
+# Upgrading
+
+## Real values in `scrim run` sessions (after 2.2)
+
+Programs in a `scrim run` session read the real project files and environment again, as in 1.x,
+and scrim watches where the values go instead of hiding them. `run.project-overlay` and
+`run.environment-placeholders` now default to off.
+
+| Change | 2.2 | Now | Who notices | Back to 2.2 |
+| --- | --- | --- | --- | --- |
+| Project files under `scrim run` | read-only copies with placeholders (Linux, namespace view) | the real files, writable; values redacted from the model and watched on egress | nobody needs to act: `psql`, signing keys and other programs that use a value themselves start working | `run.project-overlay: true` |
+| Secret-looking inherited variables | placeholders | their real values, registered for redaction and watched on egress | the same | `run.environment-placeholders: true` |
+| A session value in a request to a host it is not bound to | the placeholder was sent as text (the request failed upstream) | the request is held and asked about; denied or unanswered: `403 egress_denied` | a script that posts a value to a host scrim does not know: approve it once, `--always`, or add an `egress` allow rule | none needed |
+
+What stays as it was: store and catalog credentials (the session holds only their placeholders, and
+they are injected toward their bound hosts), every catalog binding (`project://...` entries
+included), redaction of provider traffic, and restore of the session's own project values.
+
+Approvals for egress print in the terminal `scrim run` was started from, so no notifier needs
+configuring; answer them from another terminal with `scrim approve <id>`, `scrim approve --always
+<id>` or `scrim deny <id>` ([approvals.md](approvals.md#egress-approvals)). An "always" answer is a
+grant without expiry on the value's fingerprint and the host, listed by `scrim grants list`.
+
+Only requests that go through scrim's forward proxy are checked. Until the session network that
+sends all of a session's traffic through scrim lands, a program that ignores `HTTPS_PROXY` reaches
+hosts directly under `run.network: open`. If that matters more to you than programs that use a
+value themselves, keep the 2.2 behaviour with the two settings above, or use `run.network:
+proxy-only` ([limitations.md](limitations.md#real-values-in-the-session)).
+
+## Upgrading from 1.x to 2.0
 
 2.0 makes `scrim run` hide more from the agent and refuse more by default. Most setups upgrade by
 replacing the binary; this page lists what behaves differently, who notices, and the setting that
@@ -10,7 +39,7 @@ your configuration.
 State carries over. 2.0 migrates the SQLite and PostgreSQL schemas forward (a per-session chain
 column), and 1.x refuses the newer schema, so a rollback to 1.x needs the state database moved aside.
 
-## What changed
+### What changed
 
 | Change | 1.x | 2.0 | Who notices | Back to 1.x |
 | --- | --- | --- | --- | --- |
@@ -26,7 +55,7 @@ column), and 1.x refuses the newer schema, so a rollback to 1.x needs the state 
 | `run.network: proxy-only` | container engine, D-Bus and agent sockets reachable | masked | `podman`, `systemctl --user` or `ssh-add` inside a proxy-only session | `run.network: open` |
 | Agent hooks (`scrim install --hooks`) | PostToolUse and UserPromptSubmit | also PreToolUse (Claude Code, Codex) and BeforeTool (Gemini CLI) | `scrim status` shows the hooks as changed until you reinstall them | none needed: no tool rule, no change |
 
-### Project files
+#### Project files
 
 The largest change. Before the agent starts, `scrim run` scans the working directory for files
 secrets are usually written into (`.env`, `*.tfvars`, `application*.yml`, compose files, ...). In
@@ -51,7 +80,7 @@ sent over a database protocol. Options, from narrowest to widest:
 On macOS, Windows and Linux hosts without unprivileged user namespaces there is no overlay: a
 project file a hide pattern matches is unreadable on macOS and readable elsewhere, as before.
 
-### Environment variables
+#### Environment variables
 
 `scrim run` treats inherited variables whose name says they hold a secret like values in project
 files: the agent gets a placeholder, and scrim puts the value back only on HTTPS requests to the
@@ -61,7 +90,7 @@ the agent starts. Provider key variables the agent sends its own key in are left
 variable a `proxy.credentials.*` `env:` reference names gets that credential's placeholder
 ([run.md](run.md#secrets-in-the-environment)).
 
-### The macOS session view
+#### The macOS session view
 
 `run.fs-view: auto` used the home mirror on macOS in 1.x, which hides files only from programs that
 find them through `$HOME`. 2.0 applies a Seatbelt profile (`sandbox-exec`) instead, so a hidden
@@ -70,7 +99,7 @@ sandbox (Codex's `--sandbox`) fails inside the session, and Seatbelt cannot show
 at a path, so a credential file a tool profile replaces is hidden and the tool reads the replacement
 through the variable the profile sets. See [run.md](run.md#seatbelt-view-macos).
 
-### Approvals and the admin API
+#### Approvals and the admin API
 
 With a user-level install the agent runs as scrim's own user, and in 1.x the admin socket accepted
 any process of that user, so an agent could approve its own requests. 2.0 refuses every process of
@@ -81,12 +110,12 @@ engine); for approvals that hold against the agent, use `run.fs-view: namespace`
 `run.network: proxy-only`, or run scrim as its own user: `sudo scrim install --system
 --agent-user $USER` ([approvals.md](approvals.md#admin-api), [limitations.md](limitations.md)).
 
-### Identity defaults
+#### Identity defaults
 
 Covered in [identity.md](identity.md#upgrading-from-1x), with the environment variables and Helm
 values.
 
-## New in 2.0, nothing to change
+### New in 2.0, nothing to change
 
 These are new and off, or change nothing until you configure them:
 

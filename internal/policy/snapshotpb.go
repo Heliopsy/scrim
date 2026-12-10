@@ -139,6 +139,13 @@ func RequestFromProto(p *pb.PolicyRequest) (Request, error) {
 	default:
 		return Request{}, fmt.Errorf("policy: unknown agent kind %q", r.Agent.Kind)
 	}
+	if p.GetGrantRef() != "" {
+		ref, err := stores.ParseRef(p.GetGrantRef())
+		if err != nil {
+			return Request{}, err
+		}
+		r.GrantRef = ref
+	}
 	if r.Agent.Kind == IdentityUnknown {
 		r.Agent.ID = ""
 	}

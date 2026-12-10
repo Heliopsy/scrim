@@ -226,6 +226,41 @@ the platform does not report it) is refused as well, and each refusal is audited
 with the caller's user, process and session. See [run.md](run.md#scrims-own-files) and
 [limitations.md](limitations.md).
 
+## Egress approvals
+
+Programs in a `scrim run` session read the real values of the project's files and the environment
+([run.md](run.md#real-values-and-egress)). When the forward proxy finds one of those values in a
+request toward a host the value is not bound to, it decides the operation `egress`, with the
+value's `secret.*` attributes and the request's `dest.*`. A deny rule refuses, an allow rule lets it
+through, and with no rule scrim asks, whatever `policy.default` says:
+
+```yaml
+rules:
+  - name: db-password-to-our-api
+    decision: allow
+    when: op == "egress" && secret.ref.endsWith("#DB_PASSWORD") && dest.host == "api.internal.example"
+  - name: never-to-paste-sites
+    decision: deny
+    when: op == "egress" && dest.host in ["pastebin.com", "gist.github.com"]
+```
+
+The approval goes to every configured notifier, and `scrim run` prints it in the terminal it was
+started from, so the default setup needs no notifier. Answer it from a terminal outside the session:
+
+```sh
+scrim approve <id>            # allow once: releases the held request only
+scrim approve --always <id>   # also allow this value toward this host from now on
+scrim deny <id>               # 403 egress_denied, nothing is sent
+```
+
+`--always` (the admin API's `"always": true`) leaves a grant for the agent identity on
+`value://<fingerprint>` and the host. The fingerprint is an HMAC of the value with the placeholder
+key, so the grant names no value, covers the same value under any file or variable, and stops
+matching when the value changes or the placeholder key rotates. It has no expiry and no use limit:
+`grants.max-ttl` does not apply, since it is a binding you chose, not a lease. `scrim grants list`
+shows it as expiring 9999-12-31; `scrim grants revoke <id>` ends it. `--always` is refused for any
+other kind of approval. Break-glass deny-all refuses every egress without asking.
+
 ## Tool-call approvals
 
 Approvals are not only for secrets. With scrim's tool-call hook installed, every tool call Claude
@@ -356,6 +391,9 @@ A grant belongs to one agent identity and one secret reference, and covers:
 | `host` | same destination host, any tool |
 | `secret` | anything on that reference that policy would send to ask |
 | `once` | nothing: the approval releases the one operation, and the next one asks again |
+
+An `egress` approval creates no grant unless it is approved with `--always`
+([Egress approvals](#egress-approvals)).
 
 A request without a destination host (an SSHSIG signature, for one) leaves a `request` or `host`
 grant that covers any host.

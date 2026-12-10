@@ -307,6 +307,7 @@ impl Request {
             secret_class: s(Field::SecretClass, &self.secret.class),
             secret_labels: m(Field::SecretLabels, &self.secret.labels),
             command: s(Field::ToolCommand, &self.tool.command),
+            grant_ref: String::new(),
         }
     }
 

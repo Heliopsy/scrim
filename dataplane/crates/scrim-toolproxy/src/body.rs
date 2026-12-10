@@ -46,36 +46,58 @@ pub(crate) enum Stage {
 }
 
 pub(crate) struct ScanStage {
-    injector: Arc<Injector>,
+    /// Placeholders: a body too large to rewrite cannot carry one. `None` for a coded body.
+    injector: Option<Arc<Injector>>,
     /// Toward a bound host, placeholder-shaped tokens no credential resolves abort too.
     unresolved: bool,
+    /// Session values: one its destination is not allowed aborts the body, since a streamed
+    /// body cannot wait for a decision. Scanned as sent, coded or not.
+    egress: Option<(Arc<dyn crate::Egress>, crate::Destination)>,
     pending: Vec<u8>,
 }
 
 impl ScanStage {
-    pub(crate) fn new(injector: Arc<Injector>, unresolved: bool) -> Self {
+    pub(crate) fn new(
+        injector: Option<Arc<Injector>>,
+        unresolved: bool,
+        egress: Option<(Arc<dyn crate::Egress>, crate::Destination)>,
+    ) -> Self {
         Self {
             injector,
             unresolved,
+            egress,
             pending: Vec::new(),
         }
     }
 
     fn push(&mut self, data: &[u8], out: &mut Vec<u8>, last: bool) -> io::Result<()> {
         self.pending.extend_from_slice(data);
-        if !self.injector.scan(&self.pending).is_empty() {
-            return Err(io::Error::other(
-                "a placeholder appeared in a request body too large to rewrite",
-            ));
+        let mut hold = 0;
+        if let Some(inj) = &self.injector {
+            if !inj.scan(&self.pending).is_empty() {
+                return Err(io::Error::other(
+                    "a placeholder appeared in a request body too large to rewrite",
+                ));
+            }
+            if self.unresolved && crate::unresolved::find(&self.pending, &[]).is_some() {
+                return Err(io::Error::other(
+                    "an unresolved scrim placeholder appeared in a request body to a bound host",
+                ));
+            }
+            hold = inj.max_len();
+            if self.unresolved {
+                hold = hold.max(crate::unresolved::MAX_TOKEN_LEN);
+            }
         }
-        if self.unresolved && crate::unresolved::find(&self.pending, &[]).is_some() {
-            return Err(io::Error::other(
-                "an unresolved scrim placeholder appeared in a request body to a bound host",
-            ));
-        }
-        let mut hold = self.injector.max_len();
-        if self.unresolved {
-            hold = hold.max(crate::unresolved::MAX_TOKEN_LEN);
+        if let Some((egress, dest)) = &self.egress {
+            let found = egress.scan(&self.pending).map_err(io::Error::other)?;
+            if let Some(v) = crate::egress::unallowed(found, dest).first() {
+                return Err(io::Error::other(format!(
+                    "the value of `{}` appeared in a request body too large to hold for a decision; it may not go to {dest}",
+                    v.reference
+                )));
+            }
+            hold = hold.max(egress.hold());
         }
         let keep = if last { 0 } else { hold.saturating_sub(1) };
         let emit = self.pending.len().saturating_sub(keep);
