@@ -245,3 +245,13 @@ func TestNetworkRedirect(t *testing.T) {
 		}
 	}
 }
+
+// TestProbeScrimNetwork: where the network namespace works, its routes and
+// nftables redirect install too (CI runs on kernels with nf_tables).
+func TestProbeScrimNetwork(t *testing.T) {
+	requireNetns(t)
+	exe, _ := os.Executable()
+	if a := ProbeScrimNetwork(context.Background(), exe); !a.Namespace {
+		t.Fatalf("scrim network probe: %s", a.Reason)
+	}
+}

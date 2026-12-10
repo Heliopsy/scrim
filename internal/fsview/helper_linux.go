@@ -59,8 +59,12 @@ const (
 	fdKeeperIn = 3
 )
 
-// probeNetArg asks the probe to check the network namespace as well.
-const probeNetArg = "net"
+// probeNetArg asks the probe to check the network namespace as well;
+// probeRedirectArg also the routes and nftables table of the scrim network.
+const (
+	probeNetArg      = "net"
+	probeRedirectArg = "redirect"
+)
 
 // maxListeners bounds the listening sockets one helper hands back.
 const maxListeners = 32
@@ -150,6 +154,16 @@ func probe() int {
 			return 1
 		}
 		_ = unix.Close(fd)
+		if len(os.Args) > 2 && os.Args[2] == probeRedirectArg {
+			if err := defaultRoutes(); err != nil {
+				_, _ = fmt.Fprintf(os.Stderr, "adding the session's routes failed: %v\n", err)
+				return 1
+			}
+			if err := installRedirect(&Redirect{Egress: 1, DNS: 53}); err != nil {
+				_, _ = fmt.Fprintf(os.Stderr, "installing the session's nftables redirect failed: %v\n", err)
+				return 1
+			}
+		}
 	}
 	_, _ = fmt.Fprintln(os.Stdout, probeOK)
 	return 0
@@ -697,7 +711,14 @@ func ProbeNetwork(ctx context.Context, exe string) Availability {
 	return probeWith(ctx, exe, true)
 }
 
-func probeWith(ctx context.Context, exe string, withNet bool) Availability {
+// ProbeScrimNetwork is ProbeNetwork for the scrim network: the namespace
+// also gets its routes over loopback and the nftables redirect, which a
+// kernel without nf_tables refuses.
+func ProbeScrimNetwork(ctx context.Context, exe string) Availability {
+	return probeWith(ctx, exe, true, probeRedirectArg)
+}
+
+func probeWith(ctx context.Context, exe string, withNet bool, extra ...string) Availability {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	var out, errb bytes.Buffer
@@ -705,6 +726,7 @@ func probeWith(ctx context.Context, exe string, withNet bool) Availability {
 	cmd.Args = []string{ProbeName}
 	if withNet {
 		cmd.Args = append(cmd.Args, probeNetArg)
+		cmd.Args = append(cmd.Args, extra...)
 	}
 	cmd.Env = []string{}
 	cmd.Stdout, cmd.Stderr = &out, &errb
@@ -771,6 +793,10 @@ func sysProcAttrFor(withNet, subordinate bool) *syscall.SysProcAttr {
 		GidMappings:                []syscall.SysProcIDMap{{ContainerID: gid, HostID: gid, Size: 1}},
 		GidMappingsEnableSetgroups: false,
 		AmbientCaps:                []uintptr{unix.CAP_SYS_ADMIN},
+		// The helper execs the agent, which keeps this: a session whose
+		// scrim run is gone has lost its bridges and its way out, so it
+		// ends instead of hanging on connections nothing serves.
+		Pdeathsig: syscall.SIGKILL,
 	}
 	if withNet {
 		a.Cloneflags |= syscall.CLONE_NEWNET

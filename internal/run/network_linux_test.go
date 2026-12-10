@@ -405,7 +405,7 @@ func TestRunNetworkAuto(t *testing.T) {
 	ep := h.ep
 	ep.ForwardProxy = "http://127.0.0.1:9791"
 	plan, err := PrintEnv(context.Background(), Options{Command: []string{"claude"}, Environ: baseEnv(t),
-		Daemon: Fixed{Instance: &Static{EP: ep}}, Network: NetworkOptions{Probe: yes}})
+		Daemon: Fixed{Instance: &Static{EP: ep}}, Network: NetworkOptions{Probe: yes, ProbeScrim: yes}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -424,6 +424,29 @@ func TestRunNetworkAuto(t *testing.T) {
 	}
 	if n := plan.Network; n.Mode != NetworkOpen || !strings.Contains(n.Fallback, "not allowed") {
 		t.Errorf("fallback plan = %+v", n)
+	}
+	// A namespace without nf_tables: auto falls back to open and says why.
+	noNft := func(context.Context, string) fsview.Availability {
+		return fsview.Availability{Reason: "installing the session's nftables redirect failed: socket: protocol not supported"}
+	}
+	plan, err = PrintEnv(context.Background(), Options{Command: []string{"claude"}, Environ: baseEnv(t),
+		Daemon: Fixed{Instance: &Static{EP: ep}}, Network: NetworkOptions{Probe: yes, ProbeScrim: noNft}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := plan.Network; n.Mode != NetworkOpen || !strings.Contains(n.Fallback, "cannot redirect") || !strings.Contains(n.Fallback, "protocol not supported") {
+		t.Errorf("no nf_tables: fallback plan = %+v", n)
+	}
+	_, err = PrintEnv(context.Background(), Options{Command: []string{"claude"}, Environ: baseEnv(t),
+		Daemon: Fixed{Instance: &Static{EP: ep}}, Network: NetworkOptions{Mode: NetworkScrim, Probe: yes, ProbeScrim: noNft}})
+	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "protocol not supported") {
+		t.Errorf("scrim without nf_tables: want a refusal, got %v", err)
+	}
+	// proxy-only needs no redirect.
+	plan, err = PrintEnv(context.Background(), Options{Command: []string{"claude"}, Environ: baseEnv(t),
+		Daemon: Fixed{Instance: &Static{EP: ep}}, Network: NetworkOptions{Mode: NetworkProxyOnly, Probe: yes, ProbeScrim: noNft}})
+	if err != nil || !plan.Network.ProxyOnly() {
+		t.Errorf("proxy-only without nf_tables: %v %+v", err, plan)
 	}
 	// scrim asked for explicitly refuses instead.
 	_, err = PrintEnv(context.Background(), Options{Command: []string{"claude"}, Environ: baseEnv(t),

@@ -154,11 +154,15 @@ var runViewProbe = func(ctx context.Context) fsview.Availability {
 	return fsview.Probe(ctx, exe)
 }
 
-// runNetworkProbe checks the agent network namespace; tests replace it.
-var runNetworkProbe = func(ctx context.Context) fsview.Availability {
+// runNetworkProbe checks the agent network namespace, with the scrim
+// network's redirect when scrim is set; tests replace it.
+var runNetworkProbe = func(ctx context.Context, scrim bool) fsview.Availability {
 	exe, err := os.Executable()
 	if err != nil {
 		return fsview.Availability{Reason: err.Error()}
+	}
+	if scrim {
+		return fsview.ProbeScrimNetwork(ctx, exe)
 	}
 	return fsview.ProbeNetwork(ctx, exe)
 }
@@ -167,7 +171,7 @@ var runNetworkProbe = func(ctx context.Context) fsview.Availability {
 // proxy-only.
 func runNetworkStatus(ctx context.Context, cfg *config.Config) *status.RunNetwork {
 	req := agentrun.Network.Get(cfg)
-	a := runNetworkProbe(ctx)
+	a := runNetworkProbe(ctx, req != agentrun.NetworkProxyOnly && req != agentrun.NetworkOpen)
 	eff := req
 	if req == agentrun.NetworkAuto {
 		eff = agentrun.NetworkOpen

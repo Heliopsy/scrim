@@ -126,7 +126,7 @@ func TestDoctorWarnsReadableOwnFiles(t *testing.T) {
 // is a note that passes.
 func TestStatusRunNetwork(t *testing.T) {
 	old := runNetworkProbe
-	runNetworkProbe = func(context.Context) fsview.Availability {
+	runNetworkProbe = func(context.Context, bool) fsview.Availability {
 		return fsview.Availability{Reason: "creating a user namespace is not allowed: operation not permitted"}
 	}
 	t.Cleanup(func() { runNetworkProbe = old })
@@ -153,7 +153,7 @@ func TestStatusRunNetwork(t *testing.T) {
 		t.Errorf("doctor does not fail:\n%s", out.String())
 	}
 
-	runNetworkProbe = func(context.Context) fsview.Availability { return fsview.Availability{Namespace: true} }
+	runNetworkProbe = func(context.Context, bool) fsview.Availability { return fsview.Availability{Namespace: true} }
 	e, out, _ = newEnv(isolatedEnv(t, "SCRIM_RUN_NETWORK=proxy-only")...)
 	_ = Run(context.Background(), e, []string{"status", "-o", "json"})
 	var r struct {
@@ -180,7 +180,8 @@ func TestDoctorWarnsApprovalReach(t *testing.T) {
 	oldView, oldNet := runViewProbe, runNetworkProbe
 	t.Cleanup(func() { runViewProbe, runNetworkProbe = oldView, oldNet })
 	yes := func(context.Context) fsview.Availability { return fsview.Availability{Namespace: true} }
-	runViewProbe, runNetworkProbe = yes, yes
+	runViewProbe = yes
+	runNetworkProbe = func(context.Context, bool) fsview.Availability { return fsview.Availability{Namespace: true} }
 	const ask = "SCRIM_POLICY_BUILTIN_INJECT=ask"
 
 	for _, tc := range []struct {

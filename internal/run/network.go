@@ -31,6 +31,10 @@ type NetworkOptions struct {
 	// Probe checks the network namespace works; nil is
 	// fsview.ProbeNetwork.
 	Probe func(ctx context.Context, helper string) fsview.Availability
+	// ProbeScrim checks, for the scrim network, that the namespace also
+	// takes its routes and nftables redirect; nil is
+	// fsview.ProbeScrimNetwork.
+	ProbeScrim func(ctx context.Context, helper string) fsview.Availability
 }
 
 // NetworkPlan is the agent's network for one session.
@@ -212,6 +216,19 @@ func (p *Prepared) resolveNetwork(ctx context.Context, ep Endpoints) error {
 			return refused("run.network is %s, but this host cannot give the agent a network namespace of its own: %s; to fix it once: %s", n.Mode, a.Reason, a.Fix)
 		}
 		return refused("run.network is %s, but this host cannot give the agent a network namespace of its own: %s", n.Mode, a.Reason)
+	}
+	if !n.Scrim() {
+		return nil
+	}
+	probeScrim := o.Network.ProbeScrim
+	if probeScrim == nil {
+		probeScrim = fsview.ProbeScrimNetwork
+	}
+	if a := probeScrim(ctx, o.FSView.helper()); !a.Namespace {
+		if auto {
+			return open("this host cannot redirect the session's connections to scrim: %s", a.Reason)
+		}
+		return refused("run.network is scrim, but this host cannot redirect the session's connections to scrim: %s (set run.network: open or proxy-only)", a.Reason)
 	}
 	return nil
 }

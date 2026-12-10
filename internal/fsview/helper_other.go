@@ -40,6 +40,9 @@ func ProbeNetwork(context.Context, string) Availability {
 	return Availability{Reason: runtime.GOOS + " has no unprivileged network namespaces"}
 }
 
+// ProbeScrimNetwork reports that there is no network namespace here.
+func ProbeScrimNetwork(ctx context.Context, exe string) Availability { return ProbeNetwork(ctx, exe) }
+
 // Launch is not used on this platform.
 type Launch struct{}
 
