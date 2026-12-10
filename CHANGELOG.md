@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.3.0](https://github.com/Heliopsy/scrim/compare/v2.2.0...v2.3.0) (2026-12-10)
+
+
+### Features
+
+* **catalog:** bind a credential to every host with "*" ([#275](https://github.com/Heliopsy/scrim/issues/275)) ([248a6f8](https://github.com/Heliopsy/scrim/commit/248a6f8a05b068734b82dcd06a33fb62b853cf6c))
+* **injection:** inject anywhere in requests to bound hosts by default ([#278](https://github.com/Heliopsy/scrim/issues/278)) ([1c25277](https://github.com/Heliopsy/scrim/commit/1c2527759cc51b9a11091affc37a9b33d29a8e89))
+* **update:** scrim update installs a signed release ([#276](https://github.com/Heliopsy/scrim/issues/276)) ([e177e7c](https://github.com/Heliopsy/scrim/commit/e177e7c876b1983bc0cfcfd380e84b97c88afa50))
+
+
+### Bug Fixes
+
+* **redact:** keep JSON \uXXXX escapes whole ([#282](https://github.com/Heliopsy/scrim/issues/282)) ([b9c5910](https://github.com/Heliopsy/scrim/commit/b9c591048f37f5922390cc5fa624f5c3dda8c319))
+
 ## [2.2.0](https://github.com/Heliopsy/scrim/compare/v2.1.0...v2.2.0) (2026-12-09)
 
 
