@@ -175,8 +175,8 @@ user-space TCP stack in `scrim run` (a large dependency for what nftables does i
 ### D8. Traffic scrim cannot read
 
 A raw connection (D7) goes to its address directly when the address is loopback, private (RFC 1918,
-`100.64.0.0/10`, link-local, `fc00::/7`, `fe80::/10`) or the name hint resolves there. Toward a
-public address the operation `egress.raw` decides, with `dest.host` the name hint or the address
+`100.64.0.0/10`, link-local, `fc00::/7`, `fe80::/10`); the name hint never widens that, since
+the address is what scrim connects to. Toward a public address the operation `egress.raw` decides, with `dest.host` the name hint or the address
 and `secret.ref` `connection://<host>:<port>` (rules see the port there, so the rule language gains
 no field): rules allow or deny; with no rule scrim asks, and an "always" answer leaves a grant on
 that reference that does not expire.
@@ -214,8 +214,13 @@ setuid `newuidmap` gains nothing in it. In the `scrim` network:
 - `CONTAINERS_CONF_OVERRIDE` and `CONTAINERS_STORAGE_CONF` point at session files: `cgroupfs` (no
   systemd user manager), file events, `k8s-file` logs, a runroot and static directory in the
   session, a graph root under `$XDG_CACHE_HOME/scrim/sessions/<id>/containers` removed with the
-  session (by the keeper, which owns the mapped IDs), and the user's own graph root as an
-  additional, read-only image store, so images already pulled outside are used without copying.
+  session (with `podman unshare`, which owns the mapped IDs), and `http_proxy = false` so
+  containers do not inherit the session's loopback proxy address. The user's own graph root is not
+  shared as an additional image store: podman takes a write lock on additional stores, which a
+  store in use outside refuses, so images are pulled again in each session (through scrim);
+- the rootless pause process directory (`$XDG_RUNTIME_DIR/libpod`), which no configuration moves,
+  is bind-mounted from the session directory in the session's mount namespace, so the session's
+  podman never joins the pause process of the podman outside.
 
 Containers' traffic leaves through pasta or slirp4netns, which run in the session's network
 namespace, so it is redirected to scrim like any other connection. To let TLS clients in containers

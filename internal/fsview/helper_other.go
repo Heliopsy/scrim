@@ -7,6 +7,7 @@ package fsview
 import (
 	"context"
 	"errors"
+	"net"
 	"os/exec"
 	"runtime"
 )
@@ -39,6 +40,9 @@ func ProbeNetwork(context.Context, string) Availability {
 	return Availability{Reason: runtime.GOOS + " has no unprivileged network namespaces"}
 }
 
+// ProbeScrimNetwork reports that there is no network namespace here.
+func ProbeScrimNetwork(ctx context.Context, exe string) Availability { return ProbeNetwork(ctx, exe) }
+
 // Launch is not used on this platform.
 type Launch struct{}
 
@@ -64,3 +68,17 @@ func (*Launch) Ensure([]Entry) error { return errors.New("the namespace filesyst
 
 // Close does nothing.
 func (*Launch) Close() {}
+
+// Dial is never reached.
+func (*Launch) Dial(string) (net.Conn, error) {
+	return nil, errors.New("the session network needs Linux")
+}
+
+// EnvIDMapSocket exists for the session network on Linux only.
+const EnvIDMapSocket = "SCRIM_IDMAP_SOCKET"
+
+// SubordinateRanges reports none: there are no user namespaces here.
+func SubordinateRanges(string, int, int) (uids, gids []IDRange) { return nil, nil }
+
+// Mapped reports false: there are no user namespaces here.
+func Mapped(string, []IDRange) bool { return false }

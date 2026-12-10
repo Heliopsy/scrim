@@ -4,6 +4,9 @@
 //! The scanner is a redaction-core guard built from the watched entries only
 //! (`ValueEntry.egress_watch`), so it reads every encoding the LLM proxy's guard reads. A value
 //! found toward a host its binding does not name is decided as the operation `egress`.
+//!
+//! Connections `scrim run` redirects out of a session's network that scrim cannot read are
+//! decided here too, as the operation `egress.raw` ([`Redirect`]).
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -13,10 +16,14 @@ use std::sync::Arc;
 use scrim_policy::{Field, Request};
 use scrim_proto::v1;
 use scrim_redact as rc;
-use scrim_toolproxy::{Egress, EgressRequest, HostPattern, InjectionDecision, WatchedValue};
+use scrim_toolproxy::{
+    ClientInfo, Egress, EgressRequest, HostPattern, InjectionDecision, RawConnection, Redirected,
+    WatchedValue,
+};
 
 use crate::identity::Identity;
 use crate::policy::Decisions;
+use crate::sessions::Sessions;
 
 /// Encoded forms grow a value at most this many times (JSON `\uXXXX` escapes), plus slack for
 /// a quote or padding.
@@ -162,6 +169,62 @@ impl Egress for Watched {
             let grant_ref = self.grant_refs.get(&r.value.id).map_or("", String::as_str);
             let v = d
                 .decide_egress(&req, &who, &r.destination.to_string(), grant_ref)
+                .await;
+            if v.allowed {
+                InjectionDecision::Allow
+            } else {
+                InjectionDecision::Deny(v.reason)
+            }
+        })
+    }
+}
+
+/// Redirected connections of one snapshot: only a live session sends them, and one scrim cannot
+/// read toward a public address is decided as `egress.raw`.
+pub(crate) struct Redirect {
+    sessions: Arc<Sessions>,
+    decisions: Arc<Decisions>,
+}
+
+impl Redirect {
+    pub(crate) fn new(sessions: Arc<Sessions>, decisions: &Arc<Decisions>) -> Self {
+        Self {
+            sessions,
+            decisions: Arc::clone(decisions),
+        }
+    }
+}
+
+fn identity(client: &ClientInfo) -> Identity {
+    let mut ext = http::Extensions::new();
+    ext.insert(client.clone());
+    Identity::of_tool(&ext)
+}
+
+impl Redirected for Redirect {
+    fn proves(&self, client: &ClientInfo) -> bool {
+        self.sessions.proven(&identity(client)).is_some()
+    }
+
+    fn decide_raw<'a>(
+        &'a self,
+        conn: &'a RawConnection,
+        client: &'a ClientInfo,
+    ) -> Pin<Box<dyn Future<Output = InjectionDecision> + Send + 'a>> {
+        let who = identity(client);
+        Box::pin(async move {
+            let reference = conn.reference();
+            let mut req = Request {
+                op: "egress.raw".into(),
+                ..Request::default()
+            };
+            req.secret.reference.clone_from(&reference);
+            req.dest.host = conn.host();
+            who.apply(&mut req);
+            let target = reference.trim_start_matches("connection://").to_owned();
+            let v = self
+                .decisions
+                .decide_egress(&req, &who, &target, &reference)
                 .await;
             if v.allowed {
                 InjectionDecision::Allow

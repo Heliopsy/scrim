@@ -130,6 +130,11 @@ type MintRequest struct {
 	// empty for the configured one, [ChainNone] for none, else a URL the
 	// daemon allows. Fixed for the session's life.
 	Chain string
+	// NetworkClosed says the session runs in a network of its own that
+	// cannot reach the session bus (run.network scrim or proxy-only), so a
+	// desktop notification may offer it buttons. Kept as the label
+	// [LabelNetwork].
+	NetworkClosed bool
 }
 
 // Minted is a new session and its token. The token is shown to the minter
@@ -186,6 +191,13 @@ func (m *Manager) Mint(ctx context.Context, minter Identity, req MintRequest) (M
 		ID: id, Agent: minter.Agent, Name: req.Name, Hash: hash,
 		UID: minter.Peer.UID, Root: root, Scopes: scopes,
 		Labels: maps.Clone(minter.Labels), CreatedAt: now, ExpiresAt: now.Add(ttl), Chain: req.Chain,
+	}
+	delete(s.Labels, LabelNetwork)
+	if req.NetworkClosed {
+		if s.Labels == nil {
+			s.Labels = map[string]string{}
+		}
+		s.Labels[LabelNetwork] = NetworkClosed
 	}
 	if err := m.store.CreateSession(ctx, s); err != nil {
 		tok.Wipe()

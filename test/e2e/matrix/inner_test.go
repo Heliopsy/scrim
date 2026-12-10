@@ -148,7 +148,7 @@ api: {socket: %[1]s/api.sock}
 admin: {url: "unix:%[1]s/admin.sock"}
 redaction: {placeholder-key-dir: %[1]s/keys}
 tool-proxy: {ca: {dir: %[1]s/ca}}
-notify: {terminal: {enabled: false}}
+notify: {terminal: {enabled: false}, desktop: {enabled: "off"}}
 dataplane:
   path: %[3]s
   push-debounce: 10ms
@@ -181,7 +181,11 @@ dataplane:
 		case <-done:
 		case <-time.After(20 * time.Second):
 			_ = cmd.Process.Kill()
-			<-done
+			select {
+			case <-done:
+			case <-time.After(20 * time.Second):
+				t.Errorf("the agent shim did not exit after scrim run was killed")
+			}
 		}
 		if strings.Contains(d.Log.String(), "snapshot rejected") {
 			t.Error("the data plane rejected a snapshot")
@@ -211,8 +215,9 @@ dataplane:
 var runFlags = []string{"--run-mcp=false", "--run-scan-project=false", "--run-ssh-agent=false", "--run-fs-view=off"}
 
 // startAgent starts this test binary as an agent process running the test
-// named test, under `scrim run` unless bare, and stops it when the test ends.
-func startAgent(t *testing.T, d *harness.Daemon, bare bool, test string, env []string, log *harness.SyncBuffer) *exec.Cmd {
+// named test, under `scrim run` unless bare, with extra flags for `scrim
+// run`, and stops it when the test ends.
+func startAgent(t *testing.T, d *harness.Daemon, bare bool, test string, env []string, log *harness.SyncBuffer, flags ...string) *exec.Cmd {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
@@ -223,7 +228,7 @@ func startAgent(t *testing.T, d *harness.Daemon, bare bool, test string, env []s
 	if bare {
 		cmd = exec.Command(args[0], args[1:]...) //nolint:gosec // this test binary
 	} else {
-		cmd = exec.Command(d.Bin.Scrim, append(append(append([]string{"--config", d.Config, "run"}, runFlags...), "--"), args...)...) //nolint:gosec // the binary under test
+		cmd = exec.Command(d.Bin.Scrim, append(append(append(append([]string{"--config", d.Config, "run"}, runFlags...), flags...), "--"), args...)...) //nolint:gosec // the binary under test
 	}
 	cmd.Dir = filepath.Join(d.Dir, "work")
 	cmd.Env = d.Env(env...)
@@ -241,7 +246,12 @@ func startShim(t *testing.T, d *harness.Daemon, c Cell, env []string) string {
 	addr := harness.FreePort(t)
 	log := &harness.SyncBuffer{}
 	env = append(env, "SCRIM_MATRIX_SHIM_LISTEN="+addr, "SCRIM_MATRIX_SHIM_MODE="+string(c.Mode), "SCRIM_MATRIX_PROVIDER="+string(c.Provider))
-	cmd := startAgent(t, d, c.Mode == ModeTransparent, "TestMatrixShim", env, log)
+	// The shim is a server the test calls from outside the session. The
+	// scrim network keeps the session's loopback to itself (a server the
+	// session starts is not reachable from the host, by design), so the
+	// shim runs with the host's network; its own requests still go to
+	// scrim's base URL and forward proxy as in any session.
+	cmd := startAgent(t, d, c.Mode == ModeTransparent, "TestMatrixShim", env, log, "--run-network=open")
 	done := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(done) }()
 	base := "http://" + addr
@@ -253,7 +263,11 @@ func startShim(t *testing.T, d *harness.Daemon, c Cell, env []string) string {
 		case <-done:
 		case <-time.After(20 * time.Second):
 			_ = cmd.Process.Kill()
-			<-done
+			select {
+			case <-done:
+			case <-time.After(20 * time.Second):
+				t.Errorf("the agent shim did not exit after scrim run was killed")
+			}
 		}
 		if t.Failed() {
 			t.Logf("agent shim log:\n%s", log.String())

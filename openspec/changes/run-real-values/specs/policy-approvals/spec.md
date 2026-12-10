@@ -54,12 +54,13 @@ NOT shorten it, and no grant SHALL contain a value.
 The system SHALL offer a `desktop` notifier that sends each approval as a freedesktop notification
 on the daemon's session bus with the actions "Allow once", "Always" and "Deny", and settles the
 approval when one is invoked. With `notify.desktop.enabled: auto` (the default) it SHALL be on when
-the daemon runs as a user other than root with a reachable session bus. A delivery failure SHALL
-NOT approve anything.
+the daemon runs as a user other than root with a notification server on its session bus. A
+delivery failure SHALL NOT approve anything.
 
 #### Scenario: No notifier configured
 
-- **WHEN** a user-level daemon with no notifier configured raises an `egress` approval
+- **WHEN** a user-level daemon with no notifier configured raises an `egress` approval for a session
+  with a closed network
 - **THEN** a desktop notification shows the reference, the host and the three actions
 - **AND** choosing "Deny" refuses the held request
 
@@ -67,6 +68,24 @@ NOT approve anything.
 
 - **WHEN** the daemon runs as a system service
 - **THEN** the desktop notifier is off and the approval is delivered to the other notifiers
+
+### Requirement: Desktop actions only where a session cannot press them
+
+The desktop notifier SHALL offer actions only for approvals of a `scrim run` session started with
+a closed network, which cannot reach the session bus; every other approval SHALL get the text and
+the `scrim approve` commands only. An action SHALL be accepted only from the bus name that owns
+`org.freedesktop.Notifications`.
+
+#### Scenario: Session with an open network
+
+- **WHEN** the approval belongs to a session started with `run.network: open`
+- **THEN** the notification shows the `scrim approve` commands and no actions
+
+#### Scenario: Another bus client sends the action
+
+- **WHEN** a process on the session bus other than the notification server emits `ActionInvoked`
+  for the notification
+- **THEN** the approval stays pending
 
 ### Requirement: Session terminal prompt
 

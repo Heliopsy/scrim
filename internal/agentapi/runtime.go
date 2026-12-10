@@ -220,6 +220,12 @@ func (r *Runtime) SetSessionValues(fn func(ctx context.Context, sessionID string
 	r.api.SessionEnded = ended
 }
 
+// SetEgressName serves POST /v1/sessions/self/egress/name with fn. Call it
+// before Start.
+func (r *Runtime) SetEgressName(fn func(ctx context.Context, sessionID, name string) (localapi.EgressName, error)) {
+	r.api.EgressName = fn
+}
+
 // SetSessionApprovals serves GET /v1/sessions/self/approvals with fn. Call
 // it before Serve.
 func (r *Runtime) SetSessionApprovals(fn func(ctx context.Context, sessionID string) ([]localapi.PendingApproval, error)) {

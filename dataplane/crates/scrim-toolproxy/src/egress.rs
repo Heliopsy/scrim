@@ -8,10 +8,11 @@
 //! module only says where to look and what to do with the answer.
 
 use std::future::Future;
+use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::sync::Arc;
 
-use crate::decide::InjectionDecision;
+use crate::decide::{ClientInfo, InjectionDecision};
 use crate::host::{Destination, HostPattern};
 
 /// A watched value, without the value.
@@ -65,6 +66,82 @@ pub trait Egress: Send + Sync + 'static {
     ) -> Pin<Box<dyn Future<Output = InjectionDecision> + Send + 'a>>;
 }
 
+/// The `CONNECT` header `scrim run` sets on a connection it redirected out of a session's network
+/// namespace (interception spec, "Session egress through scrim").
+pub const REDIRECTED_HEADER: &str = "x-scrim-egress";
+/// The name the session's DNS answered for the redirected address, when it answered one.
+pub const REDIRECTED_NAME_HEADER: &str = "x-scrim-egress-name";
+
+/// A redirected connection scrim cannot read: neither TLS with a server name nor HTTP.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RawConnection {
+    /// The address the program dialled.
+    pub address: SocketAddr,
+    /// The name the session's DNS answered for it, if any.
+    pub name: Option<String>,
+}
+
+impl RawConnection {
+    /// The host rules see: the name, else the address.
+    pub fn host(&self) -> String {
+        self.name
+            .clone()
+            .unwrap_or_else(|| self.address.ip().to_string())
+    }
+
+    /// `connection://<host>:<port>`, the reference rules and grants see (the port is there, so
+    /// the rule language needs no field for it).
+    pub fn reference(&self) -> String {
+        let host = self.host();
+        if host.contains(':') {
+            format!("connection://[{host}]:{}", self.address.port())
+        } else {
+            format!("connection://{host}:{}", self.address.port())
+        }
+    }
+}
+
+/// Connections `scrim run` redirected out of a session's network: who may send them, and the
+/// decision on those scrim cannot read toward a public address (policy-approvals spec,
+/// "Connections scrim cannot read"). Bound to a snapshot ([`crate::Snapshot::redirected`]).
+pub trait Redirected: Send + Sync + 'static {
+    /// Whether `client` proved it holds the token of a live session. Only such a `CONNECT` is
+    /// served as redirected; any other is an ordinary `CONNECT`.
+    fn proves(&self, client: &ClientInfo) -> bool;
+
+    /// Decides one raw connection toward a public address. May wait (an approval).
+    fn decide_raw<'a>(
+        &'a self,
+        conn: &'a RawConnection,
+        client: &'a ClientInfo,
+    ) -> Pin<Box<dyn Future<Output = InjectionDecision> + Send + 'a>>;
+}
+
+/// Whether `ip` is loopback, private (RFC 1918, `fc00::/7`), shared (`100.64.0.0/10`),
+/// link-local or unspecified: addresses a raw connection reaches without a decision.
+pub fn private_address(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(a) => {
+            let o = a.octets();
+            a.is_loopback()
+                || a.is_private()
+                || a.is_link_local()
+                || a.is_unspecified()
+                || (o[0] == 100 && (o[1] & 0xc0) == 64)
+        }
+        IpAddr::V6(a) => {
+            if let Some(v4) = a.to_ipv4_mapped() {
+                return private_address(IpAddr::V4(v4));
+            }
+            let s = a.segments();
+            a.is_loopback()
+                || a.is_unspecified()
+                || (s[0] & 0xfe00) == 0xfc00
+                || (s[0] & 0xffc0) == 0xfe80
+        }
+    }
+}
+
 /// The values of `found` that `dest` is not allowed, each once.
 pub(crate) fn unallowed(
     found: impl IntoIterator<Item = Arc<WatchedValue>>,
@@ -94,6 +171,54 @@ mod tests {
                 .map(|h| HostPattern::parse(h).unwrap())
                 .collect(),
         })
+    }
+
+    #[test]
+    fn private_addresses() {
+        for a in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.1.1",
+            "100.64.0.1",
+            "100.127.255.254",
+            "169.254.1.1",
+            "::1",
+            "fd00::1",
+            "fe80::1",
+            "::ffff:192.168.0.1",
+        ] {
+            assert!(private_address(a.parse().unwrap()), "{a}");
+        }
+        for a in [
+            "8.8.8.8",
+            "100.128.0.1",
+            "172.32.0.1",
+            "2001:db8::1",
+            "::ffff:1.1.1.1",
+        ] {
+            assert!(!private_address(a.parse().unwrap()), "{a}");
+        }
+    }
+
+    #[test]
+    fn raw_references() {
+        let c = RawConnection {
+            address: "203.0.113.9:22".parse().unwrap(),
+            name: None,
+        };
+        assert_eq!(c.reference(), "connection://203.0.113.9:22");
+        let c = RawConnection {
+            address: "[2001:db8::1]:5432".parse().unwrap(),
+            name: None,
+        };
+        assert_eq!(c.reference(), "connection://[2001:db8::1]:5432");
+        let c = RawConnection {
+            address: "203.0.113.9:22".parse().unwrap(),
+            name: Some("git.example".into()),
+        };
+        assert_eq!(c.reference(), "connection://git.example:22");
+        assert_eq!(c.host(), "git.example");
     }
 
     #[test]

@@ -129,6 +129,14 @@ func ReservedBy(r *config.Registry) func(string) bool {
 
 // Values of run.network.
 const (
+	// NetworkAuto is scrim where the host can create the session network,
+	// open elsewhere.
+	NetworkAuto = "auto"
+	// NetworkScrim starts the agent in a network namespace of its own in
+	// which every connection goes through scrim: HTTP and TLS are read and
+	// scanned, other connections to public addresses are asked about, and
+	// outside services' sockets are masked.
+	NetworkScrim = "scrim"
 	// NetworkOpen leaves the agent on the host's network: the proxy and
 	// base URL settings steer well-behaved clients through scrim.
 	NetworkOpen = "open"
@@ -140,12 +148,14 @@ const (
 // Network picks the agent's network.
 var Network = config.Register(config.Spec[string]{
 	Key:     "run.network",
-	Default: NetworkOpen,
-	Enum:    []string{NetworkOpen, NetworkProxyOnly},
-	Description: "The agent's network under scrim run: open (the host's network; proxy and base URL settings steer " +
-		"clients that honour them through scrim) or proxy-only (Linux: a network namespace with loopback only, in which " +
-		"scrim's LLM base URL and forward proxy are the only reachable addresses, so a command that ignores HTTPS_PROXY " +
-		"or dials a provider directly fails; scrim run refuses to start the agent when the namespace cannot be created). " +
-		"See docs/run.md.",
+	Default: NetworkAuto,
+	Enum:    []string{NetworkAuto, NetworkScrim, NetworkOpen, NetworkProxyOnly},
+	Description: "The agent's network under scrim run: auto (scrim where the host can create the session network, open " +
+		"elsewhere), scrim (Linux: a network namespace in which every connection goes through scrim, DNS included; " +
+		"outside services' sockets such as the session bus and systemd --user are masked; rootless podman keeps working " +
+		"where the user has subordinate IDs; scrim run refuses to start the agent when the namespace cannot be created), " +
+		"open (the host's network; proxy and base URL settings steer clients that honour them through scrim) or " +
+		"proxy-only (Linux: a network namespace with loopback only, in which scrim's LLM base URL and forward proxy are " +
+		"the only reachable addresses). See docs/run.md.",
 	Flag: true,
 })

@@ -101,3 +101,27 @@ func TestAlwaysIsForEgressOnly(t *testing.T) {
 		t.Fatalf("always on inject: %v", err)
 	}
 }
+
+func TestEgressRawAsksAndAlwaysCoversTheConnection(t *testing.T) {
+	r := newRig(t, policy.Config{Rules: []policy.RuleSpec{
+		{Name: "forge-ssh", Decision: "allow", When: `op == "egress.raw" && secret.ref == "connection://git.example:22"`},
+	}})
+	ctx := context.Background()
+	raw := func(host string, port string) policy.Request {
+		ref := stores.MustParseRef("connection://" + host + ":" + port)
+		return policy.Request{Agent: agentA, Action: policy.ActionEgressRaw, Ref: ref, GrantRef: ref, Host: host}
+	}
+	if v := r.g.Check(ctx, raw("git.example", "22"), Options{}); !v.Allowed() || v.Rule != "forge-ssh" {
+		t.Fatalf("rule: %+v", v)
+	}
+	id := r.pending(t, raw("db.example", "5432"))
+	out, err := r.apps.Decide(ctx, id, approval.Decision{Approve: true, By: "alice", Via: "api", Always: true})
+	if err != nil || out.Grant == nil || !out.Grant.ExpiresAt.Equal(grant.NoExpiry) {
+		t.Fatalf("always: %+v, %v", out, err)
+	}
+	if v := r.g.Check(ctx, raw("db.example", "5432"), Options{}); !v.Allowed() || v.GrantID != out.Grant.ID {
+		t.Fatalf("covered: %+v", v)
+	}
+	// Another port of the same host is another connection.
+	r.pending(t, raw("db.example", "6379"))
+}

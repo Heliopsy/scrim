@@ -60,7 +60,7 @@ name could be read as a flag. `scrim run` flags go before it:
 | `--run-profiles auto` | Tool profiles to apply: names, `auto` or `none` (setting `run.profiles`). See [Tool profiles](#tool-profiles). |
 | `--run-fs-view auto\|namespace\|home\|off` | Session filesystem view (setting `run.fs-view`). See [Filesystem view](#filesystem-view). |
 | `--run-fs-view-allow-readable-own-files` | Weakening: start the agent even when the view cannot hide some of [scrim's own files](#scrims-own-files). |
-| `--run-network open\|proxy-only` | The agent's network (setting `run.network`). See [Agent network](#agent-network). |
+| `--run-network auto\|scrim\|open\|proxy-only` | The agent's network (setting `run.network`, default `auto`). See [Agent network](#agent-network). |
 | `--run-allow-unredacted-start` | Weakening: start the agent even when scrim cannot serve it. See [Failing closed](#failing-closed). |
 
 ## Environment contract
@@ -270,8 +270,8 @@ reach scrim as an unknown caller.
 ## Brokered MCP servers
 
 An MCP server that needs a secret, a display or its own network cannot run inside the session: the
-view hides the files its secret comes from, the forward proxy sits in its TLS, and `proxy-only`
-removes the display. Declare it under `mcp.servers` instead and scrim starts it outside the session
+view hides the files its secret comes from, the forward proxy sits in its TLS, and the `scrim` and
+`proxy-only` networks remove the display. Declare it under `mcp.servers` instead and scrim starts it outside the session
 for each session that uses it ([agent-tools.md](agent-tools.md#brokered-mcp-servers)).
 
 Before the agent starts, `scrim run` asks the daemon for the configured servers, passes it its own
@@ -409,9 +409,10 @@ the value's fingerprint (an HMAC with the placeholder key, never the value) that
 gets `403 egress_denied` and nothing is sent. A request body too large to hold for a decision (over
 32 MiB) that carries such a value is cut off instead.
 
-This checks what goes through scrim's forward proxy. A program that ignores `HTTPS_PROXY`, or
-speaks a protocol other than HTTP, is not checked under `run.network: open` (the default); see
-[limitations.md](limitations.md#real-values-in-the-session).
+Under the [scrim network](#the-scrim-network) (the default on Linux) this covers every connection
+the session makes, including programs that ignore `HTTPS_PROXY`; a connection scrim cannot read is
+decided by address. Under `run.network: open` only what goes through the forward proxy is checked;
+see [limitations.md](limitations.md#real-values-in-the-session).
 
 Spec: `openspec/changes/run-real-values` ("Real values in the session", "Session values are
 watched on egress", "Egress decisions", "Allow once, always or deny", "Session terminal prompt").
@@ -611,7 +612,7 @@ scrim run:   OPENAI_API_KEY (line 2): injected toward api.openai.com (from the p
 scrim run: protections: 1 project files shown with placeholders, read-only
 scrim run: protections: no inherited variable holds a secret-looking value
 scrim run: protections: namespace view, 14 paths hidden, 2 ssh keys shown as their public half
-scrim run: protections: network open: commands in the session can still read the real project files through services outside it (container engines, systemd --user, D-Bus); run.network: proxy-only closes this
+scrim run: protections: network scrim: every connection goes through scrim; systemd --user, D-Bus and other outside services' sockets are masked; podman runs in the session with its own store
 ```
 
 In the session, `cat .env` shows placeholders, `npm test` reaches Stripe's API with the real key
@@ -813,11 +814,12 @@ scrim profile that is written but not loaded. It prints the command that fixes i
 
 Not covered by the namespace view:
 
-- setuid programs (`sudo`, `newuidmap` and so rootless `podman`) gain no privileges inside the user
-  namespace. Use `run.fs-view: home` for sessions that need them.
+- setuid programs (`sudo`) gain no privileges inside the user namespace. Rootless `podman` works
+  under the [scrim network](#the-scrim-network), which maps your subordinate IDs for it; with
+  another network it does not, and `run.fs-view: home` is the way for sessions that need it.
 - Services outside the session (`systemd --user`, D-Bus, ssh to localhost, a container engine's
-  daemon) run outside the view and can read the real files on the agent's behalf.
-  `run.network: proxy-only` masks their sockets; see [Agent network](#agent-network).
+  daemon) run outside the view and can read the real files on the agent's behalf. The `scrim` and
+  `proxy-only` networks mask their sockets; see [Agent network](#agent-network).
 - A path that matches `run.fs-view-hide` but is created after the session started is not covered.
   A project file is, at the next rescan.
 - A covered path replaced outside the session is readable for up to half a second, until the keeper
@@ -911,7 +913,7 @@ Not covered by the Seatbelt view:
 - Credentials kept in the macOS Keychain are not files and are not covered.
 - A path with characters outside ASCII is matched in the Unicode form scrim sees; APFS also opens
   the same name written in another normalisation form.
-- `run.network: proxy-only` is not available on macOS ([Agent network](#agent-network)).
+- `run.network: scrim` and `proxy-only` are not available on macOS; `auto` is `open` there ([Agent network](#agent-network)).
 
 ### Home mirror (fallback)
 
@@ -1005,8 +1007,9 @@ A process the agent has started outside its tree, through a user service or a co
 not a process of the session. When scrim runs as the agent's user, the policy can ask for approvals
 and the session has the home mirror, no view, or `run.network: open`, `scrim run` warns that the
 agent can get approvals decided outside the session, and `scrim doctor` reports it as
-`approvals-reach`. For approvals that hold, use `run.fs-view: namespace` with `run.network:
-proxy-only`, or `sudo scrim install --system --agent-user $USER` ([limitations.md](limitations.md)).
+`approvals-reach`. For approvals that hold, use `run.fs-view: namespace` with the `scrim` network
+(both the default on Linux where the host allows them), or `sudo scrim install --system
+--agent-user $USER` ([limitations.md](limitations.md)).
 
 When a config file is hidden, `SCRIM_CONFIG` in the session points at an empty config file in the
 session directory, so `scrim mcp`, `scrim secret` and the credential helpers start; they reach the
@@ -1045,20 +1048,64 @@ binary you ran, `sudo <path of scrim> install --apparmor`
 
 ## Agent network
 
-By default (`run.network: open`) the agent shares your network. The base URLs and proxy variables
-steer every client that honours them through scrim, but a command that ignores them, clears its
-environment or dials a provider's address itself goes straight out. `run.network: proxy-only`
-(flag `--run-network proxy-only`, variable `SCRIM_RUN_NETWORK`) closes that on Linux, without root:
-the agent and every process it starts run in a network namespace of their own in which scrim's
-listeners are the only reachable addresses.
+By default (`run.network: auto`) the agent and every process it starts run on Linux in a network
+namespace of their own, the scrim network, in which every connection goes through scrim: a program
+that ignores `HTTPS_PROXY`, clears its environment, dials an address itself or speaks a protocol
+other than HTTP is still seen. Flag `--run-network`, variable `SCRIM_RUN_NETWORK`.
 
-Spec: "Proxy-only agent network" in the unarchived change `openspec/changes/run-proxy-only-network`. Code: `internal/run/network.go`,
-`internal/fsview/helper_linux.go`.
+Spec: "Session network" in the unarchived change `openspec/changes/run-real-values`, and "Proxy-only
+agent network" in `openspec/changes/run-proxy-only-network`. Code: `internal/run/network.go`,
+`internal/run/egress_linux.go`, `internal/run/containers.go`, `internal/fsview/helper_linux.go`,
+`internal/fsview/redirect_linux.go`.
 
 | `run.network` | What the agent gets |
 | --- | --- |
-| `open` (default) | Your network. Clients that honour the base URLs and `HTTPS_PROXY` go through scrim; others go direct. |
+| `auto` (default) | `scrim` where the host can give it (Linux with unprivileged user namespaces), else `open`, and `scrim run` says why. |
+| `scrim` | A network namespace in which every TCP connection and DNS query goes to scrim, which scans it and decides it ([below](#the-scrim-network)). Refuses to start where the host cannot give it. |
 | `proxy-only` | A network namespace with loopback only. The LLM base URL and the forward proxy answer at their usual addresses; nothing else is reachable. |
+| `open` | Your network. Clients that honour the base URLs and `HTTPS_PROXY` go through scrim; others go direct. The default before 2.3. |
+
+### The scrim network
+
+The namespace is set up as for `proxy-only` (below), with three additions:
+
+- Routes and a redirect. Default routes point at loopback, and an nftables table in the namespace
+  sends every TCP connection to scrim's egress listener inside it and every DNS query, over UDP or
+  TCP, to scrim's resolver inside it. Other UDP and ICMP leave nowhere. scrim's own bridged
+  listeners and servers the session starts on its loopback are reached as they are.
+- What scrim does with a connection. `scrim run` reads each connection's original address and
+  hands it to scrim's forward proxy as a `CONNECT` for the session. The proxy looks at the first
+  bytes: TLS with a server name is intercepted and scanned like any `HTTPS_PROXY` request, plain HTTP
+  is routed by its `Host` header and scanned, and anything else is a connection scrim cannot read.
+  Such a connection to a loopback or private (RFC 1918, ULA, link-local) address is relayed; one to
+  a public address is asked about before a byte goes through (action `egress.raw`, reference
+  `connection://<address>:<port>`), because scrim cannot tell what it carries
+  ([approvals.md](approvals.md#connections-scrim-cannot-read)). A connection to a port on loopback
+  that a process in the session listens on stays in the session.
+- DNS. scrim's resolver asks scrim whether a queried name carries a value the session watches, and
+  answers REFUSED when it does; otherwise it forwards the query to the resolvers in the host's
+  `/etc/resolv.conf` and keeps the answer, so a later connection to that address is decided by name.
+
+Outside services. The masked sockets (below) are what keeps the agent from having something outside
+the session act for it: the systemd user manager and the D-Bus session bus are masked, so
+`systemd-run --user`, `systemctl --user start` and D-Bus activation fail in the session ("Failed to
+connect to bus"), and so does the podman socket.
+
+Podman in the session. Rootless podman runs inside the scrim network with a store of its own: `scrim
+run` maps your subordinate IDs (`/etc/subuid`, `/etc/subgid`) into the session's user namespace with
+the host's `newuidmap` and `newgidmap`, puts its own `newuidmap` and `newgidmap` first on `PATH` for
+the user namespaces podman creates, and points `CONTAINERS_CONF_OVERRIDE` and
+`CONTAINERS_STORAGE_CONF` at session files: no systemd (cgroupfs, file events and logs), scrim's CA
+in every container, and a store under `$XDG_CACHE_HOME/scrim/sessions/<id>/containers` that is
+removed when the session ends. The store starts empty: images are pulled again in each session, and
+the pulls go through scrim like any other connection. A container's own connections leave through
+the session network too. Where the user has no subordinate IDs, `newuidmap` is not installed, or
+`scrim run` itself runs in a user namespace that does not map them, the session starts without
+podman and the protections line says why. Docker and the podman socket stay masked.
+
+What the scrim network does not cover is in [limitations.md](limitations.md#real-values-in-the-session).
+
+### Proxy-only and the masked sockets
 
 How it works: the [namespace helper](#namespace-view-linux) is started in a new network namespace
 as well as the user and mount namespaces. It brings loopback up, binds a listening socket at the
@@ -1124,7 +1171,8 @@ directory the view hides (for example one of [scrim's own files](#scrims-own-fil
 already and left as it is. Abstract Unix sockets belong to the network namespace and are
 unreachable already.
 
-What fails under `proxy-only`, by design:
+What fails under `proxy-only`, by design (under `scrim`, the first three work through scrim, and
+podman works as described above):
 
 - A command that ignores `HTTPS_PROXY` (`curl --noproxy '*'`, `env -i curl ...`, a client that
   hard-codes an address): its connection fails with "connection refused" or "network unreachable",
@@ -1147,7 +1195,8 @@ What fails under `proxy-only`, by design:
   namespace's own loopback, which your browser cannot reach, and a local database or container on
   the host is not reachable from the session. Set `run.network: open` for such sessions.
 
-`scrim run` refuses to start the agent (status 125) in `proxy-only` mode when:
+`scrim run` refuses to start the agent (status 125) when `run.network` is `scrim` or `proxy-only`
+(under `auto`, the network is `open` instead, with a warning) and:
 
 - the host cannot create the namespace (no unprivileged user namespaces, see
   [Checking the view](#checking-the-view) for the Ubuntu setting), or the helper does not run;
@@ -1181,18 +1230,18 @@ network: proxy-only (network namespace with loopback only; 2 of scrim's listener
   ...
 ```
 
-`proxy-only` needs the same user namespace as the [namespace view](#namespace-view-linux), so on
-Ubuntu 23.10 and later it needs the scrim binary's AppArmor profile too
-([install.md](install.md#ubuntu-apparmor-and-the-namespace-view)); the refusal prints the fix.
+`scrim` and `proxy-only` need the same user namespace as the [namespace view](#namespace-view-linux),
+so on Ubuntu 23.10 and later they need the scrim binary's AppArmor profile too
+([install.md](install.md#ubuntu-apparmor-and-the-namespace-view)); the refusal, or under `auto` the
+fallback note, prints the fix.
 
-`scrim status` shows it under "Agent network (scrim run)", and `scrim doctor` checks it
-(`run-network`): a failure when `run.network` is `proxy-only` and the host cannot create the
-namespace, and a passing note when it is `open` that says whether `proxy-only` would work here. The
-default is `open`; `proxy-only` changes what works in a session (below), so it is opt-in.
+`scrim status` shows it under "Agent network (scrim run)", with the mode `auto` resolves to, and
+`scrim doctor` checks it (`run-network`): a failure when `run.network` is `scrim` or `proxy-only`
+and the host cannot create the namespace, and a warning when `auto` would fall back to `open`.
 
-With the [overlay](#the-overlay) active and the network `open`, `scrim run` says so before the agent
-starts: a command in the session can still have a service outside it (a container engine, `systemd
---user`, D-Bus) read the real project files for it, and `run.network: proxy-only` closes that.
+When the network is `open`, `scrim run` says so before the agent starts: a program that ignores
+`HTTPS_PROXY` reaches hosts directly, and a command in the session can have a service outside it (a
+container engine, `systemd --user`, D-Bus) read the real project files for it.
 
 ## Failing closed
 
@@ -1501,10 +1550,11 @@ backend only one of them can hold the state file, so a second concurrent `scrim 
 
 ## Limitations
 
-- With `run.network: open` (the default) the wrapper relies on the agent honouring the variables
-  and arguments it is given. It does not stop an agent that ignores them; `run.network: proxy-only`
-  (Linux), the transparent, managed-settings and Kubernetes modes enforce. See
-  [Agent network](#agent-network) for what `proxy-only` leaves open.
+- With `run.network: open` (the default on macOS, and on Linux hosts without unprivileged user
+  namespaces) the wrapper relies on the agent honouring the variables and arguments it is given. It
+  does not stop an agent that ignores them; the `scrim` and `proxy-only` networks (Linux), the
+  transparent, managed-settings and Kubernetes modes enforce. See [Agent network](#agent-network)
+  for what they leave open.
 - Claude Code on Bedrock, Mantle, Claude Platform on AWS, Foundry and Vertex needs a
   [provider route](providers/README.md); Claude on Google Cloud operated by Anthropic is refused.
 - Codex with a custom `model_provider` in its configuration talks to that provider's own base URL,
@@ -1537,7 +1587,7 @@ backend only one of them can hold the state file, so a second concurrent `scrim 
   `run.fs-view-hide` (`.gemini/oauth_creds.json`) when the agent does not need it. With Gemini
   CLI's environment variable redaction on (`security.environmentVariableRedaction.enabled`), its
   shell commands lose the proxy variables, whose URL carries the session, and reach the network
-  around scrim unless `run.network: proxy-only` is set. An editor that starts Gemini CLI over the
+  around scrim under `run.network: open`. An editor that starts Gemini CLI over the
   Agent Client Protocol (`--acp`) can give it a base URL of its own.
 - OpenCode's managed configuration (`/etc/opencode` on Linux, `/Library/Application Support/opencode`
   and managed preferences on macOS) ranks above `OPENCODE_CONFIG_CONTENT`. A provider base URL or

@@ -37,6 +37,17 @@ type Session struct {
 	Chain string `json:"chain,omitempty"`
 }
 
+// LabelNetwork is the session label that records the session's network;
+// [NetworkClosed] when nothing in it can reach the session bus.
+const (
+	LabelNetwork  = "network"
+	NetworkClosed = "closed"
+)
+
+// NetworkClosed reports whether the session was started with a network of
+// its own that cannot reach the session bus.
+func (s Session) NetworkClosed() bool { return s.Labels[LabelNetwork] == NetworkClosed }
+
 // ChainNone is the [Session.Chain] of a session whose provider requests go
 // to the provider directly.
 const ChainNone = "none"

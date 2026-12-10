@@ -150,6 +150,25 @@ func (p *projectValues) set(ctx context.Context, session string, values []locala
 	return out, nil
 }
 
+// watchedRef reports whether ref is one of session's values and is watched
+// on egress.
+func (p *projectValues) watchedRef(session, ref string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, v := range p.sessions[session] {
+		if v.ref.String() != ref {
+			continue
+		}
+		w := false
+		_ = v.v.Expose(func(b []byte) error {
+			w = watched(b)
+			return nil
+		})
+		return w
+	}
+	return false
+}
+
 // projectRef is project://<file>#<key>; a name without a file or key falls
 // back to project://values#<name>.
 func projectRef(name string) stores.Ref {

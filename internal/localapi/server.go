@@ -77,6 +77,10 @@ type Server struct {
 	// SessionApprovals, when set, serves GET /v1/sessions/self/approvals:
 	// the pending approvals of a session, for its scrim run to print.
 	SessionApprovals func(ctx context.Context, sessionID string) ([]PendingApproval, error)
+	// EgressName, when set, serves POST /v1/sessions/self/egress/name:
+	// whether a name the session's DNS resolves carries a value the session
+	// watches on egress.
+	EgressName func(ctx context.Context, sessionID, name string) (EgressName, error)
 	// SessionEnded, when set, is called with the ID of every session this
 	// API revokes or sweeps.
 	SessionEnded func(id string)
@@ -366,6 +370,7 @@ func (s *Server) Handler() http.Handler {
 	authed("DELETE "+v+"/sessions/{id}", s.revoke)
 	authed("PUT "+v+"/sessions/self/values", s.sessionValues)
 	authed("GET "+v+"/sessions/self/approvals", s.sessionApprovals)
+	authed("POST "+v+"/sessions/self/egress/name", s.egressName)
 	authed("GET "+v+"/secrets", s.list)
 	authed("POST "+v+"/secrets/request", s.request)
 	authed("POST "+v+"/secrets/generate", s.generate)
@@ -523,6 +528,9 @@ type MintInput struct {
 	// empty for the configured one, "none" for none, else a URL the daemon
 	// allows (proxy.chain.url or proxy.chain.allowed). Fixed at mint.
 	Chain string `json:"chain,omitempty"`
+	// NetworkClosed says the session runs in a network of its own that
+	// cannot reach the session bus (run.network scrim or proxy-only).
+	NetworkClosed bool `json:"network_closed,omitempty"`
 }
 
 // SessionInfo describes a session without its token.
@@ -556,7 +564,7 @@ func (s *Server) mint(w http.ResponseWriter, r *http.Request, id identity.Identi
 		return
 	}
 	m, err := s.Sessions.Mint(r.Context(), id, identity.MintRequest{Name: in.Name,
-		TTL: time.Duration(in.TTLSeconds) * time.Second, Scopes: in.Scopes, Chain: in.Chain})
+		TTL: time.Duration(in.TTLSeconds) * time.Second, Scopes: in.Scopes, Chain: in.Chain, NetworkClosed: in.NetworkClosed})
 	entry := agenttools.AuditEntry{Agent: id.Agent, Principal: id.Principal(), Source: string(id.Source),
 		UID: id.Peer.UID, PID: id.Peer.PID, Tool: "session_mint", Outcome: agenttools.OutcomeOK}
 	if err != nil {

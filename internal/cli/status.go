@@ -154,11 +154,15 @@ var runViewProbe = func(ctx context.Context) fsview.Availability {
 	return fsview.Probe(ctx, exe)
 }
 
-// runNetworkProbe checks the agent network namespace; tests replace it.
-var runNetworkProbe = func(ctx context.Context) fsview.Availability {
+// runNetworkProbe checks the agent network namespace, with the scrim
+// network's redirect when scrim is set; tests replace it.
+var runNetworkProbe = func(ctx context.Context, scrim bool) fsview.Availability {
 	exe, err := os.Executable()
 	if err != nil {
 		return fsview.Availability{Reason: err.Error()}
+	}
+	if scrim {
+		return fsview.ProbeScrimNetwork(ctx, exe)
 	}
 	return fsview.ProbeNetwork(ctx, exe)
 }
@@ -167,8 +171,15 @@ var runNetworkProbe = func(ctx context.Context) fsview.Availability {
 // proxy-only.
 func runNetworkStatus(ctx context.Context, cfg *config.Config) *status.RunNetwork {
 	req := agentrun.Network.Get(cfg)
-	a := runNetworkProbe(ctx)
-	return &status.RunNetwork{Requested: req, Available: a.Namespace, Reason: a.Reason, Fix: a.Fix, Gaps: agentrun.NetworkGaps(req)}
+	a := runNetworkProbe(ctx, req != agentrun.NetworkProxyOnly && req != agentrun.NetworkOpen)
+	eff := req
+	if req == agentrun.NetworkAuto {
+		eff = agentrun.NetworkOpen
+		if a.Namespace {
+			eff = agentrun.NetworkScrim
+		}
+	}
+	return &status.RunNetwork{Requested: req, Effective: eff, Available: a.Namespace, Reason: a.Reason, Fix: a.Fix, Gaps: agentrun.NetworkGaps(eff)}
 }
 
 // runViewStatus reports the filesystem view scrim run gives sessions on
@@ -381,7 +392,7 @@ func policyCanAsk(cfg *config.Config) bool {
 // approvalReach is the doctor's and status's warning that approvals can be
 // decided outside a scrim run session, or "" when they cannot: no approval
 // rules, scrim runs as its own user (the system service), or sessions get
-// the namespace view with run.network: proxy-only.
+// the namespace view with run.network: scrim or proxy-only.
 func approvalReach(cfg *config.Config, svc *status.Service, view *status.RunView, network *status.RunNetwork) string {
 	if installEUID() == 0 || (svc != nil && svc.System) || !policyCanAsk(cfg) {
 		return ""
@@ -390,8 +401,8 @@ func approvalReach(cfg *config.Config, svc *status.Service, view *status.RunView
 	if view != nil && view.Mode != status.RunViewRefused && view.Mode != "" {
 		mode = view.Mode
 	}
-	if network != nil && !network.Refused() && network.Requested != "" {
-		net = network.Requested
+	if network != nil && !network.Refused() && network.Effective != "" {
+		net = network.Effective
 	}
 	return agentrun.ApprovalReach(mode, net)
 }

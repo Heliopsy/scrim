@@ -33,6 +33,9 @@ func netChild() int {
 			continue
 		}
 		_ = c.SetDeadline(time.Now().Add(3 * time.Second))
+		if network == "udp" {
+			_, _ = c.Write([]byte("ping"))
+		}
 		line, err := bufio.NewReader(c).ReadString('\n')
 		_ = c.Close()
 		if err != nil {
@@ -180,5 +183,75 @@ func TestNetworkListenFailsClosed(t *testing.T) {
 	}
 	if out.Len() != 0 {
 		t.Errorf("the agent ran: %q", out.String())
+	}
+}
+
+// TestNetworkRedirect: with a redirect, a TCP connection to any address
+// reaches the egress listener and a DNS query to any address the DNS
+// listener; other UDP is rejected.
+func TestNetworkRedirect(t *testing.T) {
+	requireNetns(t)
+	exe, _ := os.Executable()
+	targets := []string{"tcp:203.0.113.10:5432", "tcp:[2001:db8::1]:443", "udp:192.0.2.53:53", "udp:192.0.2.53:123"}
+	cmd := exec.Command(exe)
+	cmd.Env = []string{envNetChild + "=" + strings.Join(targets, ",")}
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	l, err := Wrap(cmd, exe, nil, &Network{
+		Listen: []Listen{{Addr: "127.0.0.1:1"}, {Addr: "[::1]:1", Optional: true},
+			{Addr: "127.0.0.1:53", UDP: true}},
+		Redirect: &Redirect{Egress: 1, DNS: 53},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Started(); err != nil {
+		_ = cmd.Wait()
+		t.Fatalf("started: %v\n%s", err, errb.String())
+	}
+	for _, ln := range l.Listeners() {
+		if ln.Packet != nil {
+			go func(pc net.PacketConn) {
+				buf := make([]byte, 512)
+				for {
+					_, from, err := pc.ReadFrom(buf)
+					if err != nil {
+						return
+					}
+					_, _ = pc.WriteTo([]byte("dns\n"), from)
+				}
+			}(ln.Packet)
+			continue
+		}
+		greet(t, ln.Listener, "egress")
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("agent: %v\n%s", err, errb.String())
+	}
+	got := out.String()
+	t.Logf("agent saw:\n%s", got)
+	want := map[string]string{
+		targets[0]: "ok egress",
+		targets[2]: "ok dns",
+		targets[3]: "fail",
+	}
+	for target, prefix := range want {
+		if !strings.Contains(got, target+" "+prefix) {
+			t.Errorf("%s: want %q", target, prefix)
+		}
+	}
+}
+
+// TestProbeScrimNetwork: where the network namespace works, its routes and
+// nftables redirect install too (CI runs on kernels with nf_tables).
+func TestProbeScrimNetwork(t *testing.T) {
+	requireNetns(t)
+	exe, _ := os.Executable()
+	if a := ProbeScrimNetwork(context.Background(), exe); !a.Namespace {
+		t.Fatalf("scrim network probe: %s", a.Reason)
 	}
 }

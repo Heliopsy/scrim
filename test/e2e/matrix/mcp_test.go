@@ -86,7 +86,12 @@ func runMCPCell(t *testing.T, bin harness.Binaries, cs *cellStore, res *Result) 
 		"SCRIM_MATRIX_MCP_OUT="+out, "SCRIM_MATRIX_SCRIM="+bin.Scrim, "SCRIM_MATRIX_FAKE=http://"+ln.Addr().String(),
 		"SCRIM_MATRIX_PREFIX="+cs.Ref(""), "SCRIM_MATRIX_GEN_REF="+cs.FieldRef("generated"),
 		"SCRIM_MATRIX_CAPTURE_REF="+cs.FieldRef("captured"), "SCRIM_MATRIX_REQUEST_REF="+cs.FieldRef("seed-0"),
-	), log)
+	// MCP-only means scrim is not on the model path: the agent sends the
+	// conversation to the provider itself. Under the scrim network that
+	// request would go through scrim and be decided by this cell's
+	// deny-by-default policy, which is the scrim network's job but not what
+	// this cell measures, so the agent gets the host's network.
+	), log, "--run-network=open")
 	waitErr := make(chan error, 1)
 	go func() { waitErr <- cmd.Wait() }()
 	select {

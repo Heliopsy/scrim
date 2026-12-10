@@ -549,6 +549,7 @@ is out of date.
 | [`network.upstream-proxy.password`](#networkupstream-proxypassword) | secret-ref | empty | hot |
 | [`network.upstream-proxy.url`](#networkupstream-proxyurl) | string | `""` | hot |
 | [`network.upstream-proxy.username`](#networkupstream-proxyusername) | string | `""` | hot |
+| [`notify.desktop.enabled`](#notifydesktopenabled) | string | `auto` | hot |
 | [`notify.ntfy.priority`](#notifyntfypriority) | int | `4` | hot |
 | [`notify.ntfy.token`](#notifyntfytoken) | secret-ref | empty | hot |
 | [`notify.ntfy.topic`](#notifyntfytopic) | string | `""` | hot |
@@ -629,7 +630,7 @@ is out of date.
 | [`run.fs-view-allow-readable-own-files`](#runfs-view-allow-readable-own-files) | bool | `false` | hot |
 | [`run.fs-view-hide`](#runfs-view-hide) | list | `[".ssh/id_*","!.ssh/id_*.pub","**/.env","**/.env.*","**/*.env","!**/*.example","!**/*.sample","!**/*.template","!**/*.dist","!**/*.defaults","!**/*.tmpl","!**/*.tpl"]` | hot |
 | [`run.mcp`](#runmcp) | bool | `true` | hot |
-| [`run.network`](#runnetwork) | string | `open` | hot |
+| [`run.network`](#runnetwork) | string | `auto` | hot |
 | [`run.placeholder-env`](#runplaceholder-env) | bool | `true` | hot |
 | [`run.profiles`](#runprofiles) | list | `["auto"]` | hot |
 | [`run.project-files`](#runproject-files) | list | `[]` | hot |
@@ -2556,6 +2557,19 @@ User name sent to the upstream proxy (Basic Proxy-Authorization on every CONNECT
 
 ### notify
 
+#### `notify.desktop.enabled`
+
+Show each approval request as a desktop notification on the daemon's session bus: auto (when the daemon runs as a user other than root and a notification server is on its session bus), on (fail at startup without one) or off. Allow and Deny buttons are offered only for approvals of scrim run sessions whose network is closed, which cannot reach the bus to press them. See docs/approvals.md.
+
+| | |
+|---|---|
+| Type | string |
+| Default | `auto` |
+| Environment | `SCRIM_NOTIFY_DESKTOP_ENABLED` |
+| Flag | none |
+| Reload | hot |
+| Values | `auto`, `on`, `off` |
+
 #### `notify.ntfy.priority`
 
 ntfy message priority, 1 (min) to 5 (max).
@@ -3559,16 +3573,16 @@ Register scrim mcp with the agent for this session (Claude Code --mcp-config, Co
 
 #### `run.network`
 
-The agent's network under scrim run: open (the host's network; proxy and base URL settings steer clients that honour them through scrim) or proxy-only (Linux: a network namespace with loopback only, in which scrim's LLM base URL and forward proxy are the only reachable addresses, so a command that ignores HTTPS_PROXY or dials a provider directly fails; scrim run refuses to start the agent when the namespace cannot be created). See docs/run.md.
+The agent's network under scrim run: auto (scrim where the host can create the session network, open elsewhere), scrim (Linux: a network namespace in which every connection goes through scrim, DNS included; outside services' sockets such as the session bus and systemd --user are masked; rootless podman keeps working where the user has subordinate IDs; scrim run refuses to start the agent when the namespace cannot be created), open (the host's network; proxy and base URL settings steer clients that honour them through scrim) or proxy-only (Linux: a network namespace with loopback only, in which scrim's LLM base URL and forward proxy are the only reachable addresses). See docs/run.md.
 
 | | |
 |---|---|
 | Type | string |
-| Default | `open` |
+| Default | `auto` |
 | Environment | `SCRIM_RUN_NETWORK` |
 | Flag | `--run-network` |
 | Reload | hot |
-| Values | `open`, `proxy-only` |
+| Values | `auto`, `scrim`, `open`, `proxy-only` |
 
 #### `run.placeholder-env`
 

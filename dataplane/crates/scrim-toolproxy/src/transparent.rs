@@ -20,6 +20,7 @@ use std::convert::Infallible;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -32,7 +33,11 @@ use rustls::server::Acceptor;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 
 use crate::body::full;
-use crate::decide::ClientInfo;
+use crate::decide::{ClientInfo, InjectionDecision};
+use crate::egress::{
+    REDIRECTED_HEADER, REDIRECTED_NAME_HEADER, RawConnection, Redirected, private_address,
+};
+use crate::engine::Engine;
 use crate::error::{ErrorCode, Refusal};
 use crate::host::{Destination, Scheme};
 use crate::proxy::ToolProxy;
@@ -43,6 +48,62 @@ const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_HELLO: usize = 64 << 10;
 /// Connect timeout of a passed-through connection.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a redirected connection may stay silent before it counts as one where the server
+/// speaks first (interception spec, "Session egress through scrim").
+const PEEK_TIMEOUT: Duration = Duration::from_millis(300);
+/// How long a redirected connection that starts like an HTTP request may take to finish its
+/// request line.
+const LINE_TIMEOUT: Duration = Duration::from_secs(2);
+/// Longest request line read to tell HTTP from other protocols.
+const MAX_LINE: usize = 8 << 10;
+
+/// A connection `scrim run` redirected out of a session's network: what the `CONNECT` said, and
+/// who decides it when scrim cannot read it.
+pub(crate) struct RedirectedConn {
+    raw: RawConnection,
+    decider: Arc<dyn Redirected>,
+}
+
+/// The redirected connection a `CONNECT` announces: `X-Scrim-Egress: redirected` toward an
+/// address, from a client that proved a live session. Anything else is an ordinary `CONNECT`.
+pub(crate) fn redirected<B>(
+    engine: &Engine,
+    req: &Request<B>,
+    client: &ClientInfo,
+) -> Option<RedirectedConn> {
+    let h = req.headers().get(REDIRECTED_HEADER)?.to_str().ok()?;
+    if !h.trim().eq_ignore_ascii_case("redirected") {
+        return None;
+    }
+    let decider = engine.redirected.as_ref()?;
+    if !decider.proves(client) {
+        return None;
+    }
+    let address: SocketAddr = req.uri().authority()?.as_str().parse().ok()?;
+    let name = req
+        .headers()
+        .get(REDIRECTED_NAME_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(|n| n.trim().trim_end_matches('.').to_ascii_lowercase())
+        .filter(|n| dns_name(n));
+    Some(RedirectedConn {
+        raw: RawConnection { address, name },
+        decider: Arc::clone(decider),
+    })
+}
+
+/// Whether `n` is a DNS name (letters, digits, hyphens and dots; not an address).
+fn dns_name(n: &str) -> bool {
+    !n.is_empty()
+        && n.len() <= 253
+        && n.parse::<IpAddr>().is_err()
+        && n.split('.').all(|l| {
+            !l.is_empty()
+                && l.len() <= 63
+                && l.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        })
+}
 
 /// One accepted connection of a transparent or SNI listener.
 #[derive(Clone, Copy, Debug)]
@@ -104,36 +165,13 @@ impl ToolProxy {
     where
         IO: AsyncRead + AsyncWrite + Send + Unpin + 'static,
     {
-        let mut seen = vec![first];
-        let mut acceptor = Acceptor::default();
-        let mut feed: &[u8] = &seen[..];
-        let _ = acceptor.read_tls(&mut feed);
-        let sni = loop {
-            match acceptor.accept() {
-                Ok(Some(accepted)) => {
-                    break accepted
-                        .client_hello()
-                        .server_name()
-                        .map(|s| s.trim_end_matches('.').to_ascii_lowercase());
-                }
-                Ok(None) => {}
-                Err((e, _)) => {
-                    self.refused(&conn, None, &format!("no TLS client hello: {e}"));
-                    return;
-                }
-            }
-            if seen.len() > MAX_HELLO {
-                self.refused(&conn, None, "TLS client hello too large");
+        let (sni, seen) = match read_hello(&mut io, vec![first]).await {
+            Ok(h) => h,
+            Err(Some(why)) => {
+                self.refused(&conn, None, &why);
                 return;
             }
-            let mut chunk = [0u8; 4096];
-            let n = match tokio::time::timeout(HELLO_TIMEOUT, io.read(&mut chunk)).await {
-                Ok(Ok(n)) if n > 0 => n,
-                _ => return,
-            };
-            seen.extend_from_slice(&chunk[..n]);
-            let mut feed: &[u8] = &chunk[..n];
-            let _ = acceptor.read_tls(&mut feed);
+            Err(None) => return,
         };
         let Some(sni) = sni.filter(|s| !s.is_empty() && s.parse::<IpAddr>().is_err()) else {
             self.refused(
@@ -293,6 +331,150 @@ impl ToolProxy {
         relay(io, upstream, dest).await;
     }
 
+    /// Serves a connection `scrim run` redirected out of a session's network (see
+    /// [`redirected`]): TLS with a server name is intercepted like a `CONNECT` to that name,
+    /// an HTTP request is served by its `Host`, and anything else is a connection scrim cannot
+    /// read, relayed to a private address or decided toward a public one.
+    pub(crate) async fn serve_redirected<IO>(
+        &self,
+        mut io: IO,
+        conn: RedirectedConn,
+        client: ClientInfo,
+    ) where
+        IO: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+    {
+        let port = conn.raw.address.port();
+        let mut first = [0u8; 1];
+        let seen = match tokio::time::timeout(PEEK_TIMEOUT, io.read(&mut first)).await {
+            Ok(Ok(1)) => vec![first[0]],
+            Ok(_) => return,
+            // Nothing yet: a protocol where the server speaks first.
+            Err(_) => Vec::new(),
+        };
+        if seen.first() == Some(&0x16) {
+            let (sni, seen) = match read_hello(&mut io, seen).await {
+                Ok(h) => h,
+                Err(Some(why)) => {
+                    self.interception_refused(&raw_destination(&conn.raw), why, false);
+                    return;
+                }
+                Err(None) => return,
+            };
+            let io = Prefixed::new(Bytes::from(seen), io);
+            match sni.filter(|s| dns_name(s)) {
+                Some(sni)
+                    if !self.rejects_certificate(&Destination::new(Scheme::Https, &sni, port)) =>
+                {
+                    let dest = Destination::new(Scheme::Https, &sni, port);
+                    self.tunnel(dest, io, client).await;
+                }
+                _ => self.serve_raw(io, &conn, &client).await,
+            }
+            return;
+        }
+        if seen.first().is_some_and(u8::is_ascii_uppercase) {
+            let seen = read_line(&mut io, seen).await;
+            let io = Prefixed::new(Bytes::from(seen), io);
+            if http_request_line(&io.prefix) {
+                self.serve_redirected_http(io, port, client).await;
+            } else {
+                self.serve_raw(io, &conn, &client).await;
+            }
+            return;
+        }
+        self.serve_raw(Prefixed::new(Bytes::from(seen), io), &conn, &client)
+            .await;
+    }
+
+    /// Whether a client already refused scrim's certificate for `dest` (it pins its own).
+    fn rejects_certificate(&self, dest: &Destination) -> bool {
+        self.shared
+            .unsupported
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(&dest.authority())
+    }
+
+    /// Plain HTTP on a redirected connection: every request is routed by its `Host` (the
+    /// original port when it names none), so it is scanned like a forward proxy request.
+    async fn serve_redirected_http<IO>(&self, io: Prefixed<IO>, port: u16, client: ClientInfo)
+    where
+        IO: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+    {
+        let this = self.clone();
+        let svc = service_fn(move |mut req: Request<Incoming>| {
+            let this = this.clone();
+            let client = client.clone();
+            async move {
+                let host = req
+                    .headers()
+                    .get(http::header::HOST)
+                    .and_then(|h| h.to_str().ok())
+                    .map(str::to_owned)
+                    .or_else(|| req.uri().authority().map(|a| a.as_str().to_owned()));
+                let dest = host.as_deref().and_then(|h| {
+                    let mut d = Destination::from_authority(Scheme::Http, h)?;
+                    if !h.contains(':') || h.ends_with(']') {
+                        d.port = port;
+                    }
+                    Some(d)
+                });
+                let Some(dest) = dest else {
+                    let r = Refusal::new(
+                        ErrorCode::BadRequest,
+                        "a request without a Host cannot be routed",
+                    );
+                    return Ok::<_, Infallible>(r.to_response().map(full));
+                };
+                req.extensions_mut().insert(client);
+                Ok(this.route(dest, req, false).await)
+            }
+        });
+        if let Err(e) = hyper::server::conn::http1::Builder::new()
+            .serve_connection(TokioIo::new(io), svc)
+            .with_upgrades()
+            .await
+        {
+            tracing::debug!(error = %e, "redirected HTTP connection ended with an error");
+        }
+    }
+
+    /// A redirected connection scrim cannot read: relayed to a private address, decided toward
+    /// a public one (policy-approvals spec, "Connections scrim cannot read").
+    async fn serve_raw<IO>(&self, io: Prefixed<IO>, conn: &RedirectedConn, client: &ClientInfo)
+    where
+        IO: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+    {
+        let addr = conn.raw.address;
+        let dest = raw_destination(&conn.raw);
+        if !private_address(addr.ip())
+            && let InjectionDecision::Deny(why) = conn.decider.decide_raw(&conn.raw, client).await
+        {
+            self.interception_refused(
+                &dest,
+                format!("a connection scrim cannot read was refused: {why}"),
+                false,
+            );
+            return;
+        }
+        let ip = addr.ip().to_string();
+        if let Some((proxy, tls, timeout)) = self.shared.upstreams.proxy_for(&ip, addr.port()) {
+            match scrim_upstream_proxy::connect(&proxy, &tls, &ip, addr.port(), timeout).await {
+                Ok(upstream) => relay(io, upstream, &dest).await,
+                Err(e) => tracing::debug!(destination = %dest, error = %e, "raw: upstream proxy"),
+            }
+            return;
+        }
+        if let Ok(Ok(upstream)) =
+            tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::TcpStream::connect(addr)).await
+        {
+            let _ = upstream.set_nodelay(true);
+            relay(io, upstream, &dest).await;
+        } else {
+            tracing::debug!(destination = %dest, "raw: cannot connect");
+        }
+    }
+
     fn refused(&self, conn: &TransparentConn, dest: Option<&Destination>, reason: &str) {
         let destination = match (dest, conn.dialled) {
             (Some(d), _) => d.clone(),
@@ -300,6 +482,83 @@ impl ToolProxy {
             (None, None) => Destination::new(Scheme::Https, "unknown", conn.port),
         };
         self.interception_refused(&destination, reason.to_owned(), false);
+    }
+}
+
+/// The destination a raw connection is audited under: its name or address and port.
+fn raw_destination(c: &RawConnection) -> Destination {
+    Destination::new(Scheme::Https, &c.host(), c.address.port())
+}
+
+/// Reads on until `seen` holds a whole line, [`MAX_LINE`] bytes, or the client pauses.
+async fn read_line<IO>(io: &mut IO, mut seen: Vec<u8>) -> Vec<u8>
+where
+    IO: AsyncRead + Unpin,
+{
+    while !seen.contains(&b'\n') && seen.len() < MAX_LINE {
+        let mut chunk = [0u8; 1024];
+        match tokio::time::timeout(LINE_TIMEOUT, io.read(&mut chunk)).await {
+            Ok(Ok(n)) if n > 0 => seen.extend_from_slice(&chunk[..n]),
+            _ => break,
+        }
+    }
+    seen
+}
+
+/// Whether `b` starts with an HTTP/1 request line: `METHOD target HTTP/1.x`.
+fn http_request_line(b: &[u8]) -> bool {
+    let Some(end) = b.iter().position(|&c| c == b'\n') else {
+        return false;
+    };
+    let line = b[..end].strip_suffix(b"\r").unwrap_or(&b[..end]);
+    let mut parts = line.split(|&c| c == b' ');
+    let (Some(method), Some(target), Some(version), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    !method.is_empty()
+        && method.iter().all(u8::is_ascii_uppercase)
+        && !target.is_empty()
+        && (version == b"HTTP/1.1" || version == b"HTTP/1.0")
+}
+
+/// Reads a TLS client hello that starts with `seen`, and returns its server name (lower case,
+/// without a trailing dot) with every byte read. `Err(Some(why))` for no or a malformed hello,
+/// `Err(None)` when the client went away.
+async fn read_hello<IO>(
+    io: &mut IO,
+    mut seen: Vec<u8>,
+) -> Result<(Option<String>, Vec<u8>), Option<String>>
+where
+    IO: AsyncRead + Unpin,
+{
+    let mut acceptor = Acceptor::default();
+    let mut feed: &[u8] = &seen[..];
+    let _ = acceptor.read_tls(&mut feed);
+    loop {
+        match acceptor.accept() {
+            Ok(Some(accepted)) => {
+                let sni = accepted
+                    .client_hello()
+                    .server_name()
+                    .map(|s| s.trim_end_matches('.').to_ascii_lowercase());
+                return Ok((sni, seen));
+            }
+            Ok(None) => {}
+            Err((e, _)) => return Err(Some(format!("no TLS client hello: {e}"))),
+        }
+        if seen.len() > MAX_HELLO {
+            return Err(Some("TLS client hello too large".into()));
+        }
+        let mut chunk = [0u8; 4096];
+        let n = match tokio::time::timeout(HELLO_TIMEOUT, io.read(&mut chunk)).await {
+            Ok(Ok(n)) if n > 0 => n,
+            _ => return Err(None),
+        };
+        seen.extend_from_slice(&chunk[..n]);
+        let mut feed: &[u8] = &chunk[..n];
+        let _ = acceptor.read_tls(&mut feed);
     }
 }
 
@@ -329,7 +588,7 @@ async fn resolves_here(dest: &Destination) -> bool {
 
 /// A stream with bytes already read from it put back in front.
 pub(crate) struct Prefixed<IO> {
-    prefix: Bytes,
+    pub(crate) prefix: Bytes,
     inner: IO,
 }
 

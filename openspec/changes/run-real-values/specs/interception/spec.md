@@ -101,11 +101,14 @@ The protections lines SHALL name what stays open.
 ### Requirement: Rootless podman in the session
 
 In the `scrim` network, when the user has subordinate ID ranges, `scrim run` SHALL map them into the
-session's user namespace and SHALL let rootless podman run in the session: containers start in the
-session's namespaces, use the user's existing images read-only, and their connections are
-redirected to scrim like any other. Without ranges the protections lines SHALL say that podman is
-unavailable in the session. Containers, images and storage created in the session SHALL be removed
-when it ends.
+session's user namespace and SHALL let rootless podman run in the session, with a store of the
+session and its connections redirected to scrim like any other. Without ranges the protections
+lines SHALL say that podman is unavailable in the session.
+
+#### Scenario: Session store removed
+
+- **WHEN** a session that pulled an image and ran a container ends
+- **THEN** the session's containers, images and storage are removed
 
 #### Scenario: Container sends a value
 

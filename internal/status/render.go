@@ -134,16 +134,20 @@ func WriteHuman(w io.Writer, r Report) error {
 		p.section("Agent network (scrim run)")
 		switch {
 		case n.Refused():
-			p.line("  REFUSED: run.network is proxy-only, but %s", n.Reason)
-		case n.Requested == "proxy-only":
+			p.line("  REFUSED: run.network is %s, but %s", n.Requested, n.Reason)
+		case n.Effective == "proxy-only":
 			p.line("  proxy-only (network namespace with loopback only; scrim's listeners are the way out)")
+		case n.Effective == "scrim":
+			p.line("  scrim (network namespace; every connection goes through scrim, outside services' sockets masked)")
+		case n.Requested == "auto":
+			p.line("  open: run.network is auto, but this host cannot create the session network: %s", n.Reason)
 		case n.Available:
-			p.line("  open (run.network: proxy-only is available on this host)")
+			p.line("  open (run.network: scrim is available on this host)")
 		default:
-			p.line("  open (run.network: proxy-only is not available here: %s)", n.Reason)
+			p.line("  open (run.network: scrim is not available here: %s)", n.Reason)
 		}
 		if n.Fix != "" && !n.Available {
-			p.line("    to make proxy-only available: %s", n.Fix)
+			p.line("    to make the session network available: %s", n.Fix)
 		}
 		for _, g := range n.Gaps {
 			p.line("    not covered: %s", g)

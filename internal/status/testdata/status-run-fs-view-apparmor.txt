@@ -11,7 +11,7 @@ Filesystem view (scrim run)
 
 Agent network (scrim run)
   REFUSED: run.network is proxy-only, but making the mount tree private: permission denied
-    to make proxy-only available: sudo /home/bob/.local/bin/scrim install --apparmor (a profile that allows user namespaces for this binary only)
+    to make the session network available: sudo /home/bob/.local/bin/scrim install --apparmor (a profile that allows user namespaces for this binary only)
 
 Protections
   none

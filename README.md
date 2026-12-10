@@ -147,6 +147,7 @@ explains the parts.
 | Secrets removed from everything sent to the model | yes | yes | yes |
 | Programs read the real `.env` and environment, the model never sees the values | yes | yes | yes |
 | A value sent through scrim's proxy to a host it is not bound to is asked about | yes | yes | yes |
+| Programs that ignore the proxy, other protocols and DNS go through scrim too; `systemd-run --user` and D-Bus do not reach outside the session | yes, with unprivileged user namespaces | no | no |
 | Stricter mode: `.env` files shown with placeholders (`run.project-overlay: true`) | yes | no: the files are hidden from the agent | no: it reads the real file |
 | Credential files (`~/.ssh`, cloud CLI keys) hidden from the agent | yes | yes | no |
 
@@ -178,12 +179,18 @@ matters. [docs/catalog.md](docs/catalog.md) has every option.
 - Programs the agent starts read the real `.env` and environment, so `psql` with the password from
   `.env` works. The model never sees the values, and when a program sends one through scrim's proxy
   to a host it is not bound to, scrim asks first: `scrim run` prints the approval with `scrim
-  approve`, `scrim approve --always` and `scrim deny` ([docs/run.md](docs/run.md#real-values-and-egress)).
-  Traffic that bypasses the proxy is not checked yet; `run.project-overlay: true` keeps the values
-  out of the session instead.
+  approve`, `scrim approve --always` and `scrim deny`, and a desktop notification with buttons
+  ([docs/run.md](docs/run.md#real-values-and-egress)). On Linux every connection and DNS query of
+  the session goes through scrim, including programs that ignore `HTTPS_PROXY`; a connection scrim
+  cannot read is asked about when it goes to a public address. `systemd-run --user` and D-Bus do
+  not reach outside the session, and rootless podman runs inside it
+  ([docs/run.md](docs/run.md#the-scrim-network)). On macOS and Windows only traffic through scrim's
+  proxy is checked; `run.project-overlay: true` keeps the values out of the session instead.
 - scrim protects what is sent to the model, not the agent's local transcript and history files.
 - Secrets that are in neither your project files, your environment nor a configured store are
   caught only if a [detector](docs/configuration.md#fallback-detectors) recognises their format.
+- Upgrading from 2.x: programs in a session now get the real values, and scrim checks where they
+  go. Three settings bring back the 2.x behaviour ([docs/upgrading.md](docs/upgrading.md)).
 
 The full list is in [docs/limitations.md](docs/limitations.md) and the guarantees in
 [docs/security-model.md](docs/security-model.md).

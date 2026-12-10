@@ -126,15 +126,20 @@ func TestDoctorWarnsReadableOwnFiles(t *testing.T) {
 // is a note that passes.
 func TestStatusRunNetwork(t *testing.T) {
 	old := runNetworkProbe
-	runNetworkProbe = func(context.Context) fsview.Availability {
+	runNetworkProbe = func(context.Context, bool) fsview.Availability {
 		return fsview.Availability{Reason: "creating a user namespace is not allowed: operation not permitted"}
 	}
 	t.Cleanup(func() { runNetworkProbe = old })
 
-	e, out, _ := newEnv(isolatedEnv(t)...)
+	e, out, _ := newEnv(isolatedEnv(t, "SCRIM_RUN_NETWORK=open")...)
 	_ = Run(context.Background(), e, []string{"doctor"})
 	if !strings.Contains(out.String(), "[pass] run-network: run.network is open") {
 		t.Errorf("doctor lacks the open note:\n%s", out.String())
+	}
+	e, out, _ = newEnv(isolatedEnv(t)...)
+	_ = Run(context.Background(), e, []string{"doctor"})
+	if !strings.Contains(out.String(), "[warn] run-network: run.network is auto, but this host cannot") {
+		t.Errorf("doctor lacks the auto fallback warning:\n%s", out.String())
 	}
 
 	e, out, _ = newEnv(isolatedEnv(t, "SCRIM_RUN_NETWORK=proxy-only")...)
@@ -148,7 +153,7 @@ func TestStatusRunNetwork(t *testing.T) {
 		t.Errorf("doctor does not fail:\n%s", out.String())
 	}
 
-	runNetworkProbe = func(context.Context) fsview.Availability { return fsview.Availability{Namespace: true} }
+	runNetworkProbe = func(context.Context, bool) fsview.Availability { return fsview.Availability{Namespace: true} }
 	e, out, _ = newEnv(isolatedEnv(t, "SCRIM_RUN_NETWORK=proxy-only")...)
 	_ = Run(context.Background(), e, []string{"status", "-o", "json"})
 	var r struct {
@@ -175,7 +180,8 @@ func TestDoctorWarnsApprovalReach(t *testing.T) {
 	oldView, oldNet := runViewProbe, runNetworkProbe
 	t.Cleanup(func() { runViewProbe, runNetworkProbe = oldView, oldNet })
 	yes := func(context.Context) fsview.Availability { return fsview.Availability{Namespace: true} }
-	runViewProbe, runNetworkProbe = yes, yes
+	runViewProbe = yes
+	runNetworkProbe = func(context.Context, bool) fsview.Availability { return fsview.Availability{Namespace: true} }
 	const ask = "SCRIM_POLICY_BUILTIN_INJECT=ask"
 
 	for _, tc := range []struct {
@@ -184,7 +190,8 @@ func TestDoctorWarnsApprovalReach(t *testing.T) {
 		warn bool
 	}{
 		{"no rule asks", nil, false},
-		{"ask, namespace view, open network", []string{ask}, true},
+		{"ask, namespace view, open network", []string{ask, "SCRIM_RUN_NETWORK=open"}, true},
+		{"ask, namespace view, default network", []string{ask, "SCRIM_RUN_FS_VIEW=namespace"}, false},
 		{"ask, home mirror, proxy-only", []string{ask, "SCRIM_RUN_FS_VIEW=home", "SCRIM_RUN_NETWORK=proxy-only"}, true},
 		{"ask, namespace view, proxy-only", []string{ask, "SCRIM_RUN_FS_VIEW=namespace", "SCRIM_RUN_NETWORK=proxy-only"}, false},
 	} {
@@ -199,7 +206,7 @@ func TestDoctorWarnsApprovalReach(t *testing.T) {
 			if !tc.warn {
 				return
 			}
-			for _, want := range []string{"get approvals decided there", "run.fs-view: namespace with run.network: proxy-only",
+			for _, want := range []string{"get approvals decided there", "run.fs-view: namespace with run.network: scrim or proxy-only",
 				"sudo scrim install --system --agent-user $USER"} {
 				if !strings.Contains(got, want) {
 					t.Errorf("doctor lacks %q:\n%s", want, got)

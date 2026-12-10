@@ -173,8 +173,11 @@ type RunView struct {
 // RunNetwork is the agent network of `scrim run` on this host
 // (specs/interception, "Proxy-only agent network").
 type RunNetwork struct {
-	// Requested is run.network: open or proxy-only.
+	// Requested is run.network: auto, scrim, open or proxy-only.
 	Requested string `json:"requested"`
+	// Effective is the network sessions get on this host: auto resolved
+	// to scrim or open.
+	Effective string `json:"effective,omitempty"`
 	// Available reports whether this host can give an agent a network
 	// namespace of its own, which proxy-only needs.
 	Available bool `json:"available"`
@@ -187,9 +190,11 @@ type RunNetwork struct {
 	Gaps []string `json:"gaps,omitempty"`
 }
 
-// Refused reports whether scrim run refuses to start agents: proxy-only on
-// a host without the namespace.
-func (n *RunNetwork) Refused() bool { return n != nil && n.Requested == "proxy-only" && !n.Available }
+// Refused reports whether scrim run refuses to start agents: proxy-only or
+// scrim on a host without the namespace.
+func (n *RunNetwork) Refused() bool {
+	return n != nil && (n.Requested == "proxy-only" || n.Requested == "scrim") && !n.Available
+}
 
 // RunViewRefused is RunView.Mode when scrim run refuses to start agents.
 const RunViewRefused = "refused"

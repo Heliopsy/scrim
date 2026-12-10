@@ -6,7 +6,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
+	"os/user"
+	"strconv"
 	"time"
 
 	"github.com/heliopsy/scrim/internal/approval"
@@ -15,6 +18,7 @@ import (
 	"github.com/heliopsy/scrim/internal/gate"
 	"github.com/heliopsy/scrim/internal/grant"
 	"github.com/heliopsy/scrim/internal/notify"
+	"github.com/heliopsy/scrim/internal/notify/desktop"
 	"github.com/heliopsy/scrim/internal/notify/ntfy"
 	notifyplugin "github.com/heliopsy/scrim/internal/notify/plugin"
 	"github.com/heliopsy/scrim/internal/notify/terminal"
@@ -32,6 +36,9 @@ type Policy struct {
 	Approvals  *approval.Service
 	Gate       *gate.Gate
 	Notifiers  []notify.Notifier
+	// Desktop is the desktop notifier, when it is on; the daemon tells it
+	// which sessions have a closed network.
+	Desktop *desktop.Notifier
 	// plugins are the notifier plugins, closed with the app.
 	plugins []*notifyplugin.Notifier
 }
@@ -88,6 +95,9 @@ func (a *App) initPolicy(ctx context.Context, cfg *config.Config) error {
 			return err
 		}
 		p.Notifiers = append(p.Notifiers, n)
+	}
+	if err := p.initDesktop(cfg, a.Log); err != nil {
+		return err
 	}
 	plugins, err := notifyplugin.FromConfig(cfg, a.Log)
 	if err != nil {
@@ -164,4 +174,32 @@ func (a *App) RunPolicy(ctx context.Context) {
 	p.BreakGlass.Run(ctx, breakglass.RefreshInterval.Get(a.Config.Current()), func(err error) {
 		a.Log.Warn("break-glass refresh failed; keeping the last known state", "err", err)
 	})
+}
+
+// initDesktop starts the desktop notifier per notify.desktop.enabled. Under
+// auto it is on when the daemon runs as a user other than root with a
+// notification server on its session bus, and silently off otherwise.
+func (p *Policy) initDesktop(cfg *config.Config, log *slog.Logger) error {
+	mode := desktop.Enabled.Get(cfg)
+	if mode == desktop.EnabledOff || (mode == desktop.EnabledAuto && (os.Geteuid() == 0 || !desktop.SessionBusReachable())) {
+		return nil
+	}
+	by := "desktop:" + strconv.Itoa(os.Getuid())
+	if u, err := user.Current(); err == nil && u.Username != "" {
+		by = "desktop:" + u.Username
+	}
+	n, err := desktop.New(desktop.Options{Log: log, Settle: func(ctx context.Context, id string, approve, always bool) error {
+		_, err := p.Approvals.Decide(ctx, id, approval.Decision{Approve: approve, Always: always, By: by, Via: "desktop"})
+		return err
+	}})
+	if err != nil {
+		if mode == desktop.EnabledAuto {
+			log.Debug("desktop notifications are off", "err", err)
+			return nil
+		}
+		return fmt.Errorf("notify.desktop.enabled is on: %w", err)
+	}
+	p.Desktop = n
+	p.Notifiers = append(p.Notifiers, n)
+	return nil
 }
