@@ -892,23 +892,21 @@ mod tests {
 /// usual rules. Outside JSON the same bytes count the same way, which only leaves such hex
 /// digits unreplaced where they follow a `\u`.
 pub(crate) fn splits_json_escape(hay: &[u8], start: usize, end: usize) -> bool {
-    // An escape starts at an unescaped backslash: one preceded by an even run of backslashes.
-    let starts_escape = |p: usize| {
-        hay[p] == b'\\' && hay[..p].iter().rev().take_while(|&&c| c == b'\\').count() % 2 == 0
-    };
-    // Only `\uXXXX`: a two-byte escape (`\n`) has no digits a value could be read in.
-    let escape_end = |p: usize| {
-        if hay.get(p + 1) == Some(&b'u') {
-            p + 6
-        } else {
-            p
-        }
-    };
-    let back = start.saturating_sub(5);
-    if (back..start.min(hay.len())).any(|p| starts_escape(p) && escape_end(p) > start) {
-        return true;
-    }
-    (start..end.min(hay.len())).any(|p| starts_escape(p) && escape_end(p) > end)
+    // A `\u` cuts the span's start if it begins in the 5 bytes before it, and its end if it
+    // begins in the last 5 bytes of the span: at most 10 positions, whatever the span's length.
+    let end = end.min(hay.len());
+    let near_end = end.saturating_sub(5).max(start);
+    (start.saturating_sub(5)..start.min(end))
+        .chain(near_end..end)
+        .any(|p| unicode_escape_at(hay, p))
+}
+
+/// Whether a `\uXXXX` escape begins at `p`: a backslash preceded by an even run of backslashes,
+/// then `u`.
+fn unicode_escape_at(hay: &[u8], p: usize) -> bool {
+    hay[p] == b'\\'
+        && hay.get(p + 1) == Some(&b'u')
+        && hay[..p].iter().rev().take_while(|&&c| c == b'\\').count() % 2 == 0
 }
 
 #[cfg(test)]
