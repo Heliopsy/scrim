@@ -884,3 +884,52 @@ mod tests {
         }
     }
 }
+
+/// Whether `hay[start..end]` cuts a JSON `\uXXXX` escape in two: it starts inside the four hex
+/// digits or ends inside them. Replacing such a span leaves an escape no JSON parser accepts
+/// (`\u` followed by a placeholder), and the escape does not hold the text it seems to: `\u0441`
+/// is one letter (Cyrillic es), not the digits `0441`. Two-byte escapes (`\n`) are left to the
+/// usual rules. Outside JSON the same bytes count the same way, which only leaves such hex
+/// digits unreplaced where they follow a `\u`.
+pub(crate) fn splits_json_escape(hay: &[u8], start: usize, end: usize) -> bool {
+    // An escape starts at an unescaped backslash: one preceded by an even run of backslashes.
+    let starts_escape = |p: usize| {
+        hay[p] == b'\\' && hay[..p].iter().rev().take_while(|&&c| c == b'\\').count() % 2 == 0
+    };
+    // Only `\uXXXX`: a two-byte escape (`\n`) has no digits a value could be read in.
+    let escape_end = |p: usize| {
+        if hay.get(p + 1) == Some(&b'u') {
+            p + 6
+        } else {
+            p
+        }
+    };
+    let back = start.saturating_sub(5);
+    if (back..start.min(hay.len())).any(|p| starts_escape(p) && escape_end(p) > start) {
+        return true;
+    }
+    (start..end.min(hay.len())).any(|p| starts_escape(p) && escape_end(p) > end)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod json_escape_split_tests {
+    use super::splits_json_escape as s;
+
+    #[test]
+    fn spans_and_escapes() {
+        let h = br"a \u0441 b \n c \\u0441 d";
+        // "0441" inside \u0441.
+        assert!(s(h, 4, 8));
+        // "u0441".
+        assert!(s(h, 3, 8));
+        // The whole escape is fine.
+        assert!(!s(h, 2, 8));
+        // Two-byte escapes are left to the usual rules.
+        assert!(!s(h, 12, 13));
+        // After an escaped backslash, \\u0441 is a backslash and the text u0441.
+        assert!(!s(h, 19, 23));
+        // Plain text.
+        assert!(!s(h, 0, 1));
+    }
+}

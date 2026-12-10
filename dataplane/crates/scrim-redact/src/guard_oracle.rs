@@ -795,7 +795,14 @@ impl OracleGuard {
         for u in &json1.units {
             for p in u.parent as usize + 1..(u.parent + u.plen) as usize {
                 if p + 1 < raw.len() && self.starts.contains(raw[p], raw[p + 1]) {
+                    let from = out.len();
                     self.point(raw, p, out);
+                    // Not an occurrence where it cuts an escape (`0441` in `\u0441`).
+                    let tail: Vec<_> = out
+                        .drain(from..)
+                        .filter(|&(a, b, _)| !super::guard::cuts_escape(raw, a, b))
+                        .collect();
+                    out.extend(tail);
                 }
             }
         }

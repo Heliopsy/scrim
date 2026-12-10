@@ -1215,6 +1215,11 @@ impl Redactor {
                 cur.seek(pe);
                 continue;
             }
+            if crate::variants::splits_json_escape(input, m.start, m.end) {
+                // Inside an escape such as `\u0441`: the escaped character is not this text, and
+                // a placeholder there would leave invalid JSON. The bytes stay in the gap.
+                continue;
+            }
             self.gap_or_piece(input, pos, m.start, out, &mut st, on_hit, &mut pieces);
             let text = &input[m.start..m.end];
             let info = self.set.resolve(m.pattern, text);
