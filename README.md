@@ -189,6 +189,8 @@ matters. [docs/catalog.md](docs/catalog.md) has every option.
 - scrim protects what is sent to the model, not the agent's local transcript and history files.
 - Secrets that are in neither your project files, your environment nor a configured store are
   caught only if a [detector](docs/configuration.md#fallback-detectors) recognises their format.
+- Upgrading from 2.x: programs in a session now get the real values, and scrim checks where they
+  go. Three settings bring back the 2.x behaviour ([docs/upgrading.md](docs/upgrading.md)).
 
 The full list is in [docs/limitations.md](docs/limitations.md) and the guarantees in
 [docs/security-model.md](docs/security-model.md).

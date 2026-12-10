@@ -1,12 +1,26 @@
 # Upgrading
 
-## Real values in `scrim run` sessions (after 2.2)
+## Upgrading from 2.x to 3.0: real values in `scrim run` sessions
 
 Programs in a `scrim run` session read the real project files and environment again, as in 1.x,
-and scrim watches where the values go instead of hiding them. `run.project-overlay` and
-`run.environment-placeholders` now default to off.
+and scrim watches where the values go instead of hiding them. Nothing needs configuring: this is
+the default.
 
-| Change | 2.2 | Now | Who notices | Back to 2.2 |
+To keep the 2.x behaviour (programs in the session see placeholders, the host's network), set all
+three in `~/.config/scrim/config.yaml`:
+
+```yaml
+run:
+  project-overlay: true            # .env and other project files show placeholders
+  environment-placeholders: true   # secret-looking environment variables hold placeholders
+  network: open                    # the session uses the host's network, not scrim's
+```
+
+or per session: `SCRIM_RUN_PROJECT_OVERLAY=true SCRIM_RUN_ENVIRONMENT_PLACEHOLDERS=true
+SCRIM_RUN_NETWORK=open scrim run claude`. Each one can also be set alone; the table says what each
+changes.
+
+| Change | 2.x | 3.0 | Who notices | Back to 2.x |
 | --- | --- | --- | --- | --- |
 | Project files under `scrim run` | read-only copies with placeholders (Linux, namespace view) | the real files, writable; values redacted from the model and watched on egress | nobody needs to act: `psql`, signing keys and other programs that use a value themselves start working | `run.project-overlay: true` |
 | Secret-looking inherited variables | placeholders | their real values, registered for redaction and watched on egress | the same | `run.environment-placeholders: true` |
@@ -30,7 +44,7 @@ Under the scrim network every connection of the session is checked, whether or n
 uses `HTTPS_PROXY` ([run.md](run.md#the-scrim-network)). Where the host cannot give it (macOS,
 Linux without unprivileged user namespaces) `run.network: auto` is `open`: a program that ignores
 `HTTPS_PROXY` reaches hosts directly, and `scrim run` says so. If that matters more to you than
-programs that use a value themselves, keep the 2.2 behaviour with the two settings above
+programs that use a value themselves, keep the 2.x behaviour with the settings above
 ([limitations.md](limitations.md#real-values-in-the-session)).
 
 ## Upgrading from 1.x to 2.0
