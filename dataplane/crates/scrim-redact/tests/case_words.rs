@@ -427,3 +427,49 @@ fn altered_case_suffix_resolves_to_the_value_or_nothing() {
     assert!(s.resolver().covering(genuine.as_bytes(), 3, 5).is_some());
     assert_eq!(redact(&s, genuine.as_bytes()), genuine.as_bytes());
 }
+
+/// A short value made of hex digits is not replaced inside a JSON `\uXXXX` escape: `с`
+/// is the letter `с`, it does not hold the text `0441`, and a placeholder there leaves an
+/// invalid escape the provider refuses (`400 invalid unicode code point`). The value standing
+/// as its own word is still replaced.
+#[test]
+fn hex_value_inside_a_json_unicode_escape() {
+    for kind in KINDS {
+        let cfg = Config {
+            engine: EngineChoice::Fixed(kind),
+            ..Config::default()
+        };
+        for value in [&b"0441"[..], b"d83d", b"8080", b"0415", b"1"] {
+            let s = credential(&[value], &cfg);
+            let v = std::str::from_utf8(value).unwrap();
+            // A high surrogate needs its pair to be valid JSON.
+            let esc = if v.starts_with("d8") {
+                format!("\\u{v}\\ude00")
+            } else {
+                format!("\\u{v}")
+            };
+            let esc = if v.len() == 4 { esc } else { String::new() };
+            let body = format!(
+                "{{\"m\":\"\\u0418\\u043c\\u0435 \\u0441\\u0442 \\ud83d\\ude00 {esc} PIN {v} x\\u0415\\u0413\\u041d\"}}"
+            );
+            assert!(
+                serde_json::from_str::<serde_json::Value>(&body).is_ok(),
+                "test input: {body}"
+            );
+            let mut ws = Workspace::new();
+            let p = s
+                .protect(body.as_bytes(), &mut ws)
+                .unwrap_or_else(|e| panic!("{kind:?} {v}: refused: {e:?}"));
+            let out = std::str::from_utf8(p.bytes).unwrap();
+            let parsed: Result<serde_json::Value, _> = serde_json::from_str(out);
+            assert!(
+                parsed.is_ok(),
+                "{kind:?} {v}: output is not valid JSON: {out}"
+            );
+            assert!(
+                out.contains(" PIN \u{27e6}"),
+                "{kind:?} {v}: the standalone value was not replaced: {out}"
+            );
+        }
+    }
+}

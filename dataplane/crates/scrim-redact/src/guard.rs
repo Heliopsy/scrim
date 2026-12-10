@@ -1557,7 +1557,18 @@ impl Guard {
         for u in &json1.units[r.units.0..r.units.1] {
             for p in u.parent as usize + 1..(u.parent + u.plen) as usize {
                 if p + 1 < raw.len() && self.starts.contains(raw[p], raw[p + 1]) {
+                    let from = out.len();
                     self.point(raw, p, out);
+                    // Hex digits inside `\u0441` spell no text: the escape is one character
+                    // (`с`), and repairing part of it would leave JSON no parser accepts.
+                    let mut kept = from;
+                    for i in from..out.len() {
+                        if !cuts_escape(raw, out[i].0, out[i].1) {
+                            out[kept] = out[i];
+                            kept += 1;
+                        }
+                    }
+                    out.truncate(kept);
                 }
             }
         }
@@ -2307,6 +2318,20 @@ fn url_decode(src: &[u8], v: &mut View) {
         }
     }
     v.bytes.extend_from_slice(&src[copied..]);
+}
+
+/// Whether `raw[start..end]` begins or ends inside the hex digits of a JSON `\uXXXX` escape. Kept
+/// apart from the redactor's check, as the guard shares no matching code with it.
+pub(crate) fn cuts_escape(raw: &[u8], start: usize, end: usize) -> bool {
+    let end = end.min(raw.len());
+    let near_end = end.saturating_sub(5).max(start);
+    (start.saturating_sub(5)..start.min(end))
+        .chain(near_end..end)
+        .any(|p| {
+            raw[p] == b'\\'
+                && raw.get(p + 1) == Some(&b'u')
+                && raw[..p].iter().rev().take_while(|&&c| c == b'\\').count() % 2 == 0
+        })
 }
 
 #[cfg(test)]

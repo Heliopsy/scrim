@@ -106,6 +106,12 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
 
 ## Redaction
 
+- **Hex digits inside a JSON `\uXXXX` escape.** JSON may write any character outside ASCII as
+  `\u` and four hex digits (`\u0441` is the Cyrillic letter `с`, `\u00e9` is `é`, in every
+  language). A value made of hex digits (a PIN such as `0441`) is not replaced where its digits
+  are part of such an escape: the escape is one letter, not the value, and replacing the digits
+  would leave JSON the provider refuses (`400 invalid unicode code point`). The value written out
+  anywhere else is replaced as usual.
 - **Secrets scrim does not know.** Redaction matches the values your stores hold. A secret in no
   configured store is caught only if a fallback detector recognises its format: the detectors
   cover cloud keys, API tokens of common services and AI providers, private keys, JWTs and
