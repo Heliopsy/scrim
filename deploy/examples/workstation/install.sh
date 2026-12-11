@@ -12,7 +12,7 @@
 # replaces is kept as scrim.prev, so a rollback is one mv.
 set -euo pipefail
 
-VERSION=${VERSION:-3.0.1} # x-release-please-version
+VERSION=${VERSION:-3.0.2} # x-release-please-version
 PREFIX=${PREFIX:-$HOME/.local}
 OS=${OS:-$(uname -s | tr '[:upper:]' '[:lower:]')}
 case "${ARCH:-$(uname -m)}" in

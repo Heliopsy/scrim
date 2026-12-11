@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.0.2](https://github.com/Heliopsy/scrim/compare/v3.0.1...v3.0.2) (2026-12-11)
+
+
+### Bug Fixes
+
+* **run:** refuse a running daemon of another major version ([#290](https://github.com/Heliopsy/scrim/issues/290)) ([2a32e4e](https://github.com/Heliopsy/scrim/commit/2a32e4eb88313d1605f7afee196b20b09c8edb7f))
+* **run:** ssh reads the system configuration in a session ([#288](https://github.com/Heliopsy/scrim/issues/288)) ([40bb9b5](https://github.com/Heliopsy/scrim/commit/40bb9b51bd8f93a99f81149ceed3d9983eb90fb5))
+* **sops:** sessions see the store's encrypted files ([#289](https://github.com/Heliopsy/scrim/issues/289)) ([1aa3d94](https://github.com/Heliopsy/scrim/commit/1aa3d94b5add98f648a970adac2352eb652af26e))
+
 ## [3.0.1](https://github.com/Heliopsy/scrim/compare/v3.0.0...v3.0.1) (2026-12-10)
 
 
