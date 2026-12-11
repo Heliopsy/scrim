@@ -73,6 +73,7 @@ stores:
 | `stores.<name>.format` | string | `auto` | `auto`, `yaml`, `json`, `dotenv` or `ini`. |
 | `stores.<name>.max-size` | size | `1MiB` | Larger files are refused. Accepts bytes or `KiB`, `MiB`, `GiB`, `KB`, `MB`, `GB`. |
 | `stores.<name>.watch.interval` | duration | `10s` | How often watched files are checked. Each poll is offset by up to 10% of random jitter. |
+| `stores.<name>.session-files` | `encrypted` or `hidden` | `encrypted` | What `scrim run` sessions see of the store's files. `encrypted` shows the files sops encrypted, and `.sops.yaml`, and hides every other file under `root` and every listed file that is not encrypted; `hidden` hides the whole `root` or every listed file. The age identity is hidden either way. See [Inside scrim run sessions](#inside-scrim-run-sessions). |
 
 Every key can also be set from the environment, `SCRIM_` followed by the full key upper-cased with
 dots and dashes as `_` (`stores.team.age-identity` is `SCRIM_STORES_TEAM_AGE_IDENTITY`). Unknown
@@ -341,18 +342,36 @@ rules:
 
 ## Inside scrim run sessions
 
-The store's `root` and the file behind a `file:` `age-identity` are scrim's own files
-([run.md](../run.md#scrims-own-files)). When the agent's user can read them, `scrim run` hides them
-from the whole session, the agent and every process it starts:
+The file behind a `file:` `age-identity` is one of scrim's own files
+([run.md](../run.md#scrims-own-files)), and so are the store's files that sops did not encrypt.
+When the agent's user can read them, `scrim run` hides them from the whole session, the agent and
+every process it starts.
+
+The encrypted files themselves stay visible (`session-files: encrypted`, the default). Without the
+key they are ciphertext, the same ciphertext a repository that tracks them holds in its history, and
+a repository whose worktree hides tracked files breaks in a session: `git status` reports them
+changed, and `git stash` and `git pull --autostash` fail with "Permission denied". A file is shown
+when it parses as a sops document with valid sops metadata, up to 1 MiB; a root with more than
+10,000 entries is hidden whole. What a visible file allows:
+
+- The session can read the encrypted values, the key names (sops leaves keys in plaintext) and any
+  value an `unencrypted_suffix` or `unencrypted_regex` rule leaves in plaintext.
+- The session can change or replace the files, as it could through git. A file it encrypts to
+  scrim's recipients holds values the agent chose, so scrim learns nothing secret from it; a file it
+  deletes loses what it held.
+
+Set `session-files: hidden` to hide the whole `root`, or every listed file, as before 3.0.2.
+
+How a path is hidden:
 
 - With the namespace view (Linux), an empty directory or file with mode 0000 is mounted over each
-  one. `ls`, `cat`, `sops -d`, `sops edit` and anything else that opens a path under `root` fail
-  with "Permission denied", and so does reading the age key file.
+  hidden path. Reading it, or the age key file, fails with "Permission denied"; `sops -d` and
+  `sops edit` fail for want of the key even on a visible file.
 - With the home mirror (macOS, hosts without user namespaces), a `root` under `$HOME` is left out of
   the session home. A `root` outside `$HOME` cannot be hidden, and `scrim run` refuses to start the
   agent (exit 125) unless `run.fs-view-allow-readable-own-files` is set.
 
-So any tool the agent runs that reads the same files fails inside a session: `sops` itself, a
+So any tool the agent runs that decrypts the same files fails inside a session: `sops` itself, a
 deploy script that decrypts them, a test that loads `secrets/dev.yaml`. scrim does not tell these
 reads apart from an agent reading the secrets, which is what the view is for.
 
