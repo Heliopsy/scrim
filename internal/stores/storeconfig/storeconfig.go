@@ -65,6 +65,27 @@ var KeyMaterialFields = []string{"root", "auth.kubeconfig", "auth.kubernetes.tok
 // paths: the sops store's `files`.
 var KeyMaterialLists = []string{"files"}
 
+// sessionHidden maps a store kind to what it hides from `scrim run`
+// sessions for one key material value, when the kind knows better than the
+// whole path (RegisterSessionHidden).
+var sessionHidden = map[string]func(inst config.Instance, field, path string) []string{}
+
+// RegisterSessionHidden lets a kind decide which paths of a key material
+// value sessions must not read. Call it from the adapter's init.
+func RegisterSessionHidden(kind string, f func(inst config.Instance, field, path string) []string) {
+	sessionHidden[kind] = f
+}
+
+// keyMaterialPaths is the collection's KeyMaterialPaths: the kind's own
+// rule, or the whole path.
+func keyMaterialPaths(inst config.Instance, field, path string) []string {
+	kind, _ := inst.Fields[FieldKind].(string)
+	if f := sessionHidden[kind]; f != nil {
+		return f(inst, field, path)
+	}
+	return []string{path}
+}
+
 // AllowEmptyTargets lets scrim start while a redact target loads no value.
 var AllowEmptyTargets = config.Register(config.Spec[bool]{
 	Key:             refresh.AllowEmptyTargetsKey,
@@ -90,6 +111,7 @@ var Collection = config.RegisterCollection(config.CollectionSpec{
 	// references are listed through SecretFields.
 	KeyMaterialFields: KeyMaterialFields,
 	KeyMaterialLists:  KeyMaterialLists,
+	KeyMaterialPaths:  keyMaterialPaths,
 	// CA bundles of the HTTPS stores are paths too.
 	PathFields:      []string{"tls.ca-file", "ca-file"},
 	RequiredFields:  []string{FieldKind},

@@ -66,6 +66,12 @@ type CollectionSpec struct {
 	// or a comma-separated string as an environment variable carries it.
 	// A leading `~/` is the home directory ([ExpandHome]).
 	KeyMaterialLists []string
+	// KeyMaterialPaths, if set, gives the paths a key material value of an
+	// instance stands for, which `scrim run` hides: the value itself unless
+	// the instance's kind knows better (a sops store's root holds encrypted
+	// files a session may read; only its other files are listed). field is
+	// the dotted leaf path the value came from.
+	KeyMaterialPaths func(inst Instance, field, path string) []string
 	// PathFields are further dotted leaf paths whose value is a filesystem
 	// path or a list of them (`tls.ca-file`). They and KeyMaterialFields
 	// have a leading `~` and `${NAME}` expanded (see [ExpandPath]).

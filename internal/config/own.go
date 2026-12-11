@@ -101,18 +101,27 @@ func (c *Config) OwnPaths() []OwnPath {
 			st := c.collections[col.Key]
 			for _, name := range slices.Sorted(maps.Keys(st)) {
 				inst := st[name]
+				addKey := func(f, p string) {
+					if p == "" || col.KeyMaterialPaths == nil {
+						add(p, inst.Key(col.Key, f))
+						return
+					}
+					for _, x := range col.KeyMaterialPaths(*inst, f, p) {
+						add(x, inst.Key(col.Key, f))
+					}
+				}
 				for _, f := range col.KeyMaterialFields {
 					p := inst.String(f)
 					if p == "" {
 						p, _ = inst.Fields[f].(string)
 					}
-					add(p, inst.Key(col.Key, f))
+					addKey(f, p)
 				}
 				for _, f := range col.KeyMaterialLists {
 					v, _ := inst.Field(f)
 					for _, p := range pathList(v) {
 						if x, err := ExpandHome(p); err == nil {
-							add(x, inst.Key(col.Key, f))
+							addKey(f, x)
 						}
 					}
 				}

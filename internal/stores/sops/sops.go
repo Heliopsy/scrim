@@ -62,6 +62,7 @@ import (
 	"github.com/heliopsy/scrim/internal/secret"
 	"github.com/heliopsy/scrim/internal/stores"
 	"github.com/heliopsy/scrim/internal/stores/internal/options"
+	"github.com/heliopsy/scrim/internal/stores/storeconfig"
 )
 
 // Kind is the adapter kind this package registers.
@@ -99,6 +100,7 @@ func init() {
 		return New(inst.Name, cfg, inst.Resolve)
 	})
 	stores.DeclareMulti(Kind, labelKeyType, labelAgeRecipient, labelPGP)
+	storeconfig.RegisterSessionHidden(Kind, SessionHidden)
 }
 
 // Config is the SOPS source's configuration.
@@ -126,6 +128,9 @@ type Config struct {
 	MaxSize int64
 	// WatchInterval is the polling interval (option `watch.interval`).
 	WatchInterval time.Duration
+	// SessionFiles is what `scrim run` sessions see of the store's files
+	// (option `session-files`, default encrypted; see [SessionHidden]).
+	SessionFiles string
 }
 
 // ParseOptions decodes and validates instance options strictly.
@@ -139,6 +144,10 @@ func ParseOptions(store string, raw map[string]any) (Config, error) {
 		AgeIdentity:   d.SecretRef("age-identity"),
 		MaxSize:       d.Size("max-size", DefaultMaxSize),
 		WatchInterval: d.Duration("watch.interval", DefaultWatchInterval),
+		SessionFiles:  d.String("session-files", SessionFilesEncrypted),
+	}
+	if cfg.SessionFiles != SessionFilesEncrypted && cfg.SessionFiles != SessionFilesHidden {
+		d.Errorf("option session-files must be encrypted or hidden")
 	}
 	files, hasFiles := d.Raw("files")
 	switch {
