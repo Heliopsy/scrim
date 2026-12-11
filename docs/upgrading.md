@@ -2,6 +2,11 @@
 
 ## Upgrading from 2.x to 3.0: real values in `scrim run` sessions
 
+Before the first 3.x session, end every `scrim run` session and `scrim proxy` still running 2.x
+(and restart a service that runs one). Sessions share one scrim daemon per user, and a 3.x `scrim
+run` cannot use a 2.x daemon: it refuses to start the agent and names the daemon's pid and version.
+The first 3.x session starts a new daemon once the old one has exited.
+
 Programs in a `scrim run` session read the real project files and environment again, as in 1.x,
 and scrim watches where the values go instead of hiding them. Nothing needs configuring: this is
 the default.

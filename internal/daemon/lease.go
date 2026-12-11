@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/heliopsy/scrim/internal/config"
 	"github.com/heliopsy/scrim/internal/localapi"
 	"github.com/heliopsy/scrim/internal/secret"
+	"github.com/heliopsy/scrim/internal/version"
 )
 
 // DefaultRoutes are the LLM proxy's path prefixes per provider family.
@@ -83,6 +85,11 @@ func Acquire(ctx context.Context, o Options) (*Lease, error) {
 	info, d, err := Ensure(ctx, o)
 	if err != nil {
 		return nil, err
+	}
+	if d == nil {
+		if err := checkVersion(info); err != nil {
+			return nil, err
+		}
 	}
 	l := &Lease{cfg: cfg, info: info, own: d}
 	if !info.Ready {
@@ -235,3 +242,30 @@ func (l *Lease) Release(ctx context.Context) error {
 
 // Shared reports whether the lease reuses a daemon that runs on its own.
 func (l *Lease) Shared() bool { return l.own == nil }
+
+// checkVersion refuses a running daemon of another major version than this
+// client: the agent API changes between major versions, and the old daemon
+// would reject the session request with a message that names neither
+// version. A version that is not a release (a source build) is let through.
+func checkVersion(info Info) error {
+	theirs, ok1 := majorVersion(info.Version)
+	ours, ok2 := majorVersion(version.Version)
+	if !ok1 || !ok2 || theirs == ours {
+		return nil
+	}
+	return fmt.Errorf("the running scrim daemon (pid %d) is version %s and this scrim is %s, which cannot use it: "+
+		"end the scrim run sessions and the scrim proxy still using it so it exits (stop the service if one runs it), then start this again",
+		info.PID, info.Version, version.Version)
+}
+
+// majorVersion returns the major number of a version such as 3.0.1,
+// v2.3.0 or 3.0.2-rc.1.
+func majorVersion(v string) (int, bool) {
+	v = strings.TrimPrefix(v, "v")
+	head, _, found := strings.Cut(v, ".")
+	if !found {
+		return 0, false
+	}
+	n, err := strconv.Atoi(head)
+	return n, err == nil
+}
