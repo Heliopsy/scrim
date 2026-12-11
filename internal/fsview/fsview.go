@@ -189,6 +189,9 @@ const (
 	// key: scrim's ssh-agent serves the key, and ssh -i reads the public
 	// half to pick it.
 	SSHPublicOrigin = "ssh key, public half"
+	// SSHConfigOrigin names a system ssh client configuration file shown as
+	// a copy owned by the user, which OpenSSH accepts inside the session.
+	SSHConfigOrigin = "system ssh config, owned by you"
 )
 
 // Overlay is a project file shown with placeholders: Source, a copy in the

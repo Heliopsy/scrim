@@ -791,6 +791,12 @@ mount tree private (nothing propagates to the host), then for each covered path 
 - bind-mounts an empty file or directory with mode 0000, read-only, over it, so `cat` fails with
   "Permission denied".
 
+It also bind-mounts a read-only copy, owned by you, over `/etc/ssh/ssh_config` and each file in
+`/etc/ssh/ssh_config.d`. The session's user namespace maps only your own user ID, so a root-owned
+file shows as owned by `nobody` inside it, and OpenSSH 10 refuses an included configuration file
+owned by anyone but root or you (`Bad owner or permissions on /etc/ssh/ssh_config.d/...`). The copies
+hold what the files held when the session started.
+
 Before it executes the agent, the helper starts the keeper: a process that stays in the session's
 namespaces, detached from the agent, and mounts a covered path's cover again when `scrim run` sees
 the path replaced outside the session (see [The overlay](#the-overlay)). This applies to every

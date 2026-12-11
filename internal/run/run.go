@@ -556,6 +556,9 @@ func (p *Prepared) buildView(ctx context.Context, ep Endpoints, dir, scrimPath s
 	if err := p.serveUserSSHKeys(); err != nil {
 		return err
 	}
+	if _, err := showSystemSSHConfig(v, filepath.Join(p.Dir, filepath.FromSlash(sshConfigDir))); err != nil {
+		return refused("copying the system ssh configuration for the session failed: %v", err)
+	}
 	if o.dry() {
 		return nil
 	}
