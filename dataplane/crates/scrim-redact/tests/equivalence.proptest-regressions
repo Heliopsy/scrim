@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc 4179d004dc531fd53858816000152bcc7ccdf4cc2cf16293865aa71e7bf62d14 # shrinks to (values, hay) = ([[37, 61, 34, 34, 47, 47, 99, 43, 99, 99, 92, 37], [98, 98, 98, 98]], [37, 61, 34, 34, 47, 47, 99, 43, 99, 99, 92, 37])
 cc aec7332913e7f34752b9873f54fa2a0589ff5a00f87282a5314f994624a269f8 # shrinks to (values, hay) = ([[98, 97, 97, 97]], [92, 98, 97, 97, 97])
+cc 4f97f8ddd02a33cee0ee9eaad76000089277d68a92a53fb4da0c1f1c4edf3ada # shrinks to (values, hay) = ([[97, 97, 97, 97], [97, 98, 98, 98, 97, 97, 97, 98, 98, 98, 97, 98, 98, 98, 97, 98]], [97, 97, 97, 97, 97, 98, 98, 98, 97, 97, 97, 98, 98, 98, 97, 98, 98, 98, 97, 98])

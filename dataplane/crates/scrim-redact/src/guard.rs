@@ -1219,10 +1219,10 @@ impl Guard {
         if out.len() > from {
             let mut k = from;
             while k < out.len() {
-                if self
-                    .resolver
-                    .covering(bytes, out[k].start, out[k].end)
-                    .is_some()
+                let h = &out[k];
+                if self.resolver.covering(bytes, h.start, h.end).is_some()
+                    || (self.short_owner[h.owner as usize]
+                        && self.glued_to_placeholder(bytes, h.start, h.end))
                 {
                     out.swap_remove(k);
                 } else {
@@ -1230,6 +1230,26 @@ impl Guard {
                 }
             }
         }
+    }
+
+    /// Whether the short value at `bytes[s..e]` runs into a genuine placeholder: a letter or
+    /// digit at its start right after one, or at its end right before one. The placeholder
+    /// replaced a value whose bytes decided whether the short value stood alone in the request
+    /// (the redactor judges it by them), so next to the placeholder it is no whole word.
+    fn glued_to_placeholder(&self, bytes: &[u8], s: usize, e: usize) -> bool {
+        let word = |c: u8| c.is_ascii_alphanumeric();
+        (s > 0
+            && word(bytes[s])
+            && self
+                .resolver
+                .covering(bytes, s - 1, s)
+                .is_some_and(|(_, z)| z == s))
+            || (e < bytes.len()
+                && word(bytes[e - 1])
+                && self
+                    .resolver
+                    .covering(bytes, e, e + 1)
+                    .is_some_and(|(a, _)| a == e))
     }
 
     fn collect_views(&self, bytes: &[u8], s: &mut GuardScratch, out: &mut Vec<RawHit>) {
