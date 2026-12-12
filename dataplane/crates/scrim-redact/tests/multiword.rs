@@ -222,6 +222,35 @@ fn non_ascii_names() {
     }
 }
 
+/// A short value glued to another value (`42 42` right before `42.42.0000@corp.example`) is not
+/// a whole word in the request, so the redactor leaves it; once the other value is a placeholder
+/// the guard must judge it the same way, not as a word standing next to the placeholder.
+#[test]
+fn a_short_value_glued_to_a_replaced_value() {
+    for kind in KINDS {
+        let mut cfg = config(kind);
+        cfg.transforms.split_fragments = false;
+        let s = snapshot_with(
+            &[b"42 42", b"42.42.0000@corp.example"],
+            ValueClass::Display,
+            &cfg,
+        );
+        for (text, short_left) in [
+            ("Marlowe 42 4242.42.0000@corp.example", true),
+            ("Marlowe 42.42.0000@corp.example42 42", true),
+            ("Marlowe 42 42 42.42.0000@corp.example", false),
+        ] {
+            let body = format!("{{\"m\":\"{text}\"}}");
+            let mut ws = Workspace::new();
+            let p = s.protect(body.as_bytes(), &mut ws).unwrap();
+            assert_eq!(p.guard, GuardOutcome::Clean, "{kind:?} {text}");
+            let out = String::from_utf8_lossy(p.bytes);
+            assert!(!out.contains("corp.example"), "{kind:?} {out}");
+            assert_eq!(out.contains("42 42"), short_left, "{kind:?} {out}");
+        }
+    }
+}
+
 const WORDS: &[&str] = &[
     "Marlowe", "Quinn", "Jonathan", "Smithers", "Elm", "Street", "42", "Suite", "B",
 ];
