@@ -161,30 +161,27 @@ struct CoreRedactor(Arc<Inner>);
 
 impl Redactor for CoreRedactor {
     fn redact(&self, input: &[u8], out: &mut Vec<u8>) -> Result<RedactReport, EngineError> {
-        let inner = &self.0;
-        let mut ids: Vec<rc::EntryId> = Vec::new();
-        let mut detectors: Vec<String> = Vec::new();
-        let stats = inner
-            .snap
-            .redactor()
-            .redact_turn_with(input, out, &mut |hit| match hit {
-                rc::Hit::Known { meta, .. } => {
-                    if !ids.contains(&meta.id) {
-                        ids.push(meta.id);
-                    }
-                }
-                rc::Hit::Detected { rule, .. } => {
-                    if !detectors.iter().any(|d| d == rule) {
-                        detectors.push(rule.to_owned());
-                    }
-                }
-            })
-            .map_err(|e| EngineError::new(e.to_string()))?;
-        Ok(RedactReport {
-            replacements: usize::try_from(stats.total()).unwrap_or(usize::MAX),
-            refs: ids.into_iter().map(|id| inner.reference_of(id)).collect(),
-            detectors,
-        })
+        self.redact_into(input, out, None)
+    }
+
+    fn redact_located(
+        &self,
+        input: &[u8],
+        out: &mut Vec<u8>,
+        on_hit: &mut dyn FnMut(usize, usize),
+    ) -> Result<(RedactReport, bool), EngineError> {
+        let mut told = 0usize;
+        let r = self.redact_into(
+            input,
+            out,
+            Some(&mut |s, e| {
+                told += 1;
+                on_hit(s, e);
+            }),
+        )?;
+        // Every replacement must have said where it was, or the positions are not known.
+        let known = told == r.replacements;
+        Ok((r, known))
     }
 
     fn plan_cache(&self) -> Option<&PlanCache> {
@@ -296,6 +293,49 @@ impl Guard for CoreGuard {
 
     fn find_long(&self, bytes: &[u8]) -> Result<Vec<SecretRef>, EngineError> {
         Ok(self.long_refs(bytes))
+    }
+}
+
+impl CoreRedactor {
+    /// [`Redactor::redact`], listing the input span of every replacement in `hits` when given.
+    fn redact_into(
+        &self,
+        input: &[u8],
+        out: &mut Vec<u8>,
+        mut hits: Option<&mut dyn FnMut(usize, usize)>,
+    ) -> Result<RedactReport, EngineError> {
+        let inner = &self.0;
+        let mut ids: Vec<rc::EntryId> = Vec::new();
+        let mut detectors: Vec<String> = Vec::new();
+        let stats = inner
+            .snap
+            .redactor()
+            .redact_turn_with(input, out, &mut |hit| match hit {
+                rc::Hit::Known {
+                    meta, start, end, ..
+                } => {
+                    if let Some(h) = hits.as_mut() {
+                        h(start, end);
+                    }
+                    if !ids.contains(&meta.id) {
+                        ids.push(meta.id);
+                    }
+                }
+                rc::Hit::Detected { rule, start, end } => {
+                    if let Some(h) = hits.as_mut() {
+                        h(start, end);
+                    }
+                    if !detectors.iter().any(|d| d == rule) {
+                        detectors.push(rule.to_owned());
+                    }
+                }
+            })
+            .map_err(|e| EngineError::new(e.to_string()))?;
+        Ok(RedactReport {
+            replacements: usize::try_from(stats.total()).unwrap_or(usize::MAX),
+            refs: ids.into_iter().map(|id| inner.reference_of(id)).collect(),
+            detectors,
+        })
     }
 }
 

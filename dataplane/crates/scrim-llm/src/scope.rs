@@ -33,7 +33,8 @@ pub(crate) struct Rules {
     /// Keys whose object values are the model's own content: nothing under them is exempt.
     pub content: &'static [&'static str],
     /// Root members that hold definitions (tool schemas): every key and string in them is
-    /// exempt but the strings under [`Rules::schema_text`].
+    /// exempt but the strings under [`Rules::schema_text`]. Two at most
+    /// ([`crate::codec::Plan::schemas`]).
     pub schemas: &'static [&'static str],
     /// Keys under a schema root whose strings are prose, redacted like content.
     pub schema_text: &'static [&'static str],

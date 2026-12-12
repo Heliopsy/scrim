@@ -168,6 +168,37 @@ pub(crate) fn prepare_refs(
     let mut unscanned = unscanned;
     unscanned.extend(checked.unscanned);
 
+    // The common case first, at the cost of plain redaction: no replacement in a protocol token
+    // and nothing for the guard anywhere in the result, verbatim spans included (so no value in
+    // thinking either). Anything else takes the full path below.
+    if let Some((out, fast)) = redact_fast(snap, body, &plan)? {
+        let redaction = since(started);
+        let guard_started = clock();
+        let clean = matches!(
+            snap.guard
+                .check(&out)
+                .map_err(|e| Refusal::new(RefusalReason::GuardFailed, e.message().to_string()))?,
+            GuardVerdict::Clean
+        );
+        if clean {
+            if report.replacements == 0 && report.refs.is_empty() && report.detectors.is_empty() {
+                report = fast;
+            } else {
+                report.merge(fast);
+            }
+            return Ok(Prepared::Done(Outgoing {
+                body: Bytes::from(out),
+                report,
+                guard_repaired: text_repaired,
+                unscanned,
+                stages: Stages {
+                    redaction,
+                    guard: since(guard_started),
+                },
+            }));
+        }
+    }
+
     // Thinking sent back with a long value in it: dropped from older turns.
     let dropped = check_thinking(snap, body, &plan)?;
     if !dropped.edits.is_empty() {
@@ -342,6 +373,108 @@ fn json_strings(body: &[u8]) -> Option<Vec<(usize, usize)>> {
 
 /// A byte range `start..end`.
 type Span = (usize, usize);
+
+/// Redacts `body` under `plan` as one pass per segment between verbatim spans, without hiding
+/// protocol tokens, when every replacement is certainly in content ([`in_content`]). `None` when
+/// one may be in a protocol token, or the redactor cannot say where its replacements were:
+/// then the body is redacted with the tokens hidden ([`redact_body`]).
+fn redact_fast(
+    snap: &Snapshot,
+    body: &[u8],
+    plan: &codec::Plan,
+) -> Result<Option<(Vec<u8>, RedactReport)>, Refusal> {
+    let mut out = Vec::with_capacity(body.len() + body.len() / 16 + 64);
+    let mut report = RedactReport::default();
+    let mut pos = 0;
+    for &(s, e) in plan.verbatim.iter().chain([&(body.len(), body.len())]) {
+        if pos < s {
+            let mut content = true;
+            let (r, known) = snap
+                .redactor
+                .redact_located(&body[pos..s], &mut out, &mut |a, b| {
+                    content = content && in_content(body, plan, pos + a, pos + b);
+                })
+                .map_err(|e| {
+                    Refusal::new(RefusalReason::RedactorFailed, e.message().to_string())
+                })?;
+            if r.replacements > 0 && !(known && content) {
+                return Ok(None);
+            }
+            report.merge(r);
+        }
+        out.extend_from_slice(&body[s..e]);
+        pos = e;
+    }
+    Ok(Some((out, report)))
+}
+
+/// How far before a replacement [`in_content`] looks for the string that holds it. Protocol
+/// tokens are shorter: a replacement this far into a string is in content.
+const TOKEN_WINDOW: usize = 256;
+
+/// Whether `body[s..e]`, a replacement, is certainly in content: inside one JSON string that is
+/// not a protocol token of `plan.scope`, found from the bytes around it. It is when the string
+/// started more than [`TOKEN_WINDOW`] bytes before it, or when the string is the value of a
+/// key that is not an identifier key. Anything else (a key, a number, an array element, a
+/// string in a tool schema, a key with escapes) is not certain, and the caller hides the
+/// tokens. A wrong `true` would only mean a protocol token redacted as before; a wrong `false`
+/// costs time.
+fn in_content(body: &[u8], plan: &codec::Plan, s: usize, e: usize) -> bool {
+    let Some(rules) = plan.scope else {
+        return true;
+    };
+    if plan.schemas.iter().any(|&(a, z)| a < e && s < z) {
+        return false;
+    }
+    let unescaped = |i: usize| {
+        let mut n = 0;
+        while i > n && body[i - n - 1] == b'\\' {
+            n += 1;
+        }
+        n % 2 == 0
+    };
+    // One string holds the whole replacement.
+    if (s..e).any(|i| body[i] == b'"' && unescaped(i)) {
+        return false;
+    }
+    let from = s.saturating_sub(TOKEN_WINDOW);
+    let mut q = None;
+    let mut i = s;
+    while let Some(k) = memchr::memrchr(b'"', &body[from..i]) {
+        let at = from + k;
+        if unescaped(at) {
+            q = Some(at);
+            break;
+        }
+        i = at;
+    }
+    let Some(q) = q else {
+        // No quote this far back: a long string.
+        return s >= TOKEN_WINDOW;
+    };
+    let before = |mut i: usize| {
+        while i > 0 && body[i - 1].is_ascii_whitespace() {
+            i -= 1;
+        }
+        i.checked_sub(1)
+    };
+    // `"key": "...` with the replacement in the value.
+    let Some(colon) = before(q).filter(|&c| body[c] == b':') else {
+        return false;
+    };
+    let Some(kend) = before(colon).filter(|&k| body[k] == b'"' && unescaped(k)) else {
+        return false;
+    };
+    let lo = kend.saturating_sub(64);
+    let Some(kstart) = memchr::memrchr(b'"', &body[lo..kend]).map(|k| lo + k) else {
+        return false;
+    };
+    let key = &body[kstart + 1..kend];
+    if !unescaped(kstart) || key.contains(&b'\\') {
+        return false;
+    }
+    !rules.ids.iter().any(|id| id.as_bytes() == key)
+}
 
 /// Redacts `body` under `plan`: every segment between verbatim spans through the redactor, with
 /// the protocol tokens of the API ([`crate::scope`]) hidden from it, and the verbatim spans
@@ -1560,6 +1693,44 @@ mod tests {
             fx.placeholder("u").as_str()
         );
         assert!(o.guard_repaired.is_empty(), "{:?}", o.guard_repaired);
+    }
+
+    #[test]
+    fn in_content_is_certain_only_for_content_strings() {
+        let pad = "x".repeat(300);
+        let body = format!(
+            r#"{{"model":"main","max_tokens":3000,"messages":[{{"role":"user","content":[{{"type":"text","text":"on main now"}},{{"type":"tool_use","id":"toolu_main","name":"Bash","input":{{"id":"main","cmd":"git main"}}}},{{"type":"tool_result","tool_use_id":"toolu_main","content":"{pad} main"}}]}}],"stop_sequences":["main"],"tools":[{{"name":"Bash","input_schema":{{"enum":["main"]}},"description":"main"}}],"k\"ey":"main"}}"#
+        );
+        let plan = codec::plan(Api::AnthropicMessages, body.as_bytes()).unwrap();
+        let b = body.as_bytes();
+        let at = |needle: &str, nth: usize| {
+            let i = body.match_indices(needle).nth(nth).unwrap().0;
+            let off = needle.find("main").unwrap();
+            (i + off, i + off + 4)
+        };
+        let check = |needle: &str, nth: usize| {
+            let (s, e) = at(needle, nth);
+            in_content(b, &plan, s, e)
+        };
+        // Content: text, a tool input string under a non-id key, a long tool result.
+        assert!(check("on main now", 0));
+        assert!(check("git main", 0));
+        assert!(check(" main\"", 0));
+        // Not certain: the model, ids, an `id` inside a tool input (the full path decides),
+        // array elements, schema strings, a key with an escape.
+        assert!(!check("\"main\"", 0)); // model
+        assert!(!check("toolu_main", 0));
+        assert!(!check("\"id\":\"main", 0));
+        assert!(!check("[\"main\"]", 0));
+        assert!(!check("[\"main\"]", 1));
+        assert!(!check("ey\":\"main", 0));
+        // The description in the schema root is content to the walker, but the fast check
+        // does not look inside schema roots at all.
+        assert!(!check("\"description\":\"main", 0));
+        // A body without scope rules: everything is content.
+        let generic = codec::plan(Api::Generic, b).unwrap();
+        let (s, e) = at("toolu_main", 0);
+        assert!(in_content(b, &generic, s, e));
     }
 
     fn thinking_body(fx: &Fixture, older: bool) -> String {

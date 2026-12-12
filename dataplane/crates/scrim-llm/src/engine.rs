@@ -152,6 +152,19 @@ pub trait Redactor: Send + Sync {
         None
     }
 
+    /// [`Redactor::redact`], also calling `on_hit` with the input span of every replacement.
+    /// Returns `false` with the report when this redactor cannot say where all its
+    /// replacements were.
+    fn redact_located(
+        &self,
+        input: &[u8],
+        out: &mut Vec<u8>,
+        on_hit: &mut dyn FnMut(usize, usize),
+    ) -> Result<(RedactReport, bool), EngineError> {
+        let _ = on_hit;
+        self.redact(input, out).map(|r| (r, false))
+    }
+
     /// What [`Redactor::redact`] would replace in `input`, leaving out short values (below
     /// `redaction.min_length`): they are matched as whole words of text, which binary data
     /// and the model's own output sent back are not. Detector matches count. Nothing of `input`
