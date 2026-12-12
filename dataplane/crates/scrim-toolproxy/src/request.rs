@@ -186,7 +186,7 @@ fn header_value(b: &[u8]) -> Result<HeaderValue, Refusal> {
 }
 
 /// The authority the request claims (Host header or URI authority) must be the destination.
-fn check_authority(parts: &Parts, dest: &Destination) -> Result<(), Refusal> {
+pub(crate) fn check_authority(parts: &Parts, dest: &Destination) -> Result<(), Refusal> {
     let claimed = parts
         .headers
         .get(header::HOST)

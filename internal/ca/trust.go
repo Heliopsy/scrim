@@ -571,3 +571,42 @@ func Fingerprint(certPEM string) string {
 	sum := sha256.Sum256(block.Bytes)
 	return hex.EncodeToString(sum[:])
 }
+
+// NewNSSDB creates an NSS database in dir (which must be empty or absent)
+// that trusts each certificate of certPEM as a CA for TLS servers, with the
+// same certutil calls Install makes for ~/.pki/nssdb. scrim run uses it for
+// a session's own browser trust store, so the user's database is never
+// changed.
+func NewNSSDB(ctx context.Context, r Runner, dir string, certPEM []byte) error {
+	if _, err := r.LookPath("certutil"); err != nil {
+		return fmt.Errorf("certutil was not found (package libnss3-tools or nss-tools): %w", err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("ca: %w", err)
+	}
+	in := &Installer{Runner: r, Dir: filepath.Dir(dir)}
+	if err := in.run(ctx, "certutil", "-d", "sql:"+dir, "-N", "--empty-password"); err != nil {
+		return err
+	}
+	n := 0
+	for rest := certPEM; ; {
+		var b *pem.Block
+		b, rest = pem.Decode(rest)
+		if b == nil {
+			break
+		}
+		if b.Type != "CERTIFICATE" {
+			continue
+		}
+		n++
+		e := Entry{Kind: KindNSSDB, Target: dir, Nickname: fmt.Sprintf("scrim session CA %d", n),
+			CertPEM: string(pem.EncodeToMemory(b))}
+		if err := in.apply(ctx, e); err != nil {
+			return err
+		}
+	}
+	if n == 0 {
+		return errors.New("ca: no certificate to trust")
+	}
+	return nil
+}

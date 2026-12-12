@@ -356,17 +356,59 @@ Other runtimes are in [CA trust per runtime](#ca-trust-per-runtime).
 ### What it protects against
 
 Model traffic as with the base URL, plus every HTTPS request from tools that honour the proxy
-variables. A placeholder sent toward a host its credential is not bound to is refused. The tool
-proxy never passes a connection through uninspected: a client that refuses scrim's certificate, or
-does not speak TLS inside the tunnel, has its connection closed, and the destination is recorded in
-the data plane status as unsupported.
+variables. A placeholder sent toward a host its credential is not bound to is refused. For a client
+without a `scrim run` session the tool proxy never passes a connection through uninspected: a client
+that refuses scrim's certificate, or does not speak TLS inside the tunnel, has its connection
+closed, and the destination is recorded in the data plane status as unsupported. A session's client
+can get a connection relayed unread after an approval, described next.
+
+### Connections scrim cannot intercept
+
+Some clients bring their own trust on purpose. `kubectl`, `helm`, `flux` and `talosctl` verify the
+API server against the cluster CA in their kubeconfig or talosconfig, never the system store scrim's
+CA is added to, and present a client certificate that the server checks. An intercepted tunnel
+fails for them (`x509: certificate signed by unknown authority`) and would drop the client
+certificate anyway: scrim cannot present a certificate whose key it does not have. The same goes for
+protocol upgrades: after a WebSocket handshake (`kubectl exec`, `port-forward` and `cp`, MCP over
+WebSocket, a dev server's hot reload) the bytes are no longer HTTP requests the tool proxy reads.
+
+For a client that proves a `scrim run` session, scrim relays such a connection instead of breaking
+it, after the same decision as any connection it cannot read on the [scrim
+network](run.md#the-scrim-network): action `egress.raw`, reference `connection://<host>:<port>`
+([approvals.md](approvals.md#connections-scrim-cannot-read)). A destination whose addresses are all
+private (RFC 1918, ULA, link-local) is relayed without asking; loopback is asked about, since a relay
+there reaches this host's own services as scrim. A denial answers the `CONNECT` (or the upgrade
+request) with `403` and `x-scrim-error: egress_denied`.
+
+A `CONNECT` tunnel counts as one scrim cannot intercept when:
+
+- a client already refused scrim's certificate for that `host:port` (the data plane status lists it
+  as unsupported), or
+- a probe finds that scrim itself does not trust the server's certificate (a private CA: the client
+  must bring its own trust, and an intercepted request would fail at scrim's side too), or that the
+  server asks for a client certificate. The probe is one TLS handshake by scrim before the tunnel
+  opens, cached per `host:port` for 10 minutes.
+
+A host scrim routes (a model provider, a host a credential binding or capture rule names) is always
+intercepted, so credential injection and redaction keep working there. Without a session (scrim as
+a plain proxy) there is nobody to ask: tunnels stay intercepted and upgrades are refused with
+`501 upgrade_unsupported`, as before.
+
+The trade-off: a relayed connection is not read at all. No credential is injected into it, no
+response is redacted, no session value is looked for in it, and a WebSocket's messages pass
+unredacted (the message-by-message redaction of the LLM proxy covers provider routes only). This is
+the trade-off `egress.raw` already makes for ssh and database connections, and it is taken only
+after that decision, so an approval prompt or a rule names each such destination. To keep a cluster
+API out of reach, deny `egress.raw` for it in a rule; to get it without asking, allow it with
+"Always" or a rule.
 
 ### What it does not
 
 - A process that ignores the proxy variables, clears its environment, or connects by address with
   its own socket code.
 - A client that pins the provider's certificate: it fails closed rather than leaking, but it does
-  not work through scrim.
+  not work through scrim. A tool host's pinned or mTLS connection from a session is relayed unread
+  after an approval ([above](#connections-scrim-cannot-intercept)).
 - Protocols other than HTTP over TLS. SSH, database ports and plain TCP are not proxied. SSH logins
   sign through scrim's ssh-agent instead ([ssh-agent.md](ssh-agent.md)); PostgreSQL and MySQL have
   their own local auth proxies ([databases.md](databases.md)).

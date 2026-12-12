@@ -1099,7 +1099,10 @@ The namespace is set up as for `proxy-only` (below), with three additions:
   a public address is asked about before a byte goes through (action `egress.raw`, reference
   `connection://<address>:<port>`), because scrim cannot tell what it carries
   ([approvals.md](approvals.md#connections-scrim-cannot-read)). A connection to a port on loopback
-  that a process in the session listens on stays in the session.
+  that a process in the session listens on stays in the session. The same decision covers a
+  `HTTPS_PROXY` tunnel scrim cannot intercept (`kubectl` and other clients with their own CA or a
+  client certificate) and a WebSocket upgrade: both are relayed unread once allowed
+  ([interception.md](interception.md#connections-scrim-cannot-intercept)).
 - DNS. scrim's resolver asks scrim whether a queried name carries a value the session watches, and
   answers REFUSED when it does; otherwise it forwards the query to the resolvers in the host's
   `/etc/resolv.conf` and keeps the answer, so a later connection to that address is decided by name.
@@ -1175,6 +1178,22 @@ stands for both the agent's runtime directory and `/run/user/<uid>`, and `/run` 
   (`/tmp/.X11-unix`), every `$XDG_RUNTIME_DIR/wayland-*` present when the session starts and the
   accessibility bus (`$XDG_RUNTIME_DIR/at-spi`). `DISPLAY` and `WAYLAND_DISPLAY` are removed from
   the agent's environment.
+
+Browsers in the session. Masking the display is deliberate, so a headed browser fails in the session
+("Missing X server or $DISPLAY"). When the project's `.mcp.json` or your Claude Code configuration
+(`~/.claude.json`) declares an MCP server that drives a browser (Playwright, chrome-devtools,
+Puppeteer) and scrim does not broker it, `scrim run` says so before the agent starts: run it
+headless (Playwright MCP `--headless`, `chrome-devtools-mcp --headless`), or declare it under
+`mcp.servers` with `display: true` so scrim starts it outside the session with your display
+([Brokered MCP servers](#brokered-mcp-servers)). A headless Chromium or Chrome reads its trusted roots
+from the NSS database in `~/.pki/nssdb`, not from `SSL_CERT_FILE`, so `scrim run` gives the session a
+database of its own: created with `certutil` in the session directory, trusting scrim's CA, and
+mounted over `~/.pki/nssdb` by the namespace view or linked from the home mirror. Your own database
+is never written, and the session's goes with the session. The namespace view only mounts over a
+directory that exists. Without one (Chromium never ran outside), or without `certutil` (package
+`libnss3-tools` or `nss-tools`), browsers in the session do not trust scrim's CA; `scrim run` says
+so when a browser MCP server is configured or `~/.pki/nssdb` exists. Firefox keeps its trust in its
+profile and is not covered.
 
 scrim's own paths are not masked: its runtime directory (`$XDG_RUNTIME_DIR/scrim`, holding the
 agent API), the session directory and the ssh-agent socket the session's `SSH_AUTH_SOCK` points

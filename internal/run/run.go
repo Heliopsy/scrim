@@ -396,6 +396,11 @@ func (p *Prepared) build(ctx context.Context, ep Endpoints) error {
 		return err
 	}
 	p.warnSameUser(sameUser)
+	if p.Plan.Network.Namespaced() {
+		if w := browserDisplayWarning(browserMCPServers(agentDir(o.Dir), envMap(o.environ())["HOME"], brokered)); w != "" {
+			p.Plan.Warnings = append(p.Plan.Warnings, w)
+		}
+	}
 	// A daemon whose admin socket this user reaches runs as the agent's
 	// user (a user install, or one started by scrim run).
 	if o.ApprovalRules && ep.AdminSocket != "" {
@@ -558,6 +563,17 @@ func (p *Prepared) buildView(ctx context.Context, ep Endpoints, dir, scrimPath s
 	}
 	if _, err := showSystemSSHConfig(v, filepath.Join(p.Dir, filepath.FromSlash(sshConfigDir))); err != nil {
 		return refused("copying the system ssh configuration for the session failed: %v", err)
+	}
+	if _, ok := p.Plan.Files[FileCA]; ok {
+		home := envMap(o.environ())["HOME"]
+		browsers := len(browserMCPServers(agentDir(o.Dir), home, nil)) > 0
+		w, err := showSessionNSSDB(ctx, v, p.Dir, home, filepath.Join(p.Dir, FileCA), browsers, o.dry())
+		if err != nil {
+			return refused("creating the session's browser trust store failed: %v", err)
+		}
+		if w != "" {
+			p.Plan.Warnings = append(p.Plan.Warnings, w)
+		}
 	}
 	if _, err := showReadOnlyOwn(v, filepath.Join(p.Dir, filepath.FromSlash(configViewDir))); err != nil {
 		return refused("copying scrim's config files for the session failed: %v", err)
