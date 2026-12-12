@@ -38,6 +38,9 @@
 //! * Every value is matched in any ASCII case in every form but base64 (`POSTGRES` and
 //!   `PostgreSQL` for `postgres`), as the guard reads it, so ordinary text with a case variant
 //!   is redacted rather than left to the guard's repair limit.
+//! * Values of several words (a name, an address) are also matched as every run the guard's
+//!   fragment rule counts (half the value, at least [`Config::min_len`]), so text repeating a
+//!   first name is redacted rather than left to the guard ([`Variant::Fragment`]).
 //! * Values shorter than [`Config::min_len`] are matched only whole (verbatim and in complete
 //!   encodings). Values shorter than [`Config::short_floor`] are matched only as whole words
 //!   (`abc` alone, not inside `fabric`) and are not checked by the guard; only empty values are

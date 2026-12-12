@@ -85,6 +85,19 @@ does not look for them (it would find them inside words), so they are the redact
 of 4 to 7 bytes keep substring matching: matched as words, their occurrences inside words would go
 to the guard, which matches substrings, and bring back the refusals.
 
+**Runs of multi-word values (`variants::fragment_forms`).** The guard finds any run of at least
+half a value (at least `min_len`, at most 24 bytes) as a fragment. For a name that is the first
+name and the space after it, which ordinary text repeats (a padded table column, `Firstname
+Otherword`, `Firstname,` for `Firstname, Lastname`), and a conversation repeating a name went to
+the guard's repairs and was withheld past `guard_max_repairs`. So for every value of several words
+(printable, a space inside, `min_len` to 64 bytes) the redactor compiles, from every character
+boundary, the shortest run of the guard's length short of the whole value, raw and in each
+single-level JSON style, in any case (`Variant::Fragment`). They are pushed after every value's own
+forms, so a value's own bytes win over a run with the same bytes. Matched leftmost and without
+overlap they leave no run of that length behind. Both read the length from
+`guard_tx::fragment_min`; the guard's matching is unchanged. Split fragments (shorter pieces that
+together cover a value) stay the guard's.
+
 JSON text inside a JSON string (tool-call `arguments`, a tool result holding `JSON.stringify`
 output, an MCP text block wrapping JSON) escapes a value once per level. Each value is compiled
 escaped two to `json_depth` (default 3, at most 4) times: `inner^k outer^(d-k)`, the inner levels
@@ -292,6 +305,8 @@ explicit primitive for injection at the network edge.
 * Values shorter than 4 bytes are matched only as whole words, only raw, JSON-escaped and
   percent-encoded, and only by the redactor: the guard does not check them. Values shorter than
   `min_len` are not found inside longer base64 streams.
+* Runs of a value are compiled only for values of several words of at most 64 bytes; runs of
+  other values, reversed runs and split fragments are left to the guard.
 * Case variants are matched by the redactor in every form but base64; the base64 or hex of a
   case variant is left to the guard, and the guard's repairs restore to the stored case.
 * Base64 or hex of a JSON-escaped form (a base64-encoded JSON file holding the value with a

@@ -2512,6 +2512,16 @@
               "x-scrim-env": "SCRIM_REDACTION_GUARD_ENABLE",
               "x-scrim-restart-required": false,
               "x-scrim-weakening": false
+            },
+            "max-repairs": {
+              "default": 64,
+              "description": "How many places of one request body the guard repairs at most; past it the request is refused (\"too many places needed repair\"). The guard only repairs what the redactor missed, so reaching the limit means the redactor should be fixed: raising it lets such a request through repaired, it does not make the redactor match more. Each repair is an audit finding.",
+              "maximum": 9223372036854775807,
+              "minimum": -9223372036854775808,
+              "type": "integer",
+              "x-scrim-env": "SCRIM_REDACTION_GUARD_MAX_REPAIRS",
+              "x-scrim-restart-required": false,
+              "x-scrim-weakening": false
             }
           },
           "type": "object"

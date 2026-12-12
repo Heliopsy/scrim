@@ -10,7 +10,7 @@ use crate::detect::{DetectorConfig, Detectors};
 use crate::error::{BuildError, Error};
 use crate::guard::{Guard, GuardFinding, GuardInput, GuardScratch, Verdict};
 use crate::guard_cache::{Key, SegmentCache};
-use crate::guard_tx::TransformConfig;
+use crate::guard_tx::{TransformConfig, fragment_min};
 use crate::matcher::{
     Cursor, Engine, EngineChoice, EngineKind, Hay, Match, PatternSet, PatternSetBuilder,
     build_engine, lower_into,
@@ -21,7 +21,9 @@ use crate::redact_cache::ProbeCache;
 use crate::restore::{Resolver, ResolverEntry, Shaped};
 use crate::secret::{Entry, EntryId, EntryMeta, RefSlug, ValueClass};
 use crate::shape::shaped_placeholder_for;
-use crate::variants::{DEFAULT_JSON_DEPTH, MAX_JSON_DEPTH, Variant, decode, variants};
+use crate::variants::{
+    DEFAULT_JSON_DEPTH, MAX_JSON_DEPTH, Variant, decode, fragment_forms, variants, worded,
+};
 use crate::words::{WordMatch, Words};
 
 /// Redaction settings. Canonical configuration keys are given per field.
@@ -1856,6 +1858,24 @@ impl Snapshot {
                 // Any ASCII case of the value is the value (`POSTGRES` in `POSTGRES_PASSWORD`
                 // for `postgres`). Base64 is not text: another case is other bytes.
                 set.push(&bytes, i as u32, variant, !base64);
+            }
+        }
+        // Runs of values of several words, after every value so that a value's own bytes win
+        // where a run of another value has them too. The guard finds such a run as a fragment
+        // (`Marlowe ` of `Marlowe Quinn` before any other word); text repeats a name's words,
+        // so these are the redactor's to replace, not left to the guard's repair limit.
+        let frag_min_len = config.min_len.max(8);
+        for (i, e) in kept.iter().enumerate() {
+            let v = e.value.expose();
+            if v.len() < frag_min_len || !worded(v) {
+                continue;
+            }
+            let min = fragment_min(v.len(), frag_min_len);
+            if min >= v.len() {
+                continue;
+            }
+            for form in fragment_forms(v, min) {
+                set.push(&form, i as u32, Variant::Fragment, true);
             }
         }
         let set = set.build();

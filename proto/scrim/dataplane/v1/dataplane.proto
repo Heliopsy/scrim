@@ -819,6 +819,10 @@ message RedactionSettings {
   // codec plan cache off (redaction.redactor-cache false). The zero value keeps
   // them on.
   bool redactor_cache_off = 13;
+  // guard_max_repairs is how many places of one request body the guard
+  // repairs at most; past it the request is refused
+  // (redaction.guard.max-repairs). The zero value keeps the default, 64.
+  uint32 guard_max_repairs = 14;
 }
 
 // EntropySettings tune the entropy detector. Zero fields take the data
