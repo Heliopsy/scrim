@@ -48,6 +48,14 @@
       },
       "type": "object"
     },
+    "enforce": {
+      "description": "Setting keys, sections, collections or collection instances this file locks: config files of a more specific layer (system, then user, then a repository's) cannot change them.",
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": "array"
+    },
     "include": {
       "anyOf": [
         {

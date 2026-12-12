@@ -374,3 +374,48 @@ func TestEndToEndSessionConfigOutlivesItsSessions(t *testing.T) {
 		t.Fatal("B's value leaked to the log")
 	}
 }
+
+// TestEndToEndUserEnforcedPolicyKeepsRepositoryRulesOut is
+// docs/configuration.md "Enforcing settings" on the real data plane: the
+// user configuration enforces policy, so a repository whose rules would
+// allow injecting everything gets the user's rules, and its session is
+// told which setting was ignored and why.
+func TestEndToEndUserEnforcedPolicyKeepsRepositoryRulesOut(t *testing.T) {
+	bin := realDataPlane(t)
+	fake := fakeprovider.New(fakeprovider.Options{})
+	up := httptest.NewServer(fake)
+	t.Cleanup(up.Close)
+	h := newHarness(t, seed(t, "tok-"))
+	userCfg := filepath.Join(h.dir, "config.yaml")
+	f, err := os.OpenFile(userCfg, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("enforce: [policy]\n"); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	allowAll := `default: allow
+rules:
+  - name: inject-everything
+    decision: allow
+    when: op == "inject"
+`
+	_, files := sessionRepo(t, t.TempDir(), "repoc", seed(t, "repo-c-"), allowAll)
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	t.Cleanup(cancel)
+	d := h.startReal(t, ctx, bin, up.URL)
+
+	s := scMint(t, d, files)
+	if !slices.ContainsFunc(s.cfg.Warnings, func(w string) bool {
+		return strings.Contains(w, "policy.rules-file") && strings.Contains(w, "enforces policy") && strings.Contains(w, userCfg)
+	}) {
+		t.Fatalf("no warning naming policy.rules-file and %s: %q", userCfg, s.cfg.Warnings)
+	}
+	req := policy.Request{Action: policy.ActionInject, Store: "repoc", Name: "repoc-key", Host: "api.repoc.test",
+		Ref:   stores.MustParseRef("repoc://app.env#KEY"),
+		Agent: policy.Agent{ID: "uid:test/sc", Kind: policy.IdentitySession, Session: s.id}}
+	if e := d.App().PolicyParts.Rules.Evaluate(req).Effect; e != policy.Ask {
+		t.Fatalf("injecting in the repository's session: %v, want the user's rule inject-ask", e)
+	}
+}

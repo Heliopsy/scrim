@@ -36,6 +36,11 @@ func Schema(r *Registry) ([]byte, error) {
 		keyAPIVersion: obj{"description": "Config file format version.", "enum": SupportedAPIVersions},
 		keyKind:       obj{"description": "Document kind.", "const": FileKind},
 		keyInclude:    includeSchema(),
+		keyEnforce: obj{
+			"description": "Setting keys, sections, collections or collection instances this file locks: config files of a more specific layer (system, then user, then a repository's) cannot change them.",
+			"type":        "array",
+			"items":       obj{"type": "string", "minLength": 1},
+		},
 	}
 	place := func(key string, schema obj) {
 		parts := strings.Split(key, ".")

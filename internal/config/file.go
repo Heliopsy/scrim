@@ -55,6 +55,12 @@ type FileSet struct {
 
 	colRaws []colRaw
 
+	// locks are the `enforce` entries of every file read; marks say which
+	// layer each value comes from, and layer is the current file's.
+	locks []lock
+	marks []layerMark
+	layer int
+
 	reg      *Registry
 	stack    []string
 	problems []error
@@ -135,6 +141,9 @@ func (fs *FileSet) load(path string, from Source) {
 			continue
 		case keyInclude:
 			include = v
+			continue
+		case keyEnforce:
+			fs.enforceEntries(abs, v)
 			continue
 		}
 		fs.walk(abs, nil, k, v, seen)
