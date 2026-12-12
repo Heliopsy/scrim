@@ -165,7 +165,17 @@ func (n *Notifier) Build(r notify.Request) Message {
 
 // Notify implements notify.Notifier.
 func (n *Notifier) Notify(ctx context.Context, r notify.Request) error {
-	body, err := json.Marshal(n.Build(r))
+	return n.publish(ctx, n.Build(r))
+}
+
+// Notice implements notify.Noticer: a message of default priority, without
+// buttons.
+func (n *Notifier) Notice(ctx context.Context, x notify.Notice) error {
+	return n.publish(ctx, Message{Topic: n.topic, Title: x.Title, Message: x.Body, Tags: []string{"warning", "scrim"}, Priority: 3})
+}
+
+func (n *Notifier) publish(ctx context.Context, m Message) error {
+	body, err := json.Marshal(m)
 	if err != nil {
 		return err
 	}

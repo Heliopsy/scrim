@@ -227,6 +227,7 @@ fn clean_redactor_output_is_clean() {
         ValueClass::Credential,
         &Config {
             guard_max_repairs: 5,
+            guard_on_limit: OnLimit::Refuse,
             ..no_detectors()
         },
     );
@@ -235,6 +236,21 @@ fn clean_redactor_output_is_clean() {
         strict.guard().check(&body, &mut gs),
         Verdict::Withhold(WithholdReason::TooManyInterventions)
     );
+    // By default the limit only reports: the body is repaired whole.
+    let warn = snapshot_with(
+        &refs,
+        ValueClass::Credential,
+        &Config {
+            guard_max_repairs: 5,
+            ..no_detectors()
+        },
+    );
+    let mut gs = GuardScratch::new();
+    assert!(matches!(
+        warn.guard().check(&body, &mut gs),
+        Verdict::Repaired { .. }
+    ));
+    assert!(gs.repairs().0 > 5);
 }
 
 #[test]
@@ -306,6 +322,7 @@ fn withhold_when_too_many() {
         keyring(),
         &Config {
             guard_max_repairs: 3,
+            guard_on_limit: OnLimit::Refuse,
             ..no_detectors()
         },
     )

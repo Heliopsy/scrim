@@ -576,6 +576,61 @@ func (RemoteAttachments) EnumDescriptor() ([]byte, []int) {
 	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{8}
 }
 
+// GuardOnLimit is what the guard does with a request that needs more repairs
+// than redaction.guard.max-repairs.
+type GuardOnLimit int32
+
+const (
+	// UNSPECIFIED is REPAIR.
+	GuardOnLimit_GUARD_ON_LIMIT_UNSPECIFIED GuardOnLimit = 0
+	// REPAIR repairs every place, sends the repaired request and reports it as
+	// degraded (an EVENT_KIND_GUARD_DEGRADED event).
+	GuardOnLimit_GUARD_ON_LIMIT_REPAIR GuardOnLimit = 1
+	// REFUSE withholds the request.
+	GuardOnLimit_GUARD_ON_LIMIT_REFUSE GuardOnLimit = 2
+)
+
+// Enum value maps for GuardOnLimit.
+var (
+	GuardOnLimit_name = map[int32]string{
+		0: "GUARD_ON_LIMIT_UNSPECIFIED",
+		1: "GUARD_ON_LIMIT_REPAIR",
+		2: "GUARD_ON_LIMIT_REFUSE",
+	}
+	GuardOnLimit_value = map[string]int32{
+		"GUARD_ON_LIMIT_UNSPECIFIED": 0,
+		"GUARD_ON_LIMIT_REPAIR":      1,
+		"GUARD_ON_LIMIT_REFUSE":      2,
+	}
+)
+
+func (x GuardOnLimit) Enum() *GuardOnLimit {
+	p := new(GuardOnLimit)
+	*p = x
+	return p
+}
+
+func (x GuardOnLimit) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (GuardOnLimit) Descriptor() protoreflect.EnumDescriptor {
+	return file_scrim_dataplane_v1_dataplane_proto_enumTypes[9].Descriptor()
+}
+
+func (GuardOnLimit) Type() protoreflect.EnumType {
+	return &file_scrim_dataplane_v1_dataplane_proto_enumTypes[9]
+}
+
+func (x GuardOnLimit) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use GuardOnLimit.Descriptor instead.
+func (GuardOnLimit) EnumDescriptor() ([]byte, []int) {
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{9}
+}
+
 type EventKind int32
 
 const (
@@ -591,6 +646,11 @@ const (
 	EventKind_EVENT_KIND_CAPTURE                    EventKind = 9  // a capture rule stored a response value
 	EventKind_EVENT_KIND_INTERCEPTION_REFUSED       EventKind = 10 // a client refused scrim's certificate
 	EventKind_EVENT_KIND_CLIENT_CERTIFICATE_REFUSED EventKind = 11 // a TLS listener refused a client's certificate
+	// EVENT_KIND_GUARD_DEGRADED: a request was sent, but the guard needed more
+	// repairs than redaction.guard.max-repairs, or withheld whole JSON string
+	// values it could not repair in place. count is the repairs needed; attrs
+	// "limit", "withheld" (values withheld) and "refs".
+	EventKind_EVENT_KIND_GUARD_DEGRADED EventKind = 12
 )
 
 // Enum value maps for EventKind.
@@ -608,6 +668,7 @@ var (
 		9:  "EVENT_KIND_CAPTURE",
 		10: "EVENT_KIND_INTERCEPTION_REFUSED",
 		11: "EVENT_KIND_CLIENT_CERTIFICATE_REFUSED",
+		12: "EVENT_KIND_GUARD_DEGRADED",
 	}
 	EventKind_value = map[string]int32{
 		"EVENT_KIND_UNSPECIFIED":                0,
@@ -622,6 +683,7 @@ var (
 		"EVENT_KIND_CAPTURE":                    9,
 		"EVENT_KIND_INTERCEPTION_REFUSED":       10,
 		"EVENT_KIND_CLIENT_CERTIFICATE_REFUSED": 11,
+		"EVENT_KIND_GUARD_DEGRADED":             12,
 	}
 )
 
@@ -636,11 +698,11 @@ func (x EventKind) String() string {
 }
 
 func (EventKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_scrim_dataplane_v1_dataplane_proto_enumTypes[9].Descriptor()
+	return file_scrim_dataplane_v1_dataplane_proto_enumTypes[10].Descriptor()
 }
 
 func (EventKind) Type() protoreflect.EnumType {
-	return &file_scrim_dataplane_v1_dataplane_proto_enumTypes[9]
+	return &file_scrim_dataplane_v1_dataplane_proto_enumTypes[10]
 }
 
 func (x EventKind) Number() protoreflect.EnumNumber {
@@ -649,7 +711,7 @@ func (x EventKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EventKind.Descriptor instead.
 func (EventKind) EnumDescriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{9}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{10}
 }
 
 type MetricType int32
@@ -688,11 +750,11 @@ func (x MetricType) String() string {
 }
 
 func (MetricType) Descriptor() protoreflect.EnumDescriptor {
-	return file_scrim_dataplane_v1_dataplane_proto_enumTypes[10].Descriptor()
+	return file_scrim_dataplane_v1_dataplane_proto_enumTypes[11].Descriptor()
 }
 
 func (MetricType) Type() protoreflect.EnumType {
-	return &file_scrim_dataplane_v1_dataplane_proto_enumTypes[10]
+	return &file_scrim_dataplane_v1_dataplane_proto_enumTypes[11]
 }
 
 func (x MetricType) Number() protoreflect.EnumNumber {
@@ -701,7 +763,7 @@ func (x MetricType) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use MetricType.Descriptor instead.
 func (MetricType) EnumDescriptor() ([]byte, []int) {
-	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{10}
+	return file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP(), []int{11}
 }
 
 type HelloRequest struct {
@@ -3442,11 +3504,16 @@ type RedactionSettings struct {
 	// them on.
 	RedactorCacheOff bool `protobuf:"varint,13,opt,name=redactor_cache_off,json=redactorCacheOff,proto3" json:"redactor_cache_off,omitempty"`
 	// guard_max_repairs is how many places of one request body the guard
-	// repairs at most; past it the request is refused
-	// (redaction.guard.max-repairs). The zero value keeps the default, 64.
+	// repairs before it reports the request as degraded, or refuses it under
+	// GUARD_ON_LIMIT_REFUSE (redaction.guard.max-repairs). The zero value keeps
+	// the default, 64.
 	GuardMaxRepairs uint32 `protobuf:"varint,14,opt,name=guard_max_repairs,json=guardMaxRepairs,proto3" json:"guard_max_repairs,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// guard_on_limit is what happens to a request past guard_max_repairs
+	// (redaction.guard.on-limit). Only places in parts of the body no earlier
+	// request repaired count against the limit.
+	GuardOnLimit  GuardOnLimit `protobuf:"varint,15,opt,name=guard_on_limit,json=guardOnLimit,proto3,enum=scrim.dataplane.v1.GuardOnLimit" json:"guard_on_limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RedactionSettings) Reset() {
@@ -3575,6 +3642,13 @@ func (x *RedactionSettings) GetGuardMaxRepairs() uint32 {
 		return x.GuardMaxRepairs
 	}
 	return 0
+}
+
+func (x *RedactionSettings) GetGuardOnLimit() GuardOnLimit {
+	if x != nil {
+		return x.GuardOnLimit
+	}
+	return GuardOnLimit_GUARD_ON_LIMIT_UNSPECIFIED
 }
 
 // EntropySettings tune the entropy detector. Zero fields take the data
@@ -5897,7 +5971,7 @@ const file_scrim_dataplane_v1_dataplane_proto_rawDesc = "" +
 	"\x04kind\x18\x02 \x01(\x0e2 .scrim.dataplane.v1.ListenerKindR\x04kind\x12\x18\n" +
 	"\aaddress\x18\x03 \x01(\tR\aaddress\x12%\n" +
 	"\x0eblock_unrouted\x18\x04 \x01(\bR\rblockUnrouted\x12\x10\n" +
-	"\x03tls\x18\x05 \x01(\bR\x03tls\"\xc0\x05\n" +
+	"\x03tls\x18\x05 \x01(\bR\x03tls\"\x88\x06\n" +
 	"\x11RedactionSettings\x12(\n" +
 	"\x10min_value_length\x18\x01 \x01(\rR\x0eminValueLength\x128\n" +
 	"\x06binary\x18\x02 \x01(\x0e2 .scrim.dataplane.v1.BinaryPolicyR\x06binary\x12#\n" +
@@ -5913,7 +5987,8 @@ const file_scrim_dataplane_v1_dataplane_proto_rawDesc = "" +
 	"\x0eguard_disabled\x18\v \x03(\tR\rguardDisabled\x12#\n" +
 	"\rguard_enabled\x18\f \x03(\tR\fguardEnabled\x12,\n" +
 	"\x12redactor_cache_off\x18\r \x01(\bR\x10redactorCacheOff\x12*\n" +
-	"\x11guard_max_repairs\x18\x0e \x01(\rR\x0fguardMaxRepairs\"\xd2\x01\n" +
+	"\x11guard_max_repairs\x18\x0e \x01(\rR\x0fguardMaxRepairs\x12F\n" +
+	"\x0eguard_on_limit\x18\x0f \x01(\x0e2 .scrim.dataplane.v1.GuardOnLimitR\fguardOnLimit\"\xd2\x01\n" +
 	"\x0fEntropySettings\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12%\n" +
 	"\x0ethreshold_bits\x18\x02 \x01(\x01R\rthresholdBits\x12\x1d\n" +
@@ -6159,7 +6234,11 @@ const file_scrim_dataplane_v1_dataplane_proto_rawDesc = "" +
 	"\x1eREMOTE_ATTACHMENTS_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19REMOTE_ATTACHMENTS_INLINE\x10\x01\x12\x1d\n" +
 	"\x19REMOTE_ATTACHMENTS_REFUSE\x10\x02\x12\x1b\n" +
-	"\x17REMOTE_ATTACHMENTS_PASS\x10\x03*\xe2\x02\n" +
+	"\x17REMOTE_ATTACHMENTS_PASS\x10\x03*d\n" +
+	"\fGuardOnLimit\x12\x1e\n" +
+	"\x1aGUARD_ON_LIMIT_UNSPECIFIED\x10\x00\x12\x19\n" +
+	"\x15GUARD_ON_LIMIT_REPAIR\x10\x01\x12\x19\n" +
+	"\x15GUARD_ON_LIMIT_REFUSE\x10\x02*\x81\x03\n" +
 	"\tEventKind\x12\x1a\n" +
 	"\x16EVENT_KIND_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14EVENT_KIND_REDACTION\x10\x01\x12\x1b\n" +
@@ -6173,7 +6252,8 @@ const file_scrim_dataplane_v1_dataplane_proto_rawDesc = "" +
 	"\x12EVENT_KIND_CAPTURE\x10\t\x12#\n" +
 	"\x1fEVENT_KIND_INTERCEPTION_REFUSED\x10\n" +
 	"\x12)\n" +
-	"%EVENT_KIND_CLIENT_CERTIFICATE_REFUSED\x10\v*t\n" +
+	"%EVENT_KIND_CLIENT_CERTIFICATE_REFUSED\x10\v\x12\x1d\n" +
+	"\x19EVENT_KIND_GUARD_DEGRADED\x10\f*t\n" +
 	"\n" +
 	"MetricType\x12\x1b\n" +
 	"\x17METRIC_TYPE_UNSPECIFIED\x10\x00\x12\x17\n" +
@@ -6203,7 +6283,7 @@ func file_scrim_dataplane_v1_dataplane_proto_rawDescGZIP() []byte {
 	return file_scrim_dataplane_v1_dataplane_proto_rawDescData
 }
 
-var file_scrim_dataplane_v1_dataplane_proto_enumTypes = make([]protoimpl.EnumInfo, 11)
+var file_scrim_dataplane_v1_dataplane_proto_enumTypes = make([]protoimpl.EnumInfo, 12)
 var file_scrim_dataplane_v1_dataplane_proto_msgTypes = make([]protoimpl.MessageInfo, 59)
 var file_scrim_dataplane_v1_dataplane_proto_goTypes = []any{
 	(ProtocolVersion)(0),             // 0: scrim.dataplane.v1.ProtocolVersion
@@ -6215,150 +6295,152 @@ var file_scrim_dataplane_v1_dataplane_proto_goTypes = []any{
 	(ListenerKind)(0),                // 6: scrim.dataplane.v1.ListenerKind
 	(BinaryPolicy)(0),                // 7: scrim.dataplane.v1.BinaryPolicy
 	(RemoteAttachments)(0),           // 8: scrim.dataplane.v1.RemoteAttachments
-	(EventKind)(0),                   // 9: scrim.dataplane.v1.EventKind
-	(MetricType)(0),                  // 10: scrim.dataplane.v1.MetricType
-	(*HelloRequest)(nil),             // 11: scrim.dataplane.v1.HelloRequest
-	(*HelloResponse)(nil),            // 12: scrim.dataplane.v1.HelloResponse
-	(*Snapshot)(nil),                 // 13: scrim.dataplane.v1.Snapshot
-	(*SessionRoute)(nil),             // 14: scrim.dataplane.v1.SessionRoute
-	(*ClientCertificateTrust)(nil),   // 15: scrim.dataplane.v1.ClientCertificateTrust
-	(*UpstreamProxy)(nil),            // 16: scrim.dataplane.v1.UpstreamProxy
-	(*RedactionScope)(nil),           // 17: scrim.dataplane.v1.RedactionScope
-	(*CaCertificate)(nil),            // 18: scrim.dataplane.v1.CaCertificate
-	(*ToolAlias)(nil),                // 19: scrim.dataplane.v1.ToolAlias
-	(*RestoreSettings)(nil),          // 20: scrim.dataplane.v1.RestoreSettings
-	(*ValueEntry)(nil),               // 21: scrim.dataplane.v1.ValueEntry
-	(*AwsSigV4)(nil),                 // 22: scrim.dataplane.v1.AwsSigV4
-	(*CaptureRule)(nil),              // 23: scrim.dataplane.v1.CaptureRule
-	(*PlaceholderKey)(nil),           // 24: scrim.dataplane.v1.PlaceholderKey
-	(*Policy)(nil),                   // 25: scrim.dataplane.v1.Policy
-	(*TableRule)(nil),                // 26: scrim.dataplane.v1.TableRule
-	(*Clause)(nil),                   // 27: scrim.dataplane.v1.Clause
-	(*Condition)(nil),                // 28: scrim.dataplane.v1.Condition
-	(*PolicyRule)(nil),               // 29: scrim.dataplane.v1.PolicyRule
-	(*Route)(nil),                    // 30: scrim.dataplane.v1.Route
-	(*RouteCredential)(nil),          // 31: scrim.dataplane.v1.RouteCredential
-	(*RouteAuth)(nil),                // 32: scrim.dataplane.v1.RouteAuth
-	(*AwsSigV4Auth)(nil),             // 33: scrim.dataplane.v1.AwsSigV4Auth
-	(*HeaderAuth)(nil),               // 34: scrim.dataplane.v1.HeaderAuth
-	(*GoogleServiceAccountAuth)(nil), // 35: scrim.dataplane.v1.GoogleServiceAccountAuth
-	(*GoogleMetadataAuth)(nil),       // 36: scrim.dataplane.v1.GoogleMetadataAuth
-	(*EntraClientSecretAuth)(nil),    // 37: scrim.dataplane.v1.EntraClientSecretAuth
-	(*RouteChain)(nil),               // 38: scrim.dataplane.v1.RouteChain
-	(*Listener)(nil),                 // 39: scrim.dataplane.v1.Listener
-	(*RedactionSettings)(nil),        // 40: scrim.dataplane.v1.RedactionSettings
-	(*EntropySettings)(nil),          // 41: scrim.dataplane.v1.EntropySettings
-	(*ApplySnapshotResponse)(nil),    // 42: scrim.dataplane.v1.ApplySnapshotResponse
-	(*EventsRequest)(nil),            // 43: scrim.dataplane.v1.EventsRequest
-	(*EventBatch)(nil),               // 44: scrim.dataplane.v1.EventBatch
-	(*Event)(nil),                    // 45: scrim.dataplane.v1.Event
-	(*PolicyRequest)(nil),            // 46: scrim.dataplane.v1.PolicyRequest
-	(*AskRequest)(nil),               // 47: scrim.dataplane.v1.AskRequest
-	(*AskCaller)(nil),                // 48: scrim.dataplane.v1.AskCaller
-	(*AskAnswer)(nil),                // 49: scrim.dataplane.v1.AskAnswer
-	(*CertificateCheckRequest)(nil),  // 50: scrim.dataplane.v1.CertificateCheckRequest
-	(*CertificateCheckResult)(nil),   // 51: scrim.dataplane.v1.CertificateCheckResult
-	(*StatusRequest)(nil),            // 52: scrim.dataplane.v1.StatusRequest
-	(*StatusResponse)(nil),           // 53: scrim.dataplane.v1.StatusResponse
-	(*RedactionStatus)(nil),          // 54: scrim.dataplane.v1.RedactionStatus
-	(*ToolProxyStatus)(nil),          // 55: scrim.dataplane.v1.ToolProxyStatus
-	(*CaptureRequest)(nil),           // 56: scrim.dataplane.v1.CaptureRequest
-	(*CaptureResult)(nil),            // 57: scrim.dataplane.v1.CaptureResult
-	(*ListenerStatus)(nil),           // 58: scrim.dataplane.v1.ListenerStatus
-	(*MetricsRequest)(nil),           // 59: scrim.dataplane.v1.MetricsRequest
-	(*MetricsResponse)(nil),          // 60: scrim.dataplane.v1.MetricsResponse
-	(*MetricFamily)(nil),             // 61: scrim.dataplane.v1.MetricFamily
-	(*MetricSample)(nil),             // 62: scrim.dataplane.v1.MetricSample
-	(*RedactRequest)(nil),            // 63: scrim.dataplane.v1.RedactRequest
-	(*RedactResponse)(nil),           // 64: scrim.dataplane.v1.RedactResponse
-	nil,                              // 65: scrim.dataplane.v1.ValueEntry.LabelsEntry
-	nil,                              // 66: scrim.dataplane.v1.Event.AttrsEntry
-	nil,                              // 67: scrim.dataplane.v1.PolicyRequest.AgentLabelsEntry
-	nil,                              // 68: scrim.dataplane.v1.PolicyRequest.SecretLabelsEntry
-	nil,                              // 69: scrim.dataplane.v1.ToolProxyStatus.UnsupportedDestinationsEntry
+	(GuardOnLimit)(0),                // 9: scrim.dataplane.v1.GuardOnLimit
+	(EventKind)(0),                   // 10: scrim.dataplane.v1.EventKind
+	(MetricType)(0),                  // 11: scrim.dataplane.v1.MetricType
+	(*HelloRequest)(nil),             // 12: scrim.dataplane.v1.HelloRequest
+	(*HelloResponse)(nil),            // 13: scrim.dataplane.v1.HelloResponse
+	(*Snapshot)(nil),                 // 14: scrim.dataplane.v1.Snapshot
+	(*SessionRoute)(nil),             // 15: scrim.dataplane.v1.SessionRoute
+	(*ClientCertificateTrust)(nil),   // 16: scrim.dataplane.v1.ClientCertificateTrust
+	(*UpstreamProxy)(nil),            // 17: scrim.dataplane.v1.UpstreamProxy
+	(*RedactionScope)(nil),           // 18: scrim.dataplane.v1.RedactionScope
+	(*CaCertificate)(nil),            // 19: scrim.dataplane.v1.CaCertificate
+	(*ToolAlias)(nil),                // 20: scrim.dataplane.v1.ToolAlias
+	(*RestoreSettings)(nil),          // 21: scrim.dataplane.v1.RestoreSettings
+	(*ValueEntry)(nil),               // 22: scrim.dataplane.v1.ValueEntry
+	(*AwsSigV4)(nil),                 // 23: scrim.dataplane.v1.AwsSigV4
+	(*CaptureRule)(nil),              // 24: scrim.dataplane.v1.CaptureRule
+	(*PlaceholderKey)(nil),           // 25: scrim.dataplane.v1.PlaceholderKey
+	(*Policy)(nil),                   // 26: scrim.dataplane.v1.Policy
+	(*TableRule)(nil),                // 27: scrim.dataplane.v1.TableRule
+	(*Clause)(nil),                   // 28: scrim.dataplane.v1.Clause
+	(*Condition)(nil),                // 29: scrim.dataplane.v1.Condition
+	(*PolicyRule)(nil),               // 30: scrim.dataplane.v1.PolicyRule
+	(*Route)(nil),                    // 31: scrim.dataplane.v1.Route
+	(*RouteCredential)(nil),          // 32: scrim.dataplane.v1.RouteCredential
+	(*RouteAuth)(nil),                // 33: scrim.dataplane.v1.RouteAuth
+	(*AwsSigV4Auth)(nil),             // 34: scrim.dataplane.v1.AwsSigV4Auth
+	(*HeaderAuth)(nil),               // 35: scrim.dataplane.v1.HeaderAuth
+	(*GoogleServiceAccountAuth)(nil), // 36: scrim.dataplane.v1.GoogleServiceAccountAuth
+	(*GoogleMetadataAuth)(nil),       // 37: scrim.dataplane.v1.GoogleMetadataAuth
+	(*EntraClientSecretAuth)(nil),    // 38: scrim.dataplane.v1.EntraClientSecretAuth
+	(*RouteChain)(nil),               // 39: scrim.dataplane.v1.RouteChain
+	(*Listener)(nil),                 // 40: scrim.dataplane.v1.Listener
+	(*RedactionSettings)(nil),        // 41: scrim.dataplane.v1.RedactionSettings
+	(*EntropySettings)(nil),          // 42: scrim.dataplane.v1.EntropySettings
+	(*ApplySnapshotResponse)(nil),    // 43: scrim.dataplane.v1.ApplySnapshotResponse
+	(*EventsRequest)(nil),            // 44: scrim.dataplane.v1.EventsRequest
+	(*EventBatch)(nil),               // 45: scrim.dataplane.v1.EventBatch
+	(*Event)(nil),                    // 46: scrim.dataplane.v1.Event
+	(*PolicyRequest)(nil),            // 47: scrim.dataplane.v1.PolicyRequest
+	(*AskRequest)(nil),               // 48: scrim.dataplane.v1.AskRequest
+	(*AskCaller)(nil),                // 49: scrim.dataplane.v1.AskCaller
+	(*AskAnswer)(nil),                // 50: scrim.dataplane.v1.AskAnswer
+	(*CertificateCheckRequest)(nil),  // 51: scrim.dataplane.v1.CertificateCheckRequest
+	(*CertificateCheckResult)(nil),   // 52: scrim.dataplane.v1.CertificateCheckResult
+	(*StatusRequest)(nil),            // 53: scrim.dataplane.v1.StatusRequest
+	(*StatusResponse)(nil),           // 54: scrim.dataplane.v1.StatusResponse
+	(*RedactionStatus)(nil),          // 55: scrim.dataplane.v1.RedactionStatus
+	(*ToolProxyStatus)(nil),          // 56: scrim.dataplane.v1.ToolProxyStatus
+	(*CaptureRequest)(nil),           // 57: scrim.dataplane.v1.CaptureRequest
+	(*CaptureResult)(nil),            // 58: scrim.dataplane.v1.CaptureResult
+	(*ListenerStatus)(nil),           // 59: scrim.dataplane.v1.ListenerStatus
+	(*MetricsRequest)(nil),           // 60: scrim.dataplane.v1.MetricsRequest
+	(*MetricsResponse)(nil),          // 61: scrim.dataplane.v1.MetricsResponse
+	(*MetricFamily)(nil),             // 62: scrim.dataplane.v1.MetricFamily
+	(*MetricSample)(nil),             // 63: scrim.dataplane.v1.MetricSample
+	(*RedactRequest)(nil),            // 64: scrim.dataplane.v1.RedactRequest
+	(*RedactResponse)(nil),           // 65: scrim.dataplane.v1.RedactResponse
+	nil,                              // 66: scrim.dataplane.v1.ValueEntry.LabelsEntry
+	nil,                              // 67: scrim.dataplane.v1.Event.AttrsEntry
+	nil,                              // 68: scrim.dataplane.v1.PolicyRequest.AgentLabelsEntry
+	nil,                              // 69: scrim.dataplane.v1.PolicyRequest.SecretLabelsEntry
+	nil,                              // 70: scrim.dataplane.v1.ToolProxyStatus.UnsupportedDestinationsEntry
 }
 var file_scrim_dataplane_v1_dataplane_proto_depIdxs = []int32{
-	21, // 0: scrim.dataplane.v1.Snapshot.values:type_name -> scrim.dataplane.v1.ValueEntry
-	24, // 1: scrim.dataplane.v1.Snapshot.placeholder_keys:type_name -> scrim.dataplane.v1.PlaceholderKey
-	25, // 2: scrim.dataplane.v1.Snapshot.policy:type_name -> scrim.dataplane.v1.Policy
-	30, // 3: scrim.dataplane.v1.Snapshot.routes:type_name -> scrim.dataplane.v1.Route
-	39, // 4: scrim.dataplane.v1.Snapshot.listeners:type_name -> scrim.dataplane.v1.Listener
-	40, // 5: scrim.dataplane.v1.Snapshot.redaction:type_name -> scrim.dataplane.v1.RedactionSettings
-	23, // 6: scrim.dataplane.v1.Snapshot.capture_rules:type_name -> scrim.dataplane.v1.CaptureRule
-	20, // 7: scrim.dataplane.v1.Snapshot.restore:type_name -> scrim.dataplane.v1.RestoreSettings
-	18, // 8: scrim.dataplane.v1.Snapshot.tool_proxy_ca:type_name -> scrim.dataplane.v1.CaCertificate
-	21, // 9: scrim.dataplane.v1.Snapshot.unavailable:type_name -> scrim.dataplane.v1.ValueEntry
-	17, // 10: scrim.dataplane.v1.Snapshot.redaction_scopes:type_name -> scrim.dataplane.v1.RedactionScope
-	15, // 11: scrim.dataplane.v1.Snapshot.client_certificates:type_name -> scrim.dataplane.v1.ClientCertificateTrust
-	16, // 12: scrim.dataplane.v1.Snapshot.upstream_proxy:type_name -> scrim.dataplane.v1.UpstreamProxy
-	14, // 13: scrim.dataplane.v1.Snapshot.sessions:type_name -> scrim.dataplane.v1.SessionRoute
-	38, // 14: scrim.dataplane.v1.SessionRoute.chain:type_name -> scrim.dataplane.v1.RouteChain
+	22, // 0: scrim.dataplane.v1.Snapshot.values:type_name -> scrim.dataplane.v1.ValueEntry
+	25, // 1: scrim.dataplane.v1.Snapshot.placeholder_keys:type_name -> scrim.dataplane.v1.PlaceholderKey
+	26, // 2: scrim.dataplane.v1.Snapshot.policy:type_name -> scrim.dataplane.v1.Policy
+	31, // 3: scrim.dataplane.v1.Snapshot.routes:type_name -> scrim.dataplane.v1.Route
+	40, // 4: scrim.dataplane.v1.Snapshot.listeners:type_name -> scrim.dataplane.v1.Listener
+	41, // 5: scrim.dataplane.v1.Snapshot.redaction:type_name -> scrim.dataplane.v1.RedactionSettings
+	24, // 6: scrim.dataplane.v1.Snapshot.capture_rules:type_name -> scrim.dataplane.v1.CaptureRule
+	21, // 7: scrim.dataplane.v1.Snapshot.restore:type_name -> scrim.dataplane.v1.RestoreSettings
+	19, // 8: scrim.dataplane.v1.Snapshot.tool_proxy_ca:type_name -> scrim.dataplane.v1.CaCertificate
+	22, // 9: scrim.dataplane.v1.Snapshot.unavailable:type_name -> scrim.dataplane.v1.ValueEntry
+	18, // 10: scrim.dataplane.v1.Snapshot.redaction_scopes:type_name -> scrim.dataplane.v1.RedactionScope
+	16, // 11: scrim.dataplane.v1.Snapshot.client_certificates:type_name -> scrim.dataplane.v1.ClientCertificateTrust
+	17, // 12: scrim.dataplane.v1.Snapshot.upstream_proxy:type_name -> scrim.dataplane.v1.UpstreamProxy
+	15, // 13: scrim.dataplane.v1.Snapshot.sessions:type_name -> scrim.dataplane.v1.SessionRoute
+	39, // 14: scrim.dataplane.v1.SessionRoute.chain:type_name -> scrim.dataplane.v1.RouteChain
 	2,  // 15: scrim.dataplane.v1.ToolAlias.role:type_name -> scrim.dataplane.v1.ToolRole
 	1,  // 16: scrim.dataplane.v1.RestoreSettings.display_mode:type_name -> scrim.dataplane.v1.DisplayMode
-	19, // 17: scrim.dataplane.v1.RestoreSettings.tools:type_name -> scrim.dataplane.v1.ToolAlias
+	20, // 17: scrim.dataplane.v1.RestoreSettings.tools:type_name -> scrim.dataplane.v1.ToolAlias
 	3,  // 18: scrim.dataplane.v1.ValueEntry.class:type_name -> scrim.dataplane.v1.ValueClass
-	22, // 19: scrim.dataplane.v1.ValueEntry.aws_sigv4:type_name -> scrim.dataplane.v1.AwsSigV4
-	65, // 20: scrim.dataplane.v1.ValueEntry.labels:type_name -> scrim.dataplane.v1.ValueEntry.LabelsEntry
-	29, // 21: scrim.dataplane.v1.Policy.rules:type_name -> scrim.dataplane.v1.PolicyRule
+	23, // 19: scrim.dataplane.v1.ValueEntry.aws_sigv4:type_name -> scrim.dataplane.v1.AwsSigV4
+	66, // 20: scrim.dataplane.v1.ValueEntry.labels:type_name -> scrim.dataplane.v1.ValueEntry.LabelsEntry
+	30, // 21: scrim.dataplane.v1.Policy.rules:type_name -> scrim.dataplane.v1.PolicyRule
 	4,  // 22: scrim.dataplane.v1.Policy.default_effect:type_name -> scrim.dataplane.v1.Effect
-	26, // 23: scrim.dataplane.v1.Policy.table:type_name -> scrim.dataplane.v1.TableRule
+	27, // 23: scrim.dataplane.v1.Policy.table:type_name -> scrim.dataplane.v1.TableRule
 	4,  // 24: scrim.dataplane.v1.TableRule.effect:type_name -> scrim.dataplane.v1.Effect
-	27, // 25: scrim.dataplane.v1.TableRule.clauses:type_name -> scrim.dataplane.v1.Clause
-	28, // 26: scrim.dataplane.v1.Clause.conditions:type_name -> scrim.dataplane.v1.Condition
+	28, // 25: scrim.dataplane.v1.TableRule.clauses:type_name -> scrim.dataplane.v1.Clause
+	29, // 26: scrim.dataplane.v1.Clause.conditions:type_name -> scrim.dataplane.v1.Condition
 	5,  // 27: scrim.dataplane.v1.Condition.op:type_name -> scrim.dataplane.v1.ConditionOp
 	4,  // 28: scrim.dataplane.v1.PolicyRule.effect:type_name -> scrim.dataplane.v1.Effect
-	38, // 29: scrim.dataplane.v1.Route.chain:type_name -> scrim.dataplane.v1.RouteChain
-	32, // 30: scrim.dataplane.v1.Route.auth:type_name -> scrim.dataplane.v1.RouteAuth
-	31, // 31: scrim.dataplane.v1.Route.credentials:type_name -> scrim.dataplane.v1.RouteCredential
-	33, // 32: scrim.dataplane.v1.RouteAuth.aws_sigv4:type_name -> scrim.dataplane.v1.AwsSigV4Auth
-	34, // 33: scrim.dataplane.v1.RouteAuth.header:type_name -> scrim.dataplane.v1.HeaderAuth
-	35, // 34: scrim.dataplane.v1.RouteAuth.google_service_account:type_name -> scrim.dataplane.v1.GoogleServiceAccountAuth
-	36, // 35: scrim.dataplane.v1.RouteAuth.google_metadata:type_name -> scrim.dataplane.v1.GoogleMetadataAuth
-	37, // 36: scrim.dataplane.v1.RouteAuth.entra_client_secret:type_name -> scrim.dataplane.v1.EntraClientSecretAuth
+	39, // 29: scrim.dataplane.v1.Route.chain:type_name -> scrim.dataplane.v1.RouteChain
+	33, // 30: scrim.dataplane.v1.Route.auth:type_name -> scrim.dataplane.v1.RouteAuth
+	32, // 31: scrim.dataplane.v1.Route.credentials:type_name -> scrim.dataplane.v1.RouteCredential
+	34, // 32: scrim.dataplane.v1.RouteAuth.aws_sigv4:type_name -> scrim.dataplane.v1.AwsSigV4Auth
+	35, // 33: scrim.dataplane.v1.RouteAuth.header:type_name -> scrim.dataplane.v1.HeaderAuth
+	36, // 34: scrim.dataplane.v1.RouteAuth.google_service_account:type_name -> scrim.dataplane.v1.GoogleServiceAccountAuth
+	37, // 35: scrim.dataplane.v1.RouteAuth.google_metadata:type_name -> scrim.dataplane.v1.GoogleMetadataAuth
+	38, // 36: scrim.dataplane.v1.RouteAuth.entra_client_secret:type_name -> scrim.dataplane.v1.EntraClientSecretAuth
 	6,  // 37: scrim.dataplane.v1.Listener.kind:type_name -> scrim.dataplane.v1.ListenerKind
 	7,  // 38: scrim.dataplane.v1.RedactionSettings.binary:type_name -> scrim.dataplane.v1.BinaryPolicy
-	41, // 39: scrim.dataplane.v1.RedactionSettings.entropy:type_name -> scrim.dataplane.v1.EntropySettings
+	42, // 39: scrim.dataplane.v1.RedactionSettings.entropy:type_name -> scrim.dataplane.v1.EntropySettings
 	8,  // 40: scrim.dataplane.v1.RedactionSettings.remote_attachments:type_name -> scrim.dataplane.v1.RemoteAttachments
-	45, // 41: scrim.dataplane.v1.EventBatch.events:type_name -> scrim.dataplane.v1.Event
-	9,  // 42: scrim.dataplane.v1.Event.kind:type_name -> scrim.dataplane.v1.EventKind
-	4,  // 43: scrim.dataplane.v1.Event.effect:type_name -> scrim.dataplane.v1.Effect
-	66, // 44: scrim.dataplane.v1.Event.attrs:type_name -> scrim.dataplane.v1.Event.AttrsEntry
-	67, // 45: scrim.dataplane.v1.PolicyRequest.agent_labels:type_name -> scrim.dataplane.v1.PolicyRequest.AgentLabelsEntry
-	68, // 46: scrim.dataplane.v1.PolicyRequest.secret_labels:type_name -> scrim.dataplane.v1.PolicyRequest.SecretLabelsEntry
-	46, // 47: scrim.dataplane.v1.AskRequest.request:type_name -> scrim.dataplane.v1.PolicyRequest
-	48, // 48: scrim.dataplane.v1.AskRequest.caller:type_name -> scrim.dataplane.v1.AskCaller
-	4,  // 49: scrim.dataplane.v1.AskAnswer.effect:type_name -> scrim.dataplane.v1.Effect
-	58, // 50: scrim.dataplane.v1.StatusResponse.listeners:type_name -> scrim.dataplane.v1.ListenerStatus
-	55, // 51: scrim.dataplane.v1.StatusResponse.tool_proxy:type_name -> scrim.dataplane.v1.ToolProxyStatus
-	54, // 52: scrim.dataplane.v1.StatusResponse.redaction:type_name -> scrim.dataplane.v1.RedactionStatus
-	69, // 53: scrim.dataplane.v1.ToolProxyStatus.unsupported_destinations:type_name -> scrim.dataplane.v1.ToolProxyStatus.UnsupportedDestinationsEntry
-	6,  // 54: scrim.dataplane.v1.ListenerStatus.kind:type_name -> scrim.dataplane.v1.ListenerKind
-	61, // 55: scrim.dataplane.v1.MetricsResponse.families:type_name -> scrim.dataplane.v1.MetricFamily
-	10, // 56: scrim.dataplane.v1.MetricFamily.type:type_name -> scrim.dataplane.v1.MetricType
-	62, // 57: scrim.dataplane.v1.MetricFamily.samples:type_name -> scrim.dataplane.v1.MetricSample
-	11, // 58: scrim.dataplane.v1.DataPlane.Hello:input_type -> scrim.dataplane.v1.HelloRequest
-	13, // 59: scrim.dataplane.v1.DataPlane.ApplySnapshot:input_type -> scrim.dataplane.v1.Snapshot
-	43, // 60: scrim.dataplane.v1.DataPlane.Events:input_type -> scrim.dataplane.v1.EventsRequest
-	49, // 61: scrim.dataplane.v1.DataPlane.Asks:input_type -> scrim.dataplane.v1.AskAnswer
-	52, // 62: scrim.dataplane.v1.DataPlane.Status:input_type -> scrim.dataplane.v1.StatusRequest
-	57, // 63: scrim.dataplane.v1.DataPlane.Captures:input_type -> scrim.dataplane.v1.CaptureResult
-	59, // 64: scrim.dataplane.v1.DataPlane.Metrics:input_type -> scrim.dataplane.v1.MetricsRequest
-	63, // 65: scrim.dataplane.v1.DataPlane.Redact:input_type -> scrim.dataplane.v1.RedactRequest
-	51, // 66: scrim.dataplane.v1.DataPlane.CertificateChecks:input_type -> scrim.dataplane.v1.CertificateCheckResult
-	12, // 67: scrim.dataplane.v1.DataPlane.Hello:output_type -> scrim.dataplane.v1.HelloResponse
-	42, // 68: scrim.dataplane.v1.DataPlane.ApplySnapshot:output_type -> scrim.dataplane.v1.ApplySnapshotResponse
-	44, // 69: scrim.dataplane.v1.DataPlane.Events:output_type -> scrim.dataplane.v1.EventBatch
-	47, // 70: scrim.dataplane.v1.DataPlane.Asks:output_type -> scrim.dataplane.v1.AskRequest
-	53, // 71: scrim.dataplane.v1.DataPlane.Status:output_type -> scrim.dataplane.v1.StatusResponse
-	56, // 72: scrim.dataplane.v1.DataPlane.Captures:output_type -> scrim.dataplane.v1.CaptureRequest
-	60, // 73: scrim.dataplane.v1.DataPlane.Metrics:output_type -> scrim.dataplane.v1.MetricsResponse
-	64, // 74: scrim.dataplane.v1.DataPlane.Redact:output_type -> scrim.dataplane.v1.RedactResponse
-	50, // 75: scrim.dataplane.v1.DataPlane.CertificateChecks:output_type -> scrim.dataplane.v1.CertificateCheckRequest
-	67, // [67:76] is the sub-list for method output_type
-	58, // [58:67] is the sub-list for method input_type
-	58, // [58:58] is the sub-list for extension type_name
-	58, // [58:58] is the sub-list for extension extendee
-	0,  // [0:58] is the sub-list for field type_name
+	9,  // 41: scrim.dataplane.v1.RedactionSettings.guard_on_limit:type_name -> scrim.dataplane.v1.GuardOnLimit
+	46, // 42: scrim.dataplane.v1.EventBatch.events:type_name -> scrim.dataplane.v1.Event
+	10, // 43: scrim.dataplane.v1.Event.kind:type_name -> scrim.dataplane.v1.EventKind
+	4,  // 44: scrim.dataplane.v1.Event.effect:type_name -> scrim.dataplane.v1.Effect
+	67, // 45: scrim.dataplane.v1.Event.attrs:type_name -> scrim.dataplane.v1.Event.AttrsEntry
+	68, // 46: scrim.dataplane.v1.PolicyRequest.agent_labels:type_name -> scrim.dataplane.v1.PolicyRequest.AgentLabelsEntry
+	69, // 47: scrim.dataplane.v1.PolicyRequest.secret_labels:type_name -> scrim.dataplane.v1.PolicyRequest.SecretLabelsEntry
+	47, // 48: scrim.dataplane.v1.AskRequest.request:type_name -> scrim.dataplane.v1.PolicyRequest
+	49, // 49: scrim.dataplane.v1.AskRequest.caller:type_name -> scrim.dataplane.v1.AskCaller
+	4,  // 50: scrim.dataplane.v1.AskAnswer.effect:type_name -> scrim.dataplane.v1.Effect
+	59, // 51: scrim.dataplane.v1.StatusResponse.listeners:type_name -> scrim.dataplane.v1.ListenerStatus
+	56, // 52: scrim.dataplane.v1.StatusResponse.tool_proxy:type_name -> scrim.dataplane.v1.ToolProxyStatus
+	55, // 53: scrim.dataplane.v1.StatusResponse.redaction:type_name -> scrim.dataplane.v1.RedactionStatus
+	70, // 54: scrim.dataplane.v1.ToolProxyStatus.unsupported_destinations:type_name -> scrim.dataplane.v1.ToolProxyStatus.UnsupportedDestinationsEntry
+	6,  // 55: scrim.dataplane.v1.ListenerStatus.kind:type_name -> scrim.dataplane.v1.ListenerKind
+	62, // 56: scrim.dataplane.v1.MetricsResponse.families:type_name -> scrim.dataplane.v1.MetricFamily
+	11, // 57: scrim.dataplane.v1.MetricFamily.type:type_name -> scrim.dataplane.v1.MetricType
+	63, // 58: scrim.dataplane.v1.MetricFamily.samples:type_name -> scrim.dataplane.v1.MetricSample
+	12, // 59: scrim.dataplane.v1.DataPlane.Hello:input_type -> scrim.dataplane.v1.HelloRequest
+	14, // 60: scrim.dataplane.v1.DataPlane.ApplySnapshot:input_type -> scrim.dataplane.v1.Snapshot
+	44, // 61: scrim.dataplane.v1.DataPlane.Events:input_type -> scrim.dataplane.v1.EventsRequest
+	50, // 62: scrim.dataplane.v1.DataPlane.Asks:input_type -> scrim.dataplane.v1.AskAnswer
+	53, // 63: scrim.dataplane.v1.DataPlane.Status:input_type -> scrim.dataplane.v1.StatusRequest
+	58, // 64: scrim.dataplane.v1.DataPlane.Captures:input_type -> scrim.dataplane.v1.CaptureResult
+	60, // 65: scrim.dataplane.v1.DataPlane.Metrics:input_type -> scrim.dataplane.v1.MetricsRequest
+	64, // 66: scrim.dataplane.v1.DataPlane.Redact:input_type -> scrim.dataplane.v1.RedactRequest
+	52, // 67: scrim.dataplane.v1.DataPlane.CertificateChecks:input_type -> scrim.dataplane.v1.CertificateCheckResult
+	13, // 68: scrim.dataplane.v1.DataPlane.Hello:output_type -> scrim.dataplane.v1.HelloResponse
+	43, // 69: scrim.dataplane.v1.DataPlane.ApplySnapshot:output_type -> scrim.dataplane.v1.ApplySnapshotResponse
+	45, // 70: scrim.dataplane.v1.DataPlane.Events:output_type -> scrim.dataplane.v1.EventBatch
+	48, // 71: scrim.dataplane.v1.DataPlane.Asks:output_type -> scrim.dataplane.v1.AskRequest
+	54, // 72: scrim.dataplane.v1.DataPlane.Status:output_type -> scrim.dataplane.v1.StatusResponse
+	57, // 73: scrim.dataplane.v1.DataPlane.Captures:output_type -> scrim.dataplane.v1.CaptureRequest
+	61, // 74: scrim.dataplane.v1.DataPlane.Metrics:output_type -> scrim.dataplane.v1.MetricsResponse
+	65, // 75: scrim.dataplane.v1.DataPlane.Redact:output_type -> scrim.dataplane.v1.RedactResponse
+	51, // 76: scrim.dataplane.v1.DataPlane.CertificateChecks:output_type -> scrim.dataplane.v1.CertificateCheckRequest
+	68, // [68:77] is the sub-list for method output_type
+	59, // [59:68] is the sub-list for method input_type
+	59, // [59:59] is the sub-list for extension type_name
+	59, // [59:59] is the sub-list for extension extendee
+	0,  // [0:59] is the sub-list for field type_name
 }
 
 func init() { file_scrim_dataplane_v1_dataplane_proto_init() }
@@ -6378,7 +6460,7 @@ func file_scrim_dataplane_v1_dataplane_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_scrim_dataplane_v1_dataplane_proto_rawDesc), len(file_scrim_dataplane_v1_dataplane_proto_rawDesc)),
-			NumEnums:      11,
+			NumEnums:      12,
 			NumMessages:   59,
 			NumExtensions: 0,
 			NumServices:   1,

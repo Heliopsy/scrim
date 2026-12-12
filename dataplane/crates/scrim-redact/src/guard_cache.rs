@@ -208,7 +208,7 @@ fn ends_run(seg: &[u8]) -> bool {
 /// `: `, so no dump line's ASCII column can reach `end`. A `\u` escape on the line could decode
 /// to either, so it makes the line not plain; other escapes decode to a quote, a backslash, a
 /// slash or a control character.
-fn line_is_plain(b: &[u8], end: usize) -> bool {
+pub(crate) fn line_is_plain(b: &[u8], end: usize) -> bool {
     let from = end.saturating_sub(MAX_LINE);
     // Back to the nearest line break, `|` or escape, found with `memrchr3` rather than byte by
     // byte: the lines before cuts can be long (base64 in a tool result).

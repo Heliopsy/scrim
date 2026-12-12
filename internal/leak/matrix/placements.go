@@ -600,7 +600,7 @@ var Placements = []Placement{
 		Build: func(api fp.API, c Content, mode Escape) []Request {
 			return remoteAttachment(api, c, mode, remoteDocument, fp.File{Name: "scrim-leak-document.pdf", MediaType: "application/pdf", Data: pdfWithText(c.Text())})
 		}},
-	{ID: "remote-text-url", Desc: "a plain-text file the request references by URL", Expect: Guard,
+	{ID: "remote-text-url", Desc: "a plain-text file the request references by URL", Expect: GuardOrRefused,
 		Note: "remote attachments inline: scrim fetches the text, redacts it and sends it inline; refused where the fetch is not allowed",
 		Build: func(api fp.API, c Content, mode Escape) []Request {
 			return remoteAttachment(api, c, mode, remoteDocument, fp.File{Name: "scrim-leak-notes.txt", MediaType: "text/plain", Data: []byte(c.Text())})

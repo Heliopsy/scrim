@@ -66,6 +66,10 @@ type Noticer interface {
 	Notice(ctx context.Context, n Notice) error
 }
 
+// ErrNoNoticer is returned by [Multi.Notice] when none of its notifiers shows
+// notices.
+var ErrNoNoticer = errors.New("notify: no notifier shows notices")
+
 // Multi delivers to every notifier and succeeds if at least one did, so one
 // broken channel does not strand an approval. All failures are returned
 // joined when none succeeded.
@@ -95,6 +99,39 @@ func (m Multi) Notify(ctx context.Context, r Request) error {
 	}
 	wg.Wait()
 	if len(errs) == len(m) {
+		return errors.Join(errs...)
+	}
+	return nil
+}
+
+// Notice delivers n to every notifier that implements [Noticer] and succeeds
+// if at least one did.
+func (m Multi) Notice(ctx context.Context, n Notice) error {
+	var (
+		wg   sync.WaitGroup
+		mu   sync.Mutex
+		errs []error
+		sent int
+	)
+	for _, x := range m {
+		nc, ok := x.(Noticer)
+		if !ok {
+			continue
+		}
+		sent++
+		wg.Go(func() {
+			if err := nc.Notice(ctx, n); err != nil {
+				mu.Lock()
+				errs = append(errs, fmt.Errorf("notifier %s: %w", x.Name(), err))
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	if sent == 0 {
+		return ErrNoNoticer
+	}
+	if len(errs) == sent {
 		return errors.Join(errs...)
 	}
 	return nil

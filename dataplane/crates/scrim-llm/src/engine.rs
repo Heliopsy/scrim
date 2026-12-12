@@ -165,6 +165,58 @@ pub enum GuardVerdict {
         /// Why the repair could not complete.
         why: GuardRefusal,
     },
+    /// Known values were found and replaced, with a warning: more places needed repair than the
+    /// guard's limit, or a value was still present after every repair round. Forward
+    /// [`Degraded::bytes`] only when [`Degraded::leftover`] is empty, or after replacing the
+    /// value enclosing each leftover range whole; a caller that cannot do that uses
+    /// [`GuardVerdict::strict`].
+    Degraded(Degraded),
+}
+
+/// A repair the guard reports: see [`GuardVerdict::Degraded`]. Counts, references and byte
+/// ranges only.
+#[derive(Debug)]
+pub struct Degraded {
+    /// The repaired outgoing bytes.
+    pub bytes: Vec<u8>,
+    /// References involved.
+    pub refs: Vec<SecretRef>,
+    /// Places repaired that count against the limit: those in parts of the body no earlier
+    /// request repaired.
+    pub repairs: usize,
+    /// The guard's limit (`redaction.guard.max-repairs`).
+    pub limit: usize,
+    /// Byte ranges of `bytes` still holding a value after every repair round, with its
+    /// reference; ascending, not overlapping. Empty when only the limit was passed.
+    pub leftover: Vec<(usize, usize, SecretRef)>,
+}
+
+impl GuardVerdict {
+    /// For a caller that cannot replace a value in place of its enclosing field (a header, a
+    /// URL, a decoded part): a degraded repair with nothing left over is a repair, one with a
+    /// value left over is a refusal. Other verdicts are unchanged.
+    #[must_use]
+    pub fn strict(self) -> Self {
+        match self {
+            Self::Degraded(d) if d.leftover.is_empty() => Self::Repaired {
+                bytes: d.bytes,
+                refs: d.refs,
+            },
+            Self::Degraded(d) => {
+                let mut refs = Vec::new();
+                for (.., r) in d.leftover {
+                    if !refs.contains(&r) {
+                        refs.push(r);
+                    }
+                }
+                Self::Refused {
+                    refs,
+                    why: GuardRefusal::StillPresent,
+                }
+            }
+            v => v,
+        }
+    }
 }
 
 /// Why the guard refused a request. Counts only, never a value.

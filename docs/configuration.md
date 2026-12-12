@@ -614,6 +614,7 @@ is out of date.
 | [`redaction.guard.disable`](#redactionguarddisable) | list | `[]` | hot |
 | [`redaction.guard.enable`](#redactionguardenable) | list | `[]` | hot |
 | [`redaction.guard.max-repairs`](#redactionguardmax-repairs) | int | `64` | hot |
+| [`redaction.guard.on-limit`](#redactionguardon-limit) | string | `repair` | hot |
 | [`redaction.limit-to-agent-identity`](#redactionlimit-to-agent-identity) | bool | `false` | restart required |
 | [`redaction.min-value-length`](#redactionmin-value-length) | int | `8` | hot |
 | [`redaction.placeholder-key-dir`](#redactionplaceholder-key-dir) | string | `""` | restart required |
@@ -3355,7 +3356,7 @@ Guard transform decoders that are off by default to turn on, by name: base85, co
 
 #### `redaction.guard.max-repairs`
 
-How many places of one request body the guard repairs at most; past it the request is refused ("too many places needed repair"). The guard only repairs what the redactor missed, so reaching the limit means the redactor should be fixed: raising it lets such a request through repaired, it does not make the redactor match more. Each repair is an audit finding.
+How many places of one request body the guard repairs before it reports the request as degraded; only places in parts of the body no earlier request of the conversation repaired count. Past it redaction.guard.on-limit decides whether the request is sent repaired (the default) or refused. The guard only repairs what the redactor missed, so reaching the limit means the redactor should be fixed: raising it does not make the redactor match more. Each repair is an audit finding.
 
 | | |
 |---|---|
@@ -3364,6 +3365,19 @@ How many places of one request body the guard repairs at most; past it the reque
 | Environment | `SCRIM_REDACTION_GUARD_MAX_REPAIRS` |
 | Flag | none |
 | Reload | hot |
+
+#### `redaction.guard.on-limit`
+
+What the guard does with a request that needs more repairs than redaction.guard.max-repairs. repair repairs every place, sends the request, audits it as dataplane.guard_degraded and alerts; refuse withholds the request (strict deployments: a conversation that crosses the limit fails every turn until it is cleared).
+
+| | |
+|---|---|
+| Type | string |
+| Default | `repair` |
+| Environment | `SCRIM_REDACTION_GUARD_ON_LIMIT` |
+| Flag | none |
+| Reload | hot |
+| Values | `repair`, `refuse` |
 
 #### `redaction.limit-to-agent-identity`
 

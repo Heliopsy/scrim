@@ -38,8 +38,16 @@
 //! and the result is the same as on one thread.
 //!
 //! Every finding is mapped back to a byte range of the outgoing bytes and replaced with the
-//! value's placeholder. The repaired bytes are checked again; a value still present means the
-//! request is withheld.
+//! value's placeholder. The repaired bytes are checked again and repaired again, up to
+//! [`MAX_ROUNDS`] rounds in all; a value still present after that is reported with its byte
+//! range ([`GuardScratch::incomplete`]), so a caller that knows the body's structure can withhold
+//! the value that holds it, and every other caller withholds the request.
+//!
+//! More repairs than `max_repairs` is a warning by default ([`OnLimit::Repair`]): the body is
+//! repaired whole and the count is reported ([`GuardScratch::repairs`]). Only repairs in parts of
+//! the body that no earlier body repaired count against the limit (the parts are the verdict
+//! cache's segments, remembered by keyed hash), so a conversation that resends its history every
+//! turn does not grow into it.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -61,6 +69,20 @@ const SHORT_KEY: usize = 4;
 const MIN_B64_RUN: usize = 11;
 /// Shortest hex run worth decoding: an eight-byte value is sixteen digits.
 const MIN_HEX_RUN: usize = 16;
+/// Most repair rounds over one body: the first repair, then up to three more over what the
+/// re-check still finds.
+pub const MAX_ROUNDS: usize = 4;
+
+/// What the guard does with a body that needs more repairs than its limit
+/// (`redaction.guard.on-limit`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OnLimit {
+    /// Repair every place and send the body; the caller reports the count as a warning.
+    #[default]
+    Repair,
+    /// Withhold the body ([`WithholdReason::TooManyInterventions`]).
+    Refuse,
+}
 
 /// In which view the guard found a value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -172,6 +194,7 @@ pub struct Guard {
     placeholders: Vec<Box<[u8]>>,
     entry_ids: Vec<EntryId>,
     max_repairs: usize,
+    on_limit: OnLimit,
     /// Rounds of JSON unescaping, at least 2.
     json_depth: usize,
     resolver: Arc<Resolver>,
@@ -192,6 +215,13 @@ pub struct Guard {
     tx: Transforms,
     /// Segments found clean in earlier checks (`None`: off, or a value contains `,{`).
     cache: Option<SegmentCache>,
+    /// Segments repaired in earlier checks, keyed by `seg_key` (a segment that held a value is
+    /// never hashed with a public key). Only for counting repairs against the limit; `None`
+    /// with `cache`.
+    repaired_segs: Option<SegmentCache>,
+    /// Key of the hashes in `repaired_segs`, derived from every placeholder (which the keyring's
+    /// secret key makes unguessable).
+    seg_key: [u8; 32],
     /// The guard as it was before the single-decode rewrite, built from the same inputs.
     #[cfg(any(test, feature = "oracle"))]
     oracle: crate::guard_oracle::OracleGuard,
@@ -238,8 +268,21 @@ pub struct GuardScratch {
     seg_idx: Vec<usize>,
     seg_sub: Vec<Key>,
     seg_sub_known: Vec<bool>,
-    /// Places the last withheld body needed repaired (merged occurrences).
+    /// Places the last body needed repaired that count against the limit (merged occurrences
+    /// in parts no earlier body repaired).
     withheld_repairs: usize,
+    /// Places the last body needed repaired, in every round.
+    repairs_total: usize,
+    /// The body of the round before the last, while repairing again.
+    next: Vec<u8>,
+    /// Ranges of the first repair, over the checked bytes.
+    repair_spans: Vec<(usize, usize)>,
+    /// Keys of segments repaired for the first time, remembered once the verdict is known.
+    pending_segs: Vec<Key>,
+    seg_hit: Vec<usize>,
+    /// After [`WithholdReason::RepairIncomplete`]: ranges of the repaired body still holding a
+    /// value, and whose.
+    leftover: Vec<(usize, usize, EntryId)>,
 }
 
 /// Buffers of one worker, which checks one region of the body.
@@ -302,6 +345,21 @@ impl GuardScratch {
         (&self.findings, self.withheld_repairs)
     }
 
+    /// After [`Verdict::Repaired`] or [`Verdict::Withhold`]: the places repaired that count
+    /// against the limit (those in parts of the body no earlier body repaired), and the places
+    /// repaired in all. Counts only. Meaningless after [`Verdict::Clean`].
+    pub fn repairs(&self) -> (usize, usize) {
+        (self.withheld_repairs, self.repairs_total)
+    }
+
+    /// After [`WithholdReason::RepairIncomplete`]: the body as repaired in [`MAX_ROUNDS`] rounds,
+    /// and the byte ranges of it that still hold a value, with the entry of each (ascending, not
+    /// overlapping). A caller that can replace each range's enclosing value whole sends that;
+    /// every other caller withholds the request. Meaningless after any other verdict.
+    pub fn incomplete(&self) -> (&[u8], &[(usize, usize, EntryId)]) {
+        (&self.repaired, &self.leftover)
+    }
+
     /// Wipes every buffer that may have held request bytes. Capacity is kept.
     pub fn wipe(&mut self) {
         use zeroize::Zeroize;
@@ -317,6 +375,7 @@ impl GuardScratch {
             p.json.bytes.zeroize();
         }
         self.repaired.zeroize();
+        self.next.zeroize();
         self.tx.wipe();
     }
 }
@@ -523,12 +582,19 @@ fn short_bit(k: u32) -> usize {
     (k.wrapping_mul(0x9E37_79B1) >> 16) as usize
 }
 
+/// Sorts hits for a repair: by start, longest first; the view breaks ties, so the finding
+/// reported for a range does not depend on the order hits were collected in. Duplicates go.
+fn sort_hits(hits: &mut Vec<RawHit>) {
+    hits.sort_unstable_by_key(|h| (h.start, std::cmp::Reverse(h.end), h.owner, h.view.rank()));
+    hits.dedup_by(|b, a| a.start == b.start && a.end == b.end && a.owner == b.owner);
+}
+
 impl Guard {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn build(
         inputs: &[GuardInput<'_>],
         min_len: usize,
-        max_repairs: usize,
+        (max_repairs, on_limit): (usize, OnLimit),
         json_depth: usize,
         (threads, parallel_min): (usize, usize),
         cache_entries: usize,
@@ -537,7 +603,7 @@ impl Guard {
     ) -> Self {
         let mut long = Vec::new();
         let mut short = Vec::new();
-        let mut placeholders = Vec::with_capacity(inputs.len());
+        let mut placeholders: Vec<Box<[u8]>> = Vec::with_capacity(inputs.len());
         let entry_ids = inputs.iter().map(|i| i.entry).collect();
         for (i, inp) in inputs.iter().enumerate() {
             placeholders.push(inp.placeholder.into());
@@ -678,12 +744,21 @@ impl Guard {
                 .chain(short.iter())
                 .any(|v| memchr::memmem::find(&v.value, b",{").is_some()))
         .then(|| SegmentCache::new(cache_entries));
+        let repaired_segs = cache.as_ref().map(|_| SegmentCache::new(cache_entries));
+        let seg_key = {
+            let mut h = blake3::Hasher::new_derive_key("scrim guard repaired segments v1");
+            for p in &placeholders {
+                h.update(&(p.len() as u64).to_le_bytes());
+                h.update(p);
+            }
+            *h.finalize().as_bytes()
+        };
         Self {
             #[cfg(any(test, feature = "oracle"))]
             oracle: crate::guard_oracle::OracleGuard::build(
                 inputs,
                 min_len,
-                max_repairs,
+                (max_repairs, on_limit),
                 json_depth,
                 resolver.clone(),
                 tx_cfg,
@@ -699,6 +774,7 @@ impl Guard {
             placeholders,
             entry_ids,
             max_repairs,
+            on_limit,
             json_depth: json_depth.max(2),
             resolver,
             bs_index,
@@ -709,6 +785,8 @@ impl Guard {
             hex_needs_digit_free,
             tx,
             cache,
+            repaired_segs,
+            seg_key,
         }
     }
 
@@ -721,6 +799,9 @@ impl Guard {
     /// (benchmarks of the first request of a conversation).
     pub fn clear_cache(&self) {
         if let Some(c) = &self.cache {
+            c.clear();
+        }
+        if let Some(c) = &self.repaired_segs {
             c.clear();
         }
     }
@@ -851,68 +932,97 @@ impl Guard {
     pub fn check_whole<'s>(&self, bytes: &[u8], scratch: &'s mut GuardScratch) -> Verdict<'s> {
         let mut hits = std::mem::take(&mut scratch.hits);
         hits.clear();
+        scratch.leftover.clear();
+        scratch.withheld_repairs = 0;
+        scratch.repairs_total = 0;
         self.collect(bytes, scratch, &mut hits);
         if hits.is_empty() {
             scratch.hits = hits;
             return Verdict::Clean;
         }
-        // The view breaks ties, so the finding reported for a range does not depend on the
-        // order hits were collected in.
-        hits.sort_unstable_by_key(|h| (h.start, std::cmp::Reverse(h.end), h.owner, h.view.rank()));
-        hits.dedup_by(|b, a| a.start == b.start && a.end == b.end && a.owner == b.owner);
         scratch.findings.clear();
         let mut repaired = std::mem::take(&mut scratch.repaired);
-        repaired.clear();
-        repaired.reserve(bytes.len());
-        let mut pos = 0;
-        let mut i = 0;
-        let mut merged = 0usize;
-        while i < hits.len() {
-            let h = hits[i];
-            // A repair takes whole escapes and whole characters: cutting either leaves a body
-            // the provider rejects as invalid JSON.
-            let (start, mut end) = crate::variants::widen_to_whole(bytes, h.start.max(pos), h.end);
-            scratch.findings.push(GuardFinding {
-                entry: self.entry_of(h.owner),
-                view: h.view,
-            });
-            i += 1;
-            while i < hits.len() && hits[i].start < end {
-                end = crate::variants::widen_to_whole(bytes, start, end.max(hits[i].end)).1;
-                scratch.findings.push(GuardFinding {
-                    entry: self.entry_of(hits[i].owner),
-                    view: hits[i].view,
-                });
-                i += 1;
-            }
-            let start = start.max(pos);
-            repaired.extend_from_slice(&bytes[pos..start]);
-            repaired.extend_from_slice(&self.placeholders[h.owner as usize]);
-            pos = end.max(pos);
-            merged += 1;
-        }
-        repaired.extend_from_slice(&bytes[pos..]);
+        let mut spans = std::mem::take(&mut scratch.repair_spans);
+        spans.clear();
+        let merged = self.repair_into(
+            bytes,
+            &mut hits,
+            &mut repaired,
+            &mut scratch.findings,
+            Some(&mut spans),
+        );
         scratch.hits = hits;
-        scratch.withheld_repairs = merged;
-        if merged > self.max_repairs {
+        let mut counted = self.count_new(bytes, &spans, scratch);
+        scratch.repair_spans = spans;
+        let mut total = merged;
+        scratch.withheld_repairs = counted;
+        scratch.repairs_total = total;
+        if counted > self.max_repairs && self.on_limit == OnLimit::Refuse {
             scratch.repaired = repaired;
+            scratch.pending_segs.clear();
             return Verdict::Withhold(WithholdReason::TooManyInterventions);
         }
-        // The repair must leave nothing behind.
+        // The repair must leave nothing behind: check again, and repair what is left, up to
+        // `MAX_ROUNDS` rounds in all.
         let mut again = std::mem::take(&mut scratch.recheck);
-        again.clear();
-        self.collect(&repaired, scratch, &mut again);
+        let mut next = std::mem::take(&mut scratch.next);
+        let mut round = 1;
+        loop {
+            again.clear();
+            self.collect(&repaired, scratch, &mut again);
+            if again.is_empty() || round == MAX_ROUNDS {
+                break;
+            }
+            let n = self.repair_into(
+                &repaired,
+                &mut again,
+                &mut next,
+                &mut scratch.findings,
+                None,
+            );
+            std::mem::swap(&mut repaired, &mut next);
+            counted += n;
+            total += n;
+            round += 1;
+        }
+        scratch.withheld_repairs = counted;
+        scratch.repairs_total = total;
+        scratch.next = next;
+        if let Some(c) = &self.repaired_segs {
+            c.insert(scratch.pending_segs.drain(..));
+        }
         let still = !again.is_empty();
         if still {
-            // Report the values that survived the repair, not every value found.
+            // Report the values that survived the repair, not every value found, and where.
             scratch.findings.clear();
-            for h in &again {
+            sort_hits(&mut again);
+            let mut i = 0;
+            while i < again.len() {
+                let h = again[i];
                 let f = GuardFinding {
                     entry: self.entry_of(h.owner),
                     view: h.view,
                 };
                 if !scratch.findings.contains(&f) {
                     scratch.findings.push(f);
+                }
+                let (start, mut end) = crate::variants::widen_to_whole(&repaired, h.start, h.end);
+                i += 1;
+                while i < again.len() && again[i].start < end {
+                    let f = GuardFinding {
+                        entry: self.entry_of(again[i].owner),
+                        view: again[i].view,
+                    };
+                    if !scratch.findings.contains(&f) {
+                        scratch.findings.push(f);
+                    }
+                    end =
+                        crate::variants::widen_to_whole(&repaired, start, end.max(again[i].end)).1;
+                    i += 1;
+                }
+                match scratch.leftover.last_mut() {
+                    Some(last) if start < last.1 => last.1 = last.1.max(end),
+                    _ => scratch.leftover.push((start, end, self.entry_of(h.owner))),
                 }
             }
         }
@@ -925,6 +1035,131 @@ impl Guard {
             bytes: &scratch.repaired,
             findings: &scratch.findings,
         }
+    }
+
+    /// Replaces every hit in `bytes` with its value's placeholder into `out`, merging hits that
+    /// overlap, and returns the number of places replaced. `hits` are sorted and deduplicated
+    /// here. With `spans`, records the range of `bytes` each place replaced.
+    fn repair_into(
+        &self,
+        bytes: &[u8],
+        hits: &mut Vec<RawHit>,
+        out: &mut Vec<u8>,
+        findings: &mut Vec<GuardFinding>,
+        mut spans: Option<&mut Vec<(usize, usize)>>,
+    ) -> usize {
+        sort_hits(hits);
+        out.clear();
+        out.reserve(bytes.len());
+        let mut pos = 0;
+        let mut i = 0;
+        let mut merged = 0usize;
+        while i < hits.len() {
+            let h = hits[i];
+            // A repair takes whole escapes and whole characters: cutting either leaves a body
+            // the provider rejects as invalid JSON.
+            let (start, mut end) = crate::variants::widen_to_whole(bytes, h.start.max(pos), h.end);
+            findings.push(GuardFinding {
+                entry: self.entry_of(h.owner),
+                view: h.view,
+            });
+            i += 1;
+            while i < hits.len() && hits[i].start < end {
+                end = crate::variants::widen_to_whole(bytes, start, end.max(hits[i].end)).1;
+                findings.push(GuardFinding {
+                    entry: self.entry_of(hits[i].owner),
+                    view: hits[i].view,
+                });
+                i += 1;
+            }
+            let start = start.max(pos);
+            out.extend_from_slice(&bytes[pos..start]);
+            out.extend_from_slice(&self.placeholders[h.owner as usize]);
+            if let Some(sp) = spans.as_deref_mut() {
+                sp.push((start, end.max(pos)));
+            }
+            pos = end.max(pos);
+            merged += 1;
+        }
+        out.extend_from_slice(&bytes[pos..]);
+        merged
+    }
+
+    /// How many of the places at `spans` (ranges of `bytes`, ascending) lie in segments no
+    /// earlier body repaired. Keys of the segments repaired for the first time wait in
+    /// `pending_segs` until the verdict is known. Without the segment caches every place counts.
+    fn count_new(&self, bytes: &[u8], spans: &[(usize, usize)], s: &mut GuardScratch) -> usize {
+        s.pending_segs.clear();
+        // Unlike the verdict cache, short bodies count too: this runs only when there is
+        // something to repair, and the first turns of a conversation are short.
+        let Some(cache) = &self.repaired_segs else {
+            return spans.len();
+        };
+        let mut cuts = std::mem::take(&mut s.seg_cuts);
+        cuts.clear();
+        guard_cache::cuts(bytes, &mut cuts);
+        // Segment index of each place, and the distinct segments in order.
+        let mut seg_of = std::mem::take(&mut s.seg_hit);
+        seg_of.clear();
+        seg_of.extend(
+            spans
+                .iter()
+                .map(|&(a, _)| cuts.partition_point(|&c| c <= a)),
+        );
+        let mut keys = std::mem::take(&mut s.seg_sub);
+        keys.clear();
+        let mut segs: Vec<usize> = Vec::new();
+        for &i in &seg_of {
+            if segs.last() != Some(&i) {
+                segs.push(i);
+                let a = if i == 0 { 0 } else { cuts[i - 1] };
+                let b = cuts.get(i).copied().unwrap_or(bytes.len());
+                keys.push(*blake3::keyed_hash(&self.seg_key, &bytes[a..b]).as_bytes());
+            }
+        }
+        let mut known = std::mem::take(&mut s.seg_sub_known);
+        cache.lookup(&keys, &mut known);
+        let mut counted = 0;
+        let mut k = 0;
+        for (j, &i) in seg_of.iter().enumerate() {
+            if j > 0 && seg_of[j - 1] != i {
+                k += 1;
+            }
+            debug_assert_eq!(segs[k], i);
+            if !known[k] {
+                counted += 1;
+            }
+        }
+        s.pending_segs.extend(
+            keys.iter()
+                .zip(&known)
+                .filter(|(_, k)| !**k)
+                .map(|(key, _)| *key),
+        );
+        // The body's last segment ends where the body does. The next turn appends a message
+        // after it, and a cut then ends this segment at the close of its last message instead:
+        // remember those shapes too, so the next turn does not count these places again.
+        if let (Some(&last), Some(false)) = (segs.last(), known.last())
+            && last == cuts.len()
+        {
+            let a = cuts.last().copied().unwrap_or(0);
+            for m in memchr::memmem::find_iter(&bytes[a..], b"}]").map(|m| a + m) {
+                if m > a
+                    && matches!(bytes[m - 1], b'"' | b']' | b'}')
+                    && guard_cache::line_is_plain(bytes, m)
+                {
+                    let mut h = blake3::Hasher::new_keyed(&self.seg_key);
+                    h.update(&bytes[a..=m]);
+                    h.update(b",");
+                    s.pending_segs.push(*h.finalize().as_bytes());
+                }
+            }
+        }
+        s.seg_cuts = cuts;
+        s.seg_hit = seg_of;
+        s.seg_sub = keys;
+        s.seg_sub_known = known;
+        counted
     }
 
     /// Whether [`Guard::check`] and the guard as it was before the single-decode rewrite reach
@@ -955,10 +1190,15 @@ impl Guard {
         scratch.hits = hits;
     }
 
-    /// The most places one body may need repaired before it is withheld
-    /// ([`crate::Config::guard_max_repairs`]).
+    /// The most places one body may need repaired before the guard reports it, or withholds
+    /// it under [`OnLimit::Refuse`] ([`crate::Config::guard_max_repairs`]).
     pub fn max_repairs(&self) -> usize {
         self.max_repairs
+    }
+
+    /// What the guard does past [`Guard::max_repairs`].
+    pub fn on_limit(&self) -> OnLimit {
+        self.on_limit
     }
 
     fn entry_of(&self, owner: u32) -> EntryId {
@@ -2354,10 +2594,7 @@ mod tests {
         ))
     }
 
-    #[test]
-    fn repair_that_leaves_a_value_withholds() {
-        // A replacement that is not a genuine placeholder and itself carries another value: the
-        // recheck must catch it.
+    fn chain_guard(second_placeholder: &'static [u8]) -> Guard {
         let inputs = [
             GuardInput {
                 value: b"first-value-123",
@@ -2367,36 +2604,67 @@ mod tests {
             GuardInput {
                 value: b"second-value-456",
                 entry: EntryId(2),
-                placeholder: b"[x]",
+                placeholder: second_placeholder,
             },
         ];
-        let g = Guard::build(
+        Guard::build(
             &inputs,
             8,
-            64,
+            (64, OnLimit::Repair),
             3,
             (1, usize::MAX),
             0,
             empty_resolver(),
             &TransformConfig::default(),
-        );
+        )
+    }
+
+    #[test]
+    fn a_repair_that_leaves_a_value_is_repaired_again() {
+        // A replacement that is not a genuine placeholder and itself carries another value: the
+        // recheck catches it and the next round repairs it.
+        let g = chain_guard(b"[x]");
         let mut s = GuardScratch::new();
+        match g.check(b"a first-value-123 b", &mut s) {
+            Verdict::Repaired { bytes, findings } => {
+                assert_eq!(bytes, b"a [[x]] b");
+                assert_eq!(
+                    findings.iter().map(|f| f.entry).collect::<Vec<_>>(),
+                    [EntryId(1), EntryId(2)]
+                );
+            }
+            v => panic!("{v:?}"),
+        }
+        assert_eq!(s.repairs(), (2, 2), "two rounds, one place each");
+        assert!(g.agrees_with_oracle(b"a first-value-123 b"));
+        assert_eq!(g.check(b"a b", &mut s), Verdict::Clean);
+    }
+
+    #[test]
+    fn a_value_left_after_every_round_withholds_with_its_range() {
+        // Each value's replacement carries the other: no number of rounds removes them.
+        let g = chain_guard(b"[first-value-123]");
+        let mut s = GuardScratch::new();
+        let body = b"a first-value-123 b";
         assert_eq!(
-            g.check(b"a first-value-123 b", &mut s),
+            g.check(body, &mut s),
             Verdict::Withhold(WithholdReason::RepairIncomplete)
         );
-        // The refusal names the value still present, not the one that was replaced.
-        let (findings, repairs) = s.withheld();
-        assert_eq!(repairs, 1);
-        assert_eq!(
-            findings.iter().map(|f| f.entry).collect::<Vec<_>>(),
-            [EntryId(2)]
-        );
-        assert!(matches!(
-            g.check(b"a second-value-456 b", &mut s),
-            Verdict::Repaired { .. }
-        ));
-        assert_eq!(g.check(b"a b", &mut s), Verdict::Clean);
+        assert!(g.agrees_with_oracle(body));
+        assert_eq!(s.repairs(), (MAX_ROUNDS, MAX_ROUNDS));
+        // The refusal names the value still present, and where it is in the repaired body.
+        let (findings, _) = s.withheld();
+        let left: Vec<EntryId> = findings.iter().map(|f| f.entry).collect();
+        let (repaired, ranges) = s.incomplete();
+        assert_eq!(ranges.len(), 1);
+        let (a, e, entry) = ranges[0];
+        assert_eq!(left, [entry]);
+        let value: &[u8] = if entry == EntryId(1) {
+            b"first-value-123"
+        } else {
+            b"second-value-456"
+        };
+        assert_eq!(&repaired[a..e], value);
     }
 
     #[test]

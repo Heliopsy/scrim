@@ -11,11 +11,13 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/heliopsy/scrim/internal/audit"
 	pb "github.com/heliopsy/scrim/internal/dataplane/dataplanev1"
 	"github.com/heliopsy/scrim/internal/gate"
+	"github.com/heliopsy/scrim/internal/notify"
 	"github.com/heliopsy/scrim/internal/obs"
 	"github.com/heliopsy/scrim/internal/policy"
 	"github.com/heliopsy/scrim/internal/secret"
@@ -31,13 +33,26 @@ const ActionDataPlane = "dataplane."
 // ActionCapture is the audit action of a capture the control plane stored.
 const ActionCapture = "capture.stored"
 
+// degradedNoticeEvery is how often one agent's degraded requests raise a
+// notice: an agent resends its conversation every turn, so a conversation
+// past the limit is degraded on every turn.
+const degradedNoticeEvery = 10 * time.Minute
+
 // eventSink records data plane events: metadata into the audit log in one
-// transaction per batch, and counters into metrics. Events never carry a
-// value (the boundary contract), so nothing here can leak one.
+// transaction per batch, and counters into metrics. A request the guard sent
+// degraded also raises a notice. Events never carry a value (the boundary
+// contract), so nothing here can leak one.
 type eventSink struct {
 	state state.Store
 	inst  *obs.Instruments
 	log   *slog.Logger
+	// notice shows degraded requests to a human; nil shows none.
+	notice notify.Noticer
+	now    func() time.Time
+
+	mu       sync.Mutex
+	noticed  map[string]time.Time // agent -> last notice
+	inflight sync.WaitGroup
 }
 
 func eventAction(k pb.EventKind) string {
@@ -56,6 +71,9 @@ func (s *eventSink) record(batch *pb.EventBatch) {
 	entries := make([]audit.Entry, 0, len(events))
 	for _, e := range events {
 		s.metrics(e)
+		if e.GetKind() == pb.EventKind_EVENT_KIND_GUARD_DEGRADED {
+			s.degraded(e)
+		}
 		entries = append(entries, auditEntry(e))
 	}
 	if s.state == nil {
@@ -96,8 +114,78 @@ func (s *eventSink) metrics(e *pb.Event) {
 		s.inst.GuardRefusal(e.GetProvider(), e.GetAgentId())
 	case pb.EventKind_EVENT_KIND_DETECTOR_HIT:
 		s.inst.FallbackHit(e.GetProvider(), e.GetRule(), e.GetAgentId())
+	case pb.EventKind_EVENT_KIND_GUARD_DEGRADED:
+		s.inst.GuardDegraded(e.GetProvider(), e.GetAgentId())
 	default:
 	}
+}
+
+// degraded logs a request the guard sent past redaction.guard.max-repairs or
+// with values withheld, and raises a notice at most once per agent per
+// degradedNoticeEvery. The notice is delivered in the background so a slow
+// notifier never holds up the event stream.
+func (s *eventSink) degraded(e *pb.Event) {
+	agent := e.GetAgentId()
+	if agent == "" {
+		agent = "an unidentified agent"
+	}
+	limit, withheld := e.GetAttrs()["limit"], e.GetAttrs()["withheld"]
+	s.log.Warn("the guard sent a request degraded: it needed more repairs than redaction.guard.max-repairs or withheld values",
+		"agent", e.GetAgentId(), "provider", e.GetProvider(), "request_id", e.GetRequestId(),
+		"repairs", e.GetCount(), "limit", limit, "withheld", withheld)
+	if s.notice == nil {
+		return
+	}
+	now := time.Now
+	if s.now != nil {
+		now = s.now
+	}
+	t := now()
+	s.mu.Lock()
+	if s.noticed == nil {
+		s.noticed = map[string]time.Time{}
+	}
+	if last, ok := s.noticed[agent]; ok && t.Sub(last) < degradedNoticeEvery {
+		s.mu.Unlock()
+		return
+	}
+	for a, last := range s.noticed {
+		if t.Sub(last) >= degradedNoticeEvery {
+			delete(s.noticed, a)
+		}
+	}
+	s.noticed[agent] = t
+	s.mu.Unlock()
+
+	n := degradedNotice(agent, e.GetCount(), limit, withheld)
+	s.inflight.Go(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := s.notice.Notice(ctx, n); err != nil && !errors.Is(err, notify.ErrNoNoticer) {
+			s.log.Warn("a degraded request could not be shown as a notice", "err", err)
+		}
+	})
+}
+
+// wait returns when every notice raised so far was delivered or failed.
+func (s *eventSink) wait() { s.inflight.Wait() }
+
+// degradedNotice is the notice for a degraded request: names and counts only.
+func degradedNotice(agent string, repairs uint32, limit, withheld string) notify.Notice {
+	var b strings.Builder
+	fmt.Fprintf(&b, "scrim sent a request from %s with %d repairs", agent, repairs)
+	if limit != "" {
+		fmt.Fprintf(&b, " (limit %s)", limit)
+	}
+	if w, err := strconv.ParseUint(withheld, 10, 32); err == nil && w > 0 {
+		if w == 1 {
+			b.WriteString(", 1 value withheld")
+		} else {
+			fmt.Fprintf(&b, ", %d values withheld", w)
+		}
+	}
+	b.WriteString(". The conversation keeps working; run `scrim status` for details.")
+	return notify.Notice{Title: "scrim: the guard sent a request degraded", Body: b.String()}
 }
 
 func auditEntry(e *pb.Event) audit.Entry {

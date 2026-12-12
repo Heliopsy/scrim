@@ -87,6 +87,7 @@ func TestTelemetryLeak(t *testing.T) {
 			}
 			in.Redaction("anthropic", "rule-"+f, f, 1)
 			in.GuardRefusal(f, "agent")
+			in.GuardDegraded(f, "agent")
 			in.StoreHealth(f, false, time.Now(), 1, true)
 			in.StoreRefresh(f, time.Millisecond, true)
 			raw.WithLabelValues(f).Inc()

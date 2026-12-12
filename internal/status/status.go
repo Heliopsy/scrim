@@ -115,8 +115,11 @@ type Report struct {
 	State        State        `json:"state"`
 	Audit        []AuditSink  `json:"audit_sinks"`
 	DataPlane    DataPlane    `json:"data_plane"`
-	Degraded     []Component  `json:"degraded"`
-	Weakened     []Weakened   `json:"weakened_protections"`
+	// GuardDegraded is the requests the guard sent degraded in the last
+	// 24 hours, when there were any.
+	GuardDegraded *GuardDegraded `json:"guard_degraded,omitempty"`
+	Degraded      []Component    `json:"degraded"`
+	Weakened      []Weakened     `json:"weakened_protections"`
 	// Config is the configuration manager's view: files, version, last
 	// reload and settings waiting for a restart.
 	Config *config.Status `json:"config,omitempty"`
@@ -336,6 +339,8 @@ type Sources struct {
 	DataPlane DataPlaneSource
 	State     StateSource
 	Audit     AuditSource
+	// Guard reports the requests the guard sent degraded.
+	Guard GuardDegradedSource
 	// Config, when set, supplies the profile and, unless Weakening is
 	// set, the weakened settings.
 	Config ConfigSource
@@ -405,6 +410,9 @@ func Collect(ctx context.Context, src Sources) Report {
 		r.DataPlane.UptimeSeconds = int64(r.DataPlane.Uptime / time.Second)
 	} else {
 		r.DataPlane = DataPlane{Detail: "data plane not reported"}
+	}
+	if src.Guard != nil {
+		r.GuardDegraded = src.Guard.GuardDegraded(ctx)
 	}
 
 	r.AgentModes = append(r.AgentModes, src.AgentModes...)
@@ -488,6 +496,9 @@ func derive(r Report) []Component {
 	}
 	if !r.DataPlane.Running || !r.DataPlane.Healthy {
 		out = append(out, Component{Name: "data-plane", Reason: orDefault(r.DataPlane.Detail, "not running or unhealthy")})
+	}
+	if g := r.GuardDegraded; g != nil && g.Count > 0 {
+		out = append(out, Component{Name: "guard", Reason: g.summary()})
 	}
 	if !r.State.Healthy {
 		out = append(out, Component{Name: "state:" + r.State.Backend, Reason: orDefault(r.State.Detail, "unhealthy")})

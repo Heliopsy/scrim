@@ -203,6 +203,7 @@ fn core_config(
         guard_cache_entries: cache_entries(r, |r| r.guard_cache_off),
         redact_cache_entries: cache_entries(r, |r| r.redactor_cache_off),
         guard_max_repairs: guard_max_repairs(r),
+        guard_on_limit: guard_on_limit(r),
         transforms: transform_config(r)?,
         ..rc::Config::default()
     })
@@ -214,6 +215,15 @@ fn guard_max_repairs(r: Option<&v1::RedactionSettings>) -> usize {
     match r.map(|r| r.guard_max_repairs) {
         None | Some(0) => rc::Config::default().guard_max_repairs,
         Some(n) => usize::try_from(n).unwrap_or(usize::MAX),
+    }
+}
+
+/// What the guard does past its repair limit (`redaction.guard.on-limit`): repair and send
+/// unless the snapshot says refuse.
+fn guard_on_limit(r: Option<&v1::RedactionSettings>) -> rc::OnLimit {
+    match r.map(v1::RedactionSettings::guard_on_limit) {
+        Some(v1::GuardOnLimit::Refuse) => rc::OnLimit::Refuse,
+        _ => rc::OnLimit::Repair,
     }
 }
 
@@ -1260,6 +1270,33 @@ mod tests {
             })),
             500
         );
+    }
+
+    /// `redaction.guard.on-limit` reaches the guard: repair unless the snapshot says refuse.
+    #[test]
+    fn guard_on_limit_setting_applies() {
+        let on_limit = |r: Option<v1::RedactionSettings>| {
+            let mut s = snap(1);
+            s.redaction = r;
+            ok(s).applied.redaction.guard().on_limit()
+        };
+        assert_eq!(on_limit(None), rc::OnLimit::Repair);
+        assert_eq!(
+            on_limit(Some(v1::RedactionSettings::default())),
+            rc::OnLimit::Repair
+        );
+        for (pb, want) in [
+            (v1::GuardOnLimit::Repair, rc::OnLimit::Repair),
+            (v1::GuardOnLimit::Refuse, rc::OnLimit::Refuse),
+        ] {
+            assert_eq!(
+                on_limit(Some(v1::RedactionSettings {
+                    guard_on_limit: pb.into(),
+                    ..Default::default()
+                })),
+                want
+            );
+        }
     }
 
     /// `redaction.redactor-cache` reaches the redactor: on by default, off when the control

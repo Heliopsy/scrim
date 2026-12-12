@@ -105,3 +105,25 @@ func TestValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestNotice(t *testing.T) {
+	var got Message
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		if err := json.Unmarshal(b, &got); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer srv.Close()
+	n, err := New(Options{URL: srv.URL, Topic: "scrim-approvals"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Notice(context.Background(), notify.Notice{Title: "scrim: guard degraded", Body: "sent with 70 repairs"}); err != nil {
+		t.Fatal(err)
+	}
+	if got.Topic != "scrim-approvals" || got.Title != "scrim: guard degraded" || got.Message != "sent with 70 repairs" ||
+		len(got.Actions) != 0 || got.Priority != 3 {
+		t.Fatalf("message %+v", got)
+	}
+}

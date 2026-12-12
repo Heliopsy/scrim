@@ -142,6 +142,9 @@ func statusSources(ctx context.Context, e *Env) (status.Sources, func(), error) 
 	st, closeFn := openStateForStatus(ctx, stateCfg)
 	src.State = st
 	src.Audit = status.DBAuditSink{State: st, External: external}
+	if st.Store != nil {
+		src.Guard = status.AuditGuard{Store: st.Store}
+	}
 	return src, closeFn, nil
 }
 

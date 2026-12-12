@@ -58,6 +58,7 @@ import (
 	"github.com/heliopsy/scrim/internal/localapi"
 	"github.com/heliopsy/scrim/internal/mcpbroker"
 	"github.com/heliopsy/scrim/internal/netproxy"
+	"github.com/heliopsy/scrim/internal/notify"
 	"github.com/heliopsy/scrim/internal/obs"
 	"github.com/heliopsy/scrim/internal/placeholder"
 	"github.com/heliopsy/scrim/internal/policy"
@@ -505,6 +506,9 @@ func Start(ctx context.Context, o Options) (_ *Daemon, err error) {
 	d.sup.Options.ExtraEnv = append(d.sup.Options.ExtraEnv, o.DataPlaneEnv...)
 	d.sup.OnAsk = pp.Gate.Answer
 	sink := &eventSink{state: a.State, inst: a.Instruments, log: d.log}
+	if nc, ok := a.Notifier.(notify.Noticer); ok {
+		sink.notice = nc
+	}
 	d.sup.OnEvents = sink.record
 	cw := &captureWriter{gate: pp.Gate, refreshers: d.refresherFor, placeholder: d.builder.Placeholder, state: a.State, log: d.log}
 	d.sup.OnCapture = cw.capture

@@ -118,6 +118,7 @@ An empty `route` on a refusal is a request no route matched; `route` and `provid
 | `scrim_redaction_replacements_total` | counter | provider, rule, agent | replacements, from data plane events |
 | `scrim_guard_repairs_total` | counter | provider, rule, agent | guard repairs, from events |
 | `scrim_guard_refusals_total` | counter | provider, agent | guard refusals, from events |
+| `scrim_guard_degraded_total` | counter | provider, agent | requests the guard sent past `redaction.guard.max-repairs` or with values withheld, from events |
 | `scrim_detector_fallback_hits_total` | counter | provider, rule, agent | fallback detector hits, from events |
 | `scrim_store_up` | gauge | store | 1 while the store is healthy: loaded, not locked, and refreshed successfully within `refresh.staleness` (15m by default); set on each refresh attempt, see [ScrimStoreUnreachable](#scrimstoreunreachable) |
 | `scrim_store_degraded` | gauge | store | 1 when the last refresh failed (the last known values stay redacted) or a redact target holds no value |

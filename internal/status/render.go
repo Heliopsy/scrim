@@ -231,6 +231,12 @@ func WriteHuman(w io.Writer, r Report) error {
 			dp.ShortValues)
 	}
 
+	if g := r.GuardDegraded; g != nil && g.Count > 0 {
+		p.section("Guard")
+		p.line("  DEGRADED: %s", g.summary())
+		p.line("    fix: %s", guardFix)
+	}
+
 	p.section("Degraded")
 	if len(r.Degraded) == 0 {
 		p.line("  none")

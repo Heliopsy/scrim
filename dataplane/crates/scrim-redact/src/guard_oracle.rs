@@ -9,7 +9,7 @@ use std::sync::Arc;
 use zeroize::Zeroizing;
 
 use crate::error::WithholdReason;
-use crate::guard::{GuardFinding, GuardInput, GuardView, Verdict};
+use crate::guard::{GuardFinding, GuardInput, GuardView, MAX_ROUNDS, OnLimit, Verdict};
 use crate::guard_tx::{TransformConfig, Transforms, TxScratch, derived_forms};
 use crate::restore::Resolver;
 use crate::secret::EntryId;
@@ -45,6 +45,7 @@ pub(crate) struct OracleGuard {
     placeholders: Vec<Box<[u8]>>,
     entry_ids: Vec<EntryId>,
     max_repairs: usize,
+    on_limit: OnLimit,
     /// Rounds of JSON unescaping, at least 2.
     json_depth: usize,
     resolver: Arc<Resolver>,
@@ -87,6 +88,7 @@ pub(crate) struct OracleScratch {
     view_hits: Vec<(usize, usize, u32)>,
     findings: Vec<GuardFinding>,
     repaired: Vec<u8>,
+    next: Vec<u8>,
     recheck: Vec<RawHit>,
     tx: TxScratch,
 }
@@ -224,7 +226,7 @@ impl OracleGuard {
     pub(crate) fn build(
         inputs: &[GuardInput<'_>],
         min_len: usize,
-        max_repairs: usize,
+        (max_repairs, on_limit): (usize, OnLimit),
         json_depth: usize,
         resolver: Arc<Resolver>,
         tx_cfg: &TransformConfig,
@@ -379,6 +381,7 @@ impl OracleGuard {
             placeholders,
             entry_ids,
             max_repairs,
+            on_limit,
             json_depth: json_depth.max(2),
             resolver,
             backslash_values,
@@ -400,12 +403,67 @@ impl OracleGuard {
             scratch.hits = hits;
             return Verdict::Clean;
         }
+        scratch.findings.clear();
+        let mut repaired = std::mem::take(&mut scratch.repaired);
+        let merged = self.repair_into(bytes, &mut hits, &mut repaired, &mut scratch.findings);
+        scratch.hits = hits;
+        // Deviation from the original: past the limit the body is repaired and sent unless the
+        // limit refuses (the oracle has no memory of earlier bodies, so every place counts).
+        if merged > self.max_repairs && self.on_limit == OnLimit::Refuse {
+            scratch.repaired = repaired;
+            return Verdict::Withhold(WithholdReason::TooManyInterventions);
+        }
+        // The repair must leave nothing behind; deviation from the original: what the re-check
+        // finds is repaired again, up to `MAX_ROUNDS` rounds in all.
+        let mut again = std::mem::take(&mut scratch.recheck);
+        let mut next = std::mem::take(&mut scratch.next);
+        let mut round = 1;
+        loop {
+            again.clear();
+            self.collect(&repaired, scratch, &mut again);
+            if again.is_empty() || round == MAX_ROUNDS {
+                break;
+            }
+            self.repair_into(&repaired, &mut again, &mut next, &mut scratch.findings);
+            std::mem::swap(&mut repaired, &mut next);
+            round += 1;
+        }
+        scratch.next = next;
+        let still = !again.is_empty();
+        if still {
+            scratch.findings.clear();
+            for h in &again {
+                let f = GuardFinding {
+                    entry: self.entry_of(h.owner),
+                    view: h.view,
+                };
+                if !scratch.findings.contains(&f) {
+                    scratch.findings.push(f);
+                }
+            }
+        }
+        scratch.recheck = again;
+        scratch.repaired = repaired;
+        if still {
+            return Verdict::Withhold(WithholdReason::RepairIncomplete);
+        }
+        Verdict::Repaired {
+            bytes: &scratch.repaired,
+            findings: &scratch.findings,
+        }
+    }
+
+    fn repair_into(
+        &self,
+        bytes: &[u8],
+        hits: &mut Vec<RawHit>,
+        repaired: &mut Vec<u8>,
+        findings: &mut Vec<GuardFinding>,
+    ) -> usize {
         // Deviation from the original: the view breaks ties, so the reported view does not
         // depend on the order hits were collected in (the optimised guard collects differently).
         hits.sort_unstable_by_key(|h| (h.start, std::cmp::Reverse(h.end), h.owner, h.view.rank()));
         hits.dedup_by(|b, a| a.start == b.start && a.end == b.end && a.owner == b.owner);
-        scratch.findings.clear();
-        let mut repaired = std::mem::take(&mut scratch.repaired);
         repaired.clear();
         repaired.reserve(bytes.len());
         let mut pos = 0;
@@ -414,14 +472,14 @@ impl OracleGuard {
         while i < hits.len() {
             let h = hits[i];
             let (start, mut end) = crate::variants::widen_to_whole(bytes, h.start.max(pos), h.end);
-            scratch.findings.push(GuardFinding {
+            findings.push(GuardFinding {
                 entry: self.entry_of(h.owner),
                 view: h.view,
             });
             i += 1;
             while i < hits.len() && hits[i].start < end {
                 end = crate::variants::widen_to_whole(bytes, start, end.max(hits[i].end)).1;
-                scratch.findings.push(GuardFinding {
+                findings.push(GuardFinding {
                     entry: self.entry_of(hits[i].owner),
                     view: hits[i].view,
                 });
@@ -434,25 +492,7 @@ impl OracleGuard {
             merged += 1;
         }
         repaired.extend_from_slice(&bytes[pos..]);
-        scratch.hits = hits;
-        if merged > self.max_repairs {
-            scratch.repaired = repaired;
-            return Verdict::Withhold(WithholdReason::TooManyInterventions);
-        }
-        // The repair must leave nothing behind.
-        let mut again = std::mem::take(&mut scratch.recheck);
-        again.clear();
-        self.collect(&repaired, scratch, &mut again);
-        let still = !again.is_empty();
-        scratch.recheck = again;
-        scratch.repaired = repaired;
-        if still {
-            return Verdict::Withhold(WithholdReason::RepairIncomplete);
-        }
-        Verdict::Repaired {
-            bytes: &scratch.repaired,
-            findings: &scratch.findings,
-        }
+        merged
     }
 
     fn entry_of(&self, owner: u32) -> EntryId {
