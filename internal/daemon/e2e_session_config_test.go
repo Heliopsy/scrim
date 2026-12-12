@@ -94,70 +94,12 @@ rules:
 	t.Cleanup(cancel)
 	d := h.startReal(t, ctx, bin, up.URL)
 
-	type session struct {
-		id, tok string
-		cfg     localapi.MintedConfig
-	}
-	// mint mints a session rooted at a child process of its own (one
-	// session per process tree), as scrim run does: the profile of files
-	// prepared first, bound once the session exists.
-	mint := func(t *testing.T, files []string) session {
-		t.Helper()
-		child := exec.Command("sleep", "600")
-		if err := child.Start(); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = child.Process.Kill(); _ = child.Wait() })
-		var prepared localapi.PreparedConfig
-		if files != nil {
-			var err error
-			if prepared, err = d.profiles.Prepare(t.Context(), files); err != nil {
-				t.Fatalf("prepare: %v", err)
-			}
-		}
-		peer := identity.Peer{UID: uint32(os.Getuid()), PID: int32(child.Process.Pid)} //nolint:gosec // ids fit
-		m, err := d.runtime.Sessions.Mint(t.Context(), identity.Identity{Agent: "dev", Source: identity.SourcePeer, Peer: peer,
-			Scopes: []identity.Scope{identity.ScopeSessionsMint}}, identity.MintRequest{Name: "sc"})
-		if err != nil {
-			t.Fatalf("mint: %v", err)
-		}
-		if prepared.Bind != nil {
-			if err := prepared.Bind(t.Context(), m.Session.ID); err != nil {
-				t.Fatalf("bind: %v", err)
-			}
-		}
-		var tok string
-		_ = m.Token.Expose(func(b []byte) error { tok = string(b); return nil })
-		m.Token.Wipe()
-		return session{id: m.Session.ID, tok: tok, cfg: prepared.MintedConfig}
-	}
-	ownPaths := func(t *testing.T, files []string) []string {
-		t.Helper()
-		c := localapi.NewClient(d.Addrs().AgentAPI, secret.Value{})
-		defer c.Close()
-		got, err := c.OwnPaths(t.Context(), files...)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var out []string
-		for _, p := range got {
-			out = append(out, p.Path)
-		}
-		return out
-	}
+	mint := func(t *testing.T, files []string) scSession { return scMint(t, d, files) }
+	ownPaths := func(t *testing.T, files []string) []string { return scOwnPaths(t, d, files) }
 	checker := leak.NewChecker([]leak.Seed{leak.NewSeed("a", leak.KindPassword, valueA), leak.NewSeed("b", leak.KindPassword, valueB)})
 	body := `{"model":"claude-sonnet-4-5","max_tokens":64,"messages":[{"role":"user","content":"a ` + valueA + ` b ` + valueB + `"}]}`
-	send := func(t *testing.T, s session) (int, string) {
-		t.Helper()
-		before := len(fake.Exchanges())
-		code := sendMessagesWith(t, t.Context(), d, body, map[string]string{run.SessionHeader: s.tok})
-		ex := fake.Exchanges()
-		if len(ex) == before {
-			return code, ""
-		}
-		return code, string(ex[len(ex)-1].Body)
-	}
-	decide := func(s session, store, name string) policy.Effect {
+	send := func(t *testing.T, s scSession) (int, string) { return scSend(t, d, fake, body, s) }
+	decide := func(s scSession, store, name string) policy.Effect {
 		req := policy.Request{Action: policy.ActionInject, Store: store, Name: name, Host: "api." + store + ".test",
 			Ref: stores.MustParseRef(store + "://app.env#KEY")}
 		req.Agent = policy.Agent{ID: "uid:test/sc", Kind: policy.IdentitySession, Session: s.id}
@@ -260,12 +202,171 @@ rules:
 	}
 
 	// Ending sessions closes their profiles.
-	if err := d.runtime.Sessions.Revoke(t.Context(), b.id, identity.RevokeEnded); err != nil {
-		t.Fatal(err)
-	}
-	d.sessionEnded(b.id)
+	scEnd(t, d, b)
 	eventually(t, "B's first profile to close", func() bool { return len(d.Info().Profiles) == 2 })
 	if l := checker.CheckText(1, h.logs.String()); len(l) > 0 {
 		t.Fatalf("a value leaked to the log: %v", l[0].Seed.Name)
+	}
+}
+
+// scSession is a session minted by scMint.
+type scSession struct {
+	id, tok string
+	cfg     localapi.MintedConfig
+}
+
+// scMint mints a session rooted at a child process of its own (one session
+// per process tree), as scrim run does: the profile of files prepared
+// first, bound once the session exists.
+func scMint(t *testing.T, d *Daemon, files []string) scSession {
+	t.Helper()
+	child := exec.Command("sleep", "600")
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = child.Process.Kill(); _ = child.Wait() })
+	var prepared localapi.PreparedConfig
+	if files != nil {
+		var err error
+		if prepared, err = d.profiles.Prepare(t.Context(), files); err != nil {
+			t.Fatalf("prepare: %v", err)
+		}
+	}
+	peer := identity.Peer{UID: uint32(os.Getuid()), PID: int32(child.Process.Pid)} //nolint:gosec // ids fit
+	m, err := d.runtime.Sessions.Mint(t.Context(), identity.Identity{Agent: "dev", Source: identity.SourcePeer, Peer: peer,
+		Scopes: []identity.Scope{identity.ScopeSessionsMint}}, identity.MintRequest{Name: "sc"})
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	if prepared.Bind != nil {
+		if err := prepared.Bind(t.Context(), m.Session.ID); err != nil {
+			t.Fatalf("bind: %v", err)
+		}
+	}
+	var tok string
+	_ = m.Token.Expose(func(b []byte) error { tok = string(b); return nil })
+	m.Token.Wipe()
+	return scSession{id: m.Session.ID, tok: tok, cfg: prepared.MintedConfig}
+}
+
+// scEnd ends a session as its scrim run does.
+func scEnd(t *testing.T, d *Daemon, s scSession) {
+	t.Helper()
+	if err := d.runtime.Sessions.Revoke(t.Context(), s.id, identity.RevokeEnded); err != nil {
+		t.Fatal(err)
+	}
+	d.sessionEnded(s.id)
+}
+
+// scOwnPaths asks the agent API for scrim's own paths, outside any session,
+// as scrim run does before it mints.
+func scOwnPaths(t *testing.T, d *Daemon, files []string) []string {
+	t.Helper()
+	c := localapi.NewClient(d.Addrs().AgentAPI, secret.Value{})
+	defer c.Close()
+	got, err := c.OwnPaths(t.Context(), files...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, p := range got {
+		out = append(out, p.Path)
+	}
+	return out
+}
+
+// scSend sends body to the provider as session s and returns the status and
+// what the provider received ("" when nothing reached it).
+func scSend(t *testing.T, d *Daemon, fake *fakeprovider.Server, body string, s scSession) (int, string) {
+	t.Helper()
+	before := len(fake.Exchanges())
+	code := sendMessagesWith(t, t.Context(), d, body, map[string]string{run.SessionHeader: s.tok})
+	ex := fake.Exchanges()
+	if len(ex) == before {
+		return code, ""
+	}
+	return code, string(ex[len(ex)-1].Body)
+}
+
+// TestEndToEndSessionConfigOutlivesItsSessions: a repository's secret files
+// stay hidden, and its values redacted, in every session once the daemon
+// has seen its configuration, after its own sessions ended and across a
+// daemon restart; only its configuration files going away drops them.
+func TestEndToEndSessionConfigOutlivesItsSessions(t *testing.T) {
+	bin := realDataPlane(t)
+	fake := fakeprovider.New(fakeprovider.Options{})
+	up := httptest.NewServer(fake)
+	t.Cleanup(up.Close)
+	h := newHarness(t, seed(t, "tok-"))
+	repos := t.TempDir()
+	valueA, valueB := seed(t, "repo-a-"), seed(t, "repo-b-")
+	_, filesA := sessionRepo(t, repos, "repoa", valueA, "")
+	dirB, filesB := sessionRepo(t, repos, "repob", valueB, "")
+	secretsB := filepath.Join(dirB, "secrets")
+	checker := leak.NewChecker([]leak.Seed{leak.NewSeed("b", leak.KindPassword, valueB)})
+	body := `{"model":"claude-sonnet-4-5","max_tokens":64,"messages":[{"role":"user","content":"b ` + valueB + `"}]}`
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	t.Cleanup(cancel)
+
+	d := h.startReal(t, ctx, bin, up.URL)
+	b := scMint(t, d, filesB)
+	scEnd(t, d, b)
+
+	// checkHidden: a session in A, and one outside any repository, hide B's
+	// store and redact B's value; neither may have B's secret injected.
+	checkHidden := func(t *testing.T, d *Daemon, when string) {
+		t.Helper()
+		for _, files := range [][]string{filesA, nil} {
+			if own := scOwnPaths(t, d, files); !slices.Contains(own, secretsB) || !slices.Contains(own, filesB[0]) {
+				t.Fatalf("%s: own paths for %v lack B's store and config: %v", when, files, own)
+			}
+			s := scMint(t, d, files)
+			code, got := scSend(t, d, fake, body, s)
+			if code != http.StatusOK {
+				t.Fatalf("%s: status %d\n%s", when, code, h.logs.String())
+			}
+			if f := checker.CheckText(1, got); len(f) > 0 {
+				t.Fatalf("%s: B's value reached the provider from a session with config %v", when, files)
+			}
+			scEnd(t, d, s)
+		}
+		snap, err := d.builder.Build(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer wipeSnapshot(snap)
+		for _, v := range snap.GetValues() {
+			if strings.HasPrefix(v.GetRef(), "repob://") && (len(v.GetBoundHosts()) > 0 || len(v.GetDeclaredPlaceholders()) > 0) {
+				t.Fatalf("%s: B's value is bound without a B session: %+v", when, v.GetBoundHosts())
+			}
+		}
+	}
+	checkHidden(t, d, "after B's session ended")
+
+	// A restarted daemon reloads the configurations it has seen before any
+	// session from that repository starts.
+	if err := d.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	d = h.startReal(t, ctx, bin, up.URL)
+	checkHidden(t, d, "after a restart")
+
+	// B's configuration files gone: the daemon forgets them.
+	if err := os.Remove(filesB[0]); err != nil {
+		t.Fatal(err)
+	}
+	d.profiles.rescan(t.Context())
+	if own := scOwnPaths(t, d, nil); slices.Contains(own, secretsB) {
+		t.Fatalf("own paths still list B's store after its configuration went: %v", own)
+	}
+	if err := d.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	d = h.startReal(t, ctx, bin, up.URL)
+	if own := scOwnPaths(t, d, nil); slices.Contains(own, secretsB) {
+		t.Fatalf("a restarted daemon reloaded a configuration whose files went: %v", own)
+	}
+	if l := checker.CheckText(1, h.logs.String()); len(l) > 0 {
+		t.Fatal("B's value leaked to the log")
 	}
 }

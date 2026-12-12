@@ -22,7 +22,7 @@ func TestOverlayPolicyScopesEachProfile(t *testing.T) {
 	got := overlayPolicy(base, []profilePolicy{
 		{id: "aaaa", sessions: []string{"sa"}, stores: []string{"repoa"}, names: []string{"a-key"}},
 		{id: "bbbb", sessions: []string{"sb1", "sb2"}, rules: &b, stores: []string{"repob"}},
-	})
+	}, []string{"scrim-session-config-cccc"})
 	rs, err := policy.Compile(got)
 	if err != nil {
 		t.Fatalf("compile: %v\n%+v", err, got)
@@ -56,6 +56,8 @@ func TestOverlayPolicyScopesEachProfile(t *testing.T) {
 		{"A injects its own", "sa", policy.ActionInject, "repoa", "a-key", "api.base.test", policy.Allow},
 		{"B's store not for A", "sa", policy.ActionRestore, "repob", "", "", policy.Deny},
 		{"the built-in rule still applies in B", "sb1", policy.ActionInject, "repob", "", "api.base.test", policy.Allow},
+		{"an idle profile's values are used by nobody", "sa", policy.ActionInject, "scrim-session-config-cccc", "", "api.base.test", policy.Deny},
+		{"nor restored", "other", policy.ActionRestore, "scrim-session-config-cccc", "", "", policy.Deny},
 	} {
 		if e := req(c.session, c.act, c.store, c.cname, c.host); e != c.want {
 			t.Errorf("%s: %v, want %v", c.name, e, c.want)
@@ -66,7 +68,7 @@ func TestOverlayPolicyScopesEachProfile(t *testing.T) {
 			t.Errorf("built-in rule %s was scoped", r.Name)
 		}
 	}
-	if len(overlayPolicy(base, nil).Rules) != len(base.Rules) {
+	if len(overlayPolicy(base, nil, nil).Rules) != len(base.Rules) {
 		t.Error("no profiles changed the rules")
 	}
 }

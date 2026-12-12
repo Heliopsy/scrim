@@ -614,6 +614,10 @@ func Start(ctx context.Context, o Options) (_ *Daemon, err error) {
 	// Everything is bound: start the loops. The catalog's secrets are part
 	// of each store's first load; warmCatalog logs those that cannot be
 	// read.
+	// The repository configurations sessions named before a restart: their
+	// files are hidden and their values redacted for every session before
+	// the agent API serves one.
+	d.profiles.restore(ctx)
 	d.keepCatalog(d.catalog.Current())
 	a.Start(runCtx)
 	go d.warmCatalog(runCtx)
@@ -1083,6 +1087,7 @@ func (d *Daemon) sweepSessions(ctx context.Context) {
 			d.mcp.Prune(active)
 		}
 		d.profiles.prune(active)
+		d.profiles.rescan(ctx)
 		if d.shared != nil {
 			d.shared.deleteExpired(ctx)
 		}

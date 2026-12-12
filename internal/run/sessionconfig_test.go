@@ -42,6 +42,8 @@ func (r *recordConfigs) Prepare(_ context.Context, files []string) (localapi.Pre
 	}, nil
 }
 
+func (r *recordConfigs) KnownOwnPaths() []localapi.OwnPath { return nil }
+
 func (r *recordConfigs) OwnPaths(_ context.Context, files []string) ([]localapi.OwnPath, error) {
 	r.mu.Lock()
 	r.asked = append(r.asked, files)

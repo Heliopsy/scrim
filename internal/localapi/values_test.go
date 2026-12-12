@@ -163,6 +163,10 @@ func (f *fakeConfigs) Prepare(_ context.Context, files []string) (PreparedConfig
 	}, nil
 }
 
+func (f *fakeConfigs) KnownOwnPaths() []OwnPath {
+	return []OwnPath{{Path: "/other/repo/secrets", Origin: "stores.other.root"}}
+}
+
 func (f *fakeConfigs) OwnPaths(_ context.Context, files []string) ([]OwnPath, error) {
 	out := make([]OwnPath, 0, len(files))
 	for _, p := range files {
@@ -187,7 +191,7 @@ func TestMintBindsTheSessionConfiguration(t *testing.T) {
 	for _, p := range own {
 		paths = append(paths, p.Path)
 	}
-	if strings.Join(paths, ",") != "/home/u/.config/scrim/config.yaml,/repo/.scrim.yaml,/repo/secrets" {
+	if strings.Join(paths, ",") != "/home/u/.config/scrim/config.yaml,/other/repo/secrets,/repo/.scrim.yaml,/repo/secrets" {
 		t.Fatalf("own paths %v", paths)
 	}
 	m, err := h.peer.Mint(bg, MintInput{Name: "agent", Config: &SessionConfig{Files: []string{"/repo/.scrim.yaml"}}})

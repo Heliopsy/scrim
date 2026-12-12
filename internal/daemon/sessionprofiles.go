@@ -28,6 +28,7 @@ import (
 	"github.com/heliopsy/scrim/internal/obs"
 	"github.com/heliopsy/scrim/internal/policy"
 	"github.com/heliopsy/scrim/internal/secret"
+	"github.com/heliopsy/scrim/internal/state"
 	"github.com/heliopsy/scrim/internal/status"
 	"github.com/heliopsy/scrim/internal/stores"
 	"github.com/heliopsy/scrim/internal/stores/refresh"
@@ -46,7 +47,8 @@ import (
 //
 //   - Stores the repository adds are opened for the profile; their values
 //     join the snapshot, so every session redacts them (redacting more is
-//     safe), bound with the profile's catalog.
+//     safe), bound with the profile's catalog while the profile has
+//     sessions.
 //   - Catalog entries the repository adds bind its stores' secrets, and the
 //     daemon's, under the profile's names and placeholders.
 //   - Policy is per session. The profile's own rules (policy.rules-file,
@@ -56,7 +58,15 @@ import (
 //     decided by the control plane, which verifies the session.
 //   - Brokered MCP servers (mcp.servers) and the provider chain
 //     (proxy.chain.*) of the profile serve its sessions.
-//   - Its own paths are hidden from its sessions (GET /v1/own-paths).
+//   - Its own paths are hidden from every session (GET /v1/own-paths).
+//
+// A profile outlives its sessions: once the daemon has seen a repository's
+// configuration it keeps the profile loaded, hides its files and redacts
+// its stores' values for every session, and stores the paths in state so a
+// restarted daemon reloads it before any session starts. A profile without
+// sessions (idle) binds nothing: its values are sent under a store name of
+// their own that a guard denies every injection and restore. A profile is
+// rebuilt when its files change and dropped when they go away.
 //
 // Everything else is daemon-wide: a profile that sets it to another value
 // gets a warning at session start, and the daemon keeps its own value.
@@ -68,20 +78,28 @@ const profileFirstLoad = 30 * time.Second
 // a caller: only the sessions of the profile that holds the value may.
 var profileGuardOps = []string{string(policy.ActionInject), string(policy.ActionRestore)}
 
-// sessionProfiles holds the profiles of live sessions.
+// sessionProfiles holds the profiles the daemon knows.
 type sessionProfiles struct {
 	d *Daemon
 
 	mu        sync.Mutex
 	byHash    map[string]*sessionProfile
 	bySession map[string]*sessionProfile
+	// latest is the current profile (by hash) of each set of files (by
+	// state.SessionConfigKey). A profile that is no set's latest is dropped
+	// with its last session.
+	latest map[string]string
 }
 
 type sessionProfile struct {
 	id    string // short, from the hash; names rules and status rows
 	hash  string
+	key   string // state.SessionConfigKey(files)
 	files []string
 	cfg   *config.Config
+	// own are the files the configuration reads secrets from, hidden from
+	// every session.
+	own []localapi.OwnPath
 
 	// owned are the stores the profile adds, with their definitions.
 	owned  map[string]map[string]any
@@ -105,7 +123,7 @@ type sessionProfile struct {
 }
 
 func newSessionProfiles(d *Daemon) *sessionProfiles {
-	return &sessionProfiles{d: d, byHash: map[string]*sessionProfile{}, bySession: map[string]*sessionProfile{}}
+	return &sessionProfiles{d: d, byHash: map[string]*sessionProfile{}, bySession: map[string]*sessionProfile{}, latest: map[string]string{}}
 }
 
 // Store implements ValueSource; the snapshot builder reads the profiles
@@ -115,13 +133,21 @@ func (sp *sessionProfiles) Store() string { return "scrim-session-profiles" }
 // EachValue implements ValueSource. It emits nothing: see eachSource.
 func (sp *sessionProfiles) EachValue(func(src refresh.Source, v secret.Value)) {}
 
-// eachSource calls fn for every value source of every profile in use, with
-// the catalog that binds it: the profile's own stores, and the daemon's
-// stores for the values the profile's catalog names (keep).
+// eachSource calls fn for every value source of every profile, with the
+// catalog that binds it: for a profile in use its own stores, and the
+// daemon's stores for the values its catalog names (keep); for an idle
+// profile its own stores under a store name of their own, unbound, so their
+// values are redacted and never used.
 func (sp *sessionProfiles) eachSource(fn func(src ValueSource, cat *catalog.Catalog, keep func(catalog.Binding) bool)) {
 	sp.mu.Lock()
 	profiles := sp.inUseLocked()
+	idle := sp.idleLocked()
 	sp.mu.Unlock()
+	for _, p := range idle {
+		for _, r := range p.opened.Refreshers {
+			fn(idleSource{ValueSource: r, store: idleStore(p)}, nil, nil)
+		}
+	}
 	for _, p := range profiles {
 		for _, r := range p.opened.Refreshers {
 			fn(r, p.cat, nil)
@@ -139,15 +165,39 @@ func (sp *sessionProfiles) eachSource(fn func(src ValueSource, cat *catalog.Cata
 // inUseLocked lists the profiles with a session or a mint in progress, in
 // a stable order.
 func (sp *sessionProfiles) inUseLocked() []*sessionProfile {
+	return sp.listLocked(func(p *sessionProfile) bool { return p.inUse() })
+}
+
+// idleLocked lists the profiles without a session, in a stable order.
+func (sp *sessionProfiles) idleLocked() []*sessionProfile {
+	return sp.listLocked(func(p *sessionProfile) bool { return !p.inUse() })
+}
+
+func (sp *sessionProfiles) listLocked(keep func(*sessionProfile) bool) []*sessionProfile {
 	out := make([]*sessionProfile, 0, len(sp.byHash))
 	for _, p := range sp.byHash {
-		if p.pending > 0 || len(p.sessions) > 0 {
+		if keep(p) {
 			out = append(out, p)
 		}
 	}
 	slices.SortFunc(out, func(a, b *sessionProfile) int { return strings.Compare(a.id, b.id) })
 	return out
 }
+
+func (p *sessionProfile) inUse() bool { return p.pending > 0 || len(p.sessions) > 0 }
+
+// idleStore is the store name an idle profile's values are sent under: one
+// no rule of the daemon or of a profile names, which a guard denies every
+// use (overlayPolicy).
+func idleStore(p *sessionProfile) string { return "scrim-session-config-" + p.id }
+
+// idleSource is a value source of an idle profile under its store name.
+type idleSource struct {
+	ValueSource
+	store string
+}
+
+func (s idleSource) Store() string { return s.store }
 
 // Prepare implements localapi.SessionConfigs.
 func (sp *sessionProfiles) Prepare(ctx context.Context, files []string) (localapi.PreparedConfig, error) {
@@ -159,9 +209,16 @@ func (sp *sessionProfiles) Prepare(ctx context.Context, files []string) (localap
 	if err != nil {
 		return localapi.PreparedConfig{}, err
 	}
+	sp.remember(ctx, files)
 	sp.mu.Lock()
 	p, ok := sp.byHash[hash]
 	if ok {
+		if !p.inUse() {
+			if err := sp.conflictsLocked(p); err != nil {
+				sp.mu.Unlock()
+				return localapi.PreparedConfig{}, err
+			}
+		}
 		p.pending++
 	}
 	sp.mu.Unlock()
@@ -182,7 +239,7 @@ func (sp *sessionProfiles) Prepare(ctx context.Context, files []string) (localap
 			}
 			p = built
 			built = nil
-			sp.byHash[hash] = p
+			sp.addLocked(p)
 		}
 		p.pending++
 		sp.mu.Unlock()
@@ -209,6 +266,18 @@ func (sp *sessionProfiles) Prepare(ctx context.Context, files []string) (localap
 	}, nil
 }
 
+// KnownOwnPaths implements localapi.SessionConfigs: the own paths of every
+// profile the daemon knows, hidden from every session.
+func (sp *sessionProfiles) KnownOwnPaths() []localapi.OwnPath {
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	var out []localapi.OwnPath
+	for _, p := range sp.listLocked(func(*sessionProfile) bool { return true }) {
+		out = localapi.MergeOwnPaths(out, p.own)
+	}
+	return out
+}
+
 // OwnPaths implements localapi.SessionConfigs: the own paths of the
 // configuration of files, read without opening its stores.
 func (sp *sessionProfiles) OwnPaths(ctx context.Context, files []string) ([]localapi.OwnPath, error) {
@@ -221,12 +290,16 @@ func (sp *sessionProfiles) OwnPaths(ctx context.Context, files []string) ([]loca
 		return nil, err
 	}
 	defer cfg.Wipe()
+	return ownPathsOf(cfg), nil
+}
+
+func ownPathsOf(cfg *config.Config) []localapi.OwnPath {
 	own := cfg.OwnPaths()
 	out := make([]localapi.OwnPath, 0, len(own))
 	for _, p := range own {
 		out = append(out, localapi.OwnPath{Path: p.Path, Origin: p.Origin, ReadOnly: p.ReadOnly})
 	}
-	return out, nil
+	return out
 }
 
 // bind attaches a session to p and returns once its rules and values are
@@ -288,14 +361,157 @@ func (sp *sessionProfiles) prune(active func(id string) bool) {
 	}
 }
 
+// dropIfUnusedLocked drops p when it has no session and is no longer the
+// latest profile of its files.
 func (sp *sessionProfiles) dropIfUnusedLocked(p *sessionProfile) bool {
-	if p.pending > 0 || len(p.sessions) > 0 {
+	if p.inUse() || sp.latest[p.key] == p.hash {
 		return false
 	}
 	if sp.byHash[p.hash] == p {
 		delete(sp.byHash, p.hash)
 	}
 	p.close()
+	return true
+}
+
+// addLocked adds p as the latest profile of its files, dropping the one it
+// replaces once that has no session left.
+func (sp *sessionProfiles) addLocked(p *sessionProfile) {
+	sp.byHash[p.hash] = p
+	old := sp.byHash[sp.latest[p.key]]
+	sp.latest[p.key] = p.hash
+	if old != nil && old != p {
+		sp.dropIfUnusedLocked(old)
+	}
+}
+
+// forgetLocked forgets the files of key: their latest profile is dropped
+// once it has no session left.
+func (sp *sessionProfiles) forgetLocked(key string) {
+	p := sp.byHash[sp.latest[key]]
+	delete(sp.latest, key)
+	if p != nil {
+		sp.dropIfUnusedLocked(p)
+	}
+}
+
+// remember stores the set of files in state, so a restarted daemon reloads
+// it (restore).
+func (sp *sessionProfiles) remember(ctx context.Context, files []string) {
+	st := sp.d.app.State
+	if st == nil {
+		return
+	}
+	c := &state.SessionConfig{Key: state.SessionConfigKey(files), Files: files, SeenAt: time.Now().UTC()}
+	if err := st.Update(ctx, func(tx state.Tx) error { return tx.PutSessionConfig(ctx, c) }); err != nil {
+		sp.d.log.Warn("could not store a session configuration; a restarted daemon will not hide its files before its next session",
+			"files", files, "err", err)
+	}
+}
+
+// restore loads the profiles of the sets of files stored in state, before
+// the daemon serves any session. A set whose files went away, or that a
+// session could no longer name, is deleted.
+func (sp *sessionProfiles) restore(ctx context.Context) {
+	st := sp.d.app.State
+	if st == nil {
+		return
+	}
+	var known []state.SessionConfig
+	if err := st.View(ctx, func(tx state.Tx) error {
+		var err error
+		known, err = tx.ListSessionConfigs(ctx)
+		return err
+	}); err != nil {
+		sp.d.log.Warn("could not read the stored session configurations", "err", err)
+		return
+	}
+	var wg sync.WaitGroup
+	for _, c := range known {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sp.load(ctx, c.Files, "")
+		}()
+	}
+	wg.Wait()
+	sp.changed()
+}
+
+// rescan rebuilds the profiles whose files changed and forgets those whose
+// files went away.
+func (sp *sessionProfiles) rescan(ctx context.Context) {
+	sp.mu.Lock()
+	type set struct {
+		files []string
+		hash  string
+	}
+	sets := make([]set, 0, len(sp.latest))
+	for _, h := range sp.latest {
+		if p := sp.byHash[h]; p != nil {
+			sets = append(sets, set{files: p.files, hash: h})
+		}
+	}
+	sp.mu.Unlock()
+	changed := false
+	for _, s := range sets {
+		if sp.load(ctx, s.files, s.hash) {
+			changed = true
+		}
+	}
+	if changed {
+		sp.changed()
+	}
+}
+
+// load (re)builds the profile of files unless its content hash is have,
+// and reports whether the set of profiles changed. Files that went away,
+// or that a session could no longer name, are forgotten and deleted from
+// state; a profile that does not build keeps the previous one.
+func (sp *sessionProfiles) load(ctx context.Context, files []string, have string) bool {
+	key := state.SessionConfigKey(files)
+	checked, err := checkSessionFiles(files)
+	var hash string
+	if err == nil {
+		hash, err = config.SessionHash(checked)
+	}
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			sp.d.log.Debug("forgetting a session configuration whose files went away", "files", files, "err", err)
+		} else {
+			sp.d.log.Warn("forgetting a session configuration a session could no longer use", "files", files, "err", err)
+		}
+		sp.mu.Lock()
+		sp.forgetLocked(key)
+		sp.mu.Unlock()
+		if st := sp.d.app.State; st != nil {
+			if err := st.Update(ctx, func(tx state.Tx) error { return tx.DeleteSessionConfig(ctx, key) }); err != nil {
+				sp.d.log.Warn("could not delete a stored session configuration", "files", files, "err", err)
+			}
+		}
+		return true
+	}
+	if hash == have {
+		return false
+	}
+	sp.mu.Lock()
+	_, ok := sp.byHash[hash]
+	sp.mu.Unlock()
+	if ok {
+		return false
+	}
+	p, err := sp.build(ctx, checked, hash)
+	if err != nil {
+		sp.d.log.Warn("a session configuration does not build; its previous profile, if any, stays", "files", files, "err", err)
+		return false
+	}
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	if _, ok := sp.byHash[hash]; ok {
+		p.close()
+		return false
+	}
+	sp.addLocked(p)
 	return true
 }
 
@@ -333,7 +549,7 @@ func (sp *sessionProfiles) configFor(id string) *config.Config {
 func (sp *sessionProfiles) chainAllowed(url string) bool {
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
-	for _, p := range sp.byHash {
+	for _, p := range sp.inUseLocked() {
 		if p.chain && ChainAllowedURL(p.cfg, url) {
 			return true
 		}
@@ -359,7 +575,7 @@ func (sp *sessionProfiles) info() []ProfileInfo {
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
 	var out []ProfileInfo
-	for _, p := range sp.inUseLocked() {
+	for _, p := range sp.listLocked(func(*sessionProfile) bool { return true }) {
 		pi := ProfileInfo{ID: p.id, Files: slices.Clone(p.files), Sessions: slices.Sorted(mapKeys(p.sessions)),
 			Stores: slices.Sorted(mapKeys(p.owned)), Catalog: slices.Sorted(mapKeys(p.names)), Rules: p.rules != nil,
 			MCP: p.mcp != nil, Chain: p.chain, Warnings: slices.Clone(p.warnings), Created: p.created}
@@ -481,7 +697,8 @@ func (sp *sessionProfiles) build(ctx context.Context, files []string, hash strin
 	if err != nil {
 		return nil, err
 	}
-	p := &sessionProfile{id: hash[:12], hash: hash, files: files, cfg: cfg, owned: map[string]map[string]any{},
+	p := &sessionProfile{id: hash[:12], hash: hash, key: state.SessionConfigKey(files), files: files, cfg: cfg,
+		own: ownPathsOf(cfg), owned: map[string]map[string]any{},
 		names: map[string]catalog.Binding{}, created: time.Now().UTC(), sessions: map[string]bool{}}
 	defer func() {
 		if err != nil {
@@ -629,10 +846,14 @@ func (sp *sessionProfiles) build(ctx context.Context, files []string, hash strin
 }
 
 // conflictsLocked refuses a profile whose stores or catalog entries are
-// defined differently by a profile in use: their values would share
-// references and placeholders in the one snapshot.
+// defined differently by another profile in use: their values would share
+// references and placeholders in the one snapshot. Idle profiles send
+// their values under store names of their own and bind nothing.
 func (sp *sessionProfiles) conflictsLocked(p *sessionProfile) error {
-	for _, q := range sp.byHash {
+	for _, q := range sp.inUseLocked() {
+		if q == p {
+			continue
+		}
 		for name, f := range p.owned {
 			if g, ok := q.owned[name]; ok && !reflect.DeepEqual(f, g) {
 				return fmt.Errorf("store %s is defined differently by the configuration of a running session (%s); "+
@@ -702,8 +923,14 @@ func (sp *sessionProfiles) policyOverlay(base policy.Config) policy.Config {
 		pps = append(pps, profilePolicy{id: p.id, sessions: slices.Sorted(mapKeys(p.sessions)), rules: p.rules,
 			stores: slices.Sorted(mapKeys(p.owned)), names: slices.Sorted(mapKeys(p.names))})
 	}
+	var idle []string
+	for _, p := range sp.idleLocked() {
+		if len(p.owned) > 0 {
+			idle = append(idle, idleStore(p))
+		}
+	}
 	sp.mu.Unlock()
-	return overlayPolicy(base, pps)
+	return overlayPolicy(base, pps, idle)
 }
 
 // overlayPolicy composes the daemon's rules with the profiles':
@@ -715,9 +942,11 @@ func (sp *sessionProfiles) policyOverlay(base policy.Config) policy.Config {
 //     its default as a rule that matches when none of them (nor a built-in
 //     rule) does;
 //   - the daemon's own rules (not the built-in ones) stop applying to the
-//     sessions of profiles with their own rules.
-func overlayPolicy(base policy.Config, pps []profilePolicy) policy.Config {
-	if len(pps) == 0 {
+//     sessions of profiles with their own rules;
+//   - the values of idle profiles, under their own store names (idle), may
+//     not be injected or restored at all.
+func overlayPolicy(base policy.Config, pps []profilePolicy, idle []string) policy.Config {
+	if len(pps) == 0 && len(idle) == 0 {
 		return base
 	}
 	out := policy.Config{Default: base.Default}
@@ -746,6 +975,15 @@ func overlayPolicy(base policy.Config, pps []profilePolicy) policy.Config {
 	}
 	for _, n := range slices.Sorted(mapKeys(nameSessions)) {
 		guard("name", "secret.name", n, nameSessions[n])
+	}
+	for _, s := range idle {
+		out.Rules = append(out.Rules, policy.RuleSpec{
+			Name:        ruleName("session-config.idle." + s),
+			Description: "built for scrim run session configuration: a repository's secrets while none of its sessions runs",
+			When:        "op in " + celList(profileGuardOps) + " && secret.store == " + strconv.Quote(s),
+			Decision:    "deny",
+			Reason:      "this secret belongs to a repository's scrim configuration none of whose sessions runs",
+		})
 	}
 
 	var builtinWhens []string

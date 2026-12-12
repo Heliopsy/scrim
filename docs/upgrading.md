@@ -30,7 +30,10 @@ configuration.
 
 Stores, catalog entries, policy rules (`policy.rules-file`, `policy.default`), brokered MCP servers
 (`mcp.servers`) and the provider chain (`proxy.chain.*`) in a repository's files keep working, for
-that repository's sessions only. A launcher that sets `SCRIM_CONFIG` to a repository's
+that repository's sessions only. Once a session has named them, the daemon hides the repository's
+secret files and redacts its stores' values for every session, and keeps doing so across restarts:
+the paths of the files are kept in the state, which moves to schema 5. A 3.0 daemon cannot open a
+state file a newer daemon has migrated; downgrading needs a new state file. A launcher that sets `SCRIM_CONFIG` to a repository's
 `.scrim.yaml` and `.scrim.local.yaml` keeps working unchanged. A repository store or catalog entry
 that redefines one of the user configuration's under the same name now refuses the session: rename
 it.

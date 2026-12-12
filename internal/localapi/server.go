@@ -176,6 +176,9 @@ type SessionConfigs interface {
 	Prepare(ctx context.Context, files []string) (PreparedConfig, error)
 	// OwnPaths lists the own files of the profile of files.
 	OwnPaths(ctx context.Context, files []string) ([]OwnPath, error)
+	// KnownOwnPaths lists the own files of every profile the daemon knows,
+	// which every session hides, whichever repository it starts in.
+	KnownOwnPaths() []OwnPath
 }
 
 // SSHAgent lists ssh-agent keys and signs for a caller (sshkeys.Keyring).
@@ -766,6 +769,9 @@ func (s *Server) ownPaths(w http.ResponseWriter, r *http.Request, id identity.Id
 	out := OwnPathsOutput{Paths: []OwnPath{}}
 	if s.OwnPaths != nil {
 		out.Paths = append(out.Paths, s.OwnPaths()...)
+	}
+	if s.SessionConfigs != nil {
+		out.Paths = MergeOwnPaths(out.Paths, s.SessionConfigs.KnownOwnPaths())
 	}
 	if files := r.URL.Query()["config"]; len(files) > 0 {
 		if s.SessionConfigs == nil {

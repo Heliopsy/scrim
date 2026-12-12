@@ -41,3 +41,27 @@ start.
 
 - **WHEN** a repository defines a store of the same name as the user configuration's, differently
 - **THEN** the session is refused with an error naming the store
+
+### Requirement: Repository secrets stay protected in every session
+
+Once a session has named a repository's configuration files, the daemon SHALL hide the files that
+configuration reads secrets from, and SHALL redact its stores' values, in every session, also after
+that repository's sessions ended and after a daemon restart. It SHALL keep the paths of those files
+in its state and SHALL forget a set whose files went away. Between the repository's sessions its
+values SHALL NOT be injected or restored for any session.
+
+#### Scenario: Session in another repository after B's session ended
+
+- **WHEN** a session in repository B ends and a session starts in repository A
+- **THEN** B's store and config files are hidden in A's session and B's value sent from A reaches
+  the provider as a placeholder
+
+#### Scenario: Daemon restart
+
+- **WHEN** the daemon restarts and a session starts in repository A before any B session
+- **THEN** B's files are hidden and B's value is redacted in A's session
+
+#### Scenario: Configuration removed
+
+- **WHEN** B's configuration file is deleted
+- **THEN** the daemon forgets B's configuration and deletes it from its state
