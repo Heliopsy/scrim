@@ -139,7 +139,7 @@ func (Commands) Run(e *Env) *cobra.Command {
 	f.BoolVar(&printEnv, "print-env", false, "print what would be set for the agent and exit; the session token is never printed")
 	f.StringVarP(&output, "output", "o", "text", "--print-env format: text or json")
 	f.StringVar(&name, "name", "", "session name shown in audit and whoami (default: the agent's command name)")
-	f.DurationVar(&ttl, "ttl", 0, "session token lifetime (default session.ttl); the session ends earlier when the agent exits")
+	f.DurationVar(&ttl, "ttl", 0, "session token lifetime between renewals (default session.ttl); scrim run renews it while the agent runs, up to session.max-ttl, and ends the session when the agent exits")
 	f.StringVar(&chain, "chain", "", "send this session's provider requests through this chained upstream (run.chain); scrim must allow it in proxy.chain.url or proxy.chain.allowed")
 	f.BoolVar(&noChain, "no-chain", false, "send this session's provider requests to the provider directly, without scrim's chained upstream (run.chain: none)")
 	return cmd

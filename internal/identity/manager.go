@@ -74,8 +74,10 @@ type ManagerOptions struct {
 	Now        func() time.Time
 	Rand       io.Reader
 	// OnMint, if set, receives a copy of every minted token, which it owns
-	// and must wipe. The daemon adds it to the redaction set, so a token
-	// an agent echoes never reaches a model provider.
+	// and must wipe, and again with the session's new expiry each time the
+	// session is renewed. The daemon adds it to the redaction set until the
+	// session expires, so a token an agent echoes never reaches a model
+	// provider.
 	OnMint func(s Session, token secret.Value)
 	// CheckChain says whether a session may choose the chained upstream
 	// url. Without it no session may choose one.

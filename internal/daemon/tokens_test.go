@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/heliopsy/scrim/internal/identity"
 	"github.com/heliopsy/scrim/internal/secret"
 	"github.com/heliopsy/scrim/internal/stores/refresh"
 )
@@ -48,4 +49,42 @@ func TestKubeTokensAreRedactedUntilTheyExpire(t *testing.T) {
 		t.Fatal("a token without expiry outlived kubeTokenTTL")
 	}
 	k.close()
+}
+
+// TestRenewedSessionTokenStaysRedacted: a renewed session hands its token
+// to the set again with the new expiry (identity OnMint); the token stays
+// redacted, and the session live in the snapshot, past the minted expiry.
+func TestRenewedSessionTokenStaysRedacted(t *testing.T) {
+	now := time.Now()
+	s := newSessionTokens(sessionTokenStore, nil)
+	s.now = func() time.Time { return now }
+	tok := seed(t, "scrim_st_renew-")
+	sess := identity.Session{ID: "sess-renewed", Agent: "dev", ExpiresAt: now.Add(time.Hour)}
+	s.add(sess, secret.FromString(tok))
+	sess.ExpiresAt = now.Add(3 * time.Hour)
+	s.add(sess, secret.FromString(tok))
+	now = now.Add(2 * time.Hour)
+	if s.prune() {
+		t.Fatal("the renewed token was pruned at its minted expiry")
+	}
+	if got := s.sessionsByAgent()["dev"]; len(got) != 1 || got[0] != "sess-renewed" {
+		t.Fatalf("live sessions = %v", got)
+	}
+	n := 0
+	s.EachValue(func(_ refresh.Source, v secret.Value) {
+		_ = v.Expose(func(b []byte) error {
+			if string(b) == tok {
+				n++
+			}
+			return nil
+		})
+	})
+	if n != 1 {
+		t.Fatalf("token held %d times, want once", n)
+	}
+	now = now.Add(time.Hour + time.Second)
+	if !s.prune() {
+		t.Fatal("the token outlived its renewed expiry")
+	}
+	s.close()
 }

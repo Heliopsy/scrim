@@ -459,6 +459,25 @@ func (t *Tx) EndSession(ctx context.Context, id string, at time.Time, reason str
 	return state.ErrConflict
 }
 
+// ExtendSession implements [state.Tx].
+func (t *Tx) ExtendSession(ctx context.Context, id string, expiresAt time.Time) error {
+	if err := t.begin("ExtendSession", true); err != nil {
+		return err
+	}
+	res, err := t.exec(ctx, "extend session",
+		`UPDATE sessions SET expires_at = ? WHERE id = ? AND ended_at IS NULL`, ts(expiresAt), id)
+	if err != nil {
+		return err
+	}
+	if affected(res) == 1 {
+		return nil
+	}
+	if ok, err := t.exists(ctx, "extend session", "sessions", id); err != nil || !ok {
+		return notFoundOr(err)
+	}
+	return state.ErrConflict
+}
+
 // EndAgentSessions implements [state.Tx]. The check and the update are one
 // statement, so two replicas cannot both end the same session.
 func (t *Tx) EndAgentSessions(ctx context.Context, agentID string, at time.Time, reason string) ([]string, error) {

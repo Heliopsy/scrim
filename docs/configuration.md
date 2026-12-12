@@ -3697,7 +3697,7 @@ Point SSH_AUTH_SOCK at scrim's ssh-agent for the session: ssh and git over ssh s
 
 #### `session.max-ttl`
 
-Longest lifetime a session token can be minted with.
+Longest a session lasts from its mint, renewals included. A session that reaches it expires even while its agent runs.
 
 | | |
 |---|---|
@@ -3709,7 +3709,7 @@ Longest lifetime a session token can be minted with.
 
 #### `session.ttl`
 
-Default lifetime of a session token minted by scrim run. The token is revoked earlier when scrim run exits.
+How long a scrim run session stays valid without renewal. scrim run renews it while its agent runs, up to session.max-ttl from the mint, and revokes it when it exits.
 
 | | |
 |---|---|

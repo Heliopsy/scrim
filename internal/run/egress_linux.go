@@ -40,10 +40,8 @@ import (
 //   - the DNS listeners answer queries by forwarding them to the host's
 //     resolvers, after asking the daemon whether the name carries a value
 //     the session watches; such a name is answered REFUSED. Addresses in
-//     answers are remembered to name them in the egress CONNECT.
-
-// nameTTL is how long an address keeps the name the session's DNS gave it.
-const nameTTL = 10 * time.Minute
+//     answers are remembered for the session's life (nameMemory) to name
+//     them in the egress CONNECT.
 
 // sessionNet serves one session's egress and DNS listeners.
 type sessionNet struct {
@@ -55,14 +53,9 @@ type sessionNet struct {
 	upstream []string // host resolvers, host:port
 	log      func(format string, a ...any)
 
+	names   *nameMemory
 	mu      sync.Mutex
-	names   map[netip.Addr]named
 	checked map[string]bool // name -> refused
-}
-
-type named struct {
-	name    string
-	expires time.Time
 }
 
 // newSessionNet prepares the session network's services.
@@ -74,7 +67,7 @@ func (p *Prepared) newSessionNet(keeper *fsview.Launch, pid func() int) (*sessio
 	s := &sessionNet{
 		proxy: host, pid: pid, keeper: keeper, client: p.client,
 		upstream: resolvers("/etc/resolv.conf"),
-		names:    map[netip.Addr]named{}, checked: map[string]bool{},
+		names:    newNameMemory(maxSessionNames), checked: map[string]bool{},
 		log: func(format string, a ...any) {
 			if p.opts.Log != nil {
 				p.opts.Log.Debug(fmt.Sprintf(format, a...))
@@ -241,13 +234,7 @@ func listens(pid int, port uint16) bool {
 
 // nameOf is the name the session's DNS last gave addr, or "".
 func (s *sessionNet) nameOf(a netip.Addr) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	n, ok := s.names[a.Unmap()]
-	if !ok || time.Now().After(n.expires) {
-		return ""
-	}
-	return n.name
+	return s.names.get(a)
 }
 
 // resolvers are the nameservers of resolv.conf, as host:port; the local
@@ -470,23 +457,12 @@ func (s *sessionNet) remember(a []byte) {
 	if err != nil {
 		return
 	}
-	exp := time.Now().Add(nameTTL)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if len(s.names) > 4096 {
-		now := time.Now()
-		for k, v := range s.names {
-			if now.After(v.expires) {
-				delete(s.names, k)
-			}
-		}
-	}
 	for _, rr := range rrs {
 		switch b := rr.Body.(type) {
 		case *dnsmessage.AResource:
-			s.names[netip.AddrFrom4(b.A)] = named{name, exp}
+			s.names.put(netip.AddrFrom4(b.A), name)
 		case *dnsmessage.AAAAResource:
-			s.names[netip.AddrFrom16(b.AAAA).Unmap()] = named{name, exp}
+			s.names.put(netip.AddrFrom16(b.AAAA), name)
 		}
 	}
 }

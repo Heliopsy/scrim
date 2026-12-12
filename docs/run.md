@@ -35,7 +35,10 @@ Spec: `openspec/specs/interception` ("Wrapper mode") and
    [Real values and egress](#real-values-and-egress). Secret-looking variables of your own
    environment (`GITHUB_TOKEN`, `HCLOUD_TOKEN`) are registered with them and keep their values. See
    [Secrets in the environment](#secrets-in-the-environment).
-5. **The agent starts as a child** with the environment and arguments below.
+5. **The agent starts as a child** with the environment and arguments below. While it runs,
+   `scrim run` renews the session before it expires, so an agent left open overnight keeps its
+   identity, grants and approvals (up to `session.max-ttl`, see
+   [identity.md](identity.md#renewal)).
 6. **When the agent exits**, `scrim run` ends the session (`DELETE /v1/sessions/self`), removes the
    session directory and exits with the agent's status. If `scrim run` itself is killed, scrim
    revokes the session once it sees the process is gone.
@@ -48,7 +51,7 @@ name could be read as a flag. `scrim run` flags go before it:
 | `--agent claude\|codex\|opencode\|gemini\|generic` | Pick the preset instead of deriving it from the command name. |
 | `--print-env` | Print what would be set and exit. Mints no session and writes no session files; when no scrim is running it starts one for the command, as a run would. `-o json` for JSON. |
 | `--name NAME` | Session name shown in `scrim api whoami` and audit (default: the command name). |
-| `--ttl 2h` | Session token lifetime (default `session.ttl`). The session ends earlier when the agent exits. |
+| `--ttl 2h` | Session token lifetime between renewals (default `session.ttl`). `scrim run` renews the session while the agent runs, up to `session.max-ttl`, and ends it when the agent exits. |
 | `--chain URL`, `--no-chain` | This session's chained upstream: another one scrim allows, or none (setting `run.chain`). See [Chained proxies](#chained-proxies). |
 | `--run-mcp=false` | Do not register `scrim mcp`, nor the [brokered MCP servers](#brokered-mcp-servers), with the agent (setting `run.mcp`). |
 | `--run-placeholder-env=false` | Do not export declared placeholders (setting `run.placeholder-env`). |
@@ -1116,6 +1119,11 @@ The namespace is set up as for `proxy-only` (below), with three additions:
 - DNS. scrim's resolver asks scrim whether a queried name carries a value the session watches, and
   answers REFUSED when it does; otherwise it forwards the query to the resolvers in the host's
   `/etc/resolv.conf` and keeps the answer, so a later connection to that address is decided by name.
+  The name stays with the address for the session's life, whatever the answer's TTL: a client that
+  keeps a pooled connection or a resolved address for hours still has it named, so a grant for
+  `connection://github.com:22` keeps matching and an approval names the host, not its IP. A newer
+  answer for the same address replaces its name; the session remembers up to 16384 addresses and
+  forgets the one used least recently first.
 
 Outside services. The masked sockets (below) are what keeps the agent from having something outside
 the session act for it: the systemd user manager and the D-Bus session bus are masked, so

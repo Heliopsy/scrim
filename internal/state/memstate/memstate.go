@@ -421,6 +421,23 @@ func (t *tx) EndSession(_ context.Context, id string, at time.Time, reason strin
 	return nil
 }
 
+func (t *tx) ExtendSession(_ context.Context, id string, expiresAt time.Time) error {
+	if err := t.write(); err != nil {
+		return err
+	}
+	s, ok := t.s.sessions[id]
+	if !ok {
+		return state.ErrNotFound
+	}
+	if !s.EndedAt.IsZero() {
+		return state.ErrConflict
+	}
+	c := cloneSession(*s)
+	c.ExpiresAt = expiresAt
+	put(t, t.s.sessions, id, &c)
+	return nil
+}
+
 func (t *tx) EndAgentSessions(ctx context.Context, agentID string, at time.Time, reason string) ([]string, error) {
 	if err := t.write(); err != nil {
 		return nil, err

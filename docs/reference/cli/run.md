@@ -41,6 +41,7 @@ Flags:
                                  chained upstream (run.chain: none)
   -o, --output string            --print-env format: text or json (default "text")
       --print-env[=true|false]   print what would be set for the agent and exit; the session token is never printed
-      --ttl duration             session token lifetime (default session.ttl); the session ends earlier when the
+      --ttl duration             session token lifetime between renewals (default session.ttl); scrim run renews
+                                 it while the agent runs, up to session.max-ttl, and ends the session when the
                                  agent exits
 ```

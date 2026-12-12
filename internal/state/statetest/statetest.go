@@ -38,6 +38,7 @@ func Run(t *testing.T, f Factory) {
 		{"GrantWithoutExpiry", grantWithoutExpiry},
 		{"Sessions", sessions},
 		{"SessionsByAgent", sessionsByAgent},
+		{"SessionExtend", sessionExtend},
 		{"RedactionTokens", redactionTokens},
 		{"ApplyIsAtomic", applyIsAtomic},
 		{"ApplyNeedsAudit", applyNeedsAudit},
@@ -268,6 +269,59 @@ func sessions(t *testing.T, s state.Store) {
 		got, _ := tx.GetSession(ctx, sess.ID)
 		if got.EndReason != "ended" || !got.EndedAt.Equal(t0.Add(time.Minute)) {
 			t.Errorf("second end overwrote the first: %+v", got)
+		}
+		return nil
+	})
+}
+
+// sessionExtend: a `scrim run` that keeps its agent running moves its
+// session's expiry; an ended or unknown session cannot be extended.
+func sessionExtend(t *testing.T, s state.Store) {
+	ctx := t.Context()
+	sess := &state.Session{ID: "sx", Agent: agent("a1"), TokenHash: "hsx", CreatedAt: t0, ExpiresAt: t0.Add(time.Hour)}
+	update(t, s, func(tx state.Tx) error { return tx.CreateSession(ctx, sess) })
+	later := t0.Add(5 * time.Hour)
+	update(t, s, func(tx state.Tx) error { return tx.ExtendSession(ctx, "sx", later) })
+	_ = s.View(ctx, func(tx state.Tx) error {
+		got, err := tx.GetSession(ctx, "sx")
+		if err != nil || !got.ExpiresAt.Equal(later) || !got.CreatedAt.Equal(t0) || !got.EndedAt.IsZero() {
+			t.Errorf("extended session = %+v, %v", got, err)
+		}
+		return nil
+	})
+	// A rolled-back extension changes nothing.
+	rollback := errors.New("roll back")
+	err := s.Update(ctx, func(tx state.Tx) error {
+		if err := tx.ExtendSession(ctx, "sx", t0.Add(9*time.Hour)); err != nil {
+			return err
+		}
+		return rollback
+	})
+	if !errors.Is(err, rollback) {
+		t.Fatalf("rolled-back extend: %v", err)
+	}
+	err = s.View(ctx, func(tx state.Tx) error { return tx.ExtendSession(ctx, "sx", t0.Add(9*time.Hour)) })
+	if err == nil {
+		t.Fatal("ExtendSession inside View succeeded")
+	}
+	_ = s.View(ctx, func(tx state.Tx) error {
+		if got, _ := tx.GetSession(ctx, "sx"); !got.ExpiresAt.Equal(later) {
+			t.Errorf("expiry after a rollback = %v, want %v", got.ExpiresAt, later)
+		}
+		return nil
+	})
+	err = s.Update(ctx, func(tx state.Tx) error { return tx.ExtendSession(ctx, "missing", later) })
+	if !errors.Is(err, state.ErrNotFound) {
+		t.Errorf("extending a missing session: %v", err)
+	}
+	update(t, s, func(tx state.Tx) error { return tx.EndSession(ctx, "sx", t0.Add(time.Minute), "ended") })
+	err = s.Update(ctx, func(tx state.Tx) error { return tx.ExtendSession(ctx, "sx", t0.Add(9*time.Hour)) })
+	if !errors.Is(err, state.ErrConflict) {
+		t.Errorf("extending an ended session: %v", err)
+	}
+	_ = s.View(ctx, func(tx state.Tx) error {
+		if got, _ := tx.GetSession(ctx, "sx"); !got.ExpiresAt.Equal(later) {
+			t.Errorf("ended session's expiry moved: %v", got.ExpiresAt)
 		}
 		return nil
 	})
