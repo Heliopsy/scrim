@@ -15,6 +15,10 @@ import (
 // ErrSessionNotFound is returned by a SessionStore for an unknown ID.
 var ErrSessionNotFound = errors.New("identity: session not found")
 
+// ErrSessionRevoked is returned by [SessionStore.ExtendSession] for a
+// revoked session.
+var ErrSessionRevoked = errors.New("identity: session revoked")
+
 // Session is one minted session as it is stored. It holds the hash of the
 // token's secret part, never the token.
 type Session struct {
@@ -73,6 +77,10 @@ type SessionStore interface {
 	// RevokeSession marks one session revoked. Revoking a revoked session
 	// keeps the first revocation and is not an error.
 	RevokeSession(ctx context.Context, id string, at time.Time, reason string) error
+	// ExtendSession moves an unrevoked session's expiry to expiresAt at
+	// time at; ErrSessionNotFound for an unknown ID, ErrSessionRevoked if
+	// it was revoked.
+	ExtendSession(ctx context.Context, id string, at, expiresAt time.Time) error
 	// RevokeAgentSessions revokes every active session of an agent and
 	// reports how many it revoked.
 	RevokeAgentSessions(ctx context.Context, agent string, at time.Time, reason string) (int, error)
@@ -124,6 +132,22 @@ func (m *MemorySessions) RevokeSession(_ context.Context, id string, at time.Tim
 		s.RevokedAt, s.RevokeReason = at, reason
 		m.m[id] = s
 	}
+	return nil
+}
+
+// ExtendSession moves an unrevoked session's expiry.
+func (m *MemorySessions) ExtendSession(_ context.Context, id string, _, expiresAt time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.m[id]
+	switch {
+	case !ok:
+		return ErrSessionNotFound
+	case s.Revoked():
+		return ErrSessionRevoked
+	}
+	s.ExpiresAt = expiresAt
+	m.m[id] = s
 	return nil
 }
 

@@ -246,6 +246,7 @@ type Prepared struct {
 	// net is the session's network, resolved before the session is minted.
 	net     *NetworkPlan
 	client  *localapi.Client
+	renewal *renewal
 	project *projectscan.Result
 	stopSSH func()
 	sshUser *sshuser.Backend
@@ -355,6 +356,7 @@ func Prepare(ctx context.Context, o Options) (*Prepared, error) {
 			p.configNotes = append(p.configNotes, "session configuration: "+w)
 		}
 		p.client = localapi.NewClient(ep.APISocket, p.token)
+		p.renewal = startRenewal(p.client, p.Session, o.SessionTTL, o.Log)
 	}
 	if err := p.build(ctx, ep); err != nil {
 		p.Close(ctx)
@@ -775,6 +777,7 @@ func (p *Prepared) unprotected(cause error) (*Prepared, error) {
 // Close ends the session, removes the session directory and releases the
 // instance. It is safe to call more than once.
 func (p *Prepared) Close(ctx context.Context) {
+	p.renewal.stop()
 	if p.stopSSH != nil {
 		p.stopSSH()
 		p.stopSSH = nil
