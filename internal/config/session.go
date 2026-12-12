@@ -161,14 +161,22 @@ func FindProject(dir, home string) []string {
 	}
 }
 
-// discoverLayered is the discovery of a layered build: the search path for
-// the base (SCRIM_CONFIG ignored), then the project files, each of which
-// must exist. A project file that is the base file is not read twice.
-func discoverLayered(project []string, env map[string]string, systemDir string) (Discovery, error) {
-	d, err := Discover(nil, withoutConfigEnv(env), systemDir)
-	if err != nil {
-		return d, err
+// discoverLayered is the discovery of a layered build: base, or the search
+// path without base (SCRIM_CONFIG ignored), then the project files, each of
+// which must exist. A project file that is a base file is not read twice.
+// It also returns where the project files start in the paths.
+func discoverLayered(base, project []string, env map[string]string, systemDir string) (Discovery, int, error) {
+	var d Discovery
+	var err error
+	if len(base) > 0 {
+		d, err = Discover(base, env, systemDir)
+	} else {
+		d, err = Discover(nil, withoutConfigEnv(env), systemDir)
 	}
+	if err != nil {
+		return d, -1, err
+	}
+	nBase := len(d.Paths)
 	var errs []error
 	for _, p := range project {
 		abs, err := filepath.Abs(p)
@@ -184,7 +192,7 @@ func discoverLayered(project []string, env map[string]string, systemDir string) 
 			d.Paths = append(d.Paths, abs)
 		}
 	}
-	return d, errors.Join(errs...)
+	return d, nBase, errors.Join(errs...)
 }
 
 // SessionHash identifies a set of project config files by their paths and
@@ -284,9 +292,7 @@ func LayerOptions(o Options, project []string) Options {
 		if len(paths) == 0 {
 			paths = filepath.SplitList(environMap(o.Environ)[EnvConfig])
 		}
-		paths = append(paths, o.ProjectPaths...)
 		o.ConfigPaths = paths
-		o.ProjectPaths = nil
 		o.BaseOnly = false
 		return o
 	}

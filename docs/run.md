@@ -1685,12 +1685,16 @@ redacted but bound to nothing: no session can have them injected or restored. Th
 files every 30 seconds: a changed file rebuilds the profile (running sessions keep theirs), and a set
 whose files went away is forgotten and deleted from the state.
 
-The repository's configuration wins over the user configuration for its sessions, policy included:
+By default the repository's configuration wins over the user configuration for its sessions, policy included:
 a repository's `policy.default` and rules replace the user's (only the built-in rules stay), so they
 can be looser, and its `run.*` settings, `mcp.servers` and `proxy.chain.*` apply to its sessions.
 An agent in a session can edit the repository's files (a `.scrim.yaml` or `.scrim.local.yaml` that
 did not exist when the session started, or a tracked one it changes in another checkout), and the
-next `scrim run` in that repository uses them. Review changes to them like code. When a
+next `scrim run` in that repository uses them. Review changes to them like code, or lock what a
+repository must not change with `enforce` in the user (or system) file
+([configuration.md](configuration.md#enforcing-settings)): `enforce: [policy]` keeps every
+repository's rules and default out, and a repository file that sets a locked key gets a warning at
+session start naming it. When a
 repository's policy is looser than the user's (a looser default, a rule that allows, or a user rule
 that stops applying), `scrim run` says so in one line at start:
 
