@@ -416,7 +416,9 @@ impl Guard for FakeGuard {
     fn find_long(&self, bytes: &[u8]) -> Result<Vec<SecretRef>, EngineError> {
         let refs = match self.check(bytes)? {
             GuardVerdict::Clean => return Ok(Vec::new()),
-            GuardVerdict::Repaired { refs, .. } | GuardVerdict::Refused { refs, .. } => refs,
+            GuardVerdict::Repaired { refs, .. }
+            | GuardVerdict::Refused { refs, .. }
+            | GuardVerdict::Degraded(crate::engine::Degraded { refs, .. }) => refs,
         };
         Ok(refs
             .into_iter()

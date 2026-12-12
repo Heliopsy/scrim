@@ -291,13 +291,23 @@ pub trait Guard: Send + Sync {
     /// Scans `outgoing`.
     fn check(&self, outgoing: &[u8]) -> Result<GuardVerdict, EngineError>;
 
+    /// Whether [`Guard::check`] would find `outgoing` clean, without repairing it or counting
+    /// or remembering repairs (`redaction.guard.max-repairs` counts places no earlier body
+    /// repaired): for a caller that checks another form of the body when this one is not clean.
+    fn is_clean(&self, outgoing: &[u8]) -> Result<bool, EngineError> {
+        self.check(outgoing)
+            .map(|v| matches!(v, GuardVerdict::Clean))
+    }
+
     /// The references of the values the guard finds in `bytes`, leaving out short values (see
     /// [`Redactor::find_long`]). When the guard could not complete a repair, every value it
     /// names counts.
     fn find_long(&self, bytes: &[u8]) -> Result<Vec<SecretRef>, EngineError> {
         Ok(match self.check(bytes)? {
             GuardVerdict::Clean => Vec::new(),
-            GuardVerdict::Repaired { refs, .. } | GuardVerdict::Refused { refs, .. } => refs,
+            GuardVerdict::Repaired { refs, .. }
+            | GuardVerdict::Refused { refs, .. }
+            | GuardVerdict::Degraded(Degraded { refs, .. }) => refs,
         })
     }
 }

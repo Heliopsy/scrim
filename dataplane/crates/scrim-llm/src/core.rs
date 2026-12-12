@@ -291,6 +291,19 @@ impl Guard for CoreGuard {
         })
     }
 
+    fn is_clean(&self, outgoing: &[u8]) -> Result<bool, EngineError> {
+        let guard = self.0.snap.guard();
+        let run = |scratch: &mut rc::GuardScratch| {
+            let clean = guard.is_clean(outgoing, scratch);
+            scratch.wipe();
+            clean
+        };
+        SCRATCH.with(|cell| match cell.try_borrow_mut() {
+            Ok(mut scratch) => Ok(run(&mut scratch)),
+            Err(_) => Ok(run(&mut rc::GuardScratch::new())),
+        })
+    }
+
     fn find_long(&self, bytes: &[u8]) -> Result<Vec<SecretRef>, EngineError> {
         Ok(self.long_refs(bytes))
     }
