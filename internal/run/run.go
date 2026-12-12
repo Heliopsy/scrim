@@ -535,6 +535,16 @@ func (p *Prepared) buildView(ctx context.Context, ep Endpoints, dir, scrimPath s
 	if v.HideBound != "" {
 		p.Plan.Warnings = append(p.Plan.Warnings, "filesystem view: the walk for "+fsview.HideOrigin+" ** patterns stopped early ("+v.HideBound+"); files beyond it are not hidden")
 	}
+	if n := len(v.Tracked); n > 0 {
+		names := v.Tracked
+		if n > 5 {
+			names = append(slices.Clone(names[:5]), fmt.Sprintf("and %d more", n-5))
+		}
+		p.Plan.Warnings = append(p.Plan.Warnings, fmt.Sprintf("filesystem view: %d %s that would be hidden %s tracked by git and unchanged, "+
+			"so the repository holds the same content and hiding %s would break git: shown, and values in %s that the project scan does "+
+			"not read are not redacted: %s", n, plural(n, "file", "files"), plural(n, "is", "are"), plural(n, "it", "them"),
+			plural(n, "it", "them"), strings.Join(names, ", ")))
+	}
 	for _, x := range v.Exposed {
 		p.Plan.Warnings = append(p.Plan.Warnings, "filesystem view: NOT hidden ("+fsview.AllowReadableOwn.Name()+" is set): "+x)
 	}

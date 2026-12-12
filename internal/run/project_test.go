@@ -226,7 +226,7 @@ func TestOverlayHidesUnprotectedValues(t *testing.T) {
 	if want := "OPENAI_API_KEY=⟦scrim:project:01aa⟧\nPIN_SECRET=***\nDB_PASSWORD=⟦scrim:project:01cc⟧\n"; string(out) != want {
 		t.Errorf("copy is\n%s\nwant\n%s", out, want)
 	}
-	d := describe(res, reg)
+	d := describe(res, reg, []string{".env"})
 	if len(d) != 1 || len(d[0].Keys) != 3 || d[0].Keys[0].Unprotected || !d[0].Keys[1].Unprotected ||
 		!strings.Contains(d[0].Keys[1].String(), "NOT redacted") {
 		t.Errorf("overlay description %+v", d)

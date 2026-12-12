@@ -294,6 +294,11 @@ type Plan struct {
 	// OverlaySkipped says why project files are not overlaid: the view is
 	// not the namespace view.
 	OverlaySkipped string `json:"overlay_skipped,omitempty"`
+	// Tracked are files a hide pattern, the working directory's ancestors
+	// or an unparsed project file would hide that git tracks unchanged
+	// against HEAD in the working directory's repository: the repository
+	// holds their content, and hiding them breaks git, so they are shown.
+	Tracked []string `json:"tracked,omitempty"`
 	// HideBound is set when the walk for ** patterns stopped at a bound;
 	// files beyond it are not hidden.
 	HideBound string `json:"hide_bound,omitempty"`
@@ -425,7 +430,8 @@ func Build(in Input) (*Plan, error) {
 	// Probe only when there is something to cover: a probe starts a
 	// process, and a session with nothing to hide needs no namespace.
 	homes := uniqueHomes(in.Home, pw)
-	nsEntries, bound, err := entries(homes, in.Paths, in.Hide, false)
+	roots := projectRoots(in.WorkDir)
+	nsEntries, bound, err := entries(homes, in.Paths, in.Hide, false, roots)
 	if err != nil {
 		return nil, err
 	}
@@ -438,6 +444,7 @@ func Build(in Input) (*Plan, error) {
 	}
 	p.HideBound = bound
 	nsEntries = unhide(mergeAbsolute(nsEntries, abs), in.Visible, in.Overlay)
+	nsEntries, p.Tracked = showTracked(nsEntries, roots)
 	own, blocked := ownEntries(in.Own, in.Keep)
 	avail := Availability{Reason: "not checked"}
 	// On macOS auto always probes: the Seatbelt view also covers paths
@@ -477,7 +484,7 @@ func Build(in Input) (*Plan, error) {
 		}
 	case ModeHome:
 		p.Homes = []string{p.home}
-		if p.Entries, _, err = entries(p.Homes, in.Paths, in.Hide, true); err != nil {
+		if p.Entries, _, err = entries(p.Homes, in.Paths, in.Hide, true, roots); err != nil {
 			return nil, err
 		}
 		var inHome []Entry
@@ -491,6 +498,8 @@ func Build(in Input) (*Plan, error) {
 			inHome = append(inHome, e)
 		}
 		p.Entries = unhide(mergeAbsolute(p.Entries, inHome), in.Visible, in.Overlay)
+		p.Entries, p.Tracked = showTracked(p.Entries, roots)
+		p.Uncovered = slices.DeleteFunc(p.Uncovered, func(t string) bool { return slices.Contains(p.Tracked, t) })
 		p.Uncovered = slices.DeleteFunc(p.Uncovered, func(t string) bool {
 			return slices.ContainsFunc(in.Visible, func(v string) bool { return realPath(v) == realPath(t) })
 		})
@@ -686,7 +695,7 @@ func uniqueHomes(homes ...string) []string {
 // over a hide for the same path, the first replacement over a later one.
 // keepMissing keeps replacements whose target does not exist (the home
 // mirror can show them; a mount cannot).
-func entries(homes []string, paths []Path, hide []string, keepMissing bool) ([]Entry, string, error) {
+func entries(homes []string, paths []Path, hide []string, keepMissing bool, roots []string) ([]Entry, string, error) {
 	var out []Entry
 	var bound string
 	for _, home := range homes {
@@ -732,7 +741,7 @@ func entries(homes []string, paths []Path, hide []string, keepMissing bool) ([]E
 			}
 			add(e)
 		}
-		matched, b, err := expandHide(home, hide)
+		matched, b, err := expandHide(home, hide, roots...)
 		if err != nil {
 			return nil, "", err
 		}
@@ -755,7 +764,7 @@ func entries(homes []string, paths []Path, hide []string, keepMissing bool) ([]E
 // expandHide matches the hide patterns in home, applying ! exclusions in
 // order. Patterns with a ** segment are matched against one bounded walk of
 // home (walkHome); bound says where that walk stopped early, if it did.
-func expandHide(home string, patterns []string) ([]string, string, error) {
+func expandHide(home string, patterns []string, roots ...string) ([]string, string, error) {
 	var out []string
 	var deep []string
 	for _, pat := range patterns {
@@ -772,7 +781,7 @@ func expandHide(home string, patterns []string) ([]string, string, error) {
 	var walked []string
 	var bound string
 	if len(deep) > 0 {
-		walked, bound = walkHome(home, deep)
+		walked, bound = walkHome(home, deep, roots...)
 	}
 	for _, pat := range patterns {
 		neg := strings.HasPrefix(pat, "!")

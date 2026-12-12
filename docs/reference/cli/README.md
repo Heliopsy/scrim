@@ -327,13 +327,15 @@ Every command accepts these.
                                                             replaced by its placeholder, so programs in the
                                                             session never read the real value; they send the
                                                             placeholder, and scrim's forward proxy injects the
-                                                            value toward the hosts it is bound to. Needs the
-                                                            namespace filesystem view (Linux). Off (the default),
-                                                            programs read the real files: the values are redacted
-                                                            from provider traffic and watched on egress, and a
-                                                            request carrying one toward a host its binding does
-                                                            not name is asked about. Read when scrim run starts.
-                                                            See docs/run.md.
+                                                            value toward the hosts it is bound to. A file git
+                                                            tracks unchanged against HEAD is left as it is: the
+                                                            repository holds the same content, and a copy would
+                                                            break git. Needs the namespace filesystem view
+                                                            (Linux). Off (the default), programs read the real
+                                                            files: the values are redacted from provider traffic
+                                                            and watched on egress, and a request carrying one
+                                                            toward a host its binding does not name is asked
+                                                            about. Read when scrim run starts. See docs/run.md.
       --run-restore-project-values[=true|false]             Restore the placeholders of a scrim run session's own
                                                             project values (values read from its project files,
                                                             not the environment, and bound by no catalog entry) in

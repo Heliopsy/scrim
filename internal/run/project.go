@@ -83,7 +83,11 @@ func (p *Prepared) scanProject(ctx context.Context) error {
 	}
 	if p.opts.dry() || p.client == nil {
 		if p.opts.ProjectOverlay {
-			p.Plan.Overlay = describe(res, nil)
+			o := newOverlaySet(p.Dir, res.Dir)
+			files := res.FilesWithFindings()
+			shown := o.leaveTracked(&files)
+			p.Plan.Overlay = describe(res, nil, files)
+			p.warnShownTracked(shown)
 		}
 		res.Wipe()
 		return nil
@@ -107,10 +111,12 @@ func (p *Prepared) scanProject(ctx context.Context) error {
 		p.overlay = nil
 	}
 	if p.overlay != nil {
-		if _, err := p.overlay.update(res, reg); err != nil {
+		_, shown, err := p.overlay.update(res, reg)
+		if err != nil {
 			return refused("writing the copies of project files failed: %v (run.project-overlay=false turns the overlay off)", err)
 		}
-		p.Plan.Overlay = describe(res, reg)
+		p.Plan.Overlay = describe(res, reg, p.overlay.order)
+		p.warnShownTracked(shown)
 	}
 	if n := len(p.Plan.Project); n > 0 {
 		p.Plan.Warnings = append(p.Plan.Warnings, fmt.Sprintf("%d secret values in project files are redacted for this session", n))
@@ -201,12 +207,31 @@ func hintHosts(res *projectscan.Result, f projectscan.Finding) ([]string, string
 	return nil, ""
 }
 
-// describe lists the files with findings and each key's binding; reg is nil
-// in a dry run.
-func describe(res *projectscan.Result, reg []localapi.RegisteredValue) []OverlayFile {
+// warnShownTracked tells the user which project files the overlay leaves
+// as they are because git tracks them unchanged.
+func (p *Prepared) warnShownTracked(shown []string) {
+	if len(shown) == 0 {
+		return
+	}
+	p.Plan.Warnings = append(p.Plan.Warnings, fmt.Sprintf("run.project-overlay: %s %s tracked by git and unchanged: shown as %s, "+
+		"not with placeholders (the repository holds the same content, and a read-only copy would break git); its values are redacted",
+		strings.Join(shown, ", "), plural(len(shown), "is", "are"), plural(len(shown), "it is", "they are")))
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+// describe lists the overlaid files among files with their findings and
+// each key's binding; reg is nil in a dry run.
+func describe(res *projectscan.Result, reg []localapi.RegisteredValue, files []string) []OverlayFile {
 	var out []OverlayFile
 	for i, f := range res.Findings {
-		if f.Decoded() || slices.ContainsFunc(res.Unparsed, func(u projectscan.Unparsed) bool { return u.File == f.File }) {
+		if f.Decoded() || !slices.Contains(files, f.File) ||
+			slices.ContainsFunc(res.Unparsed, func(u projectscan.Unparsed) bool { return u.File == f.File }) {
 			continue
 		}
 		if len(out) == 0 || out[len(out)-1].File != f.File {
@@ -294,9 +319,12 @@ func (p *Prepared) rescan(ctx context.Context, view *viewWatch) {
 		}
 	}
 	if p.overlay != nil && reg != nil {
-		added, err := p.overlay.update(res, reg)
+		added, shown, err := p.overlay.update(res, reg)
 		if err != nil {
 			p.opts.say("WARNING: the copies of project files could not be rewritten: %v", err)
+		}
+		for _, f := range shown {
+			p.opts.say("%s now holds secret values and is tracked by git unchanged: the session sees it as it is; its values are redacted", f)
 		}
 		for _, f := range added {
 			p.opts.say("%s now holds secret values: the session sees it with placeholders, read-only", f)
@@ -310,7 +338,7 @@ func (p *Prepared) rescan(ctx context.Context, view *viewWatch) {
 			var hide []fsview.Entry
 			for _, u := range res.Unparsed {
 				t := fileIn(res.Dir, u.File)
-				if view.hidden(t) {
+				if view.hidden(t) || fsview.TrackedUnchanged(p.overlay.roots, []string{t})[t] {
 					continue
 				}
 				hide = append(hide, fsview.Entry{Target: t, Origin: fsview.UnparsedOrigin})

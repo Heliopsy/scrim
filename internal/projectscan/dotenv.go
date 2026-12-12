@@ -4,6 +4,7 @@ package projectscan
 
 import (
 	"bytes"
+	"path"
 	"regexp"
 	"strings"
 )
@@ -51,6 +52,9 @@ func scanDotenv(b []byte, rel string, o Options, allKeys bool) ([]Finding, []URL
 		}
 		return nil, nil, "line " + itoa(n) + ": " + why
 	}
+	// A direnv .envrc is shell: lines that are no assignment are commands
+	// (use flake, PATH_add bin, source_env), read for NAME=VALUE words.
+	shell := strings.HasSuffix(strings.ToLower(path.Base(rel)), ".envrc")
 	pos, n := 0, 0
 	var allKeysHere bool
 	if bytes.HasPrefix(b, []byte(bom)) {
@@ -71,18 +75,22 @@ func scanDotenv(b []byte, rel string, o Options, allKeys bool) ([]Finding, []URL
 			continue
 		}
 		m := dotenvKey.FindSubmatchIndex(l)
-		if m == nil {
-			return fail(n, "not a KEY=VALUE line")
-		}
-		key := string(l[m[2]:m[3]])
-		i := m[1]
-		if i == len(l) {
+		if m != nil && m[1] == len(l) {
 			pos = next // a bare key sets nothing
 			continue
 		}
-		if l[i] != '=' && l[i] != ':' {
-			return fail(n, "not a KEY=VALUE line")
+		if m == nil || l[m[1]] != '=' && l[m[1]] != ':' {
+			if !shell {
+				return fail(n, "not a KEY=VALUE line")
+			}
+			if why := shellWords(&fs, &urls, l, ls, rel, n, allKeys); why != "" {
+				return fail(n, why)
+			}
+			pos = next
+			continue
 		}
+		key := string(l[m[2]:m[3]])
+		i := m[1]
 		i++
 		for i < len(l) && (l[i] == ' ' || l[i] == '\t') {
 			i++
@@ -176,6 +184,72 @@ func scanDotenv(b []byte, rel string, o Options, allKeys bool) ([]Finding, []URL
 		pos = next
 	}
 	return fs.out, urls, ""
+}
+
+// shellName is a shell variable name.
+var shellName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// shellWords reads one shell command line of an .envrc, which starts at
+// offset base in the file, for NAME=VALUE words (FOO_TOKEN=x make dev, env
+// A_KEY='y' cmd) and records their values. A word whose quote does not close
+// on the line cannot be delimited: it returns why.
+func shellWords(fs *findingSet, urls *[]URLHost, l []byte, base int, rel string, n int, allKeys bool) string {
+	for i := 0; i < len(l); {
+		for i < len(l) && (l[i] == ' ' || l[i] == '\t') {
+			i++
+		}
+		if i < len(l) && l[i] == '#' {
+			return "" // a comment
+		}
+		ws := i
+		for i < len(l) && l[i] != ' ' && l[i] != '\t' {
+			switch c := l[i]; c {
+			case '\\':
+				i += 2
+				continue
+			case '"', '\'', '`':
+				j := i + 1
+				for ; j < len(l) && l[j] != c; j++ {
+					if l[j] == '\\' && c != '\'' {
+						j++
+					}
+				}
+				if j >= len(l) {
+					return "a quote does not close on the line"
+				}
+				i = j + 1
+				continue
+			}
+			i++
+		}
+		we := min(i, len(l))
+		w := l[ws:we]
+		eq := bytes.IndexByte(w, '=')
+		if eq <= 0 || !shellName.Match(w[:eq]) {
+			continue
+		}
+		key := string(w[:eq])
+		start, end := ws+eq+1, we
+		var quote byte
+		if end-start >= 2 && (l[start] == '"' || l[start] == '\'') && l[end-1] == l[start] &&
+			bytes.IndexByte(l[start+1:end-1], l[start]) < 0 {
+			quote = l[start]
+			start, end = start+1, end-1
+		}
+		if start >= end {
+			continue
+		}
+		v := l[start:end]
+		if h := hostOf(v); h != "" {
+			*urls = append(*urls, URLHost{File: rel, Key: key, Host: h})
+		}
+		if bytes.Contains(v, []byte("://")) && !allKeys {
+			fs.urlPassword(v, base+start, rel, n, key, quote)
+			continue
+		}
+		fs.add(rel, n, key, base+start, base+end, quote, v, classify(v, SecretKey(key), allKeys))
+	}
+	return ""
 }
 
 // sopsKey is a key of the metadata sops writes into an encrypted dotenv

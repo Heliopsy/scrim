@@ -36,6 +36,13 @@ What stays as it was: store and catalog credentials (the session holds only thei
 they are injected toward their bound hosts), every catalog binding (`project://...` entries
 included), redaction of provider traffic, and restore of the session's own project values.
 
+Files git tracks unchanged against `HEAD` in the working directory's repository are never hidden
+and never shown as read-only copies, `run.project-overlay` included: the repository holds the same
+content, and the copy made `git status` show them changed, `git add -A` stage the placeholders, and
+`git stash` and `git checkout` fail. A direnv `.envrc` is scanned like a `.env` (its values are
+redacted, the session reads the real file) instead of being hidden. See
+[run.md](run.md#secrets-in-project-files).
+
 Approvals for egress show as desktop notifications where the daemon has a notification server, so
 no notifier needs configuring; answer them there or from another terminal with `scrim approvals
 list`, then `scrim approve <id>`, `scrim approve --always <id>` or `scrim deny <id>`

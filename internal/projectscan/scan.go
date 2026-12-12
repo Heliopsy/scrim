@@ -282,6 +282,9 @@ func Matches(rel string) bool {
 	switch {
 	case lower == ".env", strings.HasPrefix(lower, ".env."), strings.HasSuffix(lower, ".env"):
 		return true
+	case lower == ".envrc", strings.HasSuffix(lower, ".envrc"):
+		// direnv: shell, whose assignments are read like a dotenv file's.
+		return true
 	case strings.HasSuffix(lower, ".tfvars"), strings.HasSuffix(lower, ".tfvars.json"):
 		return true
 	case lower == ".npmrc", lower == ".pypirc", lower == ".netrc":
@@ -337,18 +340,31 @@ func Scan(dir string, o Options) (*Result, error) {
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() {
+		link := d.Type()&fs.ModeSymlink != 0
+		if !d.Type().IsRegular() && !link {
 			return nil
 		}
 		want, allKeys := o.match(rel)
 		if !want {
 			return nil
 		}
+		var info fs.FileInfo
+		if link {
+			// A link to a file inside the project is read under the link's
+			// name; one leading outside it is not the project's to read.
+			fi, ok := linkInside(abs, p)
+			if !ok {
+				return nil
+			}
+			info = fi
+		}
 		if len(r.Files) >= MaxFiles {
 			r.Skipped = append(r.Skipped, rel+": more than "+strconv.Itoa(MaxFiles)+" project files")
 			return filepath.SkipAll
 		}
-		info, err := d.Info()
+		if info == nil {
+			info, err = d.Info()
+		}
 		if err != nil {
 			r.Skipped = append(r.Skipped, rel+": "+errText(err))
 			return nil //nolint:nilerr // a file gone since the listing is skipped, not fatal
@@ -397,6 +413,28 @@ func Scan(dir string, o Options) (*Result, error) {
 	}
 	r.fingerprint = mac.Sum(nil)
 	return r, nil
+}
+
+// linkInside follows the symbolic link p and returns its target's details
+// when it is a regular file inside root.
+func linkInside(root, p string) (fs.FileInfo, bool) {
+	real, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return nil, false
+	}
+	rootReal, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, false
+	}
+	rel, err := filepath.Rel(rootReal, real)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return nil, false
+	}
+	fi, err := os.Stat(real)
+	if err != nil || !fi.Mode().IsRegular() {
+		return nil, false
+	}
+	return fi, true
 }
 
 // errText names the failure without file content.
