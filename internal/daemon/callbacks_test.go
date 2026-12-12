@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -91,16 +92,22 @@ func TestGuardDegradedNoticeRateLimited(t *testing.T) {
 	if len(got) != 3 {
 		t.Fatalf("notices = %+v, want 3 (claude, codex, claude after 10m)", got)
 	}
-	want := "scrim sent a request from claude with 70 repairs (limit 64), 2 values withheld. " +
-		"The conversation keeps working; run `scrim status` for details."
-	if got[0].Body != want {
-		t.Errorf("body %q\nwant %q", got[0].Body, want)
+	// Notices are sent concurrently: their order is not fixed.
+	bodies := make([]string, len(got))
+	for i, n := range got {
+		bodies[i] = n.Body
 	}
-	if !strings.Contains(got[1].Body, "from codex with 65 repairs (limit 64).") || strings.Contains(got[1].Body, "withheld") {
-		t.Errorf("body %q", got[1].Body)
+	slices.Sort(bodies)
+	want := []string{
+		"scrim sent a request from claude with 100 repairs (limit 64). " +
+			"The conversation keeps working; run `scrim status` for details.",
+		"scrim sent a request from claude with 70 repairs (limit 64), 2 values withheld. " +
+			"The conversation keeps working; run `scrim status` for details.",
+		"scrim sent a request from codex with 65 repairs (limit 64). " +
+			"The conversation keeps working; run `scrim status` for details.",
 	}
-	if !strings.Contains(got[2].Body, "with 100 repairs") {
-		t.Errorf("body %q", got[2].Body)
+	if !slices.Equal(bodies, want) {
+		t.Errorf("bodies %q\nwant %q", bodies, want)
 	}
 	for _, n := range got {
 		if strings.Contains(n.Title+n.Body, "project://") {
