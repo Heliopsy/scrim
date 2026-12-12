@@ -18,6 +18,12 @@
       "fix": "restart scrim; check its log for the data plane's exit reason"
     },
     {
+      "check": "guard",
+      "outcome": "warn",
+      "message": "3 requests in the last 24h needed more repairs than redaction.guard.max-repairs or had values withheld, and were sent redacted (last 2026-11-20T09:30:00Z from claude with 70 repairs (limit 64), 2 values withheld)",
+      "fix": "the guard repaired more places than redaction.guard.max-repairs; requests were sent redacted. If this keeps happening, check which values the redactor misses (scrim audit log --action dataplane.guard_repair --since 24h lists the references the guard had to repair) or raise redaction.guard.max-repairs"
+    },
+    {
       "check": "state",
       "outcome": "fail",
       "message": "connection refused",
@@ -54,5 +60,5 @@
     }
   ],
   "failed": 3,
-  "warned": 4
+  "warned": 5
 }

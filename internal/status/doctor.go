@@ -155,6 +155,11 @@ func ReportChecks(r Report) []Check {
 				Fix: "check state.backend and its location or DSN with `scrim config show --effective`"}}
 		}},
 	}
+	if g := r.GuardDegraded; g != nil && g.Count > 0 {
+		checks = append(checks, Check{Name: "guard", Run: func(context.Context) []Finding {
+			return []Finding{{Outcome: Warn, Message: g.summary(), Fix: guardFix}}
+		}})
+	}
 	if v := r.RunView; v != nil {
 		checks = append(checks, Check{Name: "run-fs-view", Run: func(context.Context) []Finding {
 			fix := "allow unprivileged user namespaces on this host, or accept the gaps listed in `scrim status`"

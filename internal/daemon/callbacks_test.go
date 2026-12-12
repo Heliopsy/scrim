@@ -14,6 +14,7 @@ import (
 	pb "github.com/heliopsy/scrim/internal/dataplane/dataplanev1"
 	"github.com/heliopsy/scrim/internal/notify"
 	"github.com/heliopsy/scrim/internal/obs"
+	"github.com/heliopsy/scrim/internal/status"
 )
 
 // A guard refusal keeps why it was refused and the references involved, so
@@ -111,5 +112,13 @@ func TestGuardDegradedNoticeRateLimited(t *testing.T) {
 	m.Handler().ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	if body := rr.Body.String(); !strings.Contains(body, `scrim_guard_degraded_total{agent="claude",provider="anthropic"} 4`) {
 		t.Errorf("metrics lack the degraded counter:\n%s", body)
+	}
+}
+
+// scrim status looks for degraded requests under the action the event sink
+// audits them as.
+func TestGuardDegradedActionMatchesStatus(t *testing.T) {
+	if got := eventAction(pb.EventKind_EVENT_KIND_GUARD_DEGRADED); got != status.ActionGuardDegraded {
+		t.Fatalf("audited as %q, status reads %q", got, status.ActionGuardDegraded)
 	}
 }

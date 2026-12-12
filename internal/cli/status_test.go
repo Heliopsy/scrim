@@ -292,3 +292,40 @@ func TestStatusDoesNotCreateState(t *testing.T) {
 		}
 	}
 }
+
+// scrim status reads requests the guard sent degraded from the audit log and
+// reports the guard degraded, with the latest one.
+func TestStatusShowsGuardDegraded(t *testing.T) {
+	env := isolatedEnv(t)
+	path := strings.TrimPrefix(env[4], "SCRIM_STATE_SQLITE_PATH=")
+	seedState(t, path)
+	s, err := sqlite.Open(t.Context(), path, sqlite.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.Update(t.Context(), func(tx state.Tx) error {
+		return tx.AppendAudit(t.Context(), &audit.Entry{Time: time.Now().UTC().Add(-time.Minute), Action: status.ActionGuardDegraded,
+			Actor: "dataplane", Agent: policy.Agent{ID: "claude"}, Outcome: audit.OutcomeOK,
+			Attrs: map[string]string{"count": "70", "limit": "64", "withheld": "0"}})
+	})
+	_ = s.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, out, errb := newEnv(env...)
+	if code := Run(t.Context(), e, []string{"status", "-o", "json"}); code != 0 {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+	var r status.Report
+	if err := json.Unmarshal(out.Bytes(), &r); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if g := r.GuardDegraded; g == nil || g.Count != 1 || g.LastAgent != "claude" || g.LastRepairs != 70 || g.Limit != 64 {
+		t.Fatalf("guard_degraded = %+v", r.GuardDegraded)
+	}
+	e, out, _ = newEnv(env...)
+	_ = Run(t.Context(), e, []string{"status"})
+	if !strings.Contains(out.String(), "Guard\n  DEGRADED: 1 request in the last 24h") {
+		t.Fatalf("human output:\n%s", out.String())
+	}
+}

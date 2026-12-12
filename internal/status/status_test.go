@@ -75,6 +75,10 @@ type fakeEBPF EBPF
 
 func (f fakeEBPF) EBPFStatus() *EBPF { e := EBPF(f); return &e }
 
+type fakeGuard GuardDegraded
+
+func (f fakeGuard) GuardDegraded(context.Context) *GuardDegraded { g := GuardDegraded(f); return &g }
+
 type fakeAudit []AuditSink
 
 func (f fakeAudit) AuditSinks(context.Context) []AuditSink { return f }
@@ -146,6 +150,7 @@ func fixtures() map[string]Sources {
 				{Name: "kafka", Policy: "drop", Degraded: true, Dropped: 17, Detail: "broker unreachable"},
 				{Name: "db", Policy: "block"},
 			},
+			Guard: fakeGuard{Count: 3, Last: refreshed, LastAgent: "claude", LastRepairs: 70, Limit: 64, LastWithheld: 2},
 		},
 		"empty": {Version: "0.1.0"},
 		// The eBPF mode confirmed on one control group, the daemon's own
