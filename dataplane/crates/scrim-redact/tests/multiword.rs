@@ -222,6 +222,41 @@ fn non_ascii_names() {
     }
 }
 
+/// The minimal input `guard_finds_nothing_the_redactor_left` found in CI: a value whose words
+/// repeat (`Street, Smithers, Smithers`) and another that shares one of them
+/// (`Smithers Marlowe`). In `Smithers, SMITHERS MARLOWE` a run of the first starts at 0 and is cut
+/// where the second's own form starts; the bytes it leaves, `Smithers, `, are no run of the first
+/// but a whole run of the second, and the guard found them as a fragment of it.
+#[test]
+fn bytes_before_a_cut_run_are_matched_again() {
+    for (kind, parallel) in [KINDS, KINDS]
+        .concat()
+        .into_iter()
+        .zip([false, false, true, true])
+    {
+        let mut cfg = config(kind);
+        cfg.transforms.split_fragments = false;
+        if parallel {
+            cfg.parallel_threads = 4;
+            cfg.parallel_min_bytes = 1024;
+        }
+        let s = snapshot_with(
+            &[b"Street, Smithers, Smithers", b"Smithers Marlowe"],
+            ValueClass::Display,
+            &cfg,
+        );
+        let line = "Smithers, SMITHERS MARLOWEn/a\\n";
+        let lines = if parallel { 80 } else { 1 };
+        let what = format!("{kind:?} parallel={parallel}");
+        let (out, n) = clean(&s, &line.repeat(lines), &what);
+        assert_eq!(n, 2 * lines as u32, "{what}: {out}");
+        assert!(
+            !out.to_ascii_lowercase().contains("smithers"),
+            "{what}: {out}"
+        );
+    }
+}
+
 const WORDS: &[&str] = &[
     "Marlowe", "Quinn", "Jonathan", "Smithers", "Elm", "Street", "42", "Suite", "B",
 ];

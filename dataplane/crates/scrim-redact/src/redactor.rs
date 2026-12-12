@@ -1174,10 +1174,28 @@ impl Redactor {
         let mut pos = 0;
         let mut k = 0;
         let mut pending: Option<Match> = None;
+        // Own forms that cut a run, innermost last, each with a cursor over the bytes before it.
+        let mut cuts: Vec<(Match, Cursor)> = Vec::new();
         loop {
             let next = match pending.take() {
                 Some(m) => Some(m),
-                None => cur.next(&*self.engine, &self.set, hay),
+                None => match cuts.last_mut() {
+                    // The bytes the cut run left before the own form are searched again: a
+                    // run of another value can lie there whole (`Smithers, ` of
+                    // `Smithers Marlowe` before that value, where the cut run was of
+                    // `Street, Smithers, Smithers`). Matches end before the own form starts.
+                    Some((own, c)) => {
+                        let own = *own;
+                        c.seek(pos);
+                        self.engine
+                            .next(&self.set, hay.prefix(own.start), c)
+                            .or_else(|| {
+                                cuts.pop();
+                                Some(own)
+                            })
+                    }
+                    None => cur.next(&*self.engine, &self.set, hay),
+                },
             };
             while widen.get(k).is_some_and(|w| w.end <= pos) {
                 k += 1;
@@ -1225,15 +1243,20 @@ impl Redactor {
             }
             let text = &input[m.start..m.end];
             let info = self.set.resolve(m.pattern, text);
+            // Inside the bytes before a cut, an own form found must end before the cut's own form.
+            let limit = cuts.last().map_or(hay.len(), |(own, _)| own.start);
             if info.variant == Variant::Fragment
-                && let Some(own) = self.own_form_inside(hay, m)
+                && let Some(own) = self.own_form_inside(hay.prefix(limit), m)
             {
                 // A run of a value of several words that another value's own form starts inside
                 // and runs past: the own form is matched in full and the run is cut where it
-                // starts. What is left of the run is shorter than any run compiled from where it
-                // starts, so shorter than the guard's fragment length; it stays in the gap.
+                // starts. What is left of the run is shorter than any run of the same value
+                // compiled from where it starts, but a run of another value can lie there whole,
+                // so those bytes are searched again before the own form is replaced.
                 cur.seek(own.end);
-                pending = Some(own);
+                let mut c = Cursor::default();
+                c.seek(m.start);
+                cuts.push((own, c));
                 continue;
             }
             // The replaced span takes in whole any escape the match cuts; a match inside the
