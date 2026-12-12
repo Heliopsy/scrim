@@ -6,6 +6,11 @@
 //! on its raw bytes; verbatim spans are copied unchanged. The guard then checks the complete
 //! outgoing bytes, verbatim spans included, so a known value inside an allowlisted field or a
 //! thinking block is still repaired or refused. Any error refuses the request.
+//!
+//! A guard repair past the guard's limit is sent and reported ([`Outgoing::degraded`]). A value
+//! still present after every repair round is withheld with the JSON string that holds it: the
+//! whole string becomes `[scrim: withheld <reference>]`, and the guard checks the result again.
+//! Only a value outside any JSON string refuses the request.
 
 use std::time::{Duration, Instant};
 
@@ -14,7 +19,7 @@ use bytes::Bytes;
 use crate::audit::RefusalReason;
 use crate::binary;
 use crate::codec::{self, Api};
-use crate::engine::{BinaryPolicy, GuardVerdict, RedactReport, SecretRef, Snapshot};
+use crate::engine::{BinaryPolicy, GuardRefusal, GuardVerdict, RedactReport, SecretRef, Snapshot};
 use crate::error::Refusal;
 use crate::remote;
 
@@ -31,6 +36,21 @@ pub struct Outgoing {
     pub unscanned: Vec<String>,
     /// Time the redactor and the guard took, when measured ([`prepare_timed`]).
     pub stages: Stages,
+    /// The guard repaired more places than its limit, or withheld values it could not repair
+    /// in place: sent, and reported as a warning.
+    pub degraded: Option<GuardWarning>,
+}
+
+/// What [`Outgoing::degraded`] reports. Counts only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GuardWarning {
+    /// Places repaired that count against the limit (parts of the body no earlier request
+    /// repaired).
+    pub repairs: usize,
+    /// The guard's limit (`redaction.guard.max-repairs`).
+    pub limit: usize,
+    /// JSON string values withheld whole because a value was still in them after repair.
+    pub withheld: usize,
 }
 
 /// Time spent in each check over the body. Zero when not measured.
@@ -166,11 +186,52 @@ pub(crate) fn prepare_refs(
         .check(&out)
         .map_err(|e| Refusal::new(RefusalReason::GuardFailed, e.message().to_string()))?;
     let guard = since(guard_started);
+    let mut degraded = None;
     let (out, mut guard_repaired) = match verdict {
         GuardVerdict::Clean => (out, Vec::new()),
         GuardVerdict::Repaired { bytes, refs } => (bytes, refs),
         GuardVerdict::Refused { refs, why } => {
             return Err(Refusal::guard_refused(refs, why));
+        }
+        GuardVerdict::Degraded(d) => {
+            let mut refs = d.refs;
+            let withheld = d.leftover.len();
+            let bytes = if d.leftover.is_empty() {
+                d.bytes
+            } else {
+                let w = withhold_strings(&d.bytes, &d.leftover)?;
+                // The withheld body goes through the guard again; it must come back clean or
+                // fully repaired.
+                match snap
+                    .guard
+                    .check(&w)
+                    .map_err(|e| Refusal::new(RefusalReason::GuardFailed, e.message().to_string()))?
+                    .strict()
+                {
+                    GuardVerdict::Clean => w,
+                    GuardVerdict::Repaired { bytes, refs: more } => {
+                        for r in more {
+                            if !refs.contains(&r) {
+                                refs.push(r);
+                            }
+                        }
+                        bytes
+                    }
+                    GuardVerdict::Refused { refs, why } => {
+                        return Err(Refusal::guard_refused(refs, why));
+                    }
+                    // `strict` leaves no degraded verdict.
+                    GuardVerdict::Degraded(d) => {
+                        return Err(Refusal::guard_refused(d.refs, GuardRefusal::StillPresent));
+                    }
+                }
+            };
+            degraded = Some(GuardWarning {
+                repairs: d.repairs,
+                limit: d.limit,
+                withheld,
+            });
+            (bytes, refs)
         }
     };
     for r in text_repaired {
@@ -184,7 +245,95 @@ pub(crate) fn prepare_refs(
         guard_repaired,
         unscanned,
         stages: Stages { redaction, guard },
+        degraded,
     }))
+}
+
+/// Replaces every JSON string of `body` that holds one of the `ranges` with
+/// `"[scrim: withheld <reference>]"` (each reference once, in order). Refuses, naming the
+/// references, when a range is not inside one JSON string (a key's quote, a number, bytes outside
+/// a JSON document): there is nothing that can be replaced there.
+pub(crate) fn withhold_strings(
+    body: &[u8],
+    ranges: &[(usize, usize, SecretRef)],
+) -> Result<Vec<u8>, Refusal> {
+    let refuse = || {
+        let mut refs: Vec<SecretRef> = Vec::new();
+        for (.., r) in ranges {
+            if !refs.contains(r) {
+                refs.push(r.clone());
+            }
+        }
+        Refusal::guard_refused(refs, GuardRefusal::StillPresent)
+    };
+    let strings = json_strings(body).ok_or_else(refuse)?;
+    // (string start, string end, references) for each string to withhold, ascending.
+    let mut hold: Vec<(usize, usize, Vec<&SecretRef>)> = Vec::new();
+    for (a, e, r) in ranges {
+        // The last string starting before `a` is the only one that can hold the range.
+        let k = strings.partition_point(|&(s, _)| s < *a);
+        let Some(&(s, end)) = k.checked_sub(1).and_then(|k| strings.get(k)) else {
+            return Err(refuse());
+        };
+        // Inside the quotes: the content is `s + 1 .. end - 1`.
+        if *a <= s || *e >= end {
+            return Err(refuse());
+        }
+        match hold.last_mut() {
+            Some(h) if h.0 == s => {
+                if !h.2.contains(&r) {
+                    h.2.push(r);
+                }
+            }
+            _ => hold.push((s, end, vec![r])),
+        }
+    }
+    let mut out = Vec::with_capacity(body.len());
+    let mut pos = 0;
+    for (s, end, refs) in hold {
+        out.extend_from_slice(&body[pos..s]);
+        let names: Vec<&str> = refs.iter().map(|r| r.as_str()).collect();
+        let marker = format!("[scrim: withheld {}]", names.join(", "));
+        out.extend_from_slice(
+            serde_json::to_string(&marker)
+                .map_err(|_| refuse())?
+                .as_bytes(),
+        );
+        pos = end;
+    }
+    out.extend_from_slice(&body[pos..]);
+    Ok(out)
+}
+
+/// The JSON strings of `body` as (opening quote, one past the closing quote), ascending; `None`
+/// when `body` is not a JSON object or array (so its strings cannot be told apart) or a string
+/// does not close.
+fn json_strings(body: &[u8]) -> Option<Vec<(usize, usize)>> {
+    let first = body.iter().position(|b| !b.is_ascii_whitespace())?;
+    if !matches!(body[first], b'{' | b'[') {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut i = first;
+    while let Some(k) = memchr::memchr(b'"', &body[i..]) {
+        let s = i + k;
+        let mut j = s + 1;
+        loop {
+            let k = memchr::memchr2(b'"', b'\\', &body[j..])?;
+            j += k;
+            if body[j] == b'\\' {
+                j += 2;
+                if j > body.len() {
+                    return None;
+                }
+            } else {
+                break;
+            }
+        }
+        out.push((s, j + 1));
+        i = j + 1;
+    }
+    Some(out)
 }
 
 /// The `scan` binary policy: decodes every binary part of `plan` and runs the redactor and the
@@ -414,7 +563,9 @@ pub(crate) fn check_view(
         .map_err(|e| Refusal::new(RefusalReason::GuardFailed, e.message().to_string()))?
     {
         GuardVerdict::Clean => Ok(None),
-        GuardVerdict::Repaired { refs, .. } | GuardVerdict::Refused { refs, .. } => {
+        GuardVerdict::Repaired { refs, .. }
+        | GuardVerdict::Refused { refs, .. }
+        | GuardVerdict::Degraded(crate::engine::Degraded { refs, .. }) => {
             Ok(Some((refs, Vec::new())))
         }
     }
@@ -474,6 +625,7 @@ fn redact_text_part(
         .guard
         .check(&redacted)
         .map_err(|e| Refusal::new(RefusalReason::GuardFailed, e.message().to_string()))?
+        .strict()
     {
         GuardVerdict::Clean if !changed => return Ok(()),
         GuardVerdict::Clean => redacted,
@@ -487,6 +639,10 @@ fn redact_text_part(
         }
         GuardVerdict::Refused { refs, why } => {
             return Err(Refusal::guard_refused(refs, why));
+        }
+        // `strict` leaves no degraded verdict.
+        GuardVerdict::Degraded(d) => {
+            return Err(Refusal::guard_refused(d.refs, GuardRefusal::StillPresent));
         }
     };
     let mut prefix = String::new();

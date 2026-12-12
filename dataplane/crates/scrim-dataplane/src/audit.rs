@@ -156,6 +156,35 @@ pub fn convert_llm(event: scrim_llm::AuditEvent) -> Vec<v1::Event> {
             refs,
             guard,
         } => vec![refused(route, reason, &refs, guard)],
+        scrim_llm::AuditEvent::GuardDegraded {
+            route,
+            snapshot,
+            repairs,
+            limit,
+            withheld,
+            refs,
+        } => {
+            let mut detail = format!("{repairs} places repaired (limit {limit})");
+            if withheld > 0 {
+                detail.push_str(&format!(", {withheld} values withheld"));
+            }
+            vec![v1::Event {
+                kind: v1::EventKind::GuardDegraded.into(),
+                effect: v1::Effect::Allow.into(),
+                target: route,
+                r#ref: only(&refs),
+                count: u32::try_from(repairs).unwrap_or(u32::MAX),
+                snapshot_version: snapshot,
+                reason: "guard_degraded".into(),
+                attrs: llm_attrs(&[
+                    ("limit", limit.to_string()),
+                    ("withheld", withheld.to_string()),
+                    ("refs", join(&refs)),
+                    ("detail", detail),
+                ]),
+                ..Default::default()
+            }]
+        }
         scrim_llm::AuditEvent::Restored {
             route,
             resolved,

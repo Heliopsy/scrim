@@ -111,6 +111,23 @@ pub enum AuditEvent {
         /// Why the guard refused, for guard refusals. Counts only.
         guard: Option<GuardRefusal>,
     },
+    /// A request was sent with a warning from the guard: it repaired more places than its limit
+    /// (`redaction.guard.max-repairs`), or withheld JSON string values it could not repair in
+    /// place. Recorded after the request's [`AuditEvent::Forwarded`]. Counts only.
+    GuardDegraded {
+        /// Route name.
+        route: String,
+        /// Snapshot version used.
+        snapshot: u64,
+        /// Places repaired that count against the limit.
+        repairs: usize,
+        /// The guard's limit.
+        limit: usize,
+        /// JSON string values withheld whole.
+        withheld: usize,
+        /// References involved.
+        refs: Vec<SecretRef>,
+    },
     /// A response finished; placeholder resolution counters.
     Restored {
         /// Route name.

@@ -169,6 +169,10 @@ pub fn prepare_with(
                 GuardVerdict::Refused { refs, why } => {
                     return Err(Refusal::guard_refused(refs, why));
                 }
+                // `guard` applies `strict`, which leaves no degraded verdict.
+                GuardVerdict::Degraded(d) => {
+                    return Err(Refusal::guard_refused(d.refs, GuardRefusal::StillPresent));
+                }
             }
         }
         // Still found: in a header name, or split across headers. Nothing to repair.
@@ -230,9 +234,12 @@ fn redact(snap: &Snapshot, input: &[u8], out: &mut Vec<u8>) -> Result<RedactRepo
         .map_err(|e| Refusal::new(RefusalReason::RedactorFailed, e.message().to_string()))
 }
 
+/// A header or URL component cannot be replaced by a withheld marker: a value left after
+/// repair refuses the request ([`GuardVerdict::strict`]).
 fn guard(snap: &Snapshot, bytes: &[u8]) -> Result<GuardVerdict, Refusal> {
     snap.guard
         .check(bytes)
+        .map(GuardVerdict::strict)
         .map_err(|e| Refusal::new(RefusalReason::GuardFailed, e.message().to_string()))
 }
 
@@ -283,6 +290,9 @@ fn guard_component(
             *cur = escape(&bytes);
         }
         GuardVerdict::Refused { refs, why } => return Err(Refusal::guard_refused(refs, why)),
+        GuardVerdict::Degraded(d) => {
+            return Err(Refusal::guard_refused(d.refs, GuardRefusal::StillPresent));
+        }
     }
     for &plus in readings(cur, syn) {
         let Some(d) = decode(cur, plus) else {
@@ -295,6 +305,9 @@ fn guard_component(
                 *cur = encode(&bytes);
             }
             GuardVerdict::Refused { refs, why } => return Err(Refusal::guard_refused(refs, why)),
+            GuardVerdict::Degraded(d) => {
+                return Err(Refusal::guard_refused(d.refs, GuardRefusal::StillPresent));
+            }
         }
     }
     Ok(())

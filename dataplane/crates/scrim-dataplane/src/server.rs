@@ -372,7 +372,7 @@ fn redact_text(bundle: &crate::engine::Bundle, text: &[u8]) -> Result<v1::Redact
     };
     let mut refs: Vec<String> = report.refs.iter().map(|r| r.as_str().to_owned()).collect();
     let mut replacements = report.replacements;
-    match llm.guard.check(&out) {
+    match llm.guard.check(&out).map(scrim_llm::GuardVerdict::strict) {
         Ok(scrim_llm::GuardVerdict::Clean) => {}
         Ok(scrim_llm::GuardVerdict::Repaired { bytes, refs: more }) => {
             out.zeroize();
@@ -384,7 +384,8 @@ fn redact_text(bundle: &crate::engine::Bundle, text: &[u8]) -> Result<v1::Redact
                 }
             }
         }
-        Ok(scrim_llm::GuardVerdict::Refused { .. }) | Err(_) => {
+        Ok(scrim_llm::GuardVerdict::Refused { .. } | scrim_llm::GuardVerdict::Degraded(_))
+        | Err(_) => {
             out.zeroize();
             return Err(Status::failed_precondition(
                 "the guard found a known value it could not repair; the text is withheld",

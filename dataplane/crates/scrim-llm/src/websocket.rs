@@ -560,6 +560,7 @@ fn handshake_out(head: crate::head::Head) -> Outgoing {
         guard_repaired: head.guard_repaired,
         unscanned: Vec::new(),
         stages: outgoing::Stages::default(),
+        degraded: None,
     }
 }
 
@@ -867,6 +868,7 @@ impl Relay {
                 fresh.push(t.clone());
             }
         }
+        crate::proxy::audit_degraded(&*self.audit, &self.route.name, snap, out);
         if out.report.replacements == 0
             && out.report.detectors.is_empty()
             && out.guard_repaired.is_empty()

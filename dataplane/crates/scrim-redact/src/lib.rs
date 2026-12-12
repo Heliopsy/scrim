@@ -126,7 +126,7 @@ pub use detect::{
     DetectorConfig, ENTROPY_RULE, EntropyConfig, builtin_rule_names, default_off_rule_names,
 };
 pub use error::{BuildError, Error, WithholdReason};
-pub use guard::{Guard, GuardFinding, GuardScratch, GuardView, Verdict};
+pub use guard::{Guard, GuardFinding, GuardScratch, GuardView, MAX_ROUNDS, OnLimit, Verdict};
 pub use guard_tx::{TRANSFORM_NAMES, TransformConfig};
 pub use matcher::{EngineChoice, EngineKind};
 pub use placeholder::{

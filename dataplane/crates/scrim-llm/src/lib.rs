@@ -81,7 +81,7 @@ pub use body::{BoxError, ProxyBody};
 pub use codec::Api;
 pub use config::{ChainConfig, OnUnavailable, Provider, ProxyConfig, RouteConfig};
 pub use engine::{
-    Admission, BinaryPolicy, ChainChoice, EngineError, Guard, GuardRefusal, GuardVerdict, KeepAll,
+    Admission, BinaryPolicy, ChainChoice, Degraded, EngineError, Guard, GuardRefusal, GuardVerdict, KeepAll,
     PlaceholderMatch, Placeholders, RedactReport, Redactor, RemoteMode, RemotePolicy, RequestGate,
     RequestInfo, Resolved, RestoreDecision, RestorePolicy, RestoreSite, ScopedRedaction, SecretRef,
     SecretValue, Snapshot, SnapshotCell, SnapshotSource, ToolInputRestore, ToolMode, ValueClass,

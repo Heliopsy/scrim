@@ -8,7 +8,7 @@ use zeroize::Zeroizing;
 
 use crate::detect::{DetectorConfig, Detectors};
 use crate::error::{BuildError, Error};
-use crate::guard::{Guard, GuardFinding, GuardInput, GuardScratch, Verdict};
+use crate::guard::{Guard, GuardFinding, GuardInput, GuardScratch, OnLimit, Verdict};
 use crate::guard_cache::{Key, SegmentCache};
 use crate::guard_tx::{TransformConfig, fragment_min};
 use crate::matcher::{
@@ -47,9 +47,14 @@ pub struct Config {
     pub engine_threshold: usize,
     /// `redaction.max_body_bytes` (default 64 MiB): larger inputs are refused.
     pub max_input: usize,
-    /// `redaction.guard.max_repairs` (default 64): more guard interventions than this in one
-    /// body withhold the request instead of repairing it.
+    /// `redaction.guard.max-repairs` (default 64): more guard interventions than this in one
+    /// body, counting only parts no earlier body repaired, are reported
+    /// ([`crate::GuardScratch::repairs`]), and withhold the request under
+    /// [`OnLimit::Refuse`].
     pub guard_max_repairs: usize,
+    /// `redaction.guard.on-limit` (default [`OnLimit::Repair`]): what the guard does past
+    /// `guard_max_repairs`.
+    pub guard_on_limit: OnLimit,
     /// `redaction.json_depth` (default 3, 2 to [`MAX_JSON_DEPTH`]): how many levels of JSON
     /// text inside JSON strings are covered. The redactor compiles each value escaped up to this
     /// many times and the guard unescapes the bytes as often. Two is a tool call's `arguments`
@@ -90,6 +95,7 @@ impl Default for Config {
             engine_threshold: 256,
             max_input: 64 << 20,
             guard_max_repairs: 64,
+            guard_on_limit: OnLimit::Repair,
             json_depth: DEFAULT_JSON_DEPTH,
             detectors: DetectorConfig::default(),
             transforms: TransformConfig::default(),
@@ -1977,7 +1983,7 @@ impl Snapshot {
         let guard = Arc::new(Guard::build(
             &guard_inputs,
             config.min_len,
-            config.guard_max_repairs,
+            (config.guard_max_repairs, config.guard_on_limit),
             config.json_depth,
             (config.parallel_threads, config.parallel_min_bytes),
             config.guard_cache_entries,

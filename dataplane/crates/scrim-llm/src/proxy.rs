@@ -601,6 +601,7 @@ impl Proxy {
                     guard_repaired: vec![],
                     unscanned: vec![],
                     stages: outgoing::Stages::default(),
+                    degraded: None,
                 },
                 began,
                 false,
@@ -869,6 +870,7 @@ impl Proxy {
             unscanned: out.unscanned.clone(),
             chain_skipped,
         });
+        audit_degraded(&*self.audit, &route.name, snap, out);
     }
 
     /// Reads `body` into `buf` until it holds a byte that is not whitespace, the body ends or
@@ -1028,6 +1030,33 @@ fn bad_gateway() -> Response<ProxyBody> {
         .header(crate::error::ERROR_HEADER, "upstream_unavailable")
         .body(full(Bytes::new()))
         .unwrap_or_else(|_| Response::new(full(Bytes::new())))
+}
+
+/// Records the guard's warning about a request that left, if it had one.
+pub(crate) fn audit_degraded(
+    audit: &dyn crate::audit::AuditSink,
+    route: &str,
+    snap: &Snapshot,
+    out: &Outgoing,
+) {
+    let Some(w) = out.degraded else {
+        return;
+    };
+    tracing::warn!(
+        route = %route,
+        repairs = w.repairs,
+        limit = w.limit,
+        withheld = w.withheld,
+        "guard repaired past its limit or withheld values; request sent redacted"
+    );
+    audit.record(AuditEvent::GuardDegraded {
+        route: route.to_owned(),
+        snapshot: snap.version,
+        repairs: w.repairs,
+        limit: w.limit,
+        withheld: w.withheld,
+        refs: out.guard_repaired.clone(),
+    });
 }
 
 #[cfg(test)]

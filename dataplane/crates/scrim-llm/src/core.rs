@@ -25,7 +25,8 @@ use scrim_redact as rc;
 use crate::codec::PlanCache;
 
 use crate::engine::{
-    BinaryPolicy, EngineError, Guard, GuardRefusal, GuardVerdict, PlaceholderMatch, Placeholders,
+    BinaryPolicy, Degraded, EngineError, Guard, GuardRefusal, GuardVerdict, PlaceholderMatch,
+    Placeholders,
     RedactReport, Redactor, RemotePolicy, Resolved, RestorePolicy, ScopedRedaction, SecretRef,
     SecretValue, Snapshot, ValueClass,
 };
@@ -201,24 +202,47 @@ impl Guard for CoreGuard {
     fn check(&self, outgoing: &[u8]) -> Result<GuardVerdict, EngineError> {
         let inner = &self.0;
         let run = |scratch: &mut rc::GuardScratch| {
+            let limit = inner.snap.guard().max_repairs();
             let verdict = match inner.snap.guard().check(outgoing, scratch) {
                 rc::Verdict::Clean => GuardVerdict::Clean,
-                rc::Verdict::Repaired { bytes, findings } => GuardVerdict::Repaired {
-                    bytes: bytes.to_vec(),
-                    refs: refs_of(inner, findings),
-                },
-                rc::Verdict::Withhold(reason) => {
+                rc::Verdict::Repaired { bytes, findings } => {
+                    let bytes = bytes.to_vec();
+                    let refs = refs_of(inner, findings);
+                    let (repairs, _) = scratch.repairs();
+                    if repairs > limit {
+                        GuardVerdict::Degraded(Degraded {
+                            bytes,
+                            refs,
+                            repairs,
+                            limit,
+                            leftover: Vec::new(),
+                        })
+                    } else {
+                        GuardVerdict::Repaired { bytes, refs }
+                    }
+                }
+                rc::Verdict::Withhold(rc::WithholdReason::RepairIncomplete) => {
+                    // A value survived every repair round: hand the repaired body and where the
+                    // value is to the caller, which withholds the enclosing field or refuses.
+                    let (repairs, _) = scratch.repairs();
+                    let refs = refs_of(inner, scratch.withheld().0);
+                    let (bytes, ranges) = scratch.incomplete();
+                    GuardVerdict::Degraded(Degraded {
+                        bytes: bytes.to_vec(),
+                        refs,
+                        repairs,
+                        limit,
+                        leftover: ranges
+                            .iter()
+                            .map(|&(a, e, id)| (a, e, inner.reference_of(id)))
+                            .collect(),
+                    })
+                }
+                rc::Verdict::Withhold(rc::WithholdReason::TooManyInterventions) => {
                     let (findings, needed) = scratch.withheld();
-                    let why = match reason {
-                        rc::WithholdReason::TooManyInterventions => GuardRefusal::TooManyRepairs {
-                            needed,
-                            limit: inner.snap.guard().max_repairs(),
-                        },
-                        rc::WithholdReason::RepairIncomplete => GuardRefusal::StillPresent,
-                    };
                     GuardVerdict::Refused {
                         refs: refs_of(inner, findings),
-                        why,
+                        why: GuardRefusal::TooManyRepairs { needed, limit },
                     }
                 }
             };
