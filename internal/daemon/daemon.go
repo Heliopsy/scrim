@@ -539,7 +539,7 @@ func Start(ctx context.Context, o Options) (_ *Daemon, err error) {
 	if notices == nil {
 		notices = logw
 	}
-	d.runtime, err = agentapi.New(a, agentapi.Options{Stderr: notices, Placeholders: placeholders{d.builder}, OnMint: d.tokens.add,
+	d.runtime, err = agentapi.New(a, agentapi.Options{Stderr: notices, Askers: pp.Askers(), Placeholders: placeholders{d.builder}, OnMint: d.tokens.add,
 		CheckChain: func(url string) error {
 			if !ChainAllowedURL(a.Config.Current(), url) {
 				return fmt.Errorf("%s is neither proxy.chain.url nor in proxy.chain.allowed", url)

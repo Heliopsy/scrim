@@ -872,6 +872,11 @@ func (p *Prepared) Start(ctx context.Context) error {
 			o.say("%s", l)
 		}
 	}
+	if watchApprovals {
+		for _, l := range askSummary(p.openAsks(ctx)) {
+			o.say("%s", l)
+		}
+	}
 	return err
 }
 

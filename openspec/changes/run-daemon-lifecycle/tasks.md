@@ -10,7 +10,8 @@
 ## 2. Notices
 
 - [x] 2.1 Daemon info reports `exit_when_idle`; a run on a daemon of another version prints one line before the agent starts
-- [x] 2.2 A session says when its daemon stops answering and when it is back
+- [x] 2.2 A session says, after the agent exits, when its daemon stopped answering and when it was back
+- [x] 2.3 Entry links go to the desktop notifier (Open action), ntfy and the daemon's log; `scrim run` lists its session's open links after the agent exits
 
 ## 3. Verification and docs
 

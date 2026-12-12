@@ -213,3 +213,30 @@ func TestAskOpenLimit(t *testing.T) {
 		t.Fatalf("another agent is limited too: %v", err)
 	}
 }
+
+// TestSessionAsksListsOpenLinks: a session's open asks, with their entry
+// links, are listed for its scrim run to show after the agent exits; other
+// sessions' asks and settled asks are not.
+func TestSessionAsksListsOpenLinks(t *testing.T) {
+	e := env(t)
+	s1 := agenttoolstest.Session("dev", "s1", 1000)
+	out, err := e.Service.Ask(ctx, s1, at.AskInput{Ref: "bao://kv/agents/x", Prompt: "token"})
+	if err != nil || out.Status != at.AskPending {
+		t.Fatalf("ask: %+v %v", out, err)
+	}
+	link := e.Notifier.Notices[0].URL
+	got := e.Service.SessionAsks("s1")
+	if len(got) != 1 || got[0].ID != out.ID || got[0].URL != link || got[0].Ref != "bao://kv/agents/x" || got[0].Prompt != "token" ||
+		!got[0].ExpiresAt.Equal(out.ExpiresAt) {
+		t.Fatalf("session asks: %+v", got)
+	}
+	if got := e.Service.SessionAsks("s2"); len(got) != 0 {
+		t.Fatalf("another session sees %+v", got)
+	}
+	if err := e.Service.DeclineAsk(ctx, agenttoolstest.TokenOf(link)); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.Service.SessionAsks("s1"); len(got) != 0 {
+		t.Fatalf("settled ask still listed: %+v", got)
+	}
+}

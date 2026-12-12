@@ -81,3 +81,21 @@ func TestTerminalNotifierWritesToTheLog(t *testing.T) {
 		t.Errorf("terminal notifier line not in the log stream:\n%s", logs.String())
 	}
 }
+
+// TestAskersAreTheLinkNotifiers: entry links go to ntfy (and desktop), not
+// to the terminal notifier, which writes to the log stream on its own.
+func TestAskersAreTheLinkNotifiers(t *testing.T) {
+	a, err := app.New(context.Background(), isolated(t, "SCRIM_NOTIFY_DESKTOP_ENABLED=off",
+		"SCRIM_NOTIFY_NTFY_URL=http://127.0.0.1:9/", "SCRIM_NOTIFY_NTFY_TOPIC=scrim-test"), &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = a.Close() })
+	got := a.PolicyParts.Askers()
+	if len(got) != 1 {
+		t.Fatalf("askers: %#v", got)
+	}
+	if n, ok := got[0].(notify.Notifier); !ok || n.Name() != "ntfy" {
+		t.Fatalf("asker %#v", got[0])
+	}
+}
