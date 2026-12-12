@@ -29,6 +29,7 @@
 - [x] 5.1 defaults: `run.project-overlay` and `run.environment-placeholders` off; protections lines and listings say the session reads real values
 - [x] 5.2 `run.network` `auto` and `scrim`; fallback to `open` under `auto` with a protections line
 - [x] 5.3 fsview helper: default routes over loopback, nftables redirect table over netlink, egress and DNS listeners, keeper dial with the bypass mark
+- [x] 5.3b fsview helper: the nftables table is read back before the routes are added; a batch the kernel aborted (a module it cannot load, reported as success by the netlink library) fails the setup instead of leaving connections hanging; test
 - [x] 5.4 egress acceptor: original destination, `CONNECT` with the session and the name hint, in-session loopback through the keeper
 - [x] 5.5 DNS forwarder: host resolvers, name check, answers remembered for name hints
 - [x] 5.6 rootless podman: subordinate ID maps with `newuidmap`/`newgidmap`, `newuidmap`/`newgidmap` shims served by the keeper, containers.conf and storage.conf overrides, per-session store removed at the end

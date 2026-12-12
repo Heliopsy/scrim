@@ -22,6 +22,9 @@ func TestMain(m *testing.M) {
 	if os.Getenv(envNetChild) != "" {
 		os.Exit(netChild())
 	}
+	if os.Getenv(envNFTChild) != "" {
+		os.Exit(nftChild())
+	}
 	os.Exit(m.Run())
 }
 
