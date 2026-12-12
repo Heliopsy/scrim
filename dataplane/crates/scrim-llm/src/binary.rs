@@ -270,6 +270,27 @@ fn low_byte(v: u32) -> u8 {
     v.to_le_bytes()[0]
 }
 
+/// Views that are text the part carries rather than its bytes: a PDF's extracted text and
+/// strings, image comments and metadata text. They are checked like any text, short values as
+/// whole words included; the other views (raw bytes, inflated streams, archive entries, UTF-16
+/// runs found in bytes) only for long values and detector matches, as a short value turns up in
+/// binary data by chance.
+pub(crate) fn is_text_view(source: &str) -> bool {
+    matches!(
+        source,
+        "pdf text"
+            | "pdf strings"
+            | "png text chunk"
+            | "png compressed text"
+            | "png international text"
+            | "jpeg comment"
+            | "jpeg xmp"
+            | "jpeg extended xmp"
+            | "gif comment"
+            | "gif plain text"
+    )
+}
+
 /// Whether `b` is a PDF document (its header within the first KiB, as [`scan_views`] reads it).
 pub(crate) fn is_pdf(b: &[u8]) -> bool {
     memmem::find(b.get(..1024).unwrap_or(b), b"%PDF-").is_some()

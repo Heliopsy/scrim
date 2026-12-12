@@ -48,8 +48,9 @@ rejected every resend of the conversation:
   names for long values only.
 - Values shorter than `redaction.min_length` (8 bytes) match only as whole words in the redactor
   and the guard: a letter or digit at the edge of the value needs a byte that is not one next to
-  it. They are matched in textual forms (raw, JSON-escaped, nested JSON, percent-encoded), not in
-  base64 or hex, and not inside binary parts. The guard oracle agrees.
+  it. They are matched in textual forms (raw, JSON-escaped, nested JSON, percent-encoded) and in
+  the text a binary part carries (PDF text, image comments and metadata), not in base64 or hex
+  and not in a binary part's bytes. The guard oracle agrees.
 
 ## Capabilities
 

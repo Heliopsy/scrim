@@ -4,8 +4,8 @@
 
 Values shorter than `redaction.min_length` (8 bytes by default) SHALL be matched only as whole
 words by the redactor, the guard and the guard's oracle: a letter or digit at an edge of the match
-needs a byte that is not one next to it. They SHALL be matched in textual forms only, not in base64
-or hex, binary parts, thinking text or protocol headers.
+needs a byte that is not one next to it. They SHALL be matched in textual forms and in the text a
+binary part carries, not in base64 or hex, a binary part's bytes, thinking text or protocol headers.
 
 #### Scenario: Short value inside a longer word
 
@@ -16,6 +16,11 @@ or hex, binary parts, thinking text or protocol headers.
 
 - **WHEN** `main` and `3000` are registered and a request carries `git checkout main` and `port 3000.`
 - **THEN** both are replaced by placeholders
+
+#### Scenario: Short value in a PDF's text
+
+- **WHEN** a seven-byte registered surname is in the text of an attached PDF
+- **THEN** the PDF gives way to its text with the surname replaced by a placeholder
 
 #### Scenario: Short value in base64
 

@@ -756,11 +756,13 @@ impl Turns {
 
 /// The `scan` binary policy: decodes every binary part of `plan` and checks each view of it (the
 /// decoded bytes, the text extracted from its metadata or document streams) with the redactor
-/// and the guard for long values and detector matches. A part cannot be redacted in place without
+/// and the guard. A part cannot be redacted in place without
 /// corrupting it, so a part with a match gives way to a text block where the API has one: a PDF
 /// to its extracted text, redacted; anything else to a note that scrim held it back and why (no
-/// value in it). So does a part scrim cannot decode within `limits`. Short values are not looked
-/// for in binary data: they are words of text. A part with no block a text block may replace
+/// value in it). So does a part scrim cannot decode within `limits`. The text a part carries
+/// (document text, metadata strings: [`binary::is_text_view`]) is checked like any text, short
+/// values as whole words included; its bytes and other views only for long values and detector
+/// matches, as a short value turns up in binary data by chance. A part with no block a text block may replace
 /// refuses the request as before (`secret_in_binary`, `unscannable_content`). Nothing is forwarded
 /// unscanned under this policy. Verdicts are kept per snapshot by the hash of the part.
 fn scan_parts(
@@ -1021,6 +1023,15 @@ fn scan_decoded(
     let mut batch = Batch::default();
     let mut check = |batch: &mut Batch, bytes: Option<(&'static str, &[u8])>| {
         let r = match bytes {
+            Some((source, b)) if binary::is_text_view(source) => {
+                check_view(snap, b, scratch).map(|h| {
+                    h.map(|(refs, detectors)| Hit {
+                        source,
+                        refs,
+                        detectors,
+                    })
+                })
+            }
             Some((source, b)) => check_binary_view(snap, b, scratch).map(|h| {
                 h.map(|(refs, detectors)| Hit {
                     source,
@@ -1044,7 +1055,9 @@ fn scan_decoded(
     };
     let mut stopped = false;
     let scanned = binary::scan_views(decoded, limits, &mut |view| {
-        let go_on = if view.bytes.len() >= BATCH_BYTES {
+        // Text the part carries (document text, metadata strings) gets the rules of text, short
+        // values as whole words included; batches hold binary views only.
+        let go_on = if view.bytes.len() >= BATCH_BYTES || binary::is_text_view(view.source) {
             check(&mut batch, Some((view.source, view.bytes)))
         } else if batch.buf.len() + view.bytes.len() > BATCH_BYTES && !check(&mut batch, None) {
             false
@@ -1205,6 +1218,7 @@ pub(crate) fn check_view(
 
 /// [`check_view`] for a view of binary data: short values are left out (they are matched as
 /// whole words of text, and binary data is not text), long values and detector matches count.
+/// The text views of a part ([`binary::is_text_view`]) get [`check_view`] instead.
 fn check_binary_view(
     snap: &Snapshot,
     bytes: &[u8],
@@ -1716,7 +1730,7 @@ mod tests {
             assert_eq!(
                 note,
                 "[scrim held back an image (image/png) here: it contains a protected value (in \
-                 its bytes). It was not sent.]"
+                 its png text chunk). It was not sent.]"
             );
             assert_eq!(o.report.refs, vec![SecretRef::new("a")]);
             assert!(
