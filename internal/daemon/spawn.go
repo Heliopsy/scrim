@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/heliopsy/scrim/internal/config"
@@ -109,6 +110,13 @@ func waitReady(ctx context.Context, cfg *config.Config, in Info, pid int, tail f
 			return got, nil
 		case err == nil:
 			in = got
+			if pid > 0 && got.PID == pid && cannotBind(got.Problems) {
+				// Another program (often a daemon of another
+				// configuration) holds a listener: the daemon this run
+				// started will never be ready.
+				stopProcess(pid)
+				return Info{}, fmt.Errorf("daemon: the scrim daemon started in the background cannot serve: %v", got.Problems)
+			}
 		case !errors.Is(err, ErrNotRunning):
 			return Info{}, err
 		}
@@ -197,4 +205,61 @@ func StartDetached(exe string, args, env []string, dir string, out *os.File) (in
 	pid := cmd.Process.Pid
 	_ = cmd.Process.Release()
 	return pid, nil
+}
+
+// cannotBind reports whether a readiness problem is a listener another
+// process holds.
+func cannotBind(problems map[string]string) bool {
+	for _, p := range problems {
+		if strings.Contains(p, "cannot bind") || strings.Contains(p, "address already in use") {
+			return true
+		}
+	}
+	return false
+}
+
+// stopProcess asks pid to stop (SIGTERM; killed where signals do not exist).
+func stopProcess(pid int) {
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return
+	}
+	if p.Signal(syscall.SIGTERM) != nil {
+		_ = p.Kill()
+	}
+	_ = p.Release()
+}
+
+// StopIdleBackground makes room for a daemon started by hand (`scrim
+// proxy`): a daemon `scrim run` started in the background that has no
+// session left is stopped, so its listeners are free; one that still serves
+// sessions is an error that says so. Anything else (no daemon, a daemon not
+// started by scrim run, one that does not answer) is left to Start. It
+// reports whether it stopped one.
+func StopIdleBackground(ctx context.Context, cfg *config.Config) (int, error) {
+	in, err := Connect(ctx, cfg)
+	if err != nil {
+		// No daemon, or one that does not answer: Start reports what is
+		// in the way.
+		return 0, nil //nolint:nilerr // not this function's failure
+	}
+	if !in.ExitWhenIdle || in.PID <= 0 {
+		return 0, nil
+	}
+	if n := in.Runtime.Sessions; n > 0 {
+		return 0, fmt.Errorf("the scrim daemon that scrim run started (pid %d) still serves %d session(s): "+
+			"it exits once they have ended, or end them now", in.PID, n)
+	}
+	stopProcess(in.PID)
+	for i := 0; i < 300 && processAlive(in.PID); i++ {
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	if processAlive(in.PID) {
+		return 0, fmt.Errorf("the idle scrim daemon that scrim run started (pid %d) did not stop", in.PID)
+	}
+	return in.PID, nil
 }
