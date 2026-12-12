@@ -5,6 +5,7 @@ package gate
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -138,4 +139,49 @@ func TestLabelLookupFailureFailsClosed(t *testing.T) {
 	if marked != 3 {
 		t.Fatalf("%d audit entries name the label failure, want 3", marked)
 	}
+}
+
+// TestSchemeRefsHaveKnownLabels: the references of an egress.raw connection
+// (connection://) and of a project value (project://) name no configured
+// store. Their labels are known all the same, so rules on labels are not
+// treated as erroring, no ERROR is logged and the audit entry carries no
+// label failure (before, every such approval logged "unknown store").
+func TestSchemeRefsHaveKnownLabels(t *testing.T) {
+	r := newRig(t, policy.Config{Default: "allow", Rules: []policy.RuleSpec{
+		{Name: "prod", Decision: "deny", When: `"vaultwarden.collection.Prod" in secret.labels`},
+		{Name: "project-egress", Decision: "allow", When: `op == "egress" && secret.labels["store.name"] == "project"`},
+		{Name: "git", Decision: "allow", When: `op == "egress.raw" && secret.ref == "connection://203.0.113.10:22"`},
+	}})
+	set := stores.NewSet()
+	if err := set.Add(memstore.New("mem")); err != nil {
+		t.Fatal(err)
+	}
+	set.SetLabeling("mem", memstore.Kind, nil)
+	r.g.Labels = func(ctx context.Context, ref stores.Ref) (map[string]string, error) {
+		return refresh.SecretLabels(ctx, set, nil, ref)
+	}
+	var logs strings.Builder
+	r.g.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	ctx := context.Background()
+
+	conn := stores.MustParseRef("connection://203.0.113.10:22")
+	raw := policy.Request{Agent: agentA, Action: policy.ActionEgressRaw, Ref: conn, GrantRef: conn, Host: "203.0.113.10"}
+	if v := r.g.Check(ctx, raw, Options{}); !v.Allowed() || v.Rule != "git" {
+		t.Fatalf("raw connection: %+v", v)
+	}
+	if v := r.g.Check(ctx, egress(agentA, "paste.example"), Options{}); !v.Allowed() || v.Rule != "project-egress" {
+		t.Fatalf("project value: %+v", v)
+	}
+	if strings.Contains(logs.String(), "level=ERROR") {
+		t.Fatalf("an ERROR was logged:\n%s", logs.String())
+	}
+	_ = r.st.View(ctx, func(tx state.Tx) error {
+		got, err := tx.QueryAudit(ctx, state.AuditQuery{Action: ActionDecision})
+		for _, e := range got {
+			if e.Attrs["secret_labels"] != "" {
+				t.Errorf("audit entry %s names a label failure: %q", e.Ref, e.Attrs["secret_labels"])
+			}
+		}
+		return err
+	})
 }

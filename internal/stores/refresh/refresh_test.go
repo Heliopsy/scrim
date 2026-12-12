@@ -952,3 +952,22 @@ func TestKeptSecretFailure(t *testing.T) {
 		t.Fatalf("state = %s", st.State)
 	}
 }
+
+// TestSecretLabelsOfSchemeRefs: connection:// and project:// name no
+// configured store and are not a failed lookup: a connection has no labels,
+// a project value the ones its reference gives it. Another unknown scheme
+// is still an error.
+func TestSecretLabelsOfSchemeRefs(t *testing.T) {
+	set := labelSet(t, memstore.New("mem"))
+	got, err := refresh.SecretLabels(t.Context(), set, nil, stores.MustParseRef("connection://203.0.113.10:22"))
+	if err != nil || len(got) != 0 {
+		t.Fatalf("connection = %v, %v", got, err)
+	}
+	got, err = refresh.SecretLabels(t.Context(), set, nil, stores.MustParseRef("project://home/u/app/.env#PGPASSWORD"))
+	if err != nil || got["store.name"] != "project" || got["store.field"] != "PGPASSWORD" {
+		t.Fatalf("project = %v, %v", got, err)
+	}
+	if _, err = refresh.SecretLabels(t.Context(), set, nil, stores.MustParseRef("nope://a/b")); !errors.Is(err, stores.ErrUnknownStore) {
+		t.Fatalf("unknown store = %v", err)
+	}
+}
