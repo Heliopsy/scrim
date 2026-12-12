@@ -674,6 +674,62 @@ func (t *Tx) DeleteRedactionTokens(ctx context.Context, expiredAt time.Time) (in
 	return int(affected(res)), nil
 }
 
+// --- session configs
+
+// PutSessionConfig implements [state.Tx].
+func (t *Tx) PutSessionConfig(ctx context.Context, c *state.SessionConfig) error {
+	if err := t.begin("PutSessionConfig", true); err != nil {
+		return err
+	}
+	if c.Key == "" || len(c.Files) == 0 {
+		return fmt.Errorf("put session config: key and files are required")
+	}
+	files, err := json.Marshal(c.Files)
+	if err != nil {
+		return err
+	}
+	_, err = t.exec(ctx, "put session config",
+		`INSERT INTO session_configs (key, files, seen_at) VALUES (?, ?, ?)
+		 ON CONFLICT (key) DO UPDATE SET seen_at = excluded.seen_at`,
+		c.Key, string(files), c.SeenAt.UnixNano())
+	return err
+}
+
+// ListSessionConfigs implements [state.Tx].
+func (t *Tx) ListSessionConfigs(ctx context.Context) ([]state.SessionConfig, error) {
+	if err := t.begin("ListSessionConfigs", false); err != nil {
+		return nil, err
+	}
+	rows, err := t.query(ctx, "list session configs", `SELECT key, files, seen_at FROM session_configs ORDER BY key`)
+	if err != nil {
+		return nil, err
+	}
+	return collect(t.db, rows, "list session configs", func(sc interface{ Scan(...any) error }) (state.SessionConfig, error) {
+		var (
+			c     state.SessionConfig
+			files string
+			seen  sql.NullInt64
+		)
+		if err := sc.Scan(&c.Key, &files, &seen); err != nil {
+			return c, err
+		}
+		if err := json.Unmarshal([]byte(files), &c.Files); err != nil {
+			return c, fmt.Errorf("session config %s: %w", c.Key, err)
+		}
+		c.SeenAt = fromTS(seen)
+		return c, nil
+	})
+}
+
+// DeleteSessionConfig implements [state.Tx].
+func (t *Tx) DeleteSessionConfig(ctx context.Context, key string) error {
+	if err := t.begin("DeleteSessionConfig", true); err != nil {
+		return err
+	}
+	_, err := t.exec(ctx, "delete session config", `DELETE FROM session_configs WHERE key = ?`, key)
+	return err
+}
+
 // --- events
 
 // Emit implements [state.Tx].

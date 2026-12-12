@@ -14,6 +14,7 @@ package state
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -142,6 +143,28 @@ const (
 	TokenIssuer     = "issuer"
 )
 
+// SessionConfig is a set of repository config files a `scrim run` session
+// named at mint (docs/run.md, "Configuration per repository"). The daemon
+// keeps the sets it has seen so that, after a restart, it hides their
+// files and redacts their stores' values for every session before one from
+// that repository starts again. Paths only: no content, no value.
+type SessionConfig struct {
+	// Key identifies the set: SessionConfigKey of Files.
+	Key    string
+	Files  []string
+	SeenAt time.Time
+}
+
+// SessionConfigKey is the Key of a set of config files, in order.
+func SessionConfigKey(files []string) string {
+	h := sha256.New()
+	for _, f := range files {
+		h.Write([]byte(f))
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 // RedactionToken is one of scrim's own tokens shared between replicas so
 // that every replica redacts it (specs/state-and-scaling "Every replica
 // redacts scrim's own tokens"). Sealed is the token encrypted under a key
@@ -258,6 +281,14 @@ type Tx interface {
 	// DeleteRedactionTokens deletes the tokens that expire at or before
 	// expiredAt and returns how many went.
 	DeleteRedactionTokens(ctx context.Context, expiredAt time.Time) (int, error)
+
+	// PutSessionConfig stores c, or for an existing key updates SeenAt.
+	PutSessionConfig(ctx context.Context, c *SessionConfig) error
+	// ListSessionConfigs returns every stored set, by key.
+	ListSessionConfigs(ctx context.Context) ([]SessionConfig, error)
+	// DeleteSessionConfig deletes a set; deleting an unknown key is not an
+	// error.
+	DeleteSessionConfig(ctx context.Context, key string) error
 
 	// AppendAudit assigns e.ID.
 	AppendAudit(ctx context.Context, e *audit.Entry) error

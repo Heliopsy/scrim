@@ -77,6 +77,9 @@ type SnapshotBuilder struct {
 	// Sessions lists the live `scrim run` sessions with the chain each chose
 	// at mint (empty for the configured one, identity.ChainNone, or a URL).
 	Sessions func() []SessionChain
+	// SessionConfig returns a session's own configuration when its
+	// repository sets per-session routing (proxy.chain.*); nil otherwise.
+	SessionConfig func(id string) *config.Config
 	// ClientCertificates returns the trust of the TLS listeners; nil (or a
 	// nil result) sends none, and the data plane refuses every connection to
 	// a TLS listener.
@@ -270,7 +273,7 @@ func (b *SnapshotBuilder) Build(context.Context) (*pb.Snapshot, error) {
 		snap.RedactionScopes = b.RedactionScopes(snap.Values)
 	}
 	if b.Sessions != nil {
-		snap.Sessions = sessionRoutes(cfg, b.Sessions())
+		snap.Sessions = sessionRoutes(cfg, b.Sessions(), b.SessionConfig)
 	}
 	snap.Unavailable = unavailable(cat, snap.Values)
 	for _, u := range snap.Unavailable {
@@ -314,56 +317,78 @@ func (b *SnapshotBuilder) values(cat *catalog.Catalog, keys map[string]bool) []*
 	var out []*pb.ValueEntry
 	var bindings []catalog.Binding // by entry of out
 	declared := map[string]bool{}
+	emit := func(e *pb.ValueEntry, bd catalog.Binding) {
+		out = append(out, e)
+		bindings = append(bindings, bd)
+	}
 	for _, src := range b.Values {
 		if pv, ok := src.(*projectValues); ok {
 			out = append(out, b.projectEntries(pv, cat, boundFrom(out, bindings), keys, declared)...)
 			bindings = append(bindings, make([]catalog.Binding, len(out)-len(bindings))...)
 			continue
 		}
-		store := src.Store()
-		src.EachValue(func(s refresh.Source, v secret.Value) {
-			e := &pb.ValueEntry{Store: store, Class: pb.ValueClass_VALUE_CLASS_CREDENTIAL}
-			if s.Ref.IsZero() {
-				e.Labels = b.labels(keys, stores.Ref{Scheme: store}, nil)
-			} else {
-				e.Labels = b.labels(keys, s.Ref, s.Labels)
-			}
-			if err := v.Expose(func(raw []byte) error { e.Value = slices.Clone(raw); return nil }); err != nil || len(e.Value) == 0 {
-				clear(e.Value)
-				return
-			}
-			if s.Ref.IsZero() {
-				// The adapter's own credentials: redacted, never injected.
-				e.Ref = "store:" + store
-				e.Slug = placeholder.Slug(store + "-credential")
-				out = append(out, e)
-				bindings = append(bindings, catalog.Binding{})
-				return
-			}
-			e.Ref = s.Ref.String()
-			bd := catalog.Binding{Ref: s.Ref}
-			if cat != nil {
-				bd = cat.Ref(s.Ref)
-			}
-			e.Slug = SlugFor(bd, s.Ref)
-			e.Name = bd.Name
-			if bd.Class == catalog.ClassDisplay {
-				e.Class = pb.ValueClass_VALUE_CLASS_DISPLAY
-			}
-			if !s.Retained && !s.Pending {
-				e.BoundHosts = slices.Clone(bd.Hosts)
-				e.InjectLocations = slices.Clone(bd.Inject)
-				bindExtras(e, cat, bd)
-				if bd.Placeholder != "" && !declared[bd.Placeholder] {
-					declared[bd.Placeholder] = true
-					e.DeclaredPlaceholders = []string{bd.Placeholder}
-				}
-			}
-			out = append(out, e)
-			bindings = append(bindings, bd)
-		})
+		if sp, ok := src.(*sessionProfiles); ok {
+			// Each session profile's stores, bound with that profile's
+			// catalog, and the daemon's values its catalog names
+			// differently: injected only for the profile's sessions
+			// (policy, sessionprofiles.go).
+			sp.eachSource(func(src ValueSource, pcat *catalog.Catalog, keep func(catalog.Binding) bool) {
+				b.storeEntries(src, pcat, keys, declared, keep, emit)
+			})
+			continue
+		}
+		b.storeEntries(src, cat, keys, declared, nil, emit)
 	}
 	return uniqueNames(out)
+}
+
+// storeEntries emits an entry for every value of src, bound with cat. keep,
+// when set, emits only the values whose binding it accepts.
+func (b *SnapshotBuilder) storeEntries(src ValueSource, cat *catalog.Catalog, keys, declared map[string]bool,
+	keep func(catalog.Binding) bool, emit func(*pb.ValueEntry, catalog.Binding)) {
+	store := src.Store()
+	src.EachValue(func(s refresh.Source, v secret.Value) {
+		if keep != nil && (s.Ref.IsZero() || cat == nil || !keep(cat.Ref(s.Ref))) {
+			return
+		}
+		e := &pb.ValueEntry{Store: store, Class: pb.ValueClass_VALUE_CLASS_CREDENTIAL}
+		if s.Ref.IsZero() {
+			e.Labels = b.labels(keys, stores.Ref{Scheme: store}, nil)
+		} else {
+			e.Labels = b.labels(keys, s.Ref, s.Labels)
+		}
+		if err := v.Expose(func(raw []byte) error { e.Value = slices.Clone(raw); return nil }); err != nil || len(e.Value) == 0 {
+			clear(e.Value)
+			return
+		}
+		if s.Ref.IsZero() {
+			// The adapter's own credentials: redacted, never injected.
+			e.Ref = "store:" + store
+			e.Slug = placeholder.Slug(store + "-credential")
+			emit(e, catalog.Binding{})
+			return
+		}
+		e.Ref = s.Ref.String()
+		bd := catalog.Binding{Ref: s.Ref}
+		if cat != nil {
+			bd = cat.Ref(s.Ref)
+		}
+		e.Slug = SlugFor(bd, s.Ref)
+		e.Name = bd.Name
+		if bd.Class == catalog.ClassDisplay {
+			e.Class = pb.ValueClass_VALUE_CLASS_DISPLAY
+		}
+		if !s.Retained && !s.Pending {
+			e.BoundHosts = slices.Clone(bd.Hosts)
+			e.InjectLocations = slices.Clone(bd.Inject)
+			bindExtras(e, cat, bd)
+			if bd.Placeholder != "" && !declared[bd.Placeholder] {
+				declared[bd.Placeholder] = true
+				e.DeclaredPlaceholders = []string{bd.Placeholder}
+			}
+		}
+		emit(e, bd)
+	})
 }
 
 // labels is the part of what rules see as secret.labels for the value at
@@ -522,15 +547,30 @@ type SessionChain struct {
 // sessionRoutes tells the data plane what each live session chose. A chosen
 // URL the configuration no longer allows (a reload removed it) is not sent:
 // the session takes the configured chain.
-func sessionRoutes(cfg *config.Config, live []SessionChain) []*pb.SessionRoute {
+func sessionRoutes(base *config.Config, live []SessionChain, sessionConfig func(id string) *config.Config) []*pb.SessionRoute {
 	out := make([]*pb.SessionRoute, 0, len(live))
 	for _, s := range live {
 		r := &pb.SessionRoute{SessionId: s.ID}
+		cfg := base
+		var own *config.Config
+		if sessionConfig != nil {
+			if own = sessionConfig(s.ID); own != nil {
+				cfg = own
+			}
+		}
 		switch {
 		case s.Chain == identity.ChainNone:
 			r.NoChain = true
-		case s.Chain != "" && ChainAllowedURL(cfg, s.Chain):
+		case s.Chain != "" && (ChainAllowedURL(cfg, s.Chain) || ChainAllowedURL(base, s.Chain)):
 			r.Chain = &pb.RouteChain{Url: s.Chain, DirectOnUnavailable: ChainOnUnavailable.Get(cfg) == "direct"}
+		case s.Chain == "" && own != nil:
+			// The session's repository configures the chain: its own,
+			// or none.
+			if u := ChainURL.Get(own); u != "" {
+				r.Chain = &pb.RouteChain{Url: u, DirectOnUnavailable: ChainOnUnavailable.Get(own) == "direct"}
+			} else {
+				r.NoChain = true
+			}
 		}
 		out = append(out, r)
 	}

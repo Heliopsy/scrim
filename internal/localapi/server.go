@@ -25,6 +25,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -112,6 +113,12 @@ type Server struct {
 	// /v1/own-paths: `scrim run` hides them from its sessions. Paths only,
 	// never content. Unset, the route answers with an empty list.
 	OwnPaths func() []OwnPath
+	// SessionConfigs, when set, gives `scrim run` sessions the
+	// configuration of the repository they start in (MintInput.Config),
+	// and answers GET /v1/own-paths?config=<file> with that
+	// configuration's own files too. Unset, a mint naming config files is
+	// refused.
+	SessionConfigs SessionConfigs
 	// MCP, when set, serves PUT /v1/sessions/self/mcp and POST
 	// /v1/mcp/servers/{name}/connect: brokered MCP servers
 	// (internal/mcpbroker), started outside the session and relayed to its
@@ -132,6 +139,52 @@ type OwnPath struct {
 // OwnPathsOutput is the answer of GET /v1/own-paths.
 type OwnPathsOutput struct {
 	Paths []OwnPath `json:"paths"`
+}
+
+// SessionConfig names the project config files of a `scrim run` session,
+// in layering order, as the client resolved them (.scrim.yaml and
+// .scrim.local.yaml of its repository, or SCRIM_CONFIG). The daemon reads
+// the files itself, over its own user/global configuration.
+type SessionConfig struct {
+	Files []string `json:"files"`
+	// Root is the directory the files are in: the repository root, or the
+	// directory holding them outside a repository (config.Session.Root).
+	// Every file must resolve inside it, and it must belong to the user.
+	Root string `json:"root"`
+}
+
+// MintedConfig says which configuration a minted session got.
+type MintedConfig struct {
+	// Profile identifies the session's configuration profile; empty when
+	// the session uses the daemon's own (user/global) configuration.
+	Profile string `json:"profile,omitempty"`
+	// Warnings name settings of the session's files that the daemon
+	// cannot apply per session. They never hold a value.
+	Warnings []string `json:"warnings,omitempty"`
+}
+
+// PreparedConfig is a session configuration ready to be bound to the
+// session about to be minted.
+type PreparedConfig struct {
+	MintedConfig
+	// Bind attaches the configuration to the minted session and returns
+	// once it is in force. Cancel releases it when the mint fails.
+	Bind   func(ctx context.Context, sessionID string) error
+	Cancel func()
+}
+
+// SessionConfigs builds per-session configuration profiles.
+type SessionConfigs interface {
+	// Prepare builds, or reuses, the profile of files. An error refuses
+	// the mint; its message names files and settings, never values. The
+	// files have passed [CheckConfigFiles] and the caller may mint.
+	Prepare(ctx context.Context, files []string) (PreparedConfig, error)
+	// OwnPaths lists the own files of the profile of files, checked the
+	// same way.
+	OwnPaths(ctx context.Context, files []string) ([]OwnPath, error)
+	// KnownOwnPaths lists the own files of every profile the daemon knows,
+	// which every session hides, whichever repository it starts in.
+	KnownOwnPaths() []OwnPath
 }
 
 // SSHAgent lists ssh-agent keys and signs for a caller (sshkeys.Keyring).
@@ -539,6 +592,10 @@ type MintInput struct {
 	// NetworkClosed says the session runs in a network of its own that
 	// cannot reach the session bus (run.network scrim or proxy-only).
 	NetworkClosed bool `json:"network_closed,omitempty"`
+	// Config names the session's project config files; the session gets
+	// them layered over the daemon's user/global configuration. Nil or
+	// no files: the daemon's configuration alone.
+	Config *SessionConfig `json:"config,omitempty"`
 }
 
 // SessionInfo describes a session without its token.
@@ -571,11 +628,46 @@ func (s *Server) mint(w http.ResponseWriter, r *http.Request, id identity.Identi
 		writeError(w, agenttools.Errorf(agenttools.CodeInvalid, "ttl_seconds must not be negative"))
 		return
 	}
+	var prepared PreparedConfig
+	if in.Config != nil && len(in.Config.Files) > 0 {
+		if s.SessionConfigs == nil {
+			writeError(w, agenttools.Errorf(agenttools.CodeInvalid, "this scrim serves no per-session configuration"))
+			return
+		}
+		// The daemon reads, builds and remembers the files before the
+		// mint itself decides, so who may name them is decided first:
+		// only the unsandboxed `scrim run` that mints (a mapped local user
+		// with sessions:mint, outside every session). A process of a
+		// session must not get the daemon to read files of its choosing
+		// or to keep a configuration it wrote.
+		if id.Source != identity.SourcePeer || !id.Has(identity.ScopeSessionsMint) {
+			writeError(w, agenttools.Errorf(agenttools.CodeForbidden, "only a mapped local user with %s can name a session's config files", identity.ScopeSessionsMint))
+			return
+		}
+		if !s.outsideSessions(r, id, "session_mint", "") {
+			writeError(w, agenttools.Errorf(agenttools.CodeForbidden, "a process of a scrim run session cannot mint a session with config files"))
+			return
+		}
+		files, err := CheckConfigFiles(in.Config.Files, in.Config.Root)
+		if err != nil {
+			writeError(w, agenttools.Errorf(agenttools.CodeInvalid, "session configuration: %s", err.Error()))
+			return
+		}
+		p, err := s.SessionConfigs.Prepare(r.Context(), files)
+		if err != nil {
+			writeError(w, agenttools.Errorf(agenttools.CodeInvalid, "session configuration: %s", err.Error()))
+			return
+		}
+		prepared = p
+	}
 	m, err := s.Sessions.Mint(r.Context(), id, identity.MintRequest{Name: in.Name,
 		TTL: time.Duration(in.TTLSeconds) * time.Second, Scopes: in.Scopes, Chain: in.Chain, NetworkClosed: in.NetworkClosed})
 	entry := agenttools.AuditEntry{Agent: id.Agent, Principal: id.Principal(), Source: string(id.Source),
 		UID: id.Peer.UID, PID: id.Peer.PID, Tool: "session_mint", Outcome: agenttools.OutcomeOK}
 	if err != nil {
+		if prepared.Cancel != nil {
+			prepared.Cancel()
+		}
 		entry.Outcome = agenttools.OutcomeDenied
 		if in, ok := errors.AsType[*identity.MintInSessionError](err); ok {
 			entry.SessionID, entry.Detail = in.SessionID, DetailInSession
@@ -592,6 +684,16 @@ func (s *Server) mint(w http.ResponseWriter, r *http.Request, id identity.Identi
 		return
 	}
 	defer m.Token.Wipe()
+	if prepared.Bind != nil {
+		if err := prepared.Bind(r.Context(), m.Session.ID); err != nil {
+			s.logger().Error("applying a session's configuration failed", "session", m.Session.ID, "error", err)
+			if rerr := s.Sessions.Revoke(r.Context(), m.Session.ID, identity.RevokeEnded); rerr == nil && s.SessionEnded != nil {
+				s.SessionEnded(m.Session.ID)
+			}
+			writeError(w, agenttools.Errorf(agenttools.CodeUnavailable, "the session's configuration could not be applied: %s", err.Error()))
+			return
+		}
+	}
 	entry.SessionID = m.Session.ID
 	s.audit(r.Context(), entry)
 	info, err := json.Marshal(sessionInfo(m.Session))
@@ -604,6 +706,11 @@ func (s *Server) mint(w http.ResponseWriter, r *http.Request, id identity.Identi
 		notifiers = []string{}
 	}
 	channels, err := json.Marshal(notifiers)
+	if err != nil {
+		writeError(w, agenttools.Errorf(agenttools.CodeInternal, "encoding the session failed"))
+		return
+	}
+	cfgInfo, err := json.Marshal(prepared.MintedConfig)
 	if err != nil {
 		writeError(w, agenttools.Errorf(agenttools.CodeInternal, "encoding the session failed"))
 		return
@@ -629,7 +736,7 @@ func (s *Server) mint(w http.ResponseWriter, r *http.Request, id identity.Identi
 		if err != nil {
 			return err
 		}
-		for _, part := range [][]byte{info, []byte(`,"approval_notifiers":`), channels, []byte("}\n")} {
+		for _, part := range [][]byte{info, []byte(`,"approval_notifiers":`), channels, []byte(`,"config":`), cfgInfo, []byte("}\n")} {
 			if _, err := w.Write(part); err != nil {
 				return err
 			}
@@ -688,7 +795,46 @@ func (s *Server) ownPaths(w http.ResponseWriter, r *http.Request, id identity.Id
 	if s.OwnPaths != nil {
 		out.Paths = append(out.Paths, s.OwnPaths()...)
 	}
+	if s.SessionConfigs != nil {
+		out.Paths = MergeOwnPaths(out.Paths, s.SessionConfigs.KnownOwnPaths())
+	}
+	if files := r.URL.Query()["config"]; len(files) > 0 {
+		if s.SessionConfigs == nil {
+			writeError(w, agenttools.Errorf(agenttools.CodeInvalid, "this scrim serves no per-session configuration"))
+			return
+		}
+		checked, err := CheckConfigFiles(files, r.URL.Query().Get("root"))
+		if err != nil {
+			writeError(w, agenttools.Errorf(agenttools.CodeInvalid, "session configuration: %s", err.Error()))
+			return
+		}
+		more, err := s.SessionConfigs.OwnPaths(r.Context(), checked)
+		if err != nil {
+			writeError(w, agenttools.Errorf(agenttools.CodeInvalid, "session configuration: %s", err.Error()))
+			return
+		}
+		out.Paths = MergeOwnPaths(out.Paths, more)
+	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// MergeOwnPaths returns a with the paths of b it lacks, sorted by path. A
+// path listed both read-only and hidden stays hidden.
+func MergeOwnPaths(a, b []OwnPath) []OwnPath {
+	idx := make(map[string]int, len(a)+len(b))
+	out := make([]OwnPath, 0, len(a)+len(b))
+	for _, list := range [][]OwnPath{a, b} {
+		for _, p := range list {
+			if i, ok := idx[p.Path]; ok {
+				out[i].ReadOnly = out[i].ReadOnly && p.ReadOnly
+				continue
+			}
+			idx[p.Path] = len(out)
+			out = append(out, p)
+		}
+	}
+	slices.SortFunc(out, func(x, y OwnPath) int { return strings.Compare(x.Path, y.Path) })
+	return out
 }
 
 func (s *Server) revokeSelf(w http.ResponseWriter, r *http.Request, id identity.Identity) {

@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/user"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/heliopsy/scrim/internal/approval"
@@ -41,6 +43,44 @@ type Policy struct {
 	Desktop *desktop.Notifier
 	// plugins are the notifier plugins, closed with the app.
 	plugins []*notifyplugin.Notifier
+	// overlay, when set, adds the rules of per-session configuration
+	// profiles to the rules the configuration gives (SetOverlay).
+	overlay  atomic.Pointer[func(policy.Config) policy.Config]
+	reloadMu sync.Mutex
+}
+
+// SetOverlay makes every rule set the policy compiles pass through fn
+// first: the daemon adds the rules of each `scrim run` session's own
+// configuration there, scoped to that session. It does not reload; call
+// [App.ReloadPolicy].
+func (p *Policy) SetOverlay(fn func(policy.Config) policy.Config) { p.overlay.Store(&fn) }
+
+// compose is the rule set cfg gives, through the overlay.
+func (p *Policy) compose(cfg *config.Config) (policy.Config, error) {
+	pc, err := policy.FromConfig(cfg)
+	if err != nil {
+		return policy.Config{}, err
+	}
+	if fn := p.overlay.Load(); fn != nil {
+		pc = (*fn)(pc)
+	}
+	return pc, nil
+}
+
+// ReloadPolicy compiles the rules of the current configuration through the
+// overlay and swaps them in, or keeps the previous rules and returns why.
+func (a *App) ReloadPolicy() error {
+	p := a.PolicyParts
+	if p == nil {
+		return errors.New("policy is not initialised")
+	}
+	p.reloadMu.Lock()
+	defer p.reloadMu.Unlock()
+	pc, err := p.compose(a.Config.Current())
+	if err != nil {
+		return err
+	}
+	return p.Rules.Reload(pc)
 }
 
 // OutsideNotifiers names the notifiers that show an approval somewhere other
@@ -156,10 +196,12 @@ func (a *App) initPolicy(ctx context.Context, cfg *config.Config) error {
 	// Hot reload: new rules are compiled and swapped in, or rejected with the
 	// previous rules kept; policy.deny-all follows the configuration.
 	a.Config.Subscribe(func(_, cur *config.Config) {
-		pc, err := policy.FromConfig(cur)
+		p.reloadMu.Lock()
+		pc, err := p.compose(cur)
 		if err == nil {
 			err = live.Reload(pc)
 		}
+		p.reloadMu.Unlock()
 		if err != nil {
 			a.Log.Error("policy reload rejected; previous rules stay in force", "err", err)
 		}

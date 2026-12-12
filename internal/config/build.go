@@ -83,6 +83,15 @@ type Options struct {
 	SystemDir string
 	// Context bounds store reference resolution; nil means Background.
 	Context context.Context
+	// BaseOnly reads the user/global configuration only: the search path,
+	// ignoring ConfigPaths and SCRIM_CONFIG. A daemon `scrim run` starts
+	// builds its own configuration this way (docs/run.md, "Configuration
+	// per repository").
+	BaseOnly bool
+	// ProjectPaths are a session's project config files, layered over the
+	// user/global configuration in order (later wins). Setting it implies
+	// BaseOnly for the base. See [ResolveSession].
+	ProjectPaths []string
 }
 
 // Warning is something worth telling the operator that does not make the
@@ -141,7 +150,13 @@ func Build(opts Options) (*Config, error) {
 	}
 
 	var errs []error
-	disc, err := Discover(opts.ConfigPaths, env, opts.SystemDir)
+	var disc Discovery
+	var err error
+	if opts.BaseOnly || len(opts.ProjectPaths) > 0 {
+		disc, err = discoverLayered(opts.ProjectPaths, env, opts.SystemDir)
+	} else {
+		disc, err = Discover(opts.ConfigPaths, env, opts.SystemDir)
+	}
 	if err != nil {
 		errs = append(errs, err)
 	}
