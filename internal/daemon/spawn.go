@@ -5,6 +5,7 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/heliopsy/scrim/internal/approval"
 	"github.com/heliopsy/scrim/internal/config"
 	"github.com/heliopsy/scrim/internal/runtimedir"
 )
@@ -236,60 +238,122 @@ func stopProcess(pid int) {
 func SpawnLockPath() string { return filepath.Join(runtimedir.Dir(), "run-daemon.lock") }
 
 // StopIdleBackground makes room for a daemon started by hand (`scrim
-// proxy`): a daemon `scrim run` started in the background that has no
-// session left is stopped and waited for, so its listeners and state file
-// are free; one that still serves sessions is an error that says so.
-// Anything else (no daemon, a daemon not started by scrim run, one that does
-// not answer) is left to Start. It returns the PID it stopped, if any.
+// proxy`), so that it never collides with one `scrim run` started in the
+// background on the listeners or the state file:
 //
-// With lockPath (the spawn lock scrim run takes, SpawnOptions.LockPath) it
-// first takes that lock and keeps it: call release once the caller's own
-// daemon has started or failed to, so that no scrim run starts another
-// background daemon in the meantime. On error the lock is already released.
+//   - a background daemon with no session left is stopped and waited for;
+//   - one that still serves sessions is an error that says so;
+//   - one that no longer answers but is still exiting (its info file names
+//     a live process) is waited for;
+//   - anything else (no daemon, a daemon not started by scrim run) is left
+//     to Start.
+//
+// It returns the PID it stopped or waited for, if any. When it does either,
+// it holds the spawn lock scrim run takes (lockPath, see
+// SpawnOptions.LockPath) from before the stop: call release once the
+// caller's own daemon has started or failed to, so that no scrim run starts
+// another background daemon meanwhile. A lock path that cannot be created
+// means no scrim run can spawn there, and is not an error. On error nothing
+// is held.
 func StopIdleBackground(ctx context.Context, cfg *config.Config, lockPath string) (pid int, release func(), err error) {
 	release = func() {}
-	if lockPath != "" {
-		lctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
-		unlock, err := lockFile(lctx, lockPath)
-		cancel()
-		if err != nil {
-			return 0, release, fmt.Errorf("waiting for a scrim run that is starting a daemon (%s): %w", lockPath, err)
+	in, cerr := Connect(ctx, cfg)
+	if cerr != nil {
+		// Not answering: a background daemon may still be exiting.
+		in, ok := exitingBackground(cfg)
+		if !ok {
+			return 0, release, nil
 		}
-		release = unlock
+		if release, err = spawnLock(ctx, lockPath); err != nil {
+			return 0, func() {}, err
+		}
+		if err := waitExit(ctx, in.PID); err != nil {
+			release()
+			return 0, func() {}, err
+		}
+		return in.PID, release, nil
 	}
-	pid, err = stopIdle(ctx, cfg)
-	if err != nil {
+	if !in.ExitWhenIdle || in.PID <= 0 {
+		return 0, release, nil
+	}
+	if err := busy(in); err != nil {
+		return 0, release, err
+	}
+	if release, err = spawnLock(ctx, lockPath); err != nil {
+		return 0, func() {}, err
+	}
+	// Under the lock no run starts a daemon; one may have opened a session
+	// on this one meanwhile.
+	if again, err := Connect(ctx, cfg); err == nil && again.PID == in.PID {
+		if err := busy(again); err != nil {
+			release()
+			return 0, func() {}, err
+		}
+	}
+	stopProcess(in.PID)
+	if err := waitExit(ctx, in.PID); err != nil {
 		release()
 		return 0, func() {}, err
 	}
-	return pid, release, nil
+	return in.PID, release, nil
 }
 
-func stopIdle(ctx context.Context, cfg *config.Config) (int, error) {
-	in, err := Connect(ctx, cfg)
-	if err != nil {
-		// No daemon, or one that does not answer: Start reports what is
-		// in the way.
-		return 0, nil //nolint:nilerr // not this function's failure
-	}
-	if !in.ExitWhenIdle || in.PID <= 0 {
-		return 0, nil
-	}
+// busy refuses a background daemon that still serves sessions.
+func busy(in Info) error {
 	if n := in.Runtime.Sessions; n > 0 {
-		return 0, fmt.Errorf("the scrim daemon that scrim run started (pid %d) still serves %d session(s): "+
+		return fmt.Errorf("the scrim daemon that scrim run started (pid %d) still serves %d session(s): "+
 			"it exits once they have ended, or end them now", in.PID, n)
 	}
-	stopProcess(in.PID)
-	// Bounded: the daemon's own shutdown takes at most 15s.
-	for i := 0; i < 400 && processAlive(in.PID); i++ {
+	return nil
+}
+
+// exitingBackground reads the info file of the daemon behind cfg's admin
+// address: a background daemon removes it only once it has closed its
+// state, so one that names a live process is still exiting.
+func exitingBackground(cfg *config.Config) (Info, bool) {
+	b, err := os.ReadFile(InfoPath(approval.AdminURL.Get(cfg)))
+	if err != nil {
+		return Info{}, false
+	}
+	var in Info
+	if json.Unmarshal(b, &in) != nil || !in.ExitWhenIdle || in.PID <= 0 || in.PID == os.Getpid() || !processAlive(in.PID) {
+		return Info{}, false
+	}
+	return in, true
+}
+
+// spawnLock takes the spawn lock, waiting for a run that is starting a
+// daemon. A lock that cannot be created (no usable runtime directory) is
+// none: no run can start a daemon there either.
+func spawnLock(ctx context.Context, path string) (func(), error) {
+	if path == "" {
+		return func() {}, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return func() {}, nil //nolint:nilerr // no lock directory, no spawning run
+	}
+	lctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	unlock, err := lockFile(lctx, path)
+	if err != nil {
+		return nil, fmt.Errorf("waiting for a scrim run that is starting a daemon (%s): %w", path, err)
+	}
+	return unlock, nil
+}
+
+// waitExit waits until process pid has exited; the daemon's own shutdown
+// takes at most 15s.
+func waitExit(ctx context.Context, pid int) error {
+	for i := 0; i < 400 && processAlive(pid); i++ {
 		select {
 		case <-ctx.Done():
-			return 0, ctx.Err()
+			return ctx.Err()
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
-	if processAlive(in.PID) {
-		return 0, fmt.Errorf("the idle scrim daemon that scrim run started (pid %d) did not stop within 20s", in.PID)
+	if processAlive(pid) {
+		return fmt.Errorf("the scrim daemon that scrim run started (pid %d) did not exit within 20s; "+
+			"it holds the listeners and the state file", pid)
 	}
-	return in.PID, nil
+	return nil
 }

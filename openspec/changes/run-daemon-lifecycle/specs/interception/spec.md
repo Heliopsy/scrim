@@ -35,6 +35,8 @@ configuration only.
   listeners; while it still serves a session, `scrim proxy` refuses and says so
 - **AND** a `scrim run` started meanwhile starts no other daemon and uses the one `scrim proxy`
   starts
+- **AND** a background daemon that is still exiting when `scrim proxy` starts is waited for before
+  `scrim proxy` opens the state
 
 #### Scenario: Two runs start together
 

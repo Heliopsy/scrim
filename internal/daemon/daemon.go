@@ -1313,11 +1313,13 @@ func (d *Daemon) Shutdown(ctx context.Context) error {
 	case <-ctx.Done():
 		errs = append(errs, errors.New("daemon: components did not stop in time"))
 	}
+	d.runCleanup()
+	errs = append(errs, d.app.Close())
+	// Last, once the state is closed: scrim proxy reads it to wait for a
+	// background daemon that is still exiting (StopIdleBackground).
 	if d.infoPath != "" {
 		_ = os.Remove(d.infoPath)
 	}
-	d.runCleanup()
-	errs = append(errs, d.app.Close())
 	d.log.Info("scrim daemon stopped")
 	return errors.Join(errs...)
 }

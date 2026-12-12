@@ -440,3 +440,60 @@ func TestStopIdleBackgroundHoldsTheSpawnLock(t *testing.T) {
 	}
 	_ = a.l.Release(ctx)
 }
+
+// TestStopIdleBackgroundWaitsForAnExitingDaemon: a background daemon that
+// has stopped answering on its admin socket but has not exited yet still
+// holds the state file (CI: `scrim proxy --capture` right after a run's
+// daemon reached its idle timeout, "SQLite file ... is in use by process
+// N"). Its info file names it: scrim proxy waits for it to exit.
+func TestStopIdleBackgroundWaitsForAnExitingDaemon(t *testing.T) {
+	h := newHarness(t, seed(t, "tok-"))
+	cfg, err := config.Build(h.opts.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exiting := exec.Command("sleep", "1")
+	if err := exiting.Start(); err != nil {
+		t.Fatal(err)
+	}
+	reaped := make(chan struct{})
+	go func() { _ = exiting.Wait(); close(reaped) }()
+	b, _ := json.Marshal(Info{PID: exiting.Process.Pid, ExitWhenIdle: true})
+	if err := os.WriteFile(InfoPath("unix:"+h.admin), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	pid, release, err := StopIdleBackground(context.Background(), cfg, filepath.Join(h.dir, "run-daemon.lock"))
+	release()
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-reaped:
+	default:
+		t.Fatalf("returned after %v while the exiting daemon (pid %d) still ran", time.Since(start), exiting.Process.Pid)
+	}
+	if pid != exiting.Process.Pid {
+		t.Errorf("reported pid %d, want %d", pid, exiting.Process.Pid)
+	}
+}
+
+// TestStopIdleBackgroundNeedsNoRuntimeDir: with no background daemon,
+// scrim proxy starts whether or not the spawn lock can be created (CI: the
+// leak suite's XDG_RUNTIME_DIR holds a file named scrim).
+func TestStopIdleBackgroundNeedsNoRuntimeDir(t *testing.T) {
+	h := newHarness(t, seed(t, "tok-"))
+	cfg, err := config.Build(h.opts.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocker := filepath.Join(h.dir, "scrim")
+	if err := os.WriteFile(blocker, []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pid, release, err := StopIdleBackground(context.Background(), cfg, filepath.Join(blocker, "run-daemon.lock"))
+	release()
+	if err != nil || pid != 0 {
+		t.Fatalf("pid %d, err %v", pid, err)
+	}
+}
