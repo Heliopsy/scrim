@@ -5,31 +5,77 @@ package run
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/heliopsy/scrim/internal/localapi"
 )
 
-// promptApprovals prints each approval the session's requests wait on, once,
-// with the commands that decide it, until ctx ends (specs/policy-approvals
-// "Session terminal prompt"). It is the prompt that needs no notifier: the
-// user sees it in the terminal scrim run was started from. A daemon too old
-// to list them, or a failed call, prints nothing.
-func (p *Prepared) promptApprovals(ctx context.Context, every time.Duration) {
-	seen := map[string]bool{}
+// notifierDesktop is the desktop notifier's name in a minted session's
+// approval notifiers.
+const notifierDesktop = "desktop"
+
+// approvalNotice is the line scrim run prints before the agent starts about
+// where the session's approvals show (specs/policy-approvals "Session
+// approvals while the agent owns the terminal"). notifiers are the daemon's
+// notifiers that show approvals outside a terminal; nil when the daemon does
+// not say. A desktop notification is the prompt, so with one there is
+// nothing to say. Without one the line says how to answer from another
+// terminal: nothing is written into the agent's terminal while it runs.
+func approvalNotice(notifiers []string) string {
+	if slices.Contains(notifiers, notifierDesktop) {
+		return ""
+	}
+	line := "approvals: no desktop notifications, and nothing is printed here while the agent runs; "
+	if len(notifiers) > 0 {
+		line += "they go to " + strings.Join(notifiers, ", ") + ", or "
+	}
+	return line + "answer them from another terminal with scrim approvals list, then scrim approve <id> or scrim deny <id>"
+}
+
+// approvalLog records the approvals the session's requests waited on while
+// the agent ran, for the summary printed after it exits. It never writes to
+// the terminal itself.
+type approvalLog struct {
+	mu   sync.Mutex
+	seen map[string]bool
+	all  []localapi.PendingApproval
+}
+
+// add records as, keeping the first sighting of each approval.
+func (l *approvalLog) add(as []localapi.PendingApproval) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.seen == nil {
+		l.seen = map[string]bool{}
+	}
+	for _, a := range as {
+		if l.seen[a.ID] {
+			continue
+		}
+		l.seen[a.ID] = true
+		l.all = append(l.all, a)
+	}
+}
+
+// list returns the recorded approvals in the order they were first seen.
+func (l *approvalLog) list() []localapi.PendingApproval {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.all)
+}
+
+// watchApprovals records each approval the session's requests wait on until
+// ctx ends. A daemon too old to list them, or a failed call, records
+// nothing.
+func (p *Prepared) watchApprovals(ctx context.Context, every time.Duration, l *approvalLog) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
-		as, err := p.client.SessionApprovals(ctx)
-		if err == nil {
-			for _, a := range as {
-				if seen[a.ID] {
-					continue
-				}
-				seen[a.ID] = true
-				p.opts.say("%s", approvalPrompt(a))
-			}
+		if as, err := p.client.SessionApprovals(ctx); err == nil {
+			l.add(as)
 		}
 		select {
 		case <-ctx.Done():
@@ -39,35 +85,41 @@ func (p *Prepared) promptApprovals(ctx context.Context, every time.Duration) {
 	}
 }
 
-// approvalPrompt is the text for one pending approval: what waits, and how
-// to answer.
-func approvalPrompt(a localapi.PendingApproval) string {
-	var what string
+// approvalSummary is what scrim run prints after the agent exits about the
+// approvals asked while it ran: a header and one line each, or nothing when
+// none was asked.
+func approvalSummary(as []localapi.PendingApproval) []string {
+	if len(as) == 0 {
+		return nil
+	}
+	head := fmt.Sprintf("%d approvals were asked while the agent ran:", len(as))
+	if len(as) == 1 {
+		head = "1 approval was asked while the agent ran:"
+	}
+	out := []string{head}
+	for _, a := range as {
+		out = append(out, fmt.Sprintf("  %s: %s (rule %s)", a.ID, approvalWhat(a), a.Rule))
+	}
+	return out
+}
+
+// approvalWhat says what an approval was asked for.
+func approvalWhat(a localapi.PendingApproval) string {
 	switch a.Action {
 	case "egress":
-		what = fmt.Sprintf("a request to %s carries the value of %s", a.Host, a.Ref)
+		return fmt.Sprintf("a request to %s carries the value of %s", a.Host, a.Ref)
 	case "egress.raw":
-		what = "a connection scrim cannot read to " + strings.TrimPrefix(a.Ref, "connection://")
-	default:
-		what = a.Action
-		if a.Ref != "" {
-			what += " " + a.Ref
-		}
-		if a.Host != "" {
-			what += " toward " + a.Host
-		}
-		if a.Tool != "" {
-			what += " " + a.Tool
-		}
+		return "a connection scrim cannot read to " + strings.TrimPrefix(a.Ref, "connection://")
 	}
-	left := max(time.Until(a.ExpiresAt).Round(time.Second), 0)
-	var b strings.Builder
-	fmt.Fprintf(&b, "approval %s: %s (rule %s, %s left)\n", a.ID, what, a.Rule, left)
-	if a.Always {
-		fmt.Fprintf(&b, "  allow once:   scrim approve %s\n  allow always: scrim approve --always %s\n", a.ID, a.ID)
-	} else {
-		fmt.Fprintf(&b, "  allow: scrim approve %s\n", a.ID)
+	what := a.Action
+	if a.Ref != "" {
+		what += " " + a.Ref
 	}
-	fmt.Fprintf(&b, "  deny:  scrim deny %s", a.ID)
-	return b.String()
+	if a.Host != "" {
+		what += " toward " + a.Host
+	}
+	if a.Tool != "" {
+		what += " " + a.Tool
+	}
+	return what
 }

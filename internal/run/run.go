@@ -55,9 +55,13 @@ type Options struct {
 	// Daemon provides the running scrim.
 	Daemon Daemon
 	// Stdin, Stdout and Stderr are the agent's streams. Messages from
-	// scrim run itself go to Stderr.
+	// scrim run itself go to Notices.
 	Stdin          io.Reader
 	Stdout, Stderr io.Writer
+	// Notices carries scrim run's own messages; it holds them while the
+	// agent runs. Nil is a hold over Stderr. Give the run's logger the same
+	// hold so its lines wait too.
+	Notices *TerminalHold
 	// MCP registers `scrim mcp` with agents whose preset supports it.
 	MCP bool
 	// ScrimPath is the scrim executable for MCP; empty is os.Executable.
@@ -187,6 +191,9 @@ func (o *Options) environ() []string {
 }
 
 func (o *Options) stderr() io.Writer {
+	if o.Notices != nil {
+		return o.Notices
+	}
 	if o.Stderr == nil {
 		return io.Discard
 	}
@@ -215,6 +222,9 @@ type Prepared struct {
 	containersRoot string
 	// forwardProxy is scrim's forward proxy URL, for the session network.
 	forwardProxy string
+	// notifiers are the daemon's notifiers that show approvals outside a
+	// terminal, as the mint answered; nil from a daemon that does not say.
+	notifiers []string
 	// net is the session's network, resolved before the session is minted.
 	net     *NetworkPlan
 	client  *localapi.Client
@@ -256,6 +266,9 @@ func Prepare(ctx context.Context, o Options) (*Prepared, error) {
 	env := envMap(o.environ())
 	if env[localapi.EnvToken] != "" {
 		return nil, refused("already inside a scrim run session (%s is set); a session cannot start another", localapi.EnvToken)
+	}
+	if o.Notices == nil {
+		o.Notices = NewTerminalHold(o.Stderr)
 	}
 	p := &Prepared{opts: o}
 	if o.Daemon == nil {
@@ -301,7 +314,7 @@ func Prepare(ctx context.Context, o Options) (*Prepared, error) {
 		if err != nil {
 			return p.unprotected(fmt.Errorf("minting a session failed: %w", err))
 		}
-		p.token, p.Session = m.Token, m.Session
+		p.token, p.Session, p.notifiers = m.Token, m.Session, m.ApprovalNotifiers
 		p.client = localapi.NewClient(ep.APISocket, p.token)
 	}
 	if err := p.build(ctx, ep); err != nil {
@@ -727,6 +740,12 @@ func (p *Prepared) Start(ctx context.Context) error {
 	for _, l := range p.Plan.Protections {
 		o.say("%s", l)
 	}
+	watchApprovals := p.client != nil && !o.dry()
+	if watchApprovals {
+		if l := approvalNotice(p.notifiers); l != "" {
+			o.say("%s", l)
+		}
+	}
 	env := o.environ()
 	if !p.Unprotected {
 		var err error
@@ -815,8 +834,9 @@ func (p *Prepared) Start(ctx context.Context) error {
 		wg.Go(func() { p.watchProject(wctx, view) })
 	}
 	defer func() { stop(); wg.Wait() }()
-	if p.client != nil && !o.dry() {
-		wg.Go(func() { p.promptApprovals(wctx, time.Second) })
+	var asked approvalLog
+	if watchApprovals {
+		wg.Go(func() { p.watchApprovals(wctx, time.Second, &asked) })
 	}
 	if keeper == nil {
 		watch(nil)
@@ -834,7 +854,24 @@ func (p *Prepared) Start(ctx context.Context) error {
 			return nil
 		}
 	}
-	return supervise(cmd, o.Signals, o.stderr(), started)
+	// From here until the agent exits, the terminal is the agent's: scrim
+	// run's own lines wait in the hold (specs/policy-approvals "Session
+	// approvals while the agent owns the terminal").
+	if o.Notices != nil {
+		o.Notices.hold()
+	}
+	err = supervise(cmd, o.Signals, o.stderr(), started)
+	stop()
+	wg.Wait()
+	if o.Notices != nil {
+		o.Notices.release()
+	}
+	if watchApprovals && !slices.Contains(p.notifiers, notifierDesktop) {
+		for _, l := range approvalSummary(asked.list()) {
+			o.say("%s", l)
+		}
+	}
+	return err
 }
 
 // protections says, one line each, what protects the session and what does

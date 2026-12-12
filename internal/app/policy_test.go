@@ -7,10 +7,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/heliopsy/scrim/internal/app"
 	"github.com/heliopsy/scrim/internal/gate"
+	"github.com/heliopsy/scrim/internal/notify"
 	"github.com/heliopsy/scrim/internal/policy"
 	"github.com/heliopsy/scrim/internal/stores"
 )
@@ -54,5 +57,27 @@ func TestBadRulesFileFailsStartup(t *testing.T) {
 	}
 	if _, err := app.New(context.Background(), isolated(t, "SCRIM_POLICY_RULES_FILE="+p), &bytes.Buffer{}); err == nil {
 		t.Fatal("invalid rules accepted at start-up")
+	}
+}
+
+// TestTerminalNotifierWritesToTheLog: the terminal notifier writes where
+// the logs go, so a daemon `scrim run` hosts keeps its approval lines in its
+// log file and out of the agent's terminal, and it is not counted among the
+// notifiers that show approvals outside a terminal.
+func TestTerminalNotifierWritesToTheLog(t *testing.T) {
+	var logs bytes.Buffer
+	a, err := app.New(context.Background(), isolated(t, "SCRIM_NOTIFY_DESKTOP_ENABLED=off"), &logs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = a.Close() })
+	if got := a.PolicyParts.OutsideNotifiers(); got == nil || len(got) != 0 {
+		t.Errorf("outside notifiers: %#v, want none", got)
+	}
+	if err := a.Notifier.Notify(context.Background(), notify.Request{ApprovalID: "apr-log-1", ExpiresAt: time.Now().Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logs.String(), "scrim: approval apr-log-1 pending") {
+		t.Errorf("terminal notifier line not in the log stream:\n%s", logs.String())
 	}
 }

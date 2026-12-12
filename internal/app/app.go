@@ -41,6 +41,10 @@ type App struct {
 	// uninstallProxy reverts the upstream proxy this App installed.
 	uninstallProxy func()
 	proxyDesc      string
+	// logw is where log lines go; the terminal notifier writes there too,
+	// so a daemon `scrim run` hosts keeps its approval lines in its log file
+	// and out of the agent's terminal.
+	logw io.Writer
 	// Config owns the effective configuration and its hot reload.
 	Config   *config.Manager
 	Log      *slog.Logger
@@ -138,6 +142,7 @@ func New(ctx context.Context, opts config.Options, logw io.Writer) (*App, error)
 		Health:   obs.NewHealth(),
 		Stores:   stores.NewSet(),
 		Notifier: notify.Multi{},
+		logw:     logw,
 	}
 	a.Health.Scrubber = a.Scrubber
 	a.Metrics.Scrubber = a.Scrubber

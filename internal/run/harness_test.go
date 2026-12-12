@@ -58,6 +58,13 @@ func testAgent(mode string) int {
 	case "sleep":
 		time.Sleep(time.Minute)
 		return 0
+	case "terminal":
+		// Holds the terminal long enough for scrim run to see an approval,
+		// marking its start and end on the shared stream.
+		_, _ = fmt.Fprintln(os.Stdout, "AGENT-START")
+		time.Sleep(2500 * time.Millisecond)
+		_, _ = fmt.Fprintln(os.Stdout, "AGENT-END")
+		return 0
 	case "rewrite":
 		// Changes the project's .env while running, for the watch.
 		if err := os.WriteFile(".env", []byte("LATER_API_TOKEN="+os.Getenv("TEST_LATER_VALUE")+"\n"), 0o600); err != nil {

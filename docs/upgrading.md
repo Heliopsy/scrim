@@ -36,9 +36,12 @@ What stays as it was: store and catalog credentials (the session holds only thei
 they are injected toward their bound hosts), every catalog binding (`project://...` entries
 included), redaction of provider traffic, and restore of the session's own project values.
 
-Approvals for egress print in the terminal `scrim run` was started from, so no notifier needs
-configuring; answer them from another terminal with `scrim approve <id>`, `scrim approve --always
-<id>` or `scrim deny <id>` ([approvals.md](approvals.md#egress-approvals)). An "always" answer is a
+Approvals for egress show as desktop notifications where the daemon has a notification server, so
+no notifier needs configuring; answer them there or from another terminal with `scrim approvals
+list`, then `scrim approve <id>`, `scrim approve --always <id>` or `scrim deny <id>`
+([approvals.md](approvals.md#egress-approvals)). Since 3.0.3 `scrim run` no longer prints them into
+the agent's terminal, where they garbled full-screen agents: without a desktop notifier it says so
+before the agent starts and lists the approvals asked after the agent exits. An "always" answer is a
 grant without expiry on the value's fingerprint and the host, listed by `scrim grants list`.
 
 Approvals also show as a desktop notification (`notify.desktop.enabled: auto`), with Allow and

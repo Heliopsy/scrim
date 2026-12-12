@@ -77,6 +77,11 @@ type Server struct {
 	// SessionApprovals, when set, serves GET /v1/sessions/self/approvals:
 	// the pending approvals of a session, for its scrim run to print.
 	SessionApprovals func(ctx context.Context, sessionID string) ([]PendingApproval, error)
+	// ApprovalNotifiers, when set, names the notifiers that deliver
+	// approvals outside any terminal (desktop, ntfy, webhook, plugins),
+	// returned with a minted session so its scrim run knows whether
+	// anything shows the user an approval while the agent owns the terminal.
+	ApprovalNotifiers []string
 	// EgressName, when set, serves POST /v1/sessions/self/egress/name:
 	// whether a name the session's DNS resolves carries a value the session
 	// watches on egress.
@@ -594,20 +599,42 @@ func (s *Server) mint(w http.ResponseWriter, r *http.Request, id identity.Identi
 		writeError(w, agenttools.Errorf(agenttools.CodeInternal, "encoding the session failed"))
 		return
 	}
+	notifiers := s.ApprovalNotifiers
+	if notifiers == nil {
+		notifiers = []string{}
+	}
+	channels, err := json.Marshal(notifiers)
+	if err != nil {
+		writeError(w, agenttools.Errorf(agenttools.CodeInternal, "encoding the session failed"))
+		return
+	}
 	// The token is written by hand: secret.Value refuses to marshal its bytes.
 	// Its alphabet needs no JSON escaping.
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	_ = m.Token.Expose(func(tok []byte) error {
-		buf := make([]byte, 0, len(tok)+len(info)+32)
-		buf = append(buf, `{"token":"`...)
-		buf = append(buf, tok...)
-		buf = append(buf, `","session":`...)
-		buf = append(buf, info...)
-		buf = append(buf, "}\n"...)
-		_, err := w.Write(buf)
-		secret.WipeBytes(buf)
-		return err
+		// Only the token is secret: it goes out in its own buffer, which is
+		// wiped. The session and notifier documents follow as written.
+		// 128 bytes hold the token (about 70) and its framing, so append
+		// never copies the token into a buffer that is not wiped.
+		if len(tok) > 96 {
+			return errors.New("session token too long")
+		}
+		head := make([]byte, 0, 128)
+		head = append(head, `{"token":"`...)
+		head = append(head, tok...)
+		head = append(head, `","session":`...)
+		_, err := w.Write(head)
+		secret.WipeBytes(head)
+		if err != nil {
+			return err
+		}
+		for _, part := range [][]byte{info, []byte(`,"approval_notifiers":`), channels, []byte("}\n")} {
+			if _, err := w.Write(part); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 

@@ -152,13 +152,18 @@ func (c *Client) WhoAmI(ctx context.Context) (identity.Identity, error) {
 type Minted struct {
 	Token   secret.Value
 	Session SessionInfo
+	// ApprovalNotifiers names the daemon's notifiers that show approvals
+	// outside any terminal; nil when the daemon does not say (older than
+	// 3.0.3), empty when it has none.
+	ApprovalNotifiers []string
 }
 
 // Mint asks for a session token bound to the calling process tree.
 func (c *Client) Mint(ctx context.Context, in MintInput) (Minted, error) {
 	var out struct {
-		Token   json.RawMessage `json:"token"`
-		Session SessionInfo     `json:"session"`
+		Token             json.RawMessage `json:"token"`
+		Session           SessionInfo     `json:"session"`
+		ApprovalNotifiers []string        `json:"approval_notifiers"`
 	}
 	if err := c.json(ctx, http.MethodPost, "/sessions", in, &out); err != nil {
 		return Minted{}, err
@@ -168,7 +173,7 @@ func (c *Client) Mint(ctx context.Context, in MintInput) (Minted, error) {
 	if !identity.LooksLikeToken(raw) {
 		return Minted{}, fmt.Errorf("%w: no session token in the answer", errUnexpected)
 	}
-	return Minted{Token: secret.New(raw), Session: out.Session}, nil
+	return Minted{Token: secret.New(raw), Session: out.Session, ApprovalNotifiers: out.ApprovalNotifiers}, nil
 }
 
 // OwnPaths lists the files and directories the daemon reads secrets or key

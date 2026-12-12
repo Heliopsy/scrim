@@ -1760,7 +1760,7 @@
           "properties": {
             "enabled": {
               "default": true,
-              "description": "Print each approval request with its scrim approve and scrim deny commands to the control plane's terminal.",
+              "description": "Print each approval request with its scrim approve and scrim deny commands to the control plane's log stream: its terminal under scrim proxy, the run-daemon.log file of a daemon scrim run starts, never the terminal of an agent scrim run started.",
               "type": "boolean",
               "x-scrim-env": "SCRIM_NOTIFY_TERMINAL_ENABLED",
               "x-scrim-restart-required": false,

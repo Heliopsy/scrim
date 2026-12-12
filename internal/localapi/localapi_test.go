@@ -490,3 +490,27 @@ func TestOwnPaths(t *testing.T) {
 		t.Fatalf("own paths without a source = %+v, %v", got, err)
 	}
 }
+
+// TestMintReturnsApprovalNotifiers: the mint answer names the notifiers
+// that show approvals outside a terminal, empty when there are none, so the
+// session's scrim run knows whether a desktop notification is the prompt.
+func TestMintReturnsApprovalNotifiers(t *testing.T) {
+	h := start(t)
+	m, err := h.peer.Mint(bg, MintInput{Name: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Token.Wipe()
+	if m.ApprovalNotifiers == nil || len(m.ApprovalNotifiers) != 0 {
+		t.Errorf("no notifiers: %#v, want an empty list", m.ApprovalNotifiers)
+	}
+	h = startWith(t, func(s *Server) { s.ApprovalNotifiers = []string{"desktop", "ntfy"} })
+	m, err = h.peer.Mint(bg, MintInput{Name: "desktop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Token.Wipe()
+	if strings.Join(m.ApprovalNotifiers, ",") != "desktop,ntfy" {
+		t.Errorf("notifiers: %#v", m.ApprovalNotifiers)
+	}
+}

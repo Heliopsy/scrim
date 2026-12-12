@@ -88,7 +88,10 @@ func (Commands) Run(e *Env) *cobra.Command {
 				return &ExitCodeError{Code: ExitRunRefused, Err: err}
 			}
 			o.FSView.ControlSockets, o.FSView.ControlFiles = runControlPaths(cfg)
-			if log, err := obs.LoggerFromConfig(e.Stderr, cfg, nil); err == nil {
+			// scrim run's own lines and its log wait while the agent owns
+			// the terminal; the agent's streams are its own.
+			o.Notices = agentrun.NewTerminalHold(e.Stderr)
+			if log, err := obs.LoggerFromConfig(o.Notices, cfg, nil); err == nil {
 				o.Log = obs.WithComponent(log, "run")
 			}
 			if agent != "" {
