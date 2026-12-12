@@ -93,7 +93,7 @@ default client-side diff then shows them OutOfSync after every sync.
 sources:
   - repoURL: ghcr.io/heliopsy/charts
     chart: scrim
-    targetRevision: 3.0.2
+    targetRevision: 3.0.3
     helm:
       valueFiles:
         - $values/scrim/helm/values.yaml

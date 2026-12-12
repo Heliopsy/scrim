@@ -19,4 +19,4 @@ configMapGenerator:
       - config.yaml
 images:
   - name: ghcr.io/heliopsy/scrim
-    newTag: 3.0.2 # x-release-please-version
+    newTag: 3.0.3 # x-release-please-version
