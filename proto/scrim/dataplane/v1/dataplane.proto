@@ -824,9 +824,26 @@ message RedactionSettings {
   // them on.
   bool redactor_cache_off = 13;
   // guard_max_repairs is how many places of one request body the guard
-  // repairs at most; past it the request is refused
-  // (redaction.guard.max-repairs). The zero value keeps the default, 64.
+  // repairs before it reports the request as degraded, or refuses it under
+  // GUARD_ON_LIMIT_REFUSE (redaction.guard.max-repairs). The zero value keeps
+  // the default, 64.
   uint32 guard_max_repairs = 14;
+  // guard_on_limit is what happens to a request past guard_max_repairs
+  // (redaction.guard.on-limit). Only places in parts of the body no earlier
+  // request repaired count against the limit.
+  GuardOnLimit guard_on_limit = 15;
+}
+
+// GuardOnLimit is what the guard does with a request that needs more repairs
+// than redaction.guard.max-repairs.
+enum GuardOnLimit {
+  // UNSPECIFIED is REPAIR.
+  GUARD_ON_LIMIT_UNSPECIFIED = 0;
+  // REPAIR repairs every place, sends the repaired request and reports it as
+  // degraded (an EVENT_KIND_GUARD_DEGRADED event).
+  GUARD_ON_LIMIT_REPAIR = 1;
+  // REFUSE withholds the request.
+  GUARD_ON_LIMIT_REFUSE = 2;
 }
 
 // EntropySettings tune the entropy detector. Zero fields take the data
@@ -878,6 +895,11 @@ enum EventKind {
   EVENT_KIND_CAPTURE = 9;        // a capture rule stored a response value
   EVENT_KIND_INTERCEPTION_REFUSED = 10;  // a client refused scrim's certificate
   EVENT_KIND_CLIENT_CERTIFICATE_REFUSED = 11;  // a TLS listener refused a client's certificate
+  // EVENT_KIND_GUARD_DEGRADED: a request was sent, but the guard needed more
+  // repairs than redaction.guard.max-repairs, or withheld whole JSON string
+  // values it could not repair in place. count is the repairs needed; attrs
+  // "limit", "withheld" (values withheld) and "refs".
+  EVENT_KIND_GUARD_DEGRADED = 12;
 }
 
 // Event is metadata only: it names references and placeholders, never a

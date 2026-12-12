@@ -811,10 +811,16 @@ pub struct RedactionSettings {
     #[prost(bool, tag = "13")]
     pub redactor_cache_off: bool,
     /// guard_max_repairs is how many places of one request body the guard
-    /// repairs at most; past it the request is refused
-    /// (redaction.guard.max-repairs). The zero value keeps the default, 64.
+    /// repairs before it reports the request as degraded, or refuses it under
+    /// GUARD_ON_LIMIT_REFUSE (redaction.guard.max-repairs). The zero value keeps
+    /// the default, 64.
     #[prost(uint32, tag = "14")]
     pub guard_max_repairs: u32,
+    /// guard_on_limit is what happens to a request past guard_max_repairs
+    /// (redaction.guard.on-limit). Only places in parts of the body no earlier
+    /// request repaired count against the limit.
+    #[prost(enumeration = "GuardOnLimit", tag = "15")]
+    pub guard_on_limit: i32,
 }
 /// EntropySettings tune the entropy detector. Zero fields take the data
 /// plane's defaults.
@@ -1689,6 +1695,41 @@ impl RemoteAttachments {
         }
     }
 }
+/// GuardOnLimit is what the guard does with a request that needs more repairs
+/// than redaction.guard.max-repairs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum GuardOnLimit {
+    /// UNSPECIFIED is REPAIR.
+    Unspecified = 0,
+    /// REPAIR repairs every place, sends the repaired request and reports it as
+    /// degraded (an EVENT_KIND_GUARD_DEGRADED event).
+    Repair = 1,
+    /// REFUSE withholds the request.
+    Refuse = 2,
+}
+impl GuardOnLimit {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "GUARD_ON_LIMIT_UNSPECIFIED",
+            Self::Repair => "GUARD_ON_LIMIT_REPAIR",
+            Self::Refuse => "GUARD_ON_LIMIT_REFUSE",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "GUARD_ON_LIMIT_UNSPECIFIED" => Some(Self::Unspecified),
+            "GUARD_ON_LIMIT_REPAIR" => Some(Self::Repair),
+            "GUARD_ON_LIMIT_REFUSE" => Some(Self::Refuse),
+            _ => None,
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum EventKind {
@@ -1715,6 +1756,11 @@ pub enum EventKind {
     InterceptionRefused = 10,
     /// a TLS listener refused a client's certificate
     ClientCertificateRefused = 11,
+    /// EVENT_KIND_GUARD_DEGRADED: a request was sent, but the guard needed more
+    /// repairs than redaction.guard.max-repairs, or withheld whole JSON string
+    /// values it could not repair in place. count is the repairs needed; attrs
+    /// "limit", "withheld" (values withheld) and "refs".
+    GuardDegraded = 12,
 }
 impl EventKind {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -1735,6 +1781,7 @@ impl EventKind {
             Self::Capture => "EVENT_KIND_CAPTURE",
             Self::InterceptionRefused => "EVENT_KIND_INTERCEPTION_REFUSED",
             Self::ClientCertificateRefused => "EVENT_KIND_CLIENT_CERTIFICATE_REFUSED",
+            Self::GuardDegraded => "EVENT_KIND_GUARD_DEGRADED",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -1754,6 +1801,7 @@ impl EventKind {
             "EVENT_KIND_CLIENT_CERTIFICATE_REFUSED" => {
                 Some(Self::ClientCertificateRefused)
             }
+            "EVENT_KIND_GUARD_DEGRADED" => Some(Self::GuardDegraded),
             _ => None,
         }
     }
