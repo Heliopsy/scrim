@@ -19,7 +19,10 @@ export SCRIM_VM_GUEST="$here/apparmor/acceptance-guest.sh"
 export SCRIM_VM_CONTAINERFILE="$here/apparmor/Containerfile"
 export SCRIM_VM_IMAGE="${SCRIM_VM_IMAGE:-localhost/scrim-acceptance-vm:test}"
 export SCRIM_VM_NAME="${SCRIM_VM_NAME:-scrim-acceptance-rootfs}"
-# nftables for the scrim session network's redirect: the image has no
-# modules of the host kernel, so they go in the initramfs.
-export SCRIM_VM_EXTRA_MODULES="${SCRIM_VM_EXTRA_MODULES:-nf_tables nft_chain_nat nft_redir nf_nat nf_conntrack}"
+# nftables for the scrim session network's table: the image has no
+# modules of the host kernel and cannot load any, so every module the table
+# uses goes in the initramfs. nft_reject_inet is the "leave" chain's reject:
+# without it the kernel drops the whole table, and scrim run falls back to
+# the open network saying so.
+export SCRIM_VM_EXTRA_MODULES="${SCRIM_VM_EXTRA_MODULES:-nf_tables nft_chain_nat nft_redir nft_reject_inet nf_nat nf_conntrack}"
 exec "$root/test/fsview/apparmor-vm-test.sh"
