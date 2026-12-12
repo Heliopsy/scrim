@@ -15,10 +15,13 @@ import (
 // namespaces.
 type sessionNet struct{}
 
-func (p *Prepared) newSessionNet(*fsview.Launch, func() int) (*sessionNet, error) {
+func (p *Prepared) newSessionNet() (*sessionNet, error) {
 	return nil, errors.New("the session network needs Linux")
 }
 
-func (*sessionNet) serveEgress(net.Listener)      {}
-func (*sessionNet) serveDNSPacket(net.PacketConn) {}
-func (*sessionNet) serveDNSStream(net.Listener)   {}
+func (*sessionNet) serveEgress(net.Listener)                       {}
+func (*sessionNet) watchHostPorts(*fsview.Launch, <-chan struct{}) {}
+func (*sessionNet) serveDNSPacket(net.PacketConn)                  {}
+func (*sessionNet) serveDNSStream(net.Listener)                    {}
+
+func hostLoopbackPorts(string) fsview.HostPorts { return fsview.HostPorts{} }

@@ -14,6 +14,9 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -35,8 +38,10 @@ import (
 //     connection to scrim's forward proxy as a CONNECT that says it was
 //     redirected, with the name the session's DNS gave the address. The
 //     forward proxy reads what it can (TLS, HTTP) and decides the rest.
-//     A connection to a loopback port the session listens on itself (a dev
-//     server) goes back into the namespace through the keeper;
+//     Connections to loopback stay in the session's namespace, except
+//     those to a port the host listens on and no program of the session
+//     serves: the redirect steers them here unchanged, and the forward
+//     proxy decides them as connections to the host's loopback;
 //   - the DNS listeners answer queries by forwarding them to the host's
 //     resolvers, after asking the daemon whether the name carries a value
 //     the session watches; such a name is answered REFUSED. Addresses in
@@ -49,11 +54,11 @@ const nameTTL = 10 * time.Minute
 type sessionNet struct {
 	proxy    string // the forward proxy, host:port
 	auth     func() string
-	pid      func() int
-	keeper   *fsview.Launch
 	client   *localapi.Client
 	upstream []string // host resolvers, host:port
 	log      func(format string, a ...any)
+	// warn logs a connection out of the session that failed.
+	warn func(msg string, a ...any)
 
 	mu      sync.Mutex
 	names   map[netip.Addr]named
@@ -66,13 +71,18 @@ type named struct {
 }
 
 // newSessionNet prepares the session network's services.
-func (p *Prepared) newSessionNet(keeper *fsview.Launch, pid func() int) (*sessionNet, error) {
+func (p *Prepared) newSessionNet() (*sessionNet, error) {
 	host, err := proxyHostPort(p.forwardProxy)
 	if err != nil {
 		return nil, err
 	}
+	id := p.Session.ID
+	netLog := p.opts.NetLog
+	if netLog == nil {
+		netLog = p.opts.Log
+	}
 	s := &sessionNet{
-		proxy: host, pid: pid, keeper: keeper, client: p.client,
+		proxy: host, client: p.client,
 		upstream: resolvers("/etc/resolv.conf"),
 		names:    map[netip.Addr]named{}, checked: map[string]bool{},
 		log: func(format string, a ...any) {
@@ -80,8 +90,12 @@ func (p *Prepared) newSessionNet(keeper *fsview.Launch, pid func() int) (*sessio
 				p.opts.Log.Debug(fmt.Sprintf(format, a...))
 			}
 		},
+		warn: func(msg string, a ...any) {
+			if netLog != nil {
+				netLog.Warn(msg, append([]any{"session", id}, a...)...)
+			}
+		},
 	}
-	id := p.Session.ID
 	s.auth = func() string {
 		var out string
 		_ = p.token.Expose(func(tok []byte) error {
@@ -125,22 +139,12 @@ func (s *sessionNet) egress(c net.Conn) {
 	defer func() { _ = c.Close() }()
 	dst, err := originalDst(c)
 	if err != nil {
-		s.log("session egress: no original destination: %v", err)
-		return
-	}
-	if dst.Addr().IsLoopback() && listens(s.pid(), dst.Port()) {
-		up, err := s.keeper.Dial(dst.String())
-		if err != nil {
-			s.log("session egress: %s inside the session: %v", dst, err)
-			return
-		}
-		defer func() { _ = up.Close() }()
-		pipe(c, up, up)
+		s.warn("session egress: a connection without its original destination was closed", "error", err)
 		return
 	}
 	up, err := net.DialTimeout("tcp", s.proxy, 10*time.Second)
 	if err != nil {
-		s.log("session egress: the forward proxy: %v", err)
+		s.warn("session egress: scrim's forward proxy cannot be reached", "destination", dst.String(), "error", err)
 		return
 	}
 	defer func() { _ = up.Close() }()
@@ -156,12 +160,12 @@ func (s *sessionNet) egress(c net.Conn) {
 	br := bufio.NewReader(up)
 	resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodConnect})
 	if err != nil {
-		s.log("session egress: %s: %v", dst, err)
+		s.warn("session egress: scrim's forward proxy did not answer", "destination", dst.String(), "error", err)
 		return
 	}
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		s.log("session egress: %s refused: %s", dst, resp.Status)
+		s.warn("session egress: the connection was refused", "destination", dst.String(), "status", resp.Status)
 		return
 	}
 	_ = up.SetDeadline(time.Time{})
@@ -182,17 +186,22 @@ func pipe(c, up net.Conn, from io.Reader) {
 	<-done
 }
 
-// originalDst is the destination a redirected connection was made to.
+// originalDst is the destination a redirected connection was made to: its
+// local address when the redirect steered it here unchanged (a connection
+// to the host's loopback), else what the NAT redirect recorded.
 func originalDst(c net.Conn) (netip.AddrPort, error) {
 	tc, ok := c.(*net.TCPConn)
 	if !ok {
 		return netip.AddrPort{}, errors.New("not a TCP connection")
 	}
+	local, _ := netip.ParseAddrPort(c.LocalAddr().String())
+	if local.IsValid() && local.Port() != egressPort {
+		return netip.AddrPortFrom(local.Addr().Unmap(), local.Port()), nil
+	}
 	raw, err := tc.SyscallConn()
 	if err != nil {
 		return netip.AddrPort{}, err
 	}
-	local, _ := netip.ParseAddrPort(c.LocalAddr().String())
 	var out netip.AddrPort
 	var serr error
 	cerr := raw.Control(func(fd uintptr) {
@@ -217,26 +226,91 @@ func originalDst(c net.Conn) (netip.AddrPort, error) {
 	return out, serr
 }
 
-// listens reports whether process pid's network namespace has a TCP socket
-// listening on port, on loopback or any address.
-func listens(pid int, port uint16) bool {
-	if pid <= 0 {
-		return false
+// hostPortsInterval is how often the host's loopback ports are read.
+const hostPortsInterval = 500 * time.Millisecond
+
+// watchHostPorts keeps the redirect's host ports (the loopback ports the
+// host listens on) up to date in the session until stop is closed.
+func (s *sessionNet) watchHostPorts(l *fsview.Launch, stop <-chan struct{}) {
+	var last string
+	failed := false
+	t := time.NewTicker(hostPortsInterval)
+	defer t.Stop()
+	for {
+		p := hostLoopbackPorts("/proc/net")
+		if key := fmt.Sprint(p.V4, p.V6); key != last {
+			if err := l.SetHostPorts(p); err != nil {
+				select {
+				case <-stop:
+					return // the session is ending
+				default:
+				}
+				if !failed {
+					s.warn("session egress: the host's loopback ports cannot be passed to the session; they stay unreachable from it", "error", err)
+				}
+				failed = true
+			} else {
+				last, failed = key, false
+			}
+		}
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+		}
 	}
-	want := fmt.Sprintf(":%04X", port)
+}
+
+// hostLoopbackPorts are the TCP ports listening on loopback or on every
+// address in the network namespace whose /proc/net is dir, per family. A
+// dual-stack IPv6 listener on every address counts for IPv4 too.
+func hostLoopbackPorts(dir string) fsview.HostPorts {
+	v4, v6 := map[uint16]bool{}, map[uint16]bool{}
 	for _, f := range []string{"tcp", "tcp6"} {
-		data, err := os.ReadFile(fmt.Sprintf("/proc/%d/net/%s", pid, f))
+		data, err := os.ReadFile(filepath.Join(dir, f)) //nolint:gosec // the kernel's socket table
 		if err != nil {
 			continue
 		}
 		for _, line := range strings.Split(string(data), "\n")[1:] {
 			fields := strings.Fields(line)
-			if len(fields) > 3 && fields[3] == "0A" && strings.HasSuffix(fields[1], want) {
-				return true
+			if len(fields) < 4 || fields[3] != "0A" {
+				continue
+			}
+			hexAddr, hexPort, ok := strings.Cut(fields[1], ":")
+			port, err := strconv.ParseUint(hexPort, 16, 16)
+			if !ok || err != nil {
+				continue
+			}
+			switch hexAddr {
+			case "00000000", "0100007F":
+				v4[uint16(port)] = true
+			case "00000000000000000000000000000000":
+				v4[uint16(port)], v6[uint16(port)] = true, true
+			case "00000000000000000000000001000000":
+				v6[uint16(port)] = true
+			default:
+				// 127.0.0.0/8 other than 127.0.0.1, also IPv4-mapped; each
+				// 32-bit word is little-endian, so the first octet is the
+				// word's last byte.
+				mapped, isMapped := strings.CutPrefix(hexAddr, "0000000000000000FFFF0000")
+				if !isMapped {
+					mapped = hexAddr
+				}
+				if len(mapped) == 8 && strings.HasSuffix(mapped, "7F") {
+					v4[uint16(port)] = true
+				}
 			}
 		}
 	}
-	return false
+	sorted := func(m map[uint16]bool) []uint16 {
+		out := make([]uint16, 0, len(m))
+		for p := range m {
+			out = append(out, p)
+		}
+		slices.Sort(out)
+		return out
+	}
+	return fsview.HostPorts{V4: sorted(v4), V6: sorted(v6)}
 }
 
 // nameOf is the name the session's DNS last gave addr, or "".

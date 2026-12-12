@@ -351,9 +351,12 @@ A request refused by the approvals rate limit has a hint and no approval id.
 
 With the session network, every connection a program of the session opens goes through scrim.
 TLS with a server name and HTTP are read and scanned as above. Anything else (ssh, a database
-protocol, TLS a client pins, SMTP) cannot be read: toward a loopback or private address (RFC 1918,
+protocol, TLS a client pins, SMTP) cannot be read: toward a private address (RFC 1918,
 `100.64.0.0/10`, link-local, `fc00::/7`) it goes through without a decision, and toward a public
-address it is decided as the operation `egress.raw`. `dest.host` is the name the session looked
+address, or this host's loopback, it is decided as the operation `egress.raw`. A server the session
+starts on its loopback is reached in the session and never reaches scrim; a port only the host
+listens on is decided under the name `localhost` (`connection://localhost:5432`, whichever address
+family the program used), so "Always" covers that port. `dest.host` is the name the session looked
 up for the address, or the address, and `secret.ref` is `connection://<host>:<port>`, so a rule
 sees the port there. With no rule scrim asks, and `--always` leaves a grant on that connection
 reference, so later connections to the same host and port go through:

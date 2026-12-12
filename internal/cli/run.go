@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -93,6 +94,16 @@ func (Commands) Run(e *Env) *cobra.Command {
 			o.Notices = agentrun.NewTerminalHold(e.Stderr)
 			if log, err := obs.LoggerFromConfig(o.Notices, cfg, nil); err == nil {
 				o.Log = obs.WithComponent(log, "run")
+			}
+			// The session network's failures go to run-daemon.log: standard
+			// error is the agent's terminal while it runs.
+			netLog := &lazyLog{}
+			defer netLog.close()
+			if dir, err := cfg.StateDir(); err == nil {
+				netLog.path = filepath.Join(dir, "run-daemon.log")
+				if log, err := obs.LoggerFromConfig(netLog, cfg, nil); err == nil {
+					o.NetLog = obs.WithComponent(log, "run")
+				}
 			}
 			if agent != "" {
 				if o.Preset, err = agentrun.PresetNamed(agent); err != nil {

@@ -95,6 +95,11 @@ type Options struct {
 	Signals <-chan os.Signal
 	// Log receives operational messages. Optional.
 	Log *slog.Logger
+	// NetLog receives the session network's failures (a connection out of
+	// the session that scrim could not carry), at warning level. The CLI
+	// points it at run-daemon.log, away from the agent's terminal. Nil
+	// is Log.
+	NetLog *slog.Logger
 	// ScanProject scans the working directory for secret values in project
 	// files (.env*, *.tfvars, application config) and registers them for
 	// redaction before the agent starts (run.scan-project).
@@ -218,8 +223,9 @@ type Prepared struct {
 	opts     Options
 	instance Instance
 	token    secret.Value
-	// containersRoot is the session's container store, removed at Close.
-	containersRoot string
+	// cache is the session's cache directory (TMPDIR, the podman store),
+	// removed at Close.
+	cache sessionCacheState
 	// forwardProxy is scrim's forward proxy URL, for the session network.
 	forwardProxy string
 	// notifiers are the daemon's notifiers that show approvals outside a
@@ -406,6 +412,9 @@ func (p *Prepared) build(ctx context.Context, ep Endpoints) error {
 		return err
 	}
 	if err := p.buildNetwork(ctx, ep); err != nil {
+		return err
+	}
+	if err := p.planTmpDir(); err != nil {
 		return err
 	}
 	p.warnSameUser(sameUser)
@@ -714,7 +723,7 @@ func (p *Prepared) Close(ctx context.Context) {
 		p.client.Close()
 		p.client = nil
 	}
-	p.removeContainersRoot()
+	p.removeSessionCache()
 	p.token.Wipe()
 	p.project.Wipe()
 	p.project = nil
@@ -773,6 +782,7 @@ func (p *Prepared) Start(ctx context.Context) error {
 	cmd := &exec.Cmd{Path: path, Args: p.Plan.Args, Env: env, Dir: o.Dir,
 		Stdin: o.Stdin, Stdout: o.Stdout, Stderr: o.Stderr}
 	started := func() error { return nil }
+	hostStop := make(chan struct{})
 	var keeper *fsview.Launch
 	v := p.Plan.FSView
 	if !p.Unprotected && v != nil && v.Mode == fsview.ModeSeatbelt {
@@ -803,6 +813,8 @@ func (p *Prepared) Start(ctx context.Context) error {
 			return refused("%s: %v", what, err)
 		}
 		defer launch.Close()
+		// The host port watch stops before the keeper's channel closes.
+		defer close(hostStop)
 		if view {
 			keeper = launch
 		}
@@ -813,10 +825,11 @@ func (p *Prepared) Start(ctx context.Context) error {
 			var sn *sessionNet
 			if netPlan.Scrim() {
 				var err error
-				if sn, err = p.newSessionNet(launch, func() int { return cmd.Process.Pid }); err != nil {
+				if sn, err = p.newSessionNet(); err != nil {
 					_ = cmd.Process.Kill()
 					return refused("%s: %v", what, err)
 				}
+				go sn.watchHostPorts(launch, hostStop)
 			}
 			for _, ln := range launch.Listeners() {
 				target, ok := targets[listenerKey(ln.Addr, ln.Packet != nil)]

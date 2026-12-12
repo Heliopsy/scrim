@@ -474,14 +474,7 @@ func (n *NetworkPlan) fsNetwork(keeperDir string) (*fsview.Network, map[string]s
 	fn := &fsview.Network{Mask: n.Masked}
 	targets := map[string]string{}
 	if n.Scrim() {
-		r := &fsview.Redirect{Egress: egressPort, DNS: dnsPort}
-		for _, b := range n.Bridges {
-			if _, port, err := net.SplitHostPort(b.Addr); err == nil {
-				if v, err := strconv.ParseUint(port, 10, 16); err == nil && !slices.Contains(r.Keep, uint16(v)) {
-					r.Keep = append(r.Keep, uint16(v))
-				}
-			}
-		}
+		r := &fsview.Redirect{Egress: egressPort, DNS: dnsPort, IPv6: hostIPv6(), Host: hostLoopbackPorts("/proc/net")}
 		fn.Redirect, fn.KeeperDir, fn.Containers = r, keeperDir, n.Containers
 		for _, l := range sessionListeners() {
 			fn.Listen = append(fn.Listen, l.Listen)
@@ -500,6 +493,20 @@ func (n *NetworkPlan) fsNetwork(keeperDir string) (*fsview.Network, map[string]s
 		targets[b.Addr] = b.Addr
 	}
 	return fn, targets
+}
+
+// hostIPv6 reports whether this host has a route to the internet over IPv6:
+// connecting a UDP socket picks a route and sends nothing. Without one the
+// session gets no IPv6 route either, so IPv6 connections fail at once and
+// clients fall back to IPv4 instead of being relayed over IPv6 to nowhere.
+// A variable so tests can pick.
+var hostIPv6 = func() bool {
+	c, err := net.Dial("udp6", "[2606:4700:4700::1111]:53")
+	if err != nil {
+		return false
+	}
+	_ = c.Close()
+	return true
 }
 
 // Roles of the session network's own listeners in fsNetwork's targets.
@@ -533,7 +540,7 @@ func sessionListeners() []sessionListener {
 		egress := net.JoinHostPort(host, strconv.Itoa(egressPort))
 		dns := net.JoinHostPort(host, strconv.Itoa(dnsPort))
 		out = append(out,
-			sessionListener{fsview.Listen{Addr: egress, Optional: v6}, roleEgress},
+			sessionListener{fsview.Listen{Addr: egress, Optional: v6, Transparent: true}, roleEgress},
 			sessionListener{fsview.Listen{Addr: dns, Optional: v6}, roleDNS},
 			sessionListener{fsview.Listen{Addr: dns, Optional: v6, UDP: true}, roleDNS},
 		)

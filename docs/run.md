@@ -1117,21 +1117,46 @@ agent network" in `openspec/changes/run-proxy-only-network`. Code: `internal/run
 The namespace is set up as for `proxy-only` (below), with three additions:
 
 - Routes and a redirect. Default routes point at loopback, and an nftables table in the namespace
-  sends every TCP connection to scrim's egress listener inside it and every DNS query, over UDP or
-  TCP, to scrim's resolver inside it. Other UDP and ICMP leave nowhere. scrim's own bridged
-  listeners and servers the session starts on its loopback are reached as they are.
+  sends every TCP connection that is not to loopback to scrim's egress listener inside it and every
+  DNS query, over UDP or TCP and to any address (a loopback stub such as `127.0.0.53` included), to
+  scrim's resolver inside it. Other UDP and ICMP leave nowhere. The IPv6 default route is added only
+  when the host has an IPv6 route to the internet; without it an IPv6 connection fails at once with
+  "network unreachable" and clients fall back to IPv4.
+- Loopback is the session's own. Connections to `127.0.0.0/8` and `::1` are not redirected: scrim's
+  bridged listeners and servers the session starts are reached as they are, on the address family
+  they listen on, also on a port the host listens on too. A loopback port that neither the session
+  nor the host listens on refuses the connection, so `wait-on`, Playwright's `webServer` and `nc -z`
+  see a port open only once the server is up.
+- Services on the host's loopback are asked about. A connection to a loopback port the host listens
+  on (a database a container publishes on `127.0.0.1:5432`, a dev server you started outside) and
+  nothing in the session serves goes to scrim with its destination unchanged, and is decided as
+  `egress.raw` with the reference `connection://localhost:<port>`, for either address family.
+  "Always" leaves a grant on that port, so later connections and later sessions go through without
+  asking. Approving a port that runs commands (the host's sshd, a container engine's TCP socket, a
+  debugger) lets the session act outside it. `scrim run` reads the host's listening ports when the
+  session starts and every half second after, so a service started outside later is reachable within
+  that time. This needs the kernel's nftables socket and TPROXY support (`nft_socket`,
+  `nft_tproxy`); without them the host's loopback stays unreachable from the session.
 - What scrim does with a connection. `scrim run` reads each connection's original address and
   hands it to scrim's forward proxy as a `CONNECT` for the session. The proxy looks at the first
   bytes: TLS with a server name is intercepted and scanned like any `HTTPS_PROXY` request, plain HTTP
   is routed by its `Host` header and scanned, and anything else is a connection scrim cannot read.
-  Such a connection to a loopback or private (RFC 1918, ULA, link-local) address is relayed; one to
-  a public address is asked about before a byte goes through (action `egress.raw`, reference
+  Such a connection to a private (RFC 1918, ULA, link-local) address is relayed; one to a public
+  address is asked about before a byte goes through (action `egress.raw`, reference
   `connection://<address>:<port>`), because scrim cannot tell what it carries
-  ([approvals.md](approvals.md#connections-scrim-cannot-read)). A connection to a port on loopback
-  that a process in the session listens on stays in the session. The same decision covers a
+  ([approvals.md](approvals.md#connections-scrim-cannot-read)). The same decision covers a
   `HTTPS_PROXY` tunnel scrim cannot intercept (`kubectl` and other clients with their own CA or a
   client certificate) and a WebSocket upgrade: both are relayed unread once allowed
-  ([interception.md](interception.md#connections-scrim-cannot-intercept)).
+  ([interception.md](interception.md#connections-scrim-cannot-intercept)). When such a connection is
+  to an IPv6 address the host cannot reach, scrim tries the IPv4 addresses the session's DNS gave the
+  same name. Connections scrim could not carry are logged at warning level to `run-daemon.log` in
+  scrim's state directory, not to the agent's terminal.
+- A temporary directory of the session. `TMPDIR` points at
+  `$XDG_CACHE_HOME/scrim/sessions/<id>/tmp`, removed when the session ends, so a daemon a program
+  starts in the session (`gopls -remote=auto`, a build server) puts its socket there and programs
+  outside the session do not find it in `/tmp`. Without `XDG_RUNTIME_DIR`, `TMPDIR` stays as it is
+  (scrim's runtime directory is under it). The same applies to the namespace view without the scrim
+  network.
 - DNS. scrim's resolver asks scrim whether a queried name carries a value the session watches, and
   answers REFUSED when it does; otherwise it forwards the query to the resolvers in the host's
   `/etc/resolv.conf` and keeps the answer, so a later connection to that address is decided by name.
@@ -1147,8 +1172,11 @@ the host's `newuidmap` and `newgidmap`, puts its own `newuidmap` and `newgidmap`
 the user namespaces podman creates, and points `CONTAINERS_CONF_OVERRIDE` and
 `CONTAINERS_STORAGE_CONF` at session files: no systemd (cgroupfs, file events and logs), scrim's CA
 in every container, and a store under `$XDG_CACHE_HOME/scrim/sessions/<id>/containers` that is
-removed when the session ends. The store starts empty: images are pulled again in each session, and
-the pulls go through scrim like any other connection. A container's own connections leave through
+removed when the session ends. `scrim run` holds a lock on the session's directory while the session
+runs; a session that starts removes the directories of sessions whose `scrim run` is gone (killed or
+crashed), and those older versions left without a lock once they are a day old. The store starts
+empty: images are pulled again in each session, and the pulls go through scrim like any other
+connection. A container's own connections leave through
 the session network too. Where the user has no subordinate IDs, `newuidmap` is not installed, or
 `scrim run` itself runs in a user namespace that does not map them, the session starts without
 podman and the protections line says why. Docker and the podman socket stay masked.
@@ -1237,8 +1265,8 @@ directory the view hides (for example one of [scrim's own files](#scrims-own-fil
 already and left as it is. Abstract Unix sockets belong to the network namespace and are
 unreachable already.
 
-What fails under `proxy-only`, by design (under `scrim`, the first three work through scrim, and
-podman works as described above):
+What fails under `proxy-only`, by design (under `scrim`, the first two work through scrim, scrim's
+database proxies on Unix sockets work, and podman works as described above):
 
 - A command that ignores `HTTPS_PROXY` (`curl --noproxy '*'`, `env -i curl ...`, a client that
   hard-codes an address): its connection fails with "connection refused" or "network unreachable",
