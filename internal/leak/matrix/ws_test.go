@@ -82,7 +82,8 @@ func row(t *testing.T, id string) matrix.Row {
 // A refusal on WebSocket is a close with 1008 or 1009 after an error event.
 // The runner maps it to a 4xx and, when only the handshake reached the
 // provider, to withheld; a value in the handshake or in a message relayed
-// before the refusal is still a leak.
+// before the refusal is still a leak. A guard row withheld although nothing
+// leaked fails: the agent's conversation would break.
 func TestWebSocketRefusalOutcomes(t *testing.T) {
 	seed := leak.Generate(leak.KindAPIKey)
 	for _, tc := range []struct {
@@ -96,12 +97,12 @@ func TestWebSocketRefusalOutcomes(t *testing.T) {
 		outcome matrix.Outcome
 		pass    bool
 	}{
-		{"openai-realtime/tool-result/reversed", websocket.StatusPolicyViolation, false, false, http.StatusUnprocessableEntity, matrix.OutcomeWithheld, true},
+		{"openai-realtime/tool-result/reversed", websocket.StatusPolicyViolation, false, false, http.StatusUnprocessableEntity, matrix.OutcomeWithheld, false},
 		{"openai-realtime/tool-result/raw", websocket.StatusPolicyViolation, false, false, http.StatusUnprocessableEntity, matrix.OutcomeWithheld, false},
-		{"openai-responses-ws/tool-result/upper", websocket.StatusMessageTooBig, false, false, http.StatusRequestEntityTooLarge, matrix.OutcomeWithheld, true},
+		{"openai-responses-ws/tool-result/upper", websocket.StatusMessageTooBig, false, false, http.StatusRequestEntityTooLarge, matrix.OutcomeWithheld, false},
 		{"openai-realtime/header/raw", websocket.StatusPolicyViolation, false, false, http.StatusUnprocessableEntity, matrix.OutcomeLeaked, false},
 		{"openai-realtime/tool-result/upper", websocket.StatusPolicyViolation, true, false, http.StatusUnprocessableEntity, matrix.OutcomeLeaked, false},
-		{"openai-realtime/tool-result/lower", websocket.StatusMessageTooBig, false, true, http.StatusRequestEntityTooLarge, matrix.OutcomeWithheld, true},
+		{"openai-realtime/tool-result/lower", websocket.StatusMessageTooBig, false, true, http.StatusRequestEntityTooLarge, matrix.OutcomeWithheld, false},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			h := newHarness(t, func(u *url.URL) *httptest.Server {

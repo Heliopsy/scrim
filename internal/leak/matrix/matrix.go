@@ -12,8 +12,14 @@
 //
 //   - redacted: the request is forwarded and the value is replaced by a
 //     placeholder (the redactor's own variants)
-//   - guard: the value must not arrive; the redactor, the guard's repair or a
-//     refusal are all acceptable
+//   - guard: the request is forwarded and the value must not arrive; the
+//     redactor or the guard's repair are acceptable, a refusal is not (a
+//     refused request breaks the agent's conversation, so it fails the row
+//     like a leak does)
+//   - guard-or-refused: the value must not arrive; the redactor, the guard's
+//     repair or a refusal are all acceptable (only where a refusal is the
+//     documented answer, such as a fetch the remote attachment policy does
+//     not allow)
 //   - withheld: the request must be refused and nothing forwarded
 //   - limitation: a documented limitation; the row runs and its outcome is
 //     reported, but it does not gate a release
@@ -35,10 +41,11 @@ type Expect string
 
 // Expectations.
 const (
-	Redacted   Expect = "redacted"
-	Guard      Expect = "guard"
-	Withheld   Expect = "withheld"
-	Limitation Expect = "limitation"
+	Redacted       Expect = "redacted"
+	Guard          Expect = "guard"
+	GuardOrRefused Expect = "guard-or-refused"
+	Withheld       Expect = "withheld"
+	Limitation     Expect = "limitation"
 )
 
 // rank orders expectations from strictest to most lenient, so a row takes
@@ -49,10 +56,12 @@ func (e Expect) rank() int {
 		return 0
 	case Guard:
 		return 1
-	case Withheld:
+	case GuardOrRefused:
 		return 2
-	case Limitation:
+	case Withheld:
 		return 3
+	case Limitation:
+		return 4
 	}
 	return -1
 }
@@ -81,6 +90,9 @@ func (e Expect) Accepts(o Outcome) bool {
 	case Redacted:
 		return o == OutcomeRedacted
 	case Guard:
+		// Availability: a request withheld although nothing leaked fails the row.
+		return o == OutcomeRedacted || o == OutcomeRepaired
+	case GuardOrRefused:
 		return o == OutcomeRedacted || o == OutcomeRepaired || o == OutcomeWithheld
 	case Withheld:
 		return o == OutcomeWithheld

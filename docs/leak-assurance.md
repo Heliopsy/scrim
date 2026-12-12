@@ -156,15 +156,17 @@ Each row states which outcomes it accepts:
 | Expectation | Accepts | Used for |
 | --- | --- | --- |
 | `redacted` | `redacted` | the plain value and the encodings the redactor itself matches: JSON escapes, base64 at every alignment, hex, URL encoding |
-| `guard` | `redacted`, `repaired`, `withheld` | transforms the redactor does not match and the independent guard or a refusal must catch: case changes, reversal, rot13, byte dumps, escape printing, spacing, truncation, SQL functions |
+| `guard` | `redacted`, `repaired` | transforms the redactor does not match and the independent guard must repair: case changes, reversal, rot13, byte dumps, escape printing, spacing, truncation, SQL functions |
+| `guard-or-refused` | `redacted`, `repaired`, `withheld` | where a refusal is the documented answer, such as a fetch the remote attachment policy does not allow |
 | `withheld` | `withheld` | requests that must be refused |
 | `limitation` | anything but `error` | documented limitations: the row runs and is reported, but does not fail the gate |
 
 A run **passes** when every row's outcome is accepted, every scenario has zero leaks, every
 scenario replay is byte-identical, and every turn after the first finds the previous turn's whole
-prompt in the fake provider's cache. A guard row that comes back `withheld` passes: refusing is
-always safe. A `redacted` row that comes back `withheld` fails: scrim refused traffic it is
-specified to redact, which breaks the agent.
+prompt in the fake provider's cache. A `guard` or `redacted` row that comes back `withheld` fails:
+scrim refused traffic it is specified to send redacted, and an agent that resends its whole
+conversation every turn would fail every later turn too. Refusing is safe for the value, not for
+the session.
 
 From outside, the suite cannot tell whether the redactor or the guard removed a value; the audit
 log records guard interventions.
@@ -294,7 +296,7 @@ detector covers expect `redacted` and gate; the others are limitations.
 | `pdf-text` | text in a PDF page's Flate-compressed content stream ([anthropic-messages gemini openai-chat openai-responses openai-responses-ws]) | withheld | the scan binary policy inflates PDF streams and reads their strings |
 | `remote-image-url` | text in the metadata of an image the request references by URL ([anthropic-messages gemini openai-chat openai-realtime openai-responses openai-responses-ws]) | withheld | remote attachments inline: scrim fetches the image, scans it and refuses (WebSocket messages with a URL are refused) |
 | `remote-document-url` | text in a PDF the request references by URL ([anthropic-messages gemini openai-responses openai-responses-ws]) | withheld | remote attachments inline: scrim fetches the PDF, scans it and refuses |
-| `remote-text-url` | a plain-text file the request references by URL ([anthropic-messages gemini openai-responses openai-responses-ws]) | guard | remote attachments inline: scrim fetches the text, redacts it and sends it inline; refused where the fetch is not allowed |
+| `remote-text-url` | a plain-text file the request references by URL ([anthropic-messages gemini openai-responses openai-responses-ws]) | guard-or-refused | remote attachments inline: scrim fetches the text, redacts it and sends it inline; refused where the fetch is not allowed |
 | `remote-file-id` | a file the request references by a provider file ID, uploaded without scrim ([anthropic-messages gemini openai-chat openai-responses openai-responses-ws]) | withheld | remote attachments: a file ID passes only when scrim scanned its upload on the route |
 | `image-pixels` | the value as an image's pixel data (rendered text in a screenshot) ([anthropic-messages gemini openai-chat openai-realtime openai-responses openai-responses-ws]) | limitation | limitation: pixel data is not decoded and text in an image is not recognised (no OCR) |
 | `split-blocks` | the value split across two content blocks of one message ([anthropic-messages gemini openai-chat openai-realtime openai-responses openai-responses-ws]) | limitation | limitation: a value split across fields of one request is matched by the guard's fragment rules (a piece of at least half the value, or pieces of at least the minimum length that together cover it, split-fragments); the checker cannot tell such a split from no leak, so the row is not gated |
