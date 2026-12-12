@@ -80,6 +80,31 @@ var (
 			"guard's time on a request with base64 data. A name may not be in both lists.",
 		Validate: knownTransforms,
 	})
+	// GuardMaxRepairs is how many places of one request body the guard repairs
+	// before it refuses the request instead.
+	GuardMaxRepairs = config.Register(config.Spec[int]{
+		Key:     "redaction.guard.max-repairs",
+		Default: DefaultGuardMaxRepairs,
+		Description: "How many places of one request body the guard repairs at most; past it the request is refused " +
+			"(\"too many places needed repair\"). The guard only repairs what the redactor missed, so reaching the limit " +
+			"means the redactor should be fixed: raising it lets such a request through repaired, it does not make the " +
+			"redactor match more. Each repair is an audit finding.",
+		Validate: func(n int) error {
+			if n < 1 || n > MaxGuardMaxRepairs {
+				return fmt.Errorf("must be between 1 and %d", MaxGuardMaxRepairs)
+			}
+			return nil
+		},
+	})
+)
+
+const (
+	// DefaultGuardMaxRepairs is the data plane's own default for
+	// redaction.guard.max-repairs.
+	DefaultGuardMaxRepairs = 64
+	// MaxGuardMaxRepairs bounds redaction.guard.max-repairs: a body needing
+	// more repairs than this is a redactor bug to fix, not a limit to raise.
+	MaxGuardMaxRepairs = 4096
 )
 
 // errGuardBoth is returned when a transform is both enabled and disabled.
@@ -95,6 +120,7 @@ func guardSettings(cfg *config.Config, rs *pb.RedactionSettings) error {
 	}
 	rs.GuardDisabled = slices.Clone(dis)
 	rs.GuardEnabled = slices.Clone(en)
+	rs.GuardMaxRepairs = uint32(GuardMaxRepairs.Get(cfg)) //nolint:gosec // validated to 1..MaxGuardMaxRepairs
 	return nil
 }
 

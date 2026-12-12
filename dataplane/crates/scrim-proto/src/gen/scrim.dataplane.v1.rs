@@ -805,6 +805,11 @@ pub struct RedactionSettings {
     /// them on.
     #[prost(bool, tag = "13")]
     pub redactor_cache_off: bool,
+    /// guard_max_repairs is how many places of one request body the guard
+    /// repairs at most; past it the request is refused
+    /// (redaction.guard.max-repairs). The zero value keeps the default, 64.
+    #[prost(uint32, tag = "14")]
+    pub guard_max_repairs: u32,
 }
 /// EntropySettings tune the entropy detector. Zero fields take the data
 /// plane's defaults.

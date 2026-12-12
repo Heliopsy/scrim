@@ -192,6 +192,31 @@ fn cache_entries(
     if r.is_some_and(off) { 0 } else { 1 << 16 }
 }
 
+/// The redaction core's configuration from the snapshot's redaction settings.
+fn core_config(
+    r: Option<&v1::RedactionSettings>,
+    min_value_length: u32,
+) -> Result<rc::Config, Rejected> {
+    Ok(rc::Config {
+        min_len: usize::try_from(min_value_length).unwrap_or(usize::MAX),
+        detectors: detector_config(r),
+        guard_cache_entries: cache_entries(r, |r| r.guard_cache_off),
+        redact_cache_entries: cache_entries(r, |r| r.redactor_cache_off),
+        guard_max_repairs: guard_max_repairs(r),
+        transforms: transform_config(r)?,
+        ..rc::Config::default()
+    })
+}
+
+/// The guard's repair limit (`redaction.guard.max-repairs`): the snapshot's, or the core's
+/// default when it is unset (zero).
+fn guard_max_repairs(r: Option<&v1::RedactionSettings>) -> usize {
+    match r.map(|r| r.guard_max_repairs) {
+        None | Some(0) => rc::Config::default().guard_max_repairs,
+        Some(n) => usize::try_from(n).unwrap_or(usize::MAX),
+    }
+}
+
 /// Validates `snap` against the version in force and builds every part. On error nothing is
 /// published and `snap`'s secret bytes are zeroed when it drops. `hooks` are where the
 /// decisions send asks and events.
@@ -226,14 +251,7 @@ pub fn build(mut snap: v1::Snapshot, applied: u64, hooks: &Hooks) -> Result<Buil
         )
         .map_err(|e| invalid(e.to_string()))?,
     );
-    let config = rc::Config {
-        min_len: usize::try_from(min_value_length).unwrap_or(usize::MAX),
-        detectors: detector_config(snap.redaction.as_ref()),
-        guard_cache_entries: cache_entries(snap.redaction.as_ref(), |r| r.guard_cache_off),
-        redact_cache_entries: cache_entries(snap.redaction.as_ref(), |r| r.redactor_cache_off),
-        transforms: transform_config(snap.redaction.as_ref())?,
-        ..rc::Config::default()
-    };
+    let config = core_config(snap.redaction.as_ref(), min_value_length)?;
     let core = Arc::new(
         rc::Snapshot::build(
             core_entries(&snap.values, &slugs, |_| true),
@@ -1222,6 +1240,26 @@ mod tests {
             guard_cache_off: true,
             ..Default::default()
         })));
+    }
+
+    /// `redaction.guard.max-repairs` reaches the guard: 64 when unset, the snapshot's number
+    /// otherwise.
+    #[test]
+    fn guard_max_repairs_setting_applies() {
+        let limit = |r: Option<v1::RedactionSettings>| {
+            let mut s = snap(1);
+            s.redaction = r;
+            ok(s).applied.redaction.guard().max_repairs()
+        };
+        assert_eq!(limit(None), 64);
+        assert_eq!(limit(Some(v1::RedactionSettings::default())), 64);
+        assert_eq!(
+            limit(Some(v1::RedactionSettings {
+                guard_max_repairs: 500,
+                ..Default::default()
+            })),
+            500
+        );
     }
 
     /// `redaction.redactor-cache` reaches the redactor: on by default, off when the control

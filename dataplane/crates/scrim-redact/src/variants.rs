@@ -76,6 +76,10 @@ pub enum Variant {
     /// found it in the input, and the whole span gets the longer value's placeholder. Never a
     /// compiled pattern.
     Enclosing,
+    /// A run of a value of several words, raw or JSON-escaped, as long as the guard's fragment
+    /// rule needs (half the value, at least the minimum length): the first name and the space
+    /// after it, for a name.
+    Fragment,
 }
 
 impl Variant {
@@ -150,6 +154,7 @@ impl fmt::Display for Variant {
             Self::HexLower => "hex",
             Self::HexUpper => "hex-upper",
             Self::Enclosing => "enclosing",
+            Self::Fragment => "fragment",
             Self::UrlUpper => "url",
             Self::UrlLower => "url-lower",
             Self::UrlForm => "url-form",
@@ -549,6 +554,51 @@ fn json_variant(v: &[u8], st: JsonStyle) -> Vec<u8> {
     out
 }
 
+/// Longest value whose runs are compiled ([`fragment_forms`]): a name, an address, a short
+/// passphrase. Longer text with spaces is not what a person repeats word by word, and each byte
+/// of length is one more pattern.
+pub(crate) const MAX_WORDED_LEN: usize = 64;
+
+/// Whether `v` is a value of several words: at most [`MAX_WORDED_LEN`] bytes of printable text
+/// (no control character, so no PEM block or other multi-line value) with a space between two
+/// other bytes. Its words are ordinary text, so runs of it turn up in ordinary text (`Marlowe `
+/// of `Marlowe Quinn` before any other surname), where the guard finds them as fragments.
+pub(crate) fn worded(v: &[u8]) -> bool {
+    (3..=MAX_WORDED_LEN).contains(&v.len())
+        && !v.iter().any(|&c| c < 0x20 || c == 0x7f)
+        && v[1..v.len() - 1].contains(&b' ')
+}
+
+/// The runs of `v` that the guard counts as fragments, as patterns: from every character
+/// boundary, the shortest run of at least `min` bytes that ends on one, short of the whole value,
+/// raw and in each single-level JSON style (the guard looks for fragments in the once-unescaped
+/// text). Duplicates removed. Matched leftmost and without overlap, these leave no run of `min`
+/// bytes behind: such a run starts with one of them.
+pub(crate) fn fragment_forms(v: &[u8], min: usize) -> Vec<Zeroizing<Vec<u8>>> {
+    let boundary = |i: usize| i == v.len() || v[i] & 0xC0 != 0x80;
+    let mut out: Vec<Zeroizing<Vec<u8>>> = Vec::new();
+    let mut push = |b: Vec<u8>| {
+        let b = Zeroizing::new(b);
+        if !out.iter().any(|x| **x == *b) {
+            out.push(b);
+        }
+    };
+    for s in (0..v.len()).filter(|&s| boundary(s)) {
+        let Some(e) = (s + min..=v.len()).find(|&e| boundary(e)) else {
+            break;
+        };
+        if e - s >= v.len() {
+            break;
+        }
+        let run = &v[s..e];
+        push(run.to_vec());
+        for (_, st) in SINGLE {
+            push(json_variant(run, st));
+        }
+    }
+    out
+}
+
 /// Every encoded form of `v` that the redactor matches, in a fixed order, duplicates removed
 /// (the first variant producing given bytes wins). `short` selects the short-value rule: verbatim
 /// and whole encodings only, never inner base64 fragments. `json_depth` is the deepest JSON string
@@ -938,6 +988,8 @@ fn escape_holding(hay: &[u8], q: usize) -> Option<(usize, usize)> {
 #[allow(clippy::unwrap_used)]
 mod escape_alignment_tests {
     use super::align_to_escapes as a;
+    use super::{MAX_WORDED_LEN, fragment_forms, worded};
+    use zeroize::Zeroizing;
 
     #[test]
     fn spans_and_escapes() {
@@ -970,5 +1022,56 @@ mod escape_alignment_tests {
         // Inside и (bytes 1..3) and € (bytes 3..6).
         assert_eq!(w(u, 2, 4), (1, 6));
         assert_eq!(w(u, 0, 1), (0, 1));
+    }
+
+    #[test]
+    fn worded_values() {
+        assert!(worded(b"Marlowe Quinn"));
+        assert!(worded(b"Marlowe, Quinn"));
+        assert!(worded("José Muñoz".as_bytes()));
+        // One word, a space only at an edge, control characters (a PEM block), too long.
+        assert!(!worded(b"MarloweQuinn"));
+        assert!(!worded(b" MarloweQuinn"));
+        assert!(!worded(b"MarloweQuinn "));
+        assert!(!worded(b"-----BEGIN KEY-----\nabc def\n-----END KEY-----"));
+        assert!(!worded(b"Marlowe\tQuinn x"));
+        let mut long = vec![b'a'; MAX_WORDED_LEN];
+        long[10] = b' ';
+        assert!(worded(&long));
+        long.push(b'a');
+        assert!(!worded(&long));
+    }
+
+    fn texts(v: &[Zeroizing<Vec<u8>>]) -> Vec<String> {
+        v.iter()
+            .map(|b| String::from_utf8(b.to_vec()).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn fragment_runs() {
+        // Every run of eight bytes of a 13-byte name, short of the whole name.
+        let f = texts(&fragment_forms(b"Marlowe Quinn", 8));
+        assert_eq!(
+            f,
+            [
+                "Marlowe ", "arlowe Q", "rlowe Qu", "lowe Qui", "owe Quin", "we Quinn"
+            ]
+        );
+        // As long as the value: nothing (the whole value is compiled on its own).
+        assert_eq!(fragment_forms(b"Marlowe Quinn", 13).len(), 0);
+        // JSON-sensitive bytes add their escaped forms; runs end on character boundaries.
+        let f = texts(&fragment_forms("Jos\u{e9} \"M\" Mu".as_bytes(), 8));
+        assert!(f.contains(&"Jos\u{e9} \"M".to_owned()), "{f:?}");
+        assert!(f.contains(&"Jos\\u00e9 \\\"M".to_owned()), "{f:?}");
+        assert!(f.contains(&"Jos\u{e9} \\\"M".to_owned()), "{f:?}");
+        // Runs start and end on character boundaries (`texts` decodes each as UTF-8): a run
+        // ending inside é takes all of it.
+        let f = texts(&fragment_forms("abcdefg\u{e9}hijklmnop".as_bytes(), 8));
+        assert_eq!(f[0], "abcdefg\u{e9}");
+        // "bcdefgé" is eight bytes already; "hijklmno" is the first run after é.
+        assert!(f.contains(&"bcdefg\u{e9}".to_owned()), "{f:?}");
+        assert!(f.contains(&"hijklmno".to_owned()), "{f:?}");
+        assert!(f.contains(&"abcdefg\\u00e9".to_owned()), "{f:?}");
     }
 }

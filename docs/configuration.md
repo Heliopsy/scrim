@@ -613,6 +613,7 @@ is out of date.
 | [`redaction.guard-cache`](#redactionguard-cache) | bool | `true` | hot |
 | [`redaction.guard.disable`](#redactionguarddisable) | list | `[]` | hot |
 | [`redaction.guard.enable`](#redactionguardenable) | list | `[]` | hot |
+| [`redaction.guard.max-repairs`](#redactionguardmax-repairs) | int | `64` | hot |
 | [`redaction.limit-to-agent-identity`](#redactionlimit-to-agent-identity) | bool | `false` | restart required |
 | [`redaction.min-value-length`](#redactionmin-value-length) | int | `8` | hot |
 | [`redaction.placeholder-key-dir`](#redactionplaceholder-key-dir) | string | `""` | restart required |
@@ -3349,6 +3350,18 @@ Guard transform decoders that are off by default to turn on, by name: base85, co
 | Type | list of strings (env: JSON array or comma-separated, `\,` for a comma) |
 | Default | `[]` |
 | Environment | `SCRIM_REDACTION_GUARD_ENABLE` |
+| Flag | none |
+| Reload | hot |
+
+#### `redaction.guard.max-repairs`
+
+How many places of one request body the guard repairs at most; past it the request is refused ("too many places needed repair"). The guard only repairs what the redactor missed, so reaching the limit means the redactor should be fixed: raising it lets such a request through repaired, it does not make the redactor match more. Each repair is an audit finding.
+
+| | |
+|---|---|
+| Type | int |
+| Default | `64` |
+| Environment | `SCRIM_REDACTION_GUARD_MAX_REPAIRS` |
 | Flag | none |
 | Reload | hot |
 

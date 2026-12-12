@@ -57,6 +57,14 @@ const GRAM: usize = 5;
 const STRIDE: usize = 4;
 /// Longest fragment length required, so a single line of a private key counts.
 const MAX_FRAGMENT: usize = 24;
+
+/// Shortest run of a value of `len` bytes that counts as a fragment: half the value, at least
+/// `min_len`, at most [`MAX_FRAGMENT`], at most all of it. The redactor compiles the runs of this
+/// length of values of several words (`variants::fragment_forms`), so it needs the same number;
+/// only the number is shared, not the matching.
+pub(crate) fn fragment_min(len: usize, min_len: usize) -> usize {
+    len.div_ceil(2).max(min_len).min(MAX_FRAGMENT).min(len)
+}
 /// Offsets kept per gram and value, so a value repeating one gram cannot make probes expensive.
 const MAX_OFFSETS_PER_GRAM: usize = 8;
 
@@ -1573,8 +1581,7 @@ impl Fragments {
         let mut pairs: Vec<(u64, u32, u32)> = Vec::new();
         for (v, owner) in long {
             let len = v.len();
-            // Half the value, at least the minimum length, at most MAX_FRAGMENT, at most all.
-            let min = len.div_ceil(2).max(min_len).min(MAX_FRAGMENT).min(len);
+            let min = fragment_min(len, min_len);
             if min >= len {
                 // Only whole occurrences count, and the guard's own index finds those.
                 continue;

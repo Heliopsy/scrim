@@ -147,6 +147,10 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   are (`data_plane.short_values`). Values of one to three bytes are replaced only where they stand
   as a whole word (`abc` alone, not inside `fabric`), raw, JSON-escaped or percent-encoded, and the
   guard does not check them.
+- **Runs of values.** The redactor replaces runs of at least half a value (the first name and the
+  space after it, for a name) only for values of several words of up to 64 bytes. A run of another
+  value (half a token the agent truncated, a reversed line) is left to the guard, which repairs it
+  and counts it against `redaction.guard.max-repairs`.
 - **Case.** Values are replaced in any ASCII case (`POSTGRES` and `PostgreSQL` for `postgres`),
   inside longer words too, and the placeholder records the case so restoring it gives back the
   same bytes. The case is lost only for a value with letters flipped past its 64th letter and
