@@ -89,6 +89,38 @@ fn refused(
     }
 }
 
+/// The guard's warning about a request that left: more repairs than its limit, or values
+/// withheld whole.
+fn degraded(
+    route: String,
+    snapshot: u64,
+    repairs: usize,
+    limit: usize,
+    withheld: usize,
+    refs: &[scrim_llm::SecretRef],
+) -> v1::Event {
+    let mut detail = format!("{repairs} places repaired (limit {limit})");
+    if withheld > 0 {
+        detail = format!("{detail}, {withheld} withheld");
+    }
+    v1::Event {
+        kind: v1::EventKind::GuardDegraded.into(),
+        effect: v1::Effect::Allow.into(),
+        target: route,
+        r#ref: only(refs),
+        count: u32::try_from(repairs).unwrap_or(u32::MAX),
+        snapshot_version: snapshot,
+        reason: "guard_degraded".into(),
+        attrs: llm_attrs(&[
+            ("limit", limit.to_string()),
+            ("withheld", withheld.to_string()),
+            ("refs", join(refs)),
+            ("detail", detail),
+        ]),
+        ..Default::default()
+    }
+}
+
 /// Maps one LLM proxy event. A forwarded request yields a redaction event (with its count,
 /// zero included, so every provider request is accounted for), plus a guard-repair event and a
 /// detector event when those fired.
@@ -163,28 +195,7 @@ pub fn convert_llm(event: scrim_llm::AuditEvent) -> Vec<v1::Event> {
             limit,
             withheld,
             refs,
-        } => {
-            let mut detail = format!("{repairs} places repaired (limit {limit})");
-            if withheld > 0 {
-                detail.push_str(&format!(", {withheld} values withheld"));
-            }
-            vec![v1::Event {
-                kind: v1::EventKind::GuardDegraded.into(),
-                effect: v1::Effect::Allow.into(),
-                target: route,
-                r#ref: only(&refs),
-                count: u32::try_from(repairs).unwrap_or(u32::MAX),
-                snapshot_version: snapshot,
-                reason: "guard_degraded".into(),
-                attrs: llm_attrs(&[
-                    ("limit", limit.to_string()),
-                    ("withheld", withheld.to_string()),
-                    ("refs", join(&refs)),
-                    ("detail", detail),
-                ]),
-                ..Default::default()
-            }]
-        }
+        } => vec![degraded(route, snapshot, repairs, limit, withheld, &refs)],
         scrim_llm::AuditEvent::Restored {
             route,
             resolved,
@@ -348,6 +359,33 @@ mod tests {
         });
         assert_eq!(ev.kind(), v1::EventKind::Capture);
         assert_eq!(ev.r#ref, "bao://kv/new#token");
+    }
+
+    /// A request sent past the guard's limit is an allowed event, never a refusal, with the
+    /// count, the limit and the values withheld.
+    #[test]
+    fn maps_guard_degraded() {
+        use scrim_llm::{AuditEvent as E, SecretRef};
+        let evs = convert_llm(E::GuardDegraded {
+            route: "anthropic".into(),
+            snapshot: 9,
+            repairs: 69,
+            limit: 64,
+            withheld: 1,
+            refs: vec![SecretRef::new("project://forms/a.txt#NAME")],
+        });
+        assert_eq!(evs.len(), 1);
+        let e = &evs[0];
+        assert_eq!(e.kind(), v1::EventKind::GuardDegraded);
+        assert_eq!(e.effect(), v1::Effect::Allow);
+        assert_eq!((e.count, e.snapshot_version), (69, 9));
+        assert_eq!(e.r#ref, "project://forms/a.txt#NAME");
+        let attr = |k: &str| e.attrs.get(k).map(String::as_str);
+        assert_eq!((attr("limit"), attr("withheld")), (Some("64"), Some("1")));
+        assert_eq!(
+            attr("detail"),
+            Some("69 places repaired (limit 64), 1 withheld")
+        );
     }
 
     #[test]

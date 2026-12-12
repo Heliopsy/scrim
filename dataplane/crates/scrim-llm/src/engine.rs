@@ -195,6 +195,7 @@ impl GuardVerdict {
     /// For a caller that cannot replace a value in place of its enclosing field (a header, a
     /// URL, a decoded part): a degraded repair with nothing left over is a repair, one with a
     /// value left over is a refusal. Other verdicts are unchanged.
+    #[must_use]
     pub fn strict(self) -> Self {
         match self {
             Self::Degraded(d) if d.leftover.is_empty() => Self::Repaired {

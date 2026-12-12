@@ -194,43 +194,8 @@ pub(crate) fn prepare_refs(
             return Err(Refusal::guard_refused(refs, why));
         }
         GuardVerdict::Degraded(d) => {
-            let mut refs = d.refs;
-            let withheld = d.leftover.len();
-            let bytes = if d.leftover.is_empty() {
-                d.bytes
-            } else {
-                let w = withhold_strings(&d.bytes, &d.leftover)?;
-                // The withheld body goes through the guard again; it must come back clean or
-                // fully repaired.
-                match snap
-                    .guard
-                    .check(&w)
-                    .map_err(|e| Refusal::new(RefusalReason::GuardFailed, e.message().to_string()))?
-                    .strict()
-                {
-                    GuardVerdict::Clean => w,
-                    GuardVerdict::Repaired { bytes, refs: more } => {
-                        for r in more {
-                            if !refs.contains(&r) {
-                                refs.push(r);
-                            }
-                        }
-                        bytes
-                    }
-                    GuardVerdict::Refused { refs, why } => {
-                        return Err(Refusal::guard_refused(refs, why));
-                    }
-                    // `strict` leaves no degraded verdict.
-                    GuardVerdict::Degraded(d) => {
-                        return Err(Refusal::guard_refused(d.refs, GuardRefusal::StillPresent));
-                    }
-                }
-            };
-            degraded = Some(GuardWarning {
-                repairs: d.repairs,
-                limit: d.limit,
-                withheld,
-            });
+            let (bytes, refs, warning) = settle_degraded(snap, d)?;
+            degraded = Some(warning);
             (bytes, refs)
         }
     };
@@ -247,6 +212,49 @@ pub(crate) fn prepare_refs(
         stages: Stages { redaction, guard },
         degraded,
     }))
+}
+
+/// Settles a degraded guard verdict over the outgoing body: with nothing left over the repaired
+/// bytes are sent; otherwise every JSON string holding a leftover value is withheld whole and
+/// the result goes through the guard again, which must find it clean or repair it fully.
+fn settle_degraded(
+    snap: &Snapshot,
+    d: crate::engine::Degraded,
+) -> Result<(Vec<u8>, Vec<SecretRef>, GuardWarning), Refusal> {
+    let mut refs = d.refs;
+    let warning = GuardWarning {
+        repairs: d.repairs,
+        limit: d.limit,
+        withheld: d.leftover.len(),
+    };
+    if d.leftover.is_empty() {
+        return Ok((d.bytes, refs, warning));
+    }
+    let w = withhold_strings(&d.bytes, &d.leftover)?;
+    let bytes = match snap
+        .guard
+        .check(&w)
+        .map_err(|e| Refusal::new(RefusalReason::GuardFailed, e.message().to_string()))?
+        .strict()
+    {
+        GuardVerdict::Clean => w,
+        GuardVerdict::Repaired { bytes, refs: more } => {
+            for r in more {
+                if !refs.contains(&r) {
+                    refs.push(r);
+                }
+            }
+            bytes
+        }
+        GuardVerdict::Refused { refs, why } => {
+            return Err(Refusal::guard_refused(refs, why));
+        }
+        // `strict` leaves no degraded verdict.
+        GuardVerdict::Degraded(d) => {
+            return Err(Refusal::guard_refused(d.refs, GuardRefusal::StillPresent));
+        }
+    };
+    Ok((bytes, refs, warning))
 }
 
 /// Replaces every JSON string of `body` that holds one of the `ranges` with
@@ -723,7 +731,80 @@ pub fn prepare_bedrock_count_tokens(
 #[cfg(all(test, feature = "test-util"))]
 mod tests {
     use super::*;
+    use crate::engine::{Degraded, EngineError, Guard};
     use crate::testing::{Fault, Fixture, GuardMode};
+
+    const LEFT: &[u8] = b"LEFTOVER-VALUE-9";
+
+    /// A guard for which every occurrence of `LEFT` survives repair: it reports the body as
+    /// degraded with each occurrence as a leftover range, and a body without one as clean.
+    struct Leftover;
+
+    impl Guard for Leftover {
+        fn check(&self, outgoing: &[u8]) -> Result<GuardVerdict, EngineError> {
+            let leftover: Vec<_> = memchr::memmem::find_iter(outgoing, LEFT)
+                .map(|a| (a, a + LEFT.len(), SecretRef::new("bao://kv/app#left")))
+                .collect();
+            if leftover.is_empty() {
+                return Ok(GuardVerdict::Clean);
+            }
+            Ok(GuardVerdict::Degraded(Degraded {
+                bytes: outgoing.to_vec(),
+                refs: vec![SecretRef::new("bao://kv/app#left")],
+                repairs: 70,
+                limit: 64,
+                leftover,
+            }))
+        }
+    }
+
+    #[test]
+    fn a_value_left_after_repair_withholds_its_string_and_sends() {
+        let fx = Fixture::new(&[("a", "alpha-secret-value-01")]);
+        let mut snap = fx.snapshot();
+        snap.guard = std::sync::Arc::new(Leftover);
+        let body = format!(
+            r#"{{"model":"m","messages":[{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"t1","content":"page 1 {l} and {l} \"quoted\""}},{{"type":"text","text":"keep me"}}]}}]}}"#,
+            l = std::str::from_utf8(LEFT).unwrap()
+        );
+        let o = prepare(&snap, Api::AnthropicMessages, body.as_bytes()).unwrap();
+        assert!(memchr::memmem::find(&o.body, LEFT).is_none());
+        let v: serde_json::Value = serde_json::from_slice(&o.body).unwrap();
+        assert_eq!(
+            v["messages"][0]["content"][0]["content"],
+            "[scrim: withheld bao://kv/app#left]"
+        );
+        assert_eq!(v["messages"][0]["content"][1]["text"], "keep me");
+        assert_eq!(
+            o.degraded,
+            Some(GuardWarning {
+                repairs: 70,
+                limit: 64,
+                withheld: 2
+            })
+        );
+        // The same body gives the same bytes.
+        let again = prepare(&snap, Api::AnthropicMessages, body.as_bytes()).unwrap();
+        assert_eq!(again.body, o.body);
+    }
+
+    #[test]
+    fn a_value_outside_any_string_refuses() {
+        let r = SecretRef::new("bao://kv/app#left");
+        // Across a key's closing quote: no single string holds it.
+        let body = br#"{"key":"value"}"#;
+        let e = withhold_strings(body, &[(3, 9, r.clone())]).unwrap_err();
+        assert_eq!(e.reason, RefusalReason::GuardRefused);
+        assert_eq!(e.guard, Some(GuardRefusal::StillPresent));
+        // Not a JSON document at all.
+        let e = withhold_strings(b"key=value", &[(4, 9, r.clone())]).unwrap_err();
+        assert_eq!(e.reason, RefusalReason::GuardRefused);
+        // Inside a string whose content has escapes: the whole string goes.
+        let body = br#"["a\"b LEFT c\\", 1]"#;
+        let a = memchr::memmem::find(body, b"LEFT").unwrap();
+        let out = withhold_strings(body, &[(a, a + 4, r)]).unwrap();
+        assert_eq!(out, br#"["[scrim: withheld bao://kv/app#left]", 1]"#);
+    }
 
     fn anthropic_body(fx: &Fixture) -> String {
         let v = fx.value("a");

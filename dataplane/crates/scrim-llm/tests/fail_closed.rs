@@ -143,9 +143,10 @@ async fn guard_error_and_guard_refusal() {
 }
 
 /// The production guard (scrim-redact) behind a redactor that misses a value written in many
-/// cases: the guard needs more repairs than its limit. The 422 says so in plain words, with the
-/// count, the limit, the reference and a next step, in every provider's error shape; the audit
-/// event carries the same; no body holds any case variant of the value.
+/// cases: the guard needs more repairs than its limit, and `redaction.guard.on-limit` is
+/// `refuse`. The 422 says so in plain words, with the count, the limit, the reference and a next
+/// step, in every provider's error shape; the audit event carries the same; no body holds any
+/// case variant of the value.
 #[tokio::test(flavor = "multi_thread")]
 async fn too_many_repairs_names_reason_and_refs() {
     const REF: &str = "project://eltpostgres/docker-compose.yml#POSTGRES_PASSWORD";
@@ -163,6 +164,7 @@ async fn too_many_repairs_names_reason_and_refs() {
         keyring,
         &rc::Config {
             guard_max_repairs: 4,
+            guard_on_limit: rc::OnLimit::Refuse,
             ..rc::Config::default()
         },
     )
@@ -539,4 +541,108 @@ async fn binary_scan_refuses_secret_in_image_metadata() {
         }
         e => panic!("unexpected {e:?}"),
     }
+}
+
+/// The reported case at the default limit: the production guard behind a redactor that misses
+/// a value, and a body that needs 69 repairs. The request is sent, repaired: the upstream gets a
+/// body with no form of the value, the guard finds it clean, nothing extra goes upstream (no
+/// `x-scrim` header), and the audit records the forward and a degraded warning with the count
+/// and the limit. Every resend is sent as the same bytes.
+#[tokio::test(flavor = "multi_thread")]
+async fn past_the_default_limit_the_request_is_sent_repaired() {
+    const REF: &str = "project://forms/applicant.txt#NAME";
+    let value = scrim_llm::testing::random_value("nm_");
+    let keyring = Arc::new(rc::Keyring::new(
+        rc::PlaceholderKey::new(1, &[7u8; 32]).unwrap(),
+    ));
+    let core = rc::Snapshot::build(
+        vec![rc::Entry::new(
+            0,
+            rc::RefSlug::new("nm").unwrap(),
+            rc::ValueClass::Credential,
+            rc::SecretValue::from_slice(value.as_bytes()),
+        )],
+        keyring,
+        &rc::Config::default(),
+    )
+    .unwrap();
+    assert_eq!(core.guard().max_repairs(), 64);
+    let core = CoreEngine::new(Arc::new(core), [(rc::EntryId(0), SecretRef::new(REF))]);
+    let mut fx = fixture();
+    fx.redactor_misses = vec!["s0".into(), "s1".into(), "s2".into()];
+    let mut snap = fx.snapshot();
+    snap.guard = core.redaction().guard;
+    // 69 lines of a tool result, each with the value in some case.
+    let page: String = (0..69)
+        .map(|i| {
+            let v = match i % 3 {
+                0 => value.clone(),
+                1 => value.to_uppercase(),
+                _ => value.to_lowercase(),
+            };
+            format!("Page {i}   Applicant:   {v}      Ref: {i:05}\n")
+        })
+        .collect();
+    let req = serde_json::json!({"model": "m", "messages": [
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": page}]}
+    ]})
+    .to_string();
+    let leaked = |body: &[u8]| {
+        String::from_utf8_lossy(body)
+            .to_lowercase()
+            .contains(&value.to_lowercase())
+    };
+    let up = FakeUpstream::start(Scripted::json(200, "{}")).await;
+    let h = start(Some(&fx), up, |_| {}).await;
+    h.cell.store(snap.clone());
+    let mut sent = Vec::new();
+    for _ in 0..2 {
+        let r = send(&h, "/anthropic/v1/messages", H, req.clone(), false).await;
+        assert_eq!(r.status, 200, "{}", r.text());
+        assert!(!leaked(&r.body));
+    }
+    for got in h.upstream.received() {
+        assert!(!leaked(&got.body), "the value reached the upstream");
+        assert!(
+            !got.headers
+                .keys()
+                .any(|k| k.as_str().starts_with("x-scrim")),
+            "no scrim metadata goes upstream: {:?}",
+            got.headers
+        );
+        let v: serde_json::Value = serde_json::from_slice(&got.body).expect("valid JSON");
+        assert_eq!(v["messages"][0]["content"][0]["type"], "tool_result");
+        assert!(matches!(
+            core.redaction().guard.check(&got.body).unwrap(),
+            GuardVerdict::Clean
+        ));
+        sent.push(got.body);
+    }
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0], sent[1], "a resend is sent as the same bytes");
+    let events = h.audit.events();
+    let degraded: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            AuditEvent::GuardDegraded {
+                repairs,
+                limit,
+                withheld,
+                refs,
+                ..
+            } => Some((*repairs, *limit, *withheld, refs.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        degraded[0],
+        (69, 64, 0, vec![SecretRef::new(REF)]),
+        "{events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .all(|e| !matches!(e, AuditEvent::Refused { .. })),
+        "{events:?}"
+    );
 }

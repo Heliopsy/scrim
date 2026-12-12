@@ -64,9 +64,16 @@ fn over_the_default_limit_the_body_is_repaired_and_sent() {
         other => panic!("not repaired: {other:?}"),
     };
     assert!(!leaks(&out, v));
-    assert_eq!(gs.repairs(), (69, 69), "69 places repaired, all of them new");
+    assert_eq!(
+        gs.repairs(),
+        (69, 69),
+        "69 places repaired, all of them new"
+    );
     // The repaired body is clean to the guard itself.
-    assert_eq!(s.guard().check(&out, &mut GuardScratch::new()), Verdict::Clean);
+    assert_eq!(
+        s.guard().check(&out, &mut GuardScratch::new()),
+        Verdict::Clean
+    );
     // `protect`, the redactor and the guard together, forwards it too.
     let mut ws = Workspace::new();
     let p = s.protect(body.as_bytes(), &mut ws).unwrap();

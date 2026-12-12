@@ -973,7 +973,13 @@ impl Guard {
             if again.is_empty() || round == MAX_ROUNDS {
                 break;
             }
-            let n = self.repair_into(&repaired, &mut again, &mut next, &mut scratch.findings, None);
+            let n = self.repair_into(
+                &repaired,
+                &mut again,
+                &mut next,
+                &mut scratch.findings,
+                None,
+            );
             std::mem::swap(&mut repaired, &mut next);
             counted += n;
             total += n;
@@ -1010,7 +1016,8 @@ impl Guard {
                     if !scratch.findings.contains(&f) {
                         scratch.findings.push(f);
                     }
-                    end = crate::variants::widen_to_whole(&repaired, start, end.max(again[i].end)).1;
+                    end =
+                        crate::variants::widen_to_whole(&repaired, start, end.max(again[i].end)).1;
                     i += 1;
                 }
                 match scratch.leftover.last_mut() {
@@ -1094,7 +1101,11 @@ impl Guard {
         // Segment index of each place, and the distinct segments in order.
         let mut seg_of = std::mem::take(&mut s.seg_hit);
         seg_of.clear();
-        seg_of.extend(spans.iter().map(|&(a, _)| cuts.partition_point(|&c| c <= a)));
+        seg_of.extend(
+            spans
+                .iter()
+                .map(|&(a, _)| cuts.partition_point(|&c| c <= a)),
+        );
         let mut keys = std::mem::take(&mut s.seg_sub);
         keys.clear();
         let mut segs: Vec<usize> = Vec::new();

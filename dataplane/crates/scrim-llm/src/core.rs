@@ -26,9 +26,8 @@ use crate::codec::PlanCache;
 
 use crate::engine::{
     BinaryPolicy, Degraded, EngineError, Guard, GuardRefusal, GuardVerdict, PlaceholderMatch,
-    Placeholders,
-    RedactReport, Redactor, RemotePolicy, Resolved, RestorePolicy, ScopedRedaction, SecretRef,
-    SecretValue, Snapshot, ValueClass,
+    Placeholders, RedactReport, Redactor, RemotePolicy, Resolved, RestorePolicy, ScopedRedaction,
+    SecretRef, SecretValue, Snapshot, ValueClass,
 };
 
 struct Inner {
