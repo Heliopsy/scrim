@@ -322,8 +322,8 @@ usually written into: `.env` and `.env.*` (not `.env.example`, `.sample`, `.temp
 INI files under a `config/` or `conf/` directory, plus the files `run.project-files` names. A project
 file that is a symbolic link is read when it leads to a file inside the working directory (its values
 are named after the link); one leading outside it is not read, and the view hides what it leads to.
-In them it takes the value of every key whose name says it holds a secret (`TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `DSN`, `AUTH`,
-...) and the password of every URL with credentials, skipping empty values, references
+In them it takes the value of every key whose name says it holds a secret (`TOKEN`, `KEY`, `SECRET`,
+`PASSWORD`, `DSN`, `AUTH`, ...) and the password of every URL with credentials, skipping empty values, references
 (`{{scrim:...}}`, `SCRIM_*`, `${...}`, `$VAR`), placeholders, booleans, one repeated character, paths
 and sample words. sops ciphertext is not a secret either: a value of the exact form
 `ENC[<cipher>,data:...,iv:...,tag:...,type:...]` is skipped, as is the metadata sops writes (the
