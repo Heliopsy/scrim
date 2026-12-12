@@ -94,9 +94,9 @@ func TestParallelRequestsShareOneApproval(t *testing.T) {
 	defer cancel()
 	decided := make(chan []approval.ApprovalView, 1)
 	go func() {
-		list := waitPending(ctx, t, ac, 1)
+		waitPending(ctx, t, ac, 1)
 		time.Sleep(2 * time.Second) // let every request reach the approval
-		list, _ = ac.ListApprovals(ctx, "pending", "")
+		list, _ := ac.ListApprovals(ctx, "pending", "")
 		if len(list) > 0 {
 			if _, err := ac.Decide(ctx, list[0].ID, true, 0, "e2e"); err != nil {
 				t.Error(err)

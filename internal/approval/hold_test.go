@@ -289,3 +289,99 @@ func TestDefaultTimeoutBelowBashTimeout(t *testing.T) {
 func containsFold(s, sub string) bool {
 	return strings.Contains(strings.ToLower(s), strings.ToLower(sub))
 }
+
+// gatedViews is a state store whose next View, once armed, signals entered
+// and waits for proceed before running: it holds a joining request between
+// counting itself as a waiter and reading the approval.
+type gatedViews struct {
+	state.Store
+	mu      sync.Mutex
+	armed   bool
+	entered chan struct{}
+	proceed chan struct{}
+}
+
+func (g *gatedViews) View(ctx context.Context, fn func(state.Tx) error) error {
+	g.mu.Lock()
+	armed := g.armed
+	g.armed = false
+	g.mu.Unlock()
+	if armed {
+		close(g.entered)
+		<-g.proceed
+	}
+	return g.Store.View(ctx, fn)
+}
+
+// TestJoinerGivingUpLastAbandons: a request that counted itself on a
+// pending approval and then gave up before joining (its context ended)
+// abandons the approval when the others already left, like any last
+// waiter, and does not unshare it while others still wait.
+func TestJoinerGivingUpLastAbandons(t *testing.T) {
+	g := &gatedViews{entered: make(chan struct{}), proceed: make(chan struct{})}
+	f := sqliteFixture(t, func(o *Options) { g.Store = o.State; o.State = g })
+	h1, err := f.svc.Hold(f.ctx, Request{Policy: f.req, Decision: f.dec})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := h1.Approval.ID
+	ctx, cancel := context.WithCancel(f.ctx)
+	g.mu.Lock()
+	g.armed = true
+	g.mu.Unlock()
+	done := make(chan error, 1)
+	go func() {
+		h, err := f.svc.Hold(ctx, Request{Policy: f.req, Decision: f.dec})
+		if err == nil {
+			h.Release()
+		}
+		done <- err
+	}()
+	<-g.entered
+	cancel()
+	h1.Release() // the first request leaves while the second is between counting and joining
+	if ps := f.pending(t); len(ps) != 1 {
+		t.Fatalf("approval settled while a request was still joining: %d pending", len(ps))
+	}
+	close(g.proceed)
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("hold with an ended context = %v, want context.Canceled", err)
+	}
+	a, err := f.svc.Get(f.ctx, id, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Status != state.ApprovalExpired || a.DecidedBy != AbandonedBy {
+		t.Fatalf("after every request left: %s by %q", a.Status, a.DecidedBy)
+	}
+	if ps := f.pending(t); len(ps) != 0 {
+		t.Fatalf("%d approvals pending after every request left", len(ps))
+	}
+}
+
+// TestJoinerGivingUpKeepsTheApprovalShared: a request that gives up while
+// joining leaves the approval shared for those still waiting on it.
+func TestJoinerGivingUpKeepsTheApprovalShared(t *testing.T) {
+	f := sqliteFixture(t)
+	h1, err := f.svc.Hold(f.ctx, Request{Policy: f.req, Decision: f.dec})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h1.Release()
+	ctx, cancel := context.WithCancel(f.ctx)
+	cancel()
+	if h, err := f.svc.Hold(ctx, Request{Policy: f.req, Decision: f.dec}); err == nil {
+		h.Release()
+	}
+	h3, err := f.svc.Hold(f.ctx, Request{Policy: f.req, Decision: f.dec})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h3.Release()
+	if h3.Approval.ID != h1.Approval.ID || !h3.Joined {
+		t.Fatalf("a request after one gave up asked again (%s, joined %v), want it to join %s", h3.Approval.ID, h3.Joined, h1.Approval.ID)
+	}
+	if ps := f.pending(t); len(ps) != 1 {
+		t.Fatalf("%d pending approvals, want 1", len(ps))
+	}
+}

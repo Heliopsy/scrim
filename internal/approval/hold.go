@@ -122,13 +122,21 @@ func (s *Service) Hold(ctx context.Context, r Request) (*Held, error) {
 		if err == nil && a.Status == state.ApprovalPending && s.o.Now().Before(a.ExpiresAt) {
 			return &Held{Approval: a, Joined: true, s: s, e: e}, nil
 		}
-		// Settled under us: forget it and ask again.
+		// Not joining. This request was counted as a waiter, so it leaves
+		// like one: when the others already left, the approval is
+		// abandoned (Release); while others wait it stays shared.
+		leave := &Held{s: s, e: e}
+		if ctx.Err() != nil {
+			leave.Release()
+			return nil, ctx.Err()
+		}
+		// Settled or unreadable under us: unshare it and ask again.
 		s.mu.Lock()
-		e.waiters--
 		if s.holds[key] == e {
 			delete(s.holds, key)
 		}
 		s.mu.Unlock()
+		leave.Release()
 	}
 	a, err := s.Create(ctx, r)
 	if err != nil {
