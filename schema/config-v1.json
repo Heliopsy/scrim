@@ -2515,11 +2515,23 @@
             },
             "max-repairs": {
               "default": 64,
-              "description": "How many places of one request body the guard repairs at most; past it the request is refused (\"too many places needed repair\"). The guard only repairs what the redactor missed, so reaching the limit means the redactor should be fixed: raising it lets such a request through repaired, it does not make the redactor match more. Each repair is an audit finding.",
+              "description": "How many places of one request body the guard repairs before it reports the request as degraded; only places in parts of the body no earlier request of the conversation repaired count. Past it redaction.guard.on-limit decides whether the request is sent repaired (the default) or refused. The guard only repairs what the redactor missed, so reaching the limit means the redactor should be fixed: raising it does not make the redactor match more. Each repair is an audit finding.",
               "maximum": 9223372036854775807,
               "minimum": -9223372036854775808,
               "type": "integer",
               "x-scrim-env": "SCRIM_REDACTION_GUARD_MAX_REPAIRS",
+              "x-scrim-restart-required": false,
+              "x-scrim-weakening": false
+            },
+            "on-limit": {
+              "default": "repair",
+              "description": "What the guard does with a request that needs more repairs than redaction.guard.max-repairs. repair repairs every place, sends the request, audits it as dataplane.guard_degraded and alerts; refuse withholds the request (strict deployments: a conversation that crosses the limit fails every turn until it is cleared).",
+              "enum": [
+                "repair",
+                "refuse"
+              ],
+              "type": "string",
+              "x-scrim-env": "SCRIM_REDACTION_GUARD_ON_LIMIT",
               "x-scrim-restart-required": false,
               "x-scrim-weakening": false
             }

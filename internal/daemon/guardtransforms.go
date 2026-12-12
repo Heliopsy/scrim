@@ -81,20 +81,31 @@ var (
 		Validate: knownTransforms,
 	})
 	// GuardMaxRepairs is how many places of one request body the guard repairs
-	// before it refuses the request instead.
+	// before it reports the request as degraded.
 	GuardMaxRepairs = config.Register(config.Spec[int]{
 		Key:     "redaction.guard.max-repairs",
 		Default: DefaultGuardMaxRepairs,
-		Description: "How many places of one request body the guard repairs at most; past it the request is refused " +
-			"(\"too many places needed repair\"). The guard only repairs what the redactor missed, so reaching the limit " +
-			"means the redactor should be fixed: raising it lets such a request through repaired, it does not make the " +
-			"redactor match more. Each repair is an audit finding.",
+		Description: "How many places of one request body the guard repairs before it reports the request as degraded; " +
+			"only places in parts of the body no earlier request of the conversation repaired count. Past it " +
+			"redaction.guard.on-limit decides whether the request is sent repaired (the default) or refused. The guard only " +
+			"repairs what the redactor missed, so reaching the limit means the redactor should be fixed: raising it does not " +
+			"make the redactor match more. Each repair is an audit finding.",
 		Validate: func(n int) error {
 			if n < 1 || n > MaxGuardMaxRepairs {
 				return fmt.Errorf("must be between 1 and %d", MaxGuardMaxRepairs)
 			}
 			return nil
 		},
+	})
+	// GuardOnLimit is what the guard does with a request that needs more
+	// repairs than redaction.guard.max-repairs.
+	GuardOnLimit = config.Register(config.Spec[string]{
+		Key:     "redaction.guard.on-limit",
+		Default: "repair",
+		Enum:    []string{"repair", "refuse"},
+		Description: "What the guard does with a request that needs more repairs than redaction.guard.max-repairs. " +
+			"repair repairs every place, sends the request, audits it as dataplane.guard_degraded and alerts; " +
+			"refuse withholds the request (strict deployments: a conversation that crosses the limit fails every turn until it is cleared).",
 	})
 )
 
@@ -121,7 +132,17 @@ func guardSettings(cfg *config.Config, rs *pb.RedactionSettings) error {
 	rs.GuardDisabled = slices.Clone(dis)
 	rs.GuardEnabled = slices.Clone(en)
 	rs.GuardMaxRepairs = uint32(GuardMaxRepairs.Get(cfg)) //nolint:gosec // validated to 1..MaxGuardMaxRepairs
+	rs.GuardOnLimit = guardOnLimit(GuardOnLimit.Get(cfg))
 	return nil
+}
+
+// guardOnLimit maps `redaction.guard.on-limit` to the snapshot's enum. An
+// unknown value (the registry's enum rules it out) maps to repair, the default.
+func guardOnLimit(v string) pb.GuardOnLimit {
+	if v == "refuse" {
+		return pb.GuardOnLimit_GUARD_ON_LIMIT_REFUSE
+	}
+	return pb.GuardOnLimit_GUARD_ON_LIMIT_REPAIR
 }
 
 // guardTransformsOn lists which transforms are on and off under cfg.
