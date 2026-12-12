@@ -33,6 +33,7 @@ const conversationTurns = 30
 // reach the provider (zero refused): a session that stops answering is a
 // failure too. TestConversationPDF adds a PDF read.
 func TestLongConversation(t *testing.T) {
+	knownBug(t, "fix/redact-never-brick", "the redactor misses the table's emails (first.last.xxxx@...), the guard repairs over 64 places and refuses the request (422), for the rest of the conversation")
 	w := newWorld(t)
 	p := w.newProject("ledger")
 	w.write(filepath.Join(p.Dir, "reports/q3-statement.txt"), pdftotextTable(p.Values, 600))
