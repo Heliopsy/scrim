@@ -29,12 +29,22 @@ bytes.
 
 ### Requirement: Own forms before runs
 
-A known value's own forms SHALL take precedence over a run of another value with the same bytes.
+A known value's own forms SHALL take precedence over a run of another value with the same bytes,
+and over a run of another value that starts before the own form and ends inside it: the run is
+cut where the own form starts.
 
 #### Scenario: Run equal to another value
 
 - **WHEN** a run of one multi-word value has the same bytes as another known value
 - **THEN** an occurrence of those bytes is replaced with the other value's placeholder
+
+#### Scenario: Run overlapping the start of another value
+
+- **WHEN** `QUINLAN, MARLOWE` and `marlowe.quinlan.4f2a@corp.example` are known values and a table
+  row pads the name with spaces up to the email, so that ` marlowe` (a run of the name, from its
+  space) starts one byte before the email and overlaps it
+- **THEN** the email is replaced whole with its own placeholder, what is left of the run before it
+  is shorter than the guard's fragment length, and the guard finds nothing
 
 ### Requirement: Guard repair limit setting
 
