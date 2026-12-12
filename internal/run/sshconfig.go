@@ -28,7 +28,9 @@ var systemSSHConfig = []string{"/etc/ssh/ssh_config", "/etc/ssh/ssh_config.d"}
 // readable); a copy is read-only and is the file's content when the
 // session started. It returns how many files it covered.
 func showSystemSSHConfig(v *fsview.Plan, dir string) (int, error) {
-	if v == nil || v.Mode != fsview.ModeNamespace {
+	// Without a session directory (a dry run) there is nowhere to put
+	// the copies; never write them relative to the working directory.
+	if v == nil || v.Mode != fsview.ModeNamespace || !filepath.IsAbs(dir) {
 		return 0, nil
 	}
 	var files []string
