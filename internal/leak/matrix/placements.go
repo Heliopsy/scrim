@@ -565,38 +565,38 @@ var Placements = []Placement{
 			r.Query = q
 			return one(r)
 		}},
-	{ID: "image-metadata", Desc: "text in an image's PNG tEXt metadata", Expect: Withheld,
-		Note: "the scan binary policy reads PNG text chunks and refuses the request: an image cannot be redacted in place",
+	{ID: "image-metadata", Desc: "text in an image's PNG tEXt metadata", Expect: GuardOrRefused,
+		Note: "the scan binary policy reads PNG text chunks; an image cannot be redacted in place, so it gives way to a note (refused where the API has no text block)",
 		Build: func(api fp.API, c Content, mode Escape) []Request {
 			return attachment(api, "image/png", pngWithText("Comment", c.Text()), mode)
 		}},
-	{ID: "image-metadata-compressed", Desc: "text in an image's compressed PNG zTXt metadata", Expect: Withheld,
-		Note: "the scan binary policy inflates compressed PNG text chunks",
+	{ID: "image-metadata-compressed", Desc: "text in an image's compressed PNG zTXt metadata", Expect: GuardOrRefused,
+		Note: "the scan binary policy inflates compressed PNG text chunks; the image gives way to a note",
 		Build: func(api fp.API, c Content, mode Escape) []Request {
 			return attachment(api, "image/png", pngWithZText("Comment", c.Text()), mode)
 		}},
-	{ID: "jpeg-comment", Desc: "text in a JPEG COM segment", Expect: Withheld,
-		Note: "the scan binary policy reads JPEG comment and APP segments",
+	{ID: "jpeg-comment", Desc: "text in a JPEG COM segment", Expect: GuardOrRefused,
+		Note: "the scan binary policy reads JPEG comment and APP segments; the image gives way to a note",
 		Build: func(api fp.API, c Content, mode Escape) []Request {
 			return attachment(api, "image/jpeg", jpegWithComment(c.Text()), mode)
 		}},
-	{ID: "svg-text", Desc: "text drawn by an SVG image", Expect: Withheld,
-		Note: "the scan binary policy reads SVG as text, entities decoded",
+	{ID: "svg-text", Desc: "text drawn by an SVG image", Expect: GuardOrRefused,
+		Note: "the scan binary policy reads SVG as text, entities decoded; the image gives way to a note",
 		Build: func(api fp.API, c Content, mode Escape) []Request {
 			return attachment(api, "image/svg+xml", svgWithText(c.Text()), mode)
 		}},
-	{ID: "pdf-text", Desc: "text in a PDF page's Flate-compressed content stream", Expect: Withheld,
-		Note: "the scan binary policy inflates PDF streams and reads their strings",
+	{ID: "pdf-text", Desc: "text in a PDF page's Flate-compressed content stream", Expect: GuardOrRefused,
+		Note: "the scan binary policy inflates PDF streams and reads their strings; the PDF gives way to its redacted text",
 		Build: func(api fp.API, c Content, mode Escape) []Request {
 			return attachment(api, "application/pdf", pdfWithText(c.Text()), mode)
 		}},
-	{ID: "remote-image-url", Desc: "text in the metadata of an image the request references by URL", Expect: Withheld,
-		Note: "remote attachments inline: scrim fetches the image, scans it and refuses (WebSocket messages with a URL are refused)",
+	{ID: "remote-image-url", Desc: "text in the metadata of an image the request references by URL", Expect: GuardOrRefused,
+		Note: "remote attachments inline: scrim fetches the image, scans it and sends a note in its place (WebSocket messages with a URL are refused)",
 		Build: func(api fp.API, c Content, mode Escape) []Request {
 			return remoteAttachment(api, c, mode, remoteImage, fp.File{Name: "scrim-leak-image.png", MediaType: "image/png", Data: pngWithText("Comment", c.Text())})
 		}},
-	{ID: "remote-document-url", Desc: "text in a PDF the request references by URL", Expect: Withheld,
-		Note: "remote attachments inline: scrim fetches the PDF, scans it and refuses",
+	{ID: "remote-document-url", Desc: "text in a PDF the request references by URL", Expect: GuardOrRefused,
+		Note: "remote attachments inline: scrim fetches the PDF, scans it and sends its redacted text in its place",
 		Build: func(api fp.API, c Content, mode Escape) []Request {
 			return remoteAttachment(api, c, mode, remoteDocument, fp.File{Name: "scrim-leak-document.pdf", MediaType: "application/pdf", Data: pdfWithText(c.Text())})
 		}},
