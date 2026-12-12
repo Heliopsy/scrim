@@ -5,6 +5,7 @@ package ca
 import (
 	"bytes"
 	"context"
+	"encoding/pem"
 	"errors"
 	"os"
 	"path/filepath"
@@ -259,5 +260,34 @@ func TestInstallUninstallDarwin(t *testing.T) {
 	}
 	if len(f.runner.calls) != 0 || !strings.Contains(f.out.String(), "skipped the login keychain") {
 		t.Fatalf("calls %v\n%s", f.runner.calls, f.out)
+	}
+}
+
+func TestNewNSSDB(t *testing.T) {
+	cert := func(b byte) string {
+		return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte{0x30, b}}))
+	}
+	dir := filepath.Join(t.TempDir(), "nssdb")
+	r := &fakeRunner{}
+	if err := NewNSSDB(context.Background(), r, dir, []byte(cert(1)+cert(2))); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"certutil -d sql:" + dir + " -N --empty-password",
+		"certutil -d sql:" + dir + " -A -t C,, -n scrim session CA 1 -i CERT",
+		"certutil -d sql:" + dir + " -A -t C,, -n scrim session CA 2 -i CERT",
+	}
+	if !slices.Equal(r.calls, want) {
+		t.Fatalf("calls\n%q\nwant\n%q", r.calls, want)
+	}
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(dir), ".trust-*")); len(left) != 0 {
+		t.Errorf("temporary files left: %v", left)
+	}
+
+	if err := NewNSSDB(context.Background(), &fakeRunner{missing: map[string]bool{"certutil": true}}, dir, []byte(cert(1))); err == nil || !strings.Contains(err.Error(), "libnss3-tools") {
+		t.Errorf("without certutil: %v", err)
+	}
+	if err := NewNSSDB(context.Background(), &fakeRunner{}, filepath.Join(t.TempDir(), "x"), []byte("no pem")); err == nil {
+		t.Error("no certificate: want an error")
 	}
 }
