@@ -1,5 +1,24 @@
 # Changelog
 
+## [3.0.3](https://github.com/Heliopsy/scrim/compare/v3.0.2...v3.0.3) (2026-12-12)
+
+
+### Bug Fixes
+
+* **approval:** keep "always" grants usable across sessions ([#296](https://github.com/Heliopsy/scrim/issues/296)) ([ef54264](https://github.com/Heliopsy/scrim/commit/ef542646fb11b94a3ad3b55006da7a73924fb61d))
+* **approval:** share identical approvals, close settled notifications, answer without ids ([#305](https://github.com/Heliopsy/scrim/issues/305)) ([41d1e46](https://github.com/Heliopsy/scrim/commit/41d1e461be702bc067f70a86dc66b37b7286c45a))
+* **redact:** a value's own form wins over another value's overlapping run ([#312](https://github.com/Heliopsy/scrim/issues/312)) ([fbea530](https://github.com/Heliopsy/scrim/commit/fbea53005f9f3195d94c2eea89f3db6e315db0b1))
+* **redaction:** repair and send past the guard's limit instead of refusing ([#310](https://github.com/Heliopsy/scrim/issues/310)) ([f1f631f](https://github.com/Heliopsy/scrim/commit/f1f631ffe3eeae989794044d82e6cfd7c0749ff7))
+* **redact:** redact runs of multi-word values before the guard does ([#298](https://github.com/Heliopsy/scrim/issues/298)) ([ae668ee](https://github.com/Heliopsy/scrim/commit/ae668eefa865a7758af0fe710c055aa7f46812de))
+* **run:** fail loudly when the session's nftables table is dropped; known labels for connection:// and project:// ([#311](https://github.com/Heliopsy/scrim/issues/311)) ([2abec00](https://github.com/Heliopsy/scrim/commit/2abec0058b3cd5f2c26a96a709ec9b6ee9ef6667))
+* **run:** keep git working on tracked project files in sessions ([#300](https://github.com/Heliopsy/scrim/issues/300)) ([33b4c06](https://github.com/Heliopsy/scrim/commit/33b4c06197df4cb9c51cde2dfb1fd2f0c61289e4))
+* **run:** keep loopback inside the scrim session network, ask per port for the host's ([#303](https://github.com/Heliopsy/scrim/issues/303)) ([195d7f2](https://github.com/Heliopsy/scrim/commit/195d7f2ed6a231f85df33e83a7a9c7b27a48aeaf))
+* **run:** never write session copies relative to the working directory ([#313](https://github.com/Heliopsy/scrim/issues/313)) ([e3ad202](https://github.com/Heliopsy/scrim/commit/e3ad2027950842f72ef881760d4ef29da227c5e5))
+* **run:** sessions read scrim's config files read-only ([#294](https://github.com/Heliopsy/scrim/issues/294)) ([c3eb2d7](https://github.com/Heliopsy/scrim/commit/c3eb2d7c5cdbbe3af6ecc5e23e3202f065634337))
+* **run:** write nothing into the agent's terminal while it runs ([#297](https://github.com/Heliopsy/scrim/issues/297)) ([4def134](https://github.com/Heliopsy/scrim/commit/4def13488d71c12290faa56f6c4dbc5937babb6f))
+* **state:** expire stale approvals on SQLite restart, read held state ([#299](https://github.com/Heliopsy/scrim/issues/299)) ([c534d89](https://github.com/Heliopsy/scrim/commit/c534d89494b24507a8517998e42407cc9c18e463))
+* **toolproxy:** relay tunnels and upgrades scrim cannot intercept after egress.raw ([#304](https://github.com/Heliopsy/scrim/issues/304)) ([3a22c4f](https://github.com/Heliopsy/scrim/commit/3a22c4f56bce2868c5e8a32cafb9f95c459b364c))
+
 ## [3.0.2](https://github.com/Heliopsy/scrim/compare/v3.0.1...v3.0.2) (2026-12-11)
 
 
