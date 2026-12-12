@@ -51,7 +51,7 @@ func (d *Daemon) wireMCP(g *gate.Gate) error {
 	}
 	d.mcp = b
 	d.cleanup = append(d.cleanup, b.Close)
-	d.runtime.SetMCP(b)
+	d.runtime.SetMCP(profileMCP{base: b, profiles: d.profiles})
 	return nil
 }
 

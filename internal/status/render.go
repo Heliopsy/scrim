@@ -102,6 +102,35 @@ func WriteHuman(w io.Writer, r Report) error {
 		}
 	}
 
+	if len(r.SessionProfiles) > 0 {
+		p.section("Session configurations (scrim run)")
+		for _, sp := range r.SessionProfiles {
+			p.line("  %s: %s (%d sessions)", sp.ID, strings.Join(sp.Files, ", "), len(sp.Sessions))
+			var adds []string
+			if len(sp.Stores) > 0 {
+				adds = append(adds, "stores "+strings.Join(sp.Stores, ", "))
+			}
+			if len(sp.Catalog) > 0 {
+				adds = append(adds, "catalog "+strings.Join(sp.Catalog, ", "))
+			}
+			if sp.Rules {
+				adds = append(adds, "its own policy rules")
+			}
+			if sp.MCP {
+				adds = append(adds, "its own MCP servers")
+			}
+			if sp.Chain {
+				adds = append(adds, "its own provider chain")
+			}
+			if len(adds) > 0 {
+				p.line("    adds: %s", strings.Join(adds, "; "))
+			}
+			for _, w := range sp.Warnings {
+				p.line("    warning: %s", w)
+			}
+		}
+	}
+
 	if v := r.RunView; v != nil {
 		p.section("Filesystem view (scrim run)")
 		switch {

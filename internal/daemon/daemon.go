@@ -172,6 +172,10 @@ type Info struct {
 	// agents (proxy.credentials.<kind>); `scrim run` gives the agent a
 	// placeholder for each. Kinds only, never values.
 	Credentials []string `json:"credentials,omitempty"`
+	// Profiles are the configurations of `scrim run` sessions started in a
+	// repository with its own config files (docs/run.md, "Configuration
+	// per repository"). Files and names, never values.
+	Profiles []ProfileInfo `json:"profiles,omitempty"`
 }
 
 // DataPlaneInfo summarises the data plane's status. Counts and references,
@@ -244,6 +248,9 @@ type Daemon struct {
 	// while they run; mcp starts the servers.
 	mcpValues *mcpValues
 	mcp       *mcpbroker.Broker
+	// profiles are the configurations of `scrim run` sessions started in
+	// repositories with their own (sessionprofiles.go).
+	profiles *sessionProfiles
 	// ownCreds are scrim's own credentials in the redaction set.
 	ownCreds *scrimCredentials
 
@@ -390,10 +397,16 @@ func Start(ctx context.Context, o Options) (_ *Daemon, err error) {
 	d.cleanup = append(d.cleanup, d.project.close)
 	d.mcpValues = newMCPValues(d.pushNow)
 	d.cleanup = append(d.cleanup, d.mcpValues.close)
-	values := make([]ValueSource, 0, len(a.Refreshers)+6)
+	values := make([]ValueSource, 0, len(a.Refreshers)+7)
 	for _, r := range a.Refreshers {
 		values = append(values, r)
 	}
+	// Session profiles after the daemon's stores: a placeholder both
+	// declare keeps the daemon's binding.
+	d.profiles = newSessionProfiles(d)
+	d.cleanup = append(d.cleanup, d.profiles.close)
+	values = append(values, d.profiles)
+	a.PolicyParts.SetOverlay(d.profiles.policyOverlay)
 	d.ownCreds = newScrimCredentials(a.Config.Current)
 	warnShort(obs.WithComponent(a.Log, "redaction"), cfg)
 	d.cleanup = append(d.cleanup, d.ownCreds.close)
@@ -490,6 +503,7 @@ func Start(ctx context.Context, o Options) (_ *Daemon, err error) {
 		warnLimitedRedaction(log, access, governed)
 	}
 	d.builder.Sessions = d.tokens.sessionRoutes
+	d.builder.SessionConfig = d.profiles.configFor
 
 	a.SnapshotSource = d.builder.Build
 	d.sup, err = a.DataPlane()
@@ -527,7 +541,7 @@ func Start(ctx context.Context, o Options) (_ *Daemon, err error) {
 	}
 	d.runtime, err = agentapi.New(a, agentapi.Options{Stderr: notices, Placeholders: placeholders{d.builder}, OnMint: d.tokens.add,
 		CheckChain: func(url string) error {
-			if !ChainAllowedURL(a.Config.Current(), url) {
+			if !ChainAllowedURL(a.Config.Current(), url) && !d.profiles.chainAllowed(url) {
 				return fmt.Errorf("%s is neither proxy.chain.url nor in proxy.chain.allowed", url)
 			}
 			return nil
@@ -556,6 +570,7 @@ func Start(ctx context.Context, o Options) (_ *Daemon, err error) {
 	})
 	d.runtime.SetSessionApprovals(sessionApprovals(pp.Approvals))
 	d.runtime.SetApprovalNotifiers(pp.OutsideNotifiers())
+	d.runtime.SetSessionConfigs(d.profiles)
 	d.runtime.SetEgressName(d.egressName)
 	if pp.Desktop != nil {
 		// Buttons only for sessions that cannot reach the session bus.
@@ -603,6 +618,10 @@ func Start(ctx context.Context, o Options) (_ *Daemon, err error) {
 	// Everything is bound: start the loops. The catalog's secrets are part
 	// of each store's first load; warmCatalog logs those that cannot be
 	// read.
+	// The repository configurations sessions named before a restart: their
+	// files are hidden and their values redacted for every session before
+	// the agent API serves one.
+	d.profiles.restore(ctx)
 	d.keepCatalog(d.catalog.Current())
 	a.Start(runCtx)
 	go d.warmCatalog(runCtx)
@@ -1071,6 +1090,8 @@ func (d *Daemon) sweepSessions(ctx context.Context) {
 		if d.mcp != nil {
 			d.mcp.Prune(active)
 		}
+		d.profiles.prune(active)
+		d.profiles.rescan(ctx)
 		if d.shared != nil {
 			d.shared.deleteExpired(ctx)
 		}
@@ -1090,6 +1111,9 @@ func (d *Daemon) sweepSessions(ctx context.Context) {
 func (d *Daemon) sessionEnded(id string) {
 	if d.mcp != nil {
 		d.mcp.SessionEnded(id)
+	}
+	if d.profiles != nil {
+		d.profiles.end(id)
 	}
 	if d.mcpValues != nil && d.mcpValues.end(id) {
 		d.pusher.Trigger()
@@ -1170,6 +1194,9 @@ func (d *Daemon) Info() Info {
 	in.AuditSinks = status.FromFanout(d.app.AuditSinks.Status())
 	in.UpstreamProxy = upstreamProxyName(d.app.Config.Current())
 	in.Credentials = CredentialKinds(d.app.Config.Current())
+	if d.profiles != nil {
+		in.Profiles = d.profiles.info()
+	}
 	for k, v := range rep.Checks {
 		if v != "ok" {
 			if in.Problems == nil {

@@ -724,7 +724,7 @@ func TestSessionChainsAndProviderCredentials(t *testing.T) {
 	got := sessionRoutes(cfg, []SessionChain{
 		{ID: "d", Chain: identity.ChainNone}, {ID: "c", Chain: "http://127.0.0.1:8788"},
 		{ID: "a", Chain: ""}, {ID: "b", Chain: "http://removed-by-a-reload.test"},
-	})
+	}, nil)
 	if len(got) != 4 {
 		t.Fatalf("sessions = %v", got)
 	}

@@ -42,6 +42,7 @@ type Store struct {
 	grants    map[string]*state.Grant
 	sessions  map[string]*state.Session
 	tokens    map[string]*state.RedactionToken
+	configs   map[string]*state.SessionConfig
 	auditLog  []audit.Entry
 	events    []state.Event
 	closed    bool
@@ -58,6 +59,7 @@ func New() *Store {
 		grants:    map[string]*state.Grant{},
 		sessions:  map[string]*state.Session{},
 		tokens:    map[string]*state.RedactionToken{},
+		configs:   map[string]*state.SessionConfig{},
 	}
 }
 
@@ -493,6 +495,41 @@ func (t *tx) DeleteRedactionTokens(_ context.Context, expiredAt time.Time) (int,
 		}
 	}
 	return n, nil
+}
+
+func (t *tx) PutSessionConfig(_ context.Context, c *state.SessionConfig) error {
+	if err := t.write(); err != nil {
+		return err
+	}
+	if c.Key == "" || len(c.Files) == 0 {
+		return fmt.Errorf("put session config: key and files are required")
+	}
+	n := state.SessionConfig{Key: c.Key, Files: slices.Clone(c.Files), SeenAt: c.SeenAt}
+	if old, ok := t.s.configs[c.Key]; ok {
+		n.Files = slices.Clone(old.Files)
+	}
+	put(t, t.s.configs, c.Key, &n)
+	return nil
+}
+
+func (t *tx) ListSessionConfigs(context.Context) ([]state.SessionConfig, error) {
+	out := make([]state.SessionConfig, 0, len(t.s.configs))
+	for _, c := range t.s.configs {
+		out = append(out, state.SessionConfig{Key: c.Key, Files: slices.Clone(c.Files), SeenAt: c.SeenAt})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out, nil
+}
+
+func (t *tx) DeleteSessionConfig(_ context.Context, key string) error {
+	if err := t.write(); err != nil {
+		return err
+	}
+	if old, ok := t.s.configs[key]; ok {
+		delete(t.s.configs, key)
+		t.undo = append(t.undo, func() { t.s.configs[key] = old })
+	}
+	return nil
 }
 
 func (t *tx) AppendAudit(_ context.Context, e *audit.Entry) error {

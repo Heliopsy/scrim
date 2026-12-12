@@ -23,6 +23,31 @@ namespaces of their own get `TMPDIR` under `$XDG_CACHE_HOME/scrim/sessions/<id>/
 the session ends. IPv6 leaves the session only where the host has an IPv6 route to the internet.
 [run.md](run.md#the-scrim-network) has the details.
 
+## Upgrading from 3.0: configuration per repository
+
+One daemon serves the `scrim run` sessions of every repository, and each session now gets its own
+repository's configuration ([run.md](run.md#configuration-per-repository)). Restart a daemon that
+runs 3.0 (end its sessions, or restart the service): until then a new session runs on that
+daemon's configuration, as before, and `scrim run` warns that the daemon predates per-session
+configuration.
+
+| Change | 3.0 | Now | Who notices |
+| --- | --- | --- | --- |
+| The daemon `scrim run` starts in its own process | read the configuration of the run that started it (`SCRIM_CONFIG` included), and served every later session with it | reads the user/global configuration only; each session's repository files reach it at mint | a later session from another repository gets its own stores, rules and hidden files instead of the first one's |
+| `SCRIM_CONFIG` and `--config` for `scrim run` | replaced the user configuration | name the session's repository files, layered over the user configuration | a setting the user configuration sets and the repository files do not now applies to the session |
+| `.scrim.yaml`, `.scrim.local.yaml` | not read | read from the repository `scrim run` starts in when neither `SCRIM_CONFIG` nor `--config` is set | a repository that has them |
+| Daemon-wide settings in a repository's files (listeners, state, CA, notifiers, redaction settings) | applied when that run started the daemon | kept at the user configuration's value, with a warning naming each one at session start | move them to `~/.config/scrim/config.yaml` |
+
+Stores, catalog entries, policy rules (`policy.rules-file`, `policy.default`), brokered MCP servers
+(`mcp.servers`) and the provider chain (`proxy.chain.*`) in a repository's files keep working, for
+that repository's sessions only. Once a session has named them, the daemon hides the repository's
+secret files and redacts its stores' values for every session, and keeps doing so across restarts:
+the paths of the files are kept in the state, which moves to schema 5. A 3.0 daemon cannot open a
+state file a newer daemon has migrated; downgrading needs a new state file. A launcher that sets `SCRIM_CONFIG` to a repository's
+`.scrim.yaml` and `.scrim.local.yaml` keeps working unchanged. A repository store or catalog entry
+that redefines one of the user configuration's under the same name now refuses the session: rename
+it.
+
 ## Upgrading from 2.x to 3.0: real values in `scrim run` sessions
 
 Before the first 3.x session, end every `scrim run` session and `scrim proxy` still running 2.x

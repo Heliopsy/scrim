@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -39,6 +40,7 @@ func Run(t *testing.T, f Factory) {
 		{"Sessions", sessions},
 		{"SessionsByAgent", sessionsByAgent},
 		{"RedactionTokens", redactionTokens},
+		{"SessionConfigs", sessionConfigs},
 		{"ApplyIsAtomic", applyIsAtomic},
 		{"ApplyNeedsAudit", applyNeedsAudit},
 		{"AuditQuery", auditQuery},
@@ -667,6 +669,57 @@ func auditTap(t *testing.T, s state.Store) {
 	update(t, s, func(tx state.Tx) error { return tx.AppendAudit(ctx, &audit.Entry{Time: t0, Action: "untapped"}) })
 	if len(seen) != 2 {
 		t.Fatalf("tap ran after it was removed (%d calls)", len(seen))
+	}
+}
+
+func sessionConfigs(t *testing.T, s state.Store) {
+	ctx := t.Context()
+	files := []string{"/home/u/repo/.scrim.yaml", "/home/u/repo/.scrim.local.yaml"}
+	key := state.SessionConfigKey(files)
+	if key == state.SessionConfigKey(files[:1]) || key == state.SessionConfigKey([]string{files[1], files[0]}) {
+		t.Fatal("SessionConfigKey does not tell the sets apart")
+	}
+	update(t, s, func(tx state.Tx) error {
+		if err := tx.PutSessionConfig(ctx, &state.SessionConfig{Key: key, Files: files, SeenAt: t0}); err != nil {
+			return err
+		}
+		other := []string{"/home/u/b/.scrim.yaml"}
+		return tx.PutSessionConfig(ctx, &state.SessionConfig{Key: state.SessionConfigKey(other), Files: other, SeenAt: t0})
+	})
+	update(t, s, func(tx state.Tx) error {
+		return tx.PutSessionConfig(ctx, &state.SessionConfig{Key: key, Files: files, SeenAt: t0.Add(time.Hour)})
+	})
+	if err := s.Update(ctx, func(tx state.Tx) error { return tx.PutSessionConfig(ctx, &state.SessionConfig{Key: "k"}) }); err == nil {
+		t.Fatal("a session config without files was stored")
+	}
+	list := func() []state.SessionConfig {
+		var out []state.SessionConfig
+		if err := s.View(ctx, func(tx state.Tx) error {
+			var err error
+			out, err = tx.ListSessionConfigs(ctx)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	got := list()
+	if len(got) != 2 {
+		t.Fatalf("listed %d session configs, want 2", len(got))
+	}
+	for _, c := range got {
+		if c.Key == key && (strings.Join(c.Files, ",") != strings.Join(files, ",") || !c.SeenAt.Equal(t0.Add(time.Hour))) {
+			t.Errorf("stored %+v", c)
+		}
+	}
+	update(t, s, func(tx state.Tx) error {
+		if err := tx.DeleteSessionConfig(ctx, key); err != nil {
+			return err
+		}
+		return tx.DeleteSessionConfig(ctx, "unknown")
+	})
+	if got := list(); len(got) != 1 || got[0].Key == key {
+		t.Errorf("after delete: %+v", got)
 	}
 }
 

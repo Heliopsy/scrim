@@ -9,6 +9,9 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/heliopsy/scrim/internal/agentapi"
+	"github.com/heliopsy/scrim/internal/approval"
+	"github.com/heliopsy/scrim/internal/config"
 	"github.com/heliopsy/scrim/internal/daemon"
 	agentrun "github.com/heliopsy/scrim/internal/run"
 )
@@ -34,7 +37,13 @@ func (a runDaemonAdapter) Ensure(ctx context.Context) (agentrun.Instance, error)
 		logw.path = filepath.Join(dir, "run-daemon.log")
 	}
 	closeLog := logw.close
-	l, err := daemon.Acquire(ctx, daemon.Options{Config: a.e.ConfigOptions(), LogOutput: logw, Notices: a.e.Stderr})
+	dir, _ := os.Getwd()
+	opts, err := runDaemonOptions(a.e.ConfigOptions(), dir)
+	if err != nil {
+		closeLog()
+		return nil, err
+	}
+	l, err := daemon.Acquire(ctx, daemon.Options{Config: opts, LogOutput: logw, Notices: a.e.Stderr})
 	if err != nil {
 		closeLog()
 		return nil, fmt.Errorf("scrim daemon: %w", err)
@@ -44,6 +53,37 @@ func (a runDaemonAdapter) Ensure(ctx context.Context) (agentrun.Instance, error)
 		closeLog = func() {}
 	}
 	return &runInstance{l: l, closeLog: closeLog}, nil
+}
+
+// runDaemonOptions is the configuration of the daemon a run started in dir
+// looks for, or starts in its process. The daemon serves every session of
+// the user: it runs on the user/global configuration only, never on the
+// repository's files the run was started with, which reach it at mint
+// (docs/run.md, "Configuration per repository"). Files that point the run
+// at another daemon (admin.url or api.socket set to another value) are that
+// daemon's configuration and are used whole, as they were before.
+func runDaemonOptions(o config.Options, dir string) (config.Options, error) {
+	sess, err := config.ResolveSession(o.ConfigPaths, envOf(o.Environ), dir, o.SystemDir)
+	if err != nil {
+		return o, err
+	}
+	base := o
+	base.ConfigPaths, base.BaseOnly, base.Environ = nil, true, config.WithoutConfigEnv(o.Environ)
+	if len(sess.Project) == 0 {
+		return base, nil
+	}
+	bcfg, err := config.Build(base)
+	if err != nil {
+		return o, err
+	}
+	scfg, err := config.Build(sess.Options(o))
+	if err != nil {
+		return o, err
+	}
+	if approval.AdminURL.Get(bcfg) != approval.AdminURL.Get(scfg) || agentapi.Socket.Get(bcfg) != agentapi.Socket.Get(scfg) {
+		return o, nil
+	}
+	return base, nil
 }
 
 // lazyLog appends to path, creating it (and its directory, 0700) on the

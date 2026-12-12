@@ -118,6 +118,7 @@ func statusSources(ctx context.Context, e *Env) (status.Sources, func(), error) 
 		src.Runtime = info.StatusRuntime()
 		src.DataPlane = staticDataPlane(info.StatusDataPlane())
 		src.Stores = staticStores(info.Stores)
+		src.SessionProfiles = info.Profiles
 	}
 	src.RunView = runViewStatus(ctx, cfg)
 	src.RunNetwork = runNetworkStatus(ctx, cfg)

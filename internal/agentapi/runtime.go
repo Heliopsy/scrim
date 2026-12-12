@@ -220,6 +220,10 @@ func (r *Runtime) SetSessionValues(fn func(ctx context.Context, sessionID string
 	r.api.SessionEnded = ended
 }
 
+// SetSessionConfigs gives `scrim run` sessions the configuration of the
+// repository they start in. Call it before Serve.
+func (r *Runtime) SetSessionConfigs(c localapi.SessionConfigs) { r.api.SessionConfigs = c }
+
 // SetEgressName serves POST /v1/sessions/self/egress/name with fn. Call it
 // before Start.
 func (r *Runtime) SetEgressName(fn func(ctx context.Context, sessionID, name string) (localapi.EgressName, error)) {

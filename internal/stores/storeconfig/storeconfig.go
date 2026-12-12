@@ -393,6 +393,10 @@ type Options struct {
 	// is loaded with the store, refreshed with it and kept in the redaction
 	// set. A reference must name one secret of a configured store.
 	Redact []string
+	// Only, when set, opens only the instances it accepts by name: a
+	// session's profile opens the stores its configuration adds to the
+	// daemon's.
+	Only func(name string) bool
 }
 
 // addTarget adds t, a whole secret, to ts unless a target already covers
@@ -430,6 +434,9 @@ func OpenWith(ctx context.Context, cfg *config.Config, reg *stores.Registry, opt
 		all  []opened
 	)
 	for _, ci := range Collection.Get(cfg) {
+		if opts.Only != nil && !opts.Only(ci.Name) {
+			continue
+		}
 		inst, rc, err := Instance(cfg, ci, o.Set)
 		if err != nil {
 			errs = append(errs, err)
