@@ -343,7 +343,9 @@ func (w *world) waitReady(p *proc, _ string, _ ...string) {
 	deadline := time.Now().Add(90 * time.Second)
 	for {
 		info, err := w.daemonInfo()
-		if err == nil && info.Ready {
+		// Ready from another daemon is not ready: a background daemon an
+		// earlier scrim run started answers until scrim proxy has stopped it.
+		if err == nil && info.Ready && (p == nil || info.PID == p.cmd.Process.Pid) {
 			return
 		}
 		if p != nil && p.exited() {
