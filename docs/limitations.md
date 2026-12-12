@@ -146,7 +146,8 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   `git checkout main` or `/srv/main/`, not inside `domain`, `toolu_01mainX` or `130005` for
   `3000`. A letter or digit at an edge of the value needs a byte that is not one next to it, so
   `dev` is still found in `/dev/null`. They are matched raw, JSON-escaped and percent-encoded, in
-  any case, never in base64 or hex, inside attachments, in the model's thinking or in protocol
+  any case, and in the text an attachment carries (a PDF's text, image comments and metadata),
+  never in base64 or hex, in an attachment's bytes, in the model's thinking or in protocol
   headers, and never as fragments. The guard checks values of four to seven bytes by the same rule;
   values of one to three bytes only the redactor replaces. scrim does not name short values: `scrim
   status` and the admin API's `GET /v1/daemon` report only how many there are

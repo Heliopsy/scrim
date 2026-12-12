@@ -284,6 +284,67 @@ fn a_claude_code_request_leaves_valid_with_its_protocol_unchanged() {
     assert_eq!(snap.redactor.verdicts().unwrap().len(), cached);
 }
 
+#[test]
+fn a_short_value_in_a_pdf_or_image_text_is_found() {
+    // A seven-byte surname (below min_length) in the PDF's text and an image comment.
+    let mut v = values();
+    v.name = format!("Zq{}", random_value("")[..5].to_ascii_lowercase());
+    assert_eq!(v.name.len(), 7);
+    let (engine, _) = engine(&v);
+    let snap = snapshot(&engine);
+    let pdf = pdf_with_text(&format!("Invoice for {} due soon", v.name));
+    let png = png_with_text(format!("Author: {}", v.name).as_bytes());
+    let req = json!({"model": "m", "max_tokens": 10, "messages": [{"role": "user", "content": [
+        {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": b64(&pdf)}},
+        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": b64(&png)}},
+        {"type": "text", "text": "summarise"},
+    ]}]});
+    let out = prepare(
+        &snap,
+        Api::AnthropicMessages,
+        &serde_json::to_vec(&req).unwrap(),
+    )
+    .unwrap();
+    let sent: Value = serde_json::from_slice(&out.body).unwrap();
+    let c = &sent["messages"][0]["content"];
+    assert_eq!(
+        c[0]["type"], "text",
+        "the PDF gave way to its text: {}",
+        c[0]
+    );
+    let text = c[0]["text"].as_str().unwrap();
+    assert!(text.contains("Invoice for \u{27e6}scrim:name:"), "{text}");
+    assert!(!text.contains(&v.name), "{text}");
+    assert_eq!(
+        c[1]["type"], "text",
+        "the image gave way to a note: {}",
+        c[1]
+    );
+    assert!(
+        c[1]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("[scrim held back an image")
+    );
+    assert!(
+        !String::from_utf8_lossy(&out.body).contains("JVBER"),
+        "no PDF bytes left"
+    );
+
+    // A clean screenshot leaves unchanged: its bytes are not checked for short values.
+    let clean = png_with_text(b"Screenshot 1280x800");
+    let req = json!({"model": "m", "max_tokens": 10, "messages": [{"role": "user", "content": [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": b64(&clean)}}]}]});
+    let out = prepare(
+        &snap,
+        Api::AnthropicMessages,
+        &serde_json::to_vec(&req).unwrap(),
+    )
+    .unwrap();
+    let sent: Value = serde_json::from_slice(&out.body).unwrap();
+    assert_eq!(sent, req);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn through_the_proxy() {
     let v = values();
