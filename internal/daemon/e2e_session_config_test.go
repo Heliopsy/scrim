@@ -264,7 +264,11 @@ func scOwnPaths(t *testing.T, d *Daemon, files []string) []string {
 	t.Helper()
 	c := localapi.NewClient(d.Addrs().AgentAPI, secret.Value{})
 	defer c.Close()
-	got, err := c.OwnPaths(t.Context(), files...)
+	var cfg localapi.SessionConfig
+	if len(files) > 0 {
+		cfg = localapi.SessionConfig{Files: files, Root: filepath.Dir(files[0])}
+	}
+	got, err := c.OwnPathsWith(t.Context(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

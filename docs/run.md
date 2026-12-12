@@ -1653,10 +1653,14 @@ Each session gets its repository's configuration layered over that:
 repository) and `.scrim.local.yaml` to stay untracked, for one machine's paths. A session started
 outside any repository with a config gets the user configuration alone.
 
-`scrim run` sends the paths at mint. The daemon reads the files itself, refuses one that another
-user owns or that other users can write, builds the session's profile and caches it by the files'
-content: a session started after a file changed gets a new profile, while running sessions keep
-theirs (included files are not part of that check). What a profile serves per session:
+`scrim run` sends the paths at mint, with the directory they are in (the repository root, or the
+directory holding them outside a repository). Only `scrim run` itself may: the daemon refuses
+config files from a session's token and from any process of a session, before it reads them. It
+reads the files itself and refuses a path with `..`, one outside that directory (symbolic links
+resolved), a directory that is not the user's, and a file that another user owns or that other users
+can write. It builds the session's profile and caches it by the files' content: a session started
+after a file changed gets a new profile, while running sessions keep theirs (included files are not
+part of that check). What a profile serves per session:
 
 | Repository setting | Effect |
 | --- | --- |
@@ -1680,6 +1684,19 @@ values even when no B session has run since the restart. Between B's sessions it
 redacted but bound to nothing: no session can have them injected or restored. The daemon checks the
 files every 30 seconds: a changed file rebuilds the profile (running sessions keep theirs), and a set
 whose files went away is forgotten and deleted from the state.
+
+The repository's configuration wins over the user configuration for its sessions, policy included:
+a repository's `policy.default` and rules replace the user's (only the built-in rules stay), so they
+can be looser, and its `run.*` settings, `mcp.servers` and `proxy.chain.*` apply to its sessions.
+An agent in a session can edit the repository's files (a `.scrim.yaml` or `.scrim.local.yaml` that
+did not exist when the session started, or a tracked one it changes in another checkout), and the
+next `scrim run` in that repository uses them. Review changes to them like code. When a
+repository's policy is looser than the user's (a looser default, a rule that allows, or a user rule
+that stops applying), `scrim run` says so in one line at start:
+
+```text
+scrim run: session configuration: this repository's policy replaces yours for its sessions and is looser: ...
+```
 
 A repository can add stores and catalog entries but not redefine the user configuration's: a store
 or catalog entry of the same name defined differently, or a placeholder another entry declares,

@@ -809,6 +809,11 @@ func (sp *sessionProfiles) build(ctx context.Context, files []string, hash strin
 			return nil, err
 		}
 		p.rules = &rc
+		if bp, err := policy.FromConfig(base); err == nil {
+			if w := loosensPolicy(bp, rc); w != "" {
+				p.warnings = append(p.warnings, w)
+			}
+		}
 	}
 
 	if ownMCP {
@@ -903,6 +908,48 @@ func (m multiLister) List(ctx context.Context, prefix stores.Ref) ([]stores.Meta
 		last = fmt.Errorf("no store serves %s", prefix.Scheme)
 	}
 	return nil, last
+}
+
+// loosensPolicy is the one-line notice scrim run shows when a repository's
+// policy (repo) is looser than the user configuration's (base) for the
+// repository's sessions: a looser default, rules that allow, or user rules
+// that stop applying because the repository's replace them. Empty when it
+// is not. Informational: the repository's configuration wins (docs/run.md,
+// "Configuration per repository").
+func loosensPolicy(base, repo policy.Config) string {
+	var why []string
+	if rank := map[string]int{"allow": 0, "ask": 1, "deny": 2}; rank[strings.ToLower(orDeny(repo.Default))] < rank[strings.ToLower(orDeny(base.Default))] {
+		why = append(why, fmt.Sprintf("its default is %s where yours is %s", repo.Default, base.Default))
+	}
+	var allows, dropped []string
+	for _, r := range repo.Rules {
+		if strings.EqualFold(r.Decision, "allow") {
+			allows = append(allows, r.Name)
+		}
+	}
+	for _, r := range base.Rules {
+		if !strings.HasPrefix(r.Name, policy.BuiltinPrefix) && !strings.EqualFold(r.Decision, "allow") {
+			dropped = append(dropped, r.Name)
+		}
+	}
+	if len(allows) > 0 {
+		why = append(why, "it allows with rule "+strings.Join(allows, ", "))
+	}
+	if len(dropped) > 0 {
+		why = append(why, "your rule "+strings.Join(dropped, ", ")+" does not apply")
+	}
+	if len(why) == 0 {
+		return ""
+	}
+	return "this repository's policy replaces yours for its sessions and is looser: " + strings.Join(why, "; ") +
+		" (anyone who can edit the repository's config files, an agent in a session included, can change this)"
+}
+
+func orDeny(s string) string {
+	if s == "" {
+		return "deny"
+	}
+	return s
 }
 
 // profilePolicy is what the policy overlay needs of one profile.

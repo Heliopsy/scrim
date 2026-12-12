@@ -135,6 +135,9 @@ type Options struct {
 	// over its user/global configuration for this session, and hides their
 	// own files from it (docs/run.md, "Configuration per repository").
 	SessionConfig []string
+	// SessionConfigRoot is the directory SessionConfig is in
+	// (config.Session.Root); the daemon reads only files inside it.
+	SessionConfigRoot string
 	// OwnPaths are the own files of the configuration this scrim run
 	// resolved, hidden from the session along with those the daemon names,
 	// so an older daemon that does not read SessionConfig still hides them.
@@ -311,7 +314,7 @@ func Prepare(ctx context.Context, o Options) (*Prepared, error) {
 		// Asked before the session exists: the daemon answers this only
 		// to a process outside every session, and this one is the
 		// session's root once it has minted.
-		p.own, p.ownWarn, p.ownErr = ownPaths(ctx, ep.APISocket, o.SessionConfig)
+		p.own, p.ownWarn, p.ownErr = ownPaths(ctx, ep.APISocket, localapi.SessionConfig{Files: o.SessionConfig, Root: o.SessionConfigRoot})
 		p.own = mergeOwn(p.own, o.OwnPaths)
 	}
 	if err := p.resolveNetwork(ctx, ep); err != nil {
@@ -329,7 +332,7 @@ func Prepare(ctx context.Context, o Options) (*Prepared, error) {
 		in := localapi.MintInput{Name: name, TTLSeconds: int(o.SessionTTL / time.Second), Chain: o.Chain,
 			NetworkClosed: p.net.Namespaced()}
 		if len(o.SessionConfig) > 0 {
-			in.Config = &localapi.SessionConfig{Files: o.SessionConfig}
+			in.Config = &localapi.SessionConfig{Files: o.SessionConfig, Root: o.SessionConfigRoot}
 		}
 		m, err := p.client.Mint(ctx, in)
 		if err != nil && in.Config != nil && olderMint(err) {
@@ -656,11 +659,11 @@ func (p *Prepared) buildView(ctx context.Context, ep Endpoints, dir, scrimPath s
 // or key material from. A daemon too old to say gives a warning and no
 // paths; any other failure is an error, so the view never silently misses
 // them.
-func ownPaths(ctx context.Context, socket string, configFiles []string) ([]fsview.OwnPath, string, error) {
+func ownPaths(ctx context.Context, socket string, cfg localapi.SessionConfig) ([]fsview.OwnPath, string, error) {
 	c := localapi.NewClient(socket, secret.Value{})
 	defer c.Close()
-	got, err := c.OwnPaths(ctx, configFiles...)
-	if err != nil && len(configFiles) > 0 && agenttools.CodeOf(err) == agenttools.CodeInvalid {
+	got, err := c.OwnPathsWith(ctx, cfg)
+	if err != nil && len(cfg.Files) > 0 && agenttools.CodeOf(err) == agenttools.CodeInvalid {
 		// The daemon cannot read the session's config files; the mint
 		// says why. Its own files are still hidden, and this scrim run
 		// adds those of the files it read (Options.OwnPaths).

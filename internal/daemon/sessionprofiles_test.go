@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -73,6 +74,35 @@ func TestOverlayPolicyScopesEachProfile(t *testing.T) {
 	}
 }
 
+func TestLoosensPolicy(t *testing.T) {
+	base := policy.Config{Default: "ask", Rules: []policy.RuleSpec{
+		{Name: "no-exfil", Decision: "deny", When: `dest.host == "evil.test"`},
+		{Name: policy.BuiltinInjectRule, Decision: "deny", When: `op == "inject"`},
+	}}
+	for _, c := range []struct {
+		name string
+		repo policy.Config
+		want []string
+	}{
+		{"stricter and keeps nothing out", policy.Config{Default: "deny", Rules: []policy.RuleSpec{{Name: "no-exfil", Decision: "deny"}}}, []string{"no-exfil does not apply"}},
+		{"looser default", policy.Config{Default: "allow"}, []string{"default is allow where yours is ask"}},
+		{"an allow rule", policy.Config{Default: "deny", Rules: []policy.RuleSpec{{Name: "all", Decision: "allow"}}}, []string{"allows with rule all"}},
+	} {
+		got := loosensPolicy(base, c.repo)
+		for _, w := range c.want {
+			if !strings.Contains(got, w) || strings.Count(got, "\n") != 0 {
+				t.Errorf("%s: %q lacks %q", c.name, got, w)
+			}
+		}
+		if strings.Contains(got, policy.BuiltinInjectRule) {
+			t.Errorf("%s: built-in rules still apply, but %q names one", c.name, got)
+		}
+	}
+	if got := loosensPolicy(policy.Config{Default: "ask"}, policy.Config{Default: "deny"}); got != "" {
+		t.Errorf("a stricter repository policy: %q", got)
+	}
+}
+
 func TestCheckSessionFilesRefusesLooseFiles(t *testing.T) {
 	if _, err := checkSessionFiles([]string{"relative.yaml"}); err == nil {
 		t.Error("relative path accepted")
@@ -87,6 +117,9 @@ func TestCheckSessionFilesRefusesLooseFiles(t *testing.T) {
 	}
 	if _, err := checkSessionFiles([]string{p}); err != nil {
 		t.Errorf("private file refused: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		return // mode bits say nothing there; checkSessionFiles checks the owner only
 	}
 	if err := os.Chmod(p, 0o666); err != nil {
 		t.Fatal(err)

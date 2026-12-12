@@ -63,7 +63,7 @@ func (Commands) Run(e *Env) *cobra.Command {
 				return err
 			}
 			o := agentrun.Options{
-				SessionConfig: sess.Project, OwnPaths: ownPathsOf(cfg),
+				SessionConfig: sess.Project, SessionConfigRoot: sess.Root, OwnPaths: ownPathsOf(cfg),
 				Command: args, Environ: e.Environ, Stdin: e.Stdin, Stdout: e.Stdout, Stderr: e.Stderr,
 				MCP: agentrun.MCP.Get(cfg), SessionName: name, SessionTTL: ttl,
 				AllowUnredacted:         agentrun.AllowUnredactedStart.Get(cfg),

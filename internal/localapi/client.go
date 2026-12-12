@@ -181,13 +181,18 @@ func (c *Client) Mint(ctx context.Context, in MintInput) (Minted, error) {
 }
 
 // OwnPaths lists the files and directories the daemon reads secrets or key
-// material from, with those of the session configuration of configFiles
-// when given. Only a caller that may mint sessions gets an answer.
-func (c *Client) OwnPaths(ctx context.Context, configFiles ...string) ([]OwnPath, error) {
+// material from. Only a caller that may mint sessions gets an answer.
+func (c *Client) OwnPaths(ctx context.Context) ([]OwnPath, error) {
+	return c.OwnPathsWith(ctx, SessionConfig{})
+}
+
+// OwnPathsWith is [Client.OwnPaths] with those of the session
+// configuration cfg too, when it names files.
+func (c *Client) OwnPathsWith(ctx context.Context, cfg SessionConfig) ([]OwnPath, error) {
 	var out OwnPathsOutput
 	var q url.Values
-	if len(configFiles) > 0 {
-		q = url.Values{"config": configFiles}
+	if len(cfg.Files) > 0 {
+		q = url.Values{"config": cfg.Files, "root": {cfg.Root}}
 	}
 	if err := c.do(ctx, http.MethodGet, "/own-paths", q, nil, "", &out); err != nil {
 		return nil, err

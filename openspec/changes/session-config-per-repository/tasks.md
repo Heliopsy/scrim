@@ -9,3 +9,5 @@
 - [x] 1.7 docs/run.md, docs/configuration.md, docs/upgrading.md
 - [x] 1.8 Known profiles outlive their sessions, persisted in state (schema 5), own paths and redaction for every session
 - [x] 1.9 End-to-end test: B's files and values protected in A after B's session and after a restart
+- [x] 1.10 Mint and own-paths take config files only from scrim run outside every session, inside the root it names
+- [x] 1.11 scrim run says when a repository's policy is looser than the user's

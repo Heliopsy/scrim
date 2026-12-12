@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+//go:build unix
+
 package run
 
 import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -56,9 +57,6 @@ func (r *recordConfigs) OwnPaths(_ context.Context, files []string) ([]localapi.
 // what the daemon names for them and what it found itself, and reports the
 // daemon's warnings.
 func TestSessionConfigReachesTheDaemon(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows has no session filesystem view")
-	}
 	home := t.TempDir()
 	repo := filepath.Join(home, "repo")
 	secrets := filepath.Join(repo, "secrets")
@@ -80,7 +78,7 @@ func TestSessionConfigReachesTheDaemon(t *testing.T) {
 	h.api.API.SessionConfigs = rc
 	env := setEnv(baseEnv(t), "HOME", home)
 	p, err := Prepare(context.Background(), Options{Command: []string{"true"}, Environ: env, Daemon: h.daemon(),
-		RuntimeDir: shortDir(t), SessionConfig: []string{cfgFile},
+		RuntimeDir: shortDir(t), SessionConfig: []string{cfgFile}, SessionConfigRoot: repo,
 		OwnPaths: []fsview.OwnPath{{Path: local, Origin: "stores.repo.age-identity"}},
 		FSView:   FSViewOptions{Mode: fsview.ModeHome, PasswdHome: home}})
 	if err != nil {

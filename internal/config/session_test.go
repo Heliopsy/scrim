@@ -83,6 +83,9 @@ func TestResolveSessionLayersTheProjectOverTheUserConfig(t *testing.T) {
 	if got := c.Files(); !slices.Equal(got, []string{user, tracked, local}) {
 		t.Fatalf("files = %v", got)
 	}
+	if s.Root != repo {
+		t.Fatalf("root %q, want the repository %s", s.Root, repo)
+	}
 
 	// Outside any project: the user config alone.
 	s, err = config.ResolveSession(nil, envOf(w.environ), w.dir, w.sysDir)
@@ -121,6 +124,9 @@ func TestResolveSessionTakesScrimConfigAsTheProject(t *testing.T) {
 	}
 	if !s.Explicit || !slices.Equal(s.Base, []string{user}) || !slices.Equal(s.Project, []string{link, local}) {
 		t.Fatalf("session = %+v", s)
+	}
+	if want := filepath.Join(w.dir, "repo"); s.Root != want {
+		t.Fatalf("root %q, want the directory holding the files, %s", s.Root, want)
 	}
 	c, err := config.Build(s.Options(w.opts()))
 	if err != nil {

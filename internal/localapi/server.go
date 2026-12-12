@@ -147,6 +147,10 @@ type OwnPathsOutput struct {
 // the files itself, over its own user/global configuration.
 type SessionConfig struct {
 	Files []string `json:"files"`
+	// Root is the directory the files are in: the repository root, or the
+	// directory holding them outside a repository (config.Session.Root).
+	// Every file must resolve inside it, and it must belong to the user.
+	Root string `json:"root"`
 }
 
 // MintedConfig says which configuration a minted session got.
@@ -172,9 +176,11 @@ type PreparedConfig struct {
 // SessionConfigs builds per-session configuration profiles.
 type SessionConfigs interface {
 	// Prepare builds, or reuses, the profile of files. An error refuses
-	// the mint; its message names files and settings, never values.
+	// the mint; its message names files and settings, never values. The
+	// files have passed [CheckConfigFiles] and the caller may mint.
 	Prepare(ctx context.Context, files []string) (PreparedConfig, error)
-	// OwnPaths lists the own files of the profile of files.
+	// OwnPaths lists the own files of the profile of files, checked the
+	// same way.
 	OwnPaths(ctx context.Context, files []string) ([]OwnPath, error)
 	// KnownOwnPaths lists the own files of every profile the daemon knows,
 	// which every session hides, whichever repository it starts in.
@@ -628,7 +634,26 @@ func (s *Server) mint(w http.ResponseWriter, r *http.Request, id identity.Identi
 			writeError(w, agenttools.Errorf(agenttools.CodeInvalid, "this scrim serves no per-session configuration"))
 			return
 		}
-		p, err := s.SessionConfigs.Prepare(r.Context(), in.Config.Files)
+		// The daemon reads, builds and remembers the files before the
+		// mint itself decides, so who may name them is decided first:
+		// only the unsandboxed `scrim run` that mints (a mapped local user
+		// with sessions:mint, outside every session). A process of a
+		// session must not get the daemon to read files of its choosing
+		// or to keep a configuration it wrote.
+		if id.Source != identity.SourcePeer || !id.Has(identity.ScopeSessionsMint) {
+			writeError(w, agenttools.Errorf(agenttools.CodeForbidden, "only a mapped local user with %s can name a session's config files", identity.ScopeSessionsMint))
+			return
+		}
+		if !s.outsideSessions(r, id, "session_mint", "") {
+			writeError(w, agenttools.Errorf(agenttools.CodeForbidden, "a process of a scrim run session cannot mint a session with config files"))
+			return
+		}
+		files, err := CheckConfigFiles(in.Config.Files, in.Config.Root)
+		if err != nil {
+			writeError(w, agenttools.Errorf(agenttools.CodeInvalid, "session configuration: %s", err.Error()))
+			return
+		}
+		p, err := s.SessionConfigs.Prepare(r.Context(), files)
 		if err != nil {
 			writeError(w, agenttools.Errorf(agenttools.CodeInvalid, "session configuration: %s", err.Error()))
 			return
@@ -778,7 +803,12 @@ func (s *Server) ownPaths(w http.ResponseWriter, r *http.Request, id identity.Id
 			writeError(w, agenttools.Errorf(agenttools.CodeInvalid, "this scrim serves no per-session configuration"))
 			return
 		}
-		more, err := s.SessionConfigs.OwnPaths(r.Context(), files)
+		checked, err := CheckConfigFiles(files, r.URL.Query().Get("root"))
+		if err != nil {
+			writeError(w, agenttools.Errorf(agenttools.CodeInvalid, "session configuration: %s", err.Error()))
+			return
+		}
+		more, err := s.SessionConfigs.OwnPaths(r.Context(), checked)
 		if err != nil {
 			writeError(w, agenttools.Errorf(agenttools.CodeInvalid, "session configuration: %s", err.Error()))
 			return

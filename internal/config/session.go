@@ -35,6 +35,12 @@ type Session struct {
 	// Explicit says Project came from --config or SCRIM_CONFIG rather than
 	// from the project files found in the directory tree.
 	Explicit bool
+	// Root is the directory Project is in: the repository root (the
+	// closest directory above the files holding .git, below the home
+	// directory) or, outside a repository, the directory holding them. The
+	// daemon reads only project files that resolve inside it. Empty
+	// without project files.
+	Root string
 }
 
 // ResolveSession finds the configuration of a session started in dir. The
@@ -61,10 +67,47 @@ func ResolveSession(explicit []string, env map[string]string, dir, systemDir str
 				s.Project = append(s.Project, p)
 			}
 		}
+		s.Root = projectRoot(s.Project, env["HOME"])
 		return s, nil
 	}
 	s.Project = FindProject(dir, env["HOME"])
+	s.Root = projectRoot(s.Project, env["HOME"])
 	return s, nil
+}
+
+// projectRoot is the directory files are in: the repository root above
+// their common directory (the closest directory holding .git, below the
+// home directory), or else that common directory. Empty for no files.
+func projectRoot(files []string, home string) string {
+	if len(files) == 0 {
+		return ""
+	}
+	sep := string(filepath.Separator)
+	common := filepath.Dir(filepath.Clean(files[0]))
+	for _, f := range files[1:] {
+		d := filepath.Dir(filepath.Clean(f))
+		for common != d && !strings.HasPrefix(d, strings.TrimSuffix(common, sep)+sep) {
+			parent := filepath.Dir(common)
+			if parent == common {
+				break
+			}
+			common = parent
+		}
+	}
+	if home != "" {
+		home = filepath.Clean(home)
+	}
+	for dir := common; home == "" || dir != home; {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return common
 }
 
 // Options is the [Options] that builds this session's configuration from o:
