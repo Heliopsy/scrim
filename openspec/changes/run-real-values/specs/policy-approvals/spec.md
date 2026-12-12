@@ -87,17 +87,11 @@ the `scrim approve` commands only. An action SHALL be accepted only from the bus
   for the notification
 - **THEN** the approval stays pending
 
-### Requirement: Session terminal prompt
+### Requirement: Session approvals listed to the session's root only
 
-`scrim run` SHALL print each pending approval raised for its session on its own terminal, with the
-commands that approve it once, approve it always and deny it. The local API SHALL list a session's
-pending approvals only to that session's root process.
-
-#### Scenario: Ask while the agent runs
-
-- **WHEN** a program in the session triggers an `egress` approval
-- **THEN** `scrim run` prints the approval's summary and `scrim approve <id>`,
-  `scrim approve <id> --always` and `scrim deny <id>`
+The local API SHALL list a session's pending approvals only to that session's root process, the
+`scrim run` that started it, which reports them as the `run-quiet-terminal` change's "Session
+approvals while the agent owns the terminal" says.
 
 #### Scenario: Agent lists approvals
 

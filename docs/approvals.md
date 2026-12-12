@@ -213,7 +213,9 @@ that owns `org.freedesktop.Notifications`, never from another program on the bus
 
 ### Terminal
 
-With `notify.terminal.enabled` (default on) the control plane prints each approval to its terminal:
+With `notify.terminal.enabled` (default on) the control plane prints each approval to its log
+stream: the terminal of `scrim proxy`, the journal of a service, and `run-daemon.log` in the state
+directory for the daemon `scrim run` starts itself, never the terminal of the agent:
 
 ```text
 scrim: approval 3f9c... pending (claude-laptop: inject bao://kv/agents/github toward api.github.com, rule github-write, expires in 2m0s)
@@ -260,8 +262,12 @@ rules:
     when: op == "egress" && dest.host in ["pastebin.com", "gist.github.com"]
 ```
 
-The approval goes to every configured notifier, and `scrim run` prints it in the terminal it was
-started from, so the default setup needs no notifier. Answer it from a terminal outside the session:
+The approval goes to every configured notifier; on a desktop the default desktop notifier shows it,
+so the default setup needs no notifier configured. `scrim run` does not print it in the agent's
+terminal: anything written there while the agent runs garbles a full-screen agent. Without a
+desktop notifier `scrim run` says before the agent starts how to answer, and lists the approvals
+asked after the agent exits ([run.md](run.md#real-values-and-egress)). Answer it from the
+notification or from a terminal outside the session (`scrim approvals list` shows its ID):
 
 ```sh
 scrim approve <id>            # allow once: releases the held request only

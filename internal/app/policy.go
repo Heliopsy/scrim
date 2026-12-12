@@ -43,6 +43,23 @@ type Policy struct {
 	plugins []*notifyplugin.Notifier
 }
 
+// OutsideNotifiers names the notifiers that show an approval somewhere other
+// than a terminal: everything but the terminal notifier, whose lines go to
+// the control plane's log stream. `scrim run` writes nothing into the
+// agent's terminal while the agent runs, so these are how its user learns
+// of an approval then (specs/policy-approvals "Session approvals while the
+// agent owns the terminal").
+func (p *Policy) OutsideNotifiers() []string {
+	out := []string{}
+	for _, n := range p.Notifiers {
+		if _, ok := n.(*terminal.Notifier); ok {
+			continue
+		}
+		out = append(out, n.Name())
+	}
+	return out
+}
+
 // initPolicy builds the rule set, break-glass switch, grants, notifiers,
 // approvals and the gate from cfg. It starts nothing; [App.RunPolicy] runs
 // the background loops.
@@ -72,7 +89,7 @@ func (a *App) initPolicy(ctx context.Context, cfg *config.Config) error {
 	p := &Policy{Rules: live, BreakGlass: bg, Grants: grant.NewService(a.State, bg)}
 
 	if terminal.Enabled.Get(cfg) {
-		p.Notifiers = append(p.Notifiers, &terminal.Notifier{W: os.Stderr})
+		p.Notifiers = append(p.Notifiers, &terminal.Notifier{W: a.logw})
 	}
 	if n, ok, err := ntfy.FromConfig(cfg, resolve); err != nil {
 		return err

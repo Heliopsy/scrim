@@ -392,14 +392,23 @@ hex, the configured transforms). Values shorter than 8 bytes, and words of lette
   the request goes through as sent.
 - Toward any other host it is decided as the operation `egress` ([policy.md](policy.md)): an allow
   or deny rule decides it, and with no rule scrim asks, whatever `policy.default` says.
-  `scrim run` prints the approval in its terminal with the commands that answer it, and every
-  configured notifier gets it too ([approvals.md](approvals.md#egress-approvals)):
+  Every configured notifier gets the approval; on a desktop it shows as a notification
+  ([approvals.md](approvals.md#egress-approvals)). Answer it there or from another terminal with
+  `scrim approvals list`, then `scrim approve <id>`, `scrim approve --always <id>` or
+  `scrim deny <id>`.
+
+`scrim run` writes nothing into the agent's terminal between the agent's start and its exit: a line
+printed under a full-screen agent such as Claude Code lands on top of its interface and garbles its
+input. Its own notices, warnings and log lines written meanwhile are held and printed once the agent
+has exited. When the daemon has no desktop notifier (none on its session bus, `notify.desktop.enabled:
+off`, a system service, an ssh session), `scrim run` says so before the agent starts and lists the
+approvals that were asked after it exits:
 
 ```text
-scrim run: approval 6f1c...: a request to paste.example carries the value of project://app/.env#DB_PASSWORD (rule default, 1m59s left)
-  allow once:   scrim approve 6f1c...
-  allow always: scrim approve --always 6f1c...
-  deny:  scrim deny 6f1c...
+scrim run: approvals: no desktop notifications, and nothing is printed here while the agent runs; answer them from another terminal with scrim approvals list, then scrim approve <id> or scrim deny <id>
+...
+scrim run: 1 approval was asked while the agent ran:
+scrim run:   6f1c...: a request to paste.example carries the value of project://app/.env#DB_PASSWORD (rule default)
 ```
 
 "Allow once" releases the held request. "Always" also allows that value toward that host from now
@@ -416,9 +425,10 @@ decided by address. Under `run.network: open` only what goes through the forward
 see [limitations.md](limitations.md#real-values-in-the-session).
 
 Spec: `openspec/changes/run-real-values` ("Real values in the session", "Session values are
-watched on egress", "Egress decisions", "Allow once, always or deny", "Session terminal prompt").
+watched on egress", "Egress decisions", "Allow once, always or deny"),
+`openspec/changes/run-quiet-terminal` ("Session approvals while the agent owns the terminal").
 Code: `dataplane/crates/scrim-toolproxy/src/egress.rs`, `dataplane/crates/scrim-dataplane/src/egress.rs`,
-`internal/gate/gate.go`, `internal/run/prompt.go`.
+`internal/gate/gate.go`, `internal/run/prompt.go`, `internal/run/hold.go`.
 
 ### The overlay
 

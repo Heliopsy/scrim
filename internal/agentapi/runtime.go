@@ -226,6 +226,10 @@ func (r *Runtime) SetEgressName(fn func(ctx context.Context, sessionID, name str
 	r.api.EgressName = fn
 }
 
+// SetApprovalNotifiers names the notifiers that show approvals outside any
+// terminal, returned with every minted session. Call it before Serve.
+func (r *Runtime) SetApprovalNotifiers(names []string) { r.api.ApprovalNotifiers = names }
+
 // SetSessionApprovals serves GET /v1/sessions/self/approvals with fn. Call
 // it before Serve.
 func (r *Runtime) SetSessionApprovals(fn func(ctx context.Context, sessionID string) ([]localapi.PendingApproval, error)) {

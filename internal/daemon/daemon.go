@@ -551,6 +551,7 @@ func Start(ctx context.Context, o Options) (_ *Daemon, err error) {
 		}
 	})
 	d.runtime.SetSessionApprovals(sessionApprovals(pp.Approvals))
+	d.runtime.SetApprovalNotifiers(pp.OutsideNotifiers())
 	d.runtime.SetEgressName(d.egressName)
 	if pp.Desktop != nil {
 		// Buttons only for sessions that cannot reach the session bus.

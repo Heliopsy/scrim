@@ -2621,7 +2621,7 @@ Base URL of the ntfy server, for example https://ntfy.sh. Empty disables the ntf
 
 #### `notify.terminal.enabled`
 
-Print each approval request with its scrim approve and scrim deny commands to the control plane's terminal.
+Print each approval request with its scrim approve and scrim deny commands to the control plane's log stream: its terminal under scrim proxy, the run-daemon.log file of a daemon scrim run starts, never the terminal of an agent scrim run started.
 
 | | |
 |---|---|

@@ -13,9 +13,10 @@ import (
 	"github.com/heliopsy/scrim/internal/identity"
 )
 
-// PendingApproval is one approval a session waits on, for the prompt `scrim
-// run` prints (specs/policy-approvals "Session terminal prompt"). It holds
-// no value: the reference, host and path are what the approval records.
+// PendingApproval is one approval a session waits on, for the summary `scrim
+// run` prints after the agent exits (specs/policy-approvals "Session
+// approvals while the agent owns the terminal"). It holds no value: the
+// reference, host and path are what the approval records.
 type PendingApproval struct {
 	ID     string `json:"id"`
 	Action string `json:"action"`
@@ -32,7 +33,7 @@ type PendingApproval struct {
 
 // sessionApprovals serves GET /v1/sessions/self/approvals: the pending
 // approvals of the caller's session. Only the session's own scrim run asks,
-// so what the agent's requests wait on is printed outside the agent's
+// so what the agent's requests wait on is reported outside the agent's
 // output; the agent learns of its approvals from its tools as before.
 func (s *Server) sessionApprovals(w http.ResponseWriter, r *http.Request, id identity.Identity) {
 	if id.Source != identity.SourceSession || !id.SessionRoot {

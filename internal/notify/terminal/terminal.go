@@ -19,9 +19,10 @@ import (
 
 // Enabled turns the terminal notifier on.
 var Enabled = config.Register(config.Spec[bool]{
-	Key:         "notify.terminal.enabled",
-	Default:     true,
-	Description: "Print each approval request with its scrim approve and scrim deny commands to the control plane's terminal.",
+	Key:     "notify.terminal.enabled",
+	Default: true,
+	Description: "Print each approval request with its scrim approve and scrim deny commands to the control plane's log stream: " +
+		"its terminal under scrim proxy, the run-daemon.log file of a daemon scrim run starts, never the terminal of an agent scrim run started.",
 })
 
 // Notifier writes approval lines to W.

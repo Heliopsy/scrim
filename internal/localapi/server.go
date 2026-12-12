@@ -77,6 +77,11 @@ type Server struct {
 	// SessionApprovals, when set, serves GET /v1/sessions/self/approvals:
 	// the pending approvals of a session, for its scrim run to print.
 	SessionApprovals func(ctx context.Context, sessionID string) ([]PendingApproval, error)
+	// ApprovalNotifiers, when set, names the notifiers that deliver
+	// approvals outside any terminal (desktop, ntfy, webhook, plugins),
+	// returned with a minted session so its scrim run knows whether
+	// anything shows the user an approval while the agent owns the terminal.
+	ApprovalNotifiers []string
 	// EgressName, when set, serves POST /v1/sessions/self/egress/name:
 	// whether a name the session's DNS resolves carries a value the session
 	// watches on egress.
@@ -594,16 +599,27 @@ func (s *Server) mint(w http.ResponseWriter, r *http.Request, id identity.Identi
 		writeError(w, agenttools.Errorf(agenttools.CodeInternal, "encoding the session failed"))
 		return
 	}
+	notifiers := s.ApprovalNotifiers
+	if notifiers == nil {
+		notifiers = []string{}
+	}
+	channels, err := json.Marshal(notifiers)
+	if err != nil {
+		writeError(w, agenttools.Errorf(agenttools.CodeInternal, "encoding the session failed"))
+		return
+	}
 	// The token is written by hand: secret.Value refuses to marshal its bytes.
 	// Its alphabet needs no JSON escaping.
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	_ = m.Token.Expose(func(tok []byte) error {
-		buf := make([]byte, 0, len(tok)+len(info)+32)
+		buf := make([]byte, 0, len(tok)+len(info)+len(channels)+64)
 		buf = append(buf, `{"token":"`...)
 		buf = append(buf, tok...)
 		buf = append(buf, `","session":`...)
 		buf = append(buf, info...)
+		buf = append(buf, `,"approval_notifiers":`...)
+		buf = append(buf, channels...)
 		buf = append(buf, "}\n"...)
 		_, err := w.Write(buf)
 		secret.WipeBytes(buf)

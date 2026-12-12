@@ -3,6 +3,8 @@
 package run
 
 import (
+	"bytes"
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -10,24 +12,135 @@ import (
 	"github.com/heliopsy/scrim/internal/localapi"
 )
 
-func TestApprovalPrompt(t *testing.T) {
-	egress := approvalPrompt(localapi.PendingApproval{ID: "a1", Action: "egress", Ref: "project://app/.env#PGPASSWORD",
-		Host: "paste.example", Rule: "default", Always: true, ExpiresAt: time.Now().Add(time.Minute)})
-	for _, want := range []string{"paste.example carries the value of project://app/.env#PGPASSWORD",
-		"scrim approve a1", "scrim approve --always a1", "scrim deny a1"} {
-		if !strings.Contains(egress, want) {
-			t.Errorf("missing %q in\n%s", want, egress)
+func TestApprovalWhat(t *testing.T) {
+	for _, c := range []struct {
+		a    localapi.PendingApproval
+		want string
+	}{
+		{localapi.PendingApproval{Action: "egress", Ref: "project://app/.env#PGPASSWORD", Host: "paste.example"},
+			"a request to paste.example carries the value of project://app/.env#PGPASSWORD"},
+		{localapi.PendingApproval{Action: "egress.raw", Ref: "connection://git.example:22", Host: "git.example"},
+			"a connection scrim cannot read to git.example:22"},
+		{localapi.PendingApproval{Action: "inject", Ref: "bao://kv/x", Host: "api.example"}, "inject bao://kv/x toward api.example"},
+	} {
+		if got := approvalWhat(c.a); got != c.want {
+			t.Errorf("%s: %q, want %q", c.a.Action, got, c.want)
 		}
 	}
-	raw := approvalPrompt(localapi.PendingApproval{ID: "a2", Action: "egress.raw", Ref: "connection://git.example:22",
-		Host: "git.example", Rule: "default", Always: true})
-	for _, want := range []string{"a connection scrim cannot read to git.example:22", "scrim approve --always a2"} {
-		if !strings.Contains(raw, want) {
-			t.Errorf("missing %q in\n%s", want, raw)
+}
+
+// TestApprovalNotice: with a desktop notifier nothing is said, the
+// notification being the prompt; without one the line before the agent
+// starts says how to answer from another terminal, and names the other
+// notifiers when there are some.
+func TestApprovalNotice(t *testing.T) {
+	if got := approvalNotice([]string{"ntfy", "desktop"}); got != "" {
+		t.Errorf("desktop: %q, want nothing", got)
+	}
+	for _, n := range [][]string{nil, {}} {
+		got := approvalNotice(n)
+		for _, want := range []string{"no desktop notifications", "another terminal", "scrim approvals list", "scrim approve <id>", "nothing is printed here"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("%v: missing %q in %q", n, want, got)
+			}
 		}
 	}
-	inject := approvalPrompt(localapi.PendingApproval{ID: "a3", Action: "inject", Ref: "bao://kv/x", Host: "api.example"})
-	if strings.Contains(inject, "--always") || !strings.Contains(inject, "inject bao://kv/x toward api.example") {
-		t.Errorf("inject: %s", inject)
+	if got := approvalNotice([]string{"ntfy", "webhook"}); !strings.Contains(got, "they go to ntfy, webhook, or answer") || !strings.Contains(got, "scrim approve <id>") {
+		t.Errorf("other notifiers: %q", got)
+	}
+}
+
+func TestApprovalSummary(t *testing.T) {
+	if got := approvalSummary(nil); got != nil {
+		t.Errorf("none asked: %q", got)
+	}
+	var l approvalLog
+	a := localapi.PendingApproval{ID: "a1", Action: "egress.raw", Ref: "connection://git.example:2222", Rule: "default"}
+	l.add([]localapi.PendingApproval{a})
+	l.add([]localapi.PendingApproval{a, {ID: "a2", Action: "egress", Ref: "env://X", Host: "h.example", Rule: "r"}})
+	got := approvalSummary(l.list())
+	if len(got) != 3 || !strings.HasPrefix(got[0], "2 approvals were asked") ||
+		got[1] != "  a1: a connection scrim cannot read to git.example:2222 (rule default)" || !strings.Contains(got[2], "a2:") {
+		t.Errorf("summary:\n%s", strings.Join(got, "\n"))
+	}
+	if one := approvalSummary(l.list()[:1]); !strings.HasPrefix(one[0], "1 approval was asked") {
+		t.Errorf("one: %q", one[0])
+	}
+}
+
+func TestTerminalHold(t *testing.T) {
+	var out bytes.Buffer
+	h := NewTerminalHold(&out)
+	_, _ = h.Write([]byte("before\n"))
+	h.hold()
+	if n, err := h.Write([]byte("during\n")); n != 7 || err != nil {
+		t.Fatalf("held write: %d, %v", n, err)
+	}
+	if out.String() != "before\n" {
+		t.Fatalf("written while held: %q", out.String())
+	}
+	big := bytes.Repeat([]byte("x"), holdLimit)
+	if n, err := h.Write(big); n != len(big) || err != nil {
+		t.Fatalf("over the limit: %d, %v", n, err)
+	}
+	h.release()
+	if !strings.HasPrefix(out.String(), "before\nduring\n") || !strings.Contains(out.String(), "7 more bytes of messages written while the agent ran were dropped") {
+		t.Errorf("after release: %q...", out.String()[:40])
+	}
+	out.Reset()
+	_, _ = h.Write([]byte("after\n"))
+	h.release()
+	if out.String() != "after\n" {
+		t.Errorf("released hold: %q", out.String())
+	}
+}
+
+// TestRunWritesNothingWhileTheAgentRuns: an approval raised while the
+// agent runs reaches the agent's terminal neither as a prompt nor as any
+// other line of scrim run's; without a desktop notifier the line before the
+// start says how to answer, and the summary after the exit names it.
+func TestRunWritesNothingWhileTheAgentRuns(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		notifiers []string
+		told      bool
+	}{
+		{"desktop", []string{"desktop"}, false},
+		{"no desktop", []string{}, true},
+		{"older daemon", nil, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t, false)
+			h.api.API.ApprovalNotifiers = c.notifiers
+			pending := localapi.PendingApproval{ID: "apr-held-1", Action: "egress.raw", Ref: "connection://git.example:2222",
+				Host: "git.example", Rule: "default", Always: true, ExpiresAt: time.Now().Add(time.Minute)}
+			h.api.API.SessionApprovals = func(context.Context, string) ([]localapi.PendingApproval, error) {
+				return []localapi.PendingApproval{pending}, nil
+			}
+			// One stream for the agent and scrim run, as on a terminal.
+			var term syncBuf
+			err := Run(context.Background(), Options{
+				Command: []string{selfAgent(t)}, Environ: baseEnv(t, envAgent+"=terminal"),
+				Daemon: h.daemon(), Stdout: &term, Stderr: &term, RuntimeDir: t.TempDir(),
+			})
+			if err != nil {
+				t.Fatalf("run: %v\n%s", err, term.String())
+			}
+			s := term.String()
+			start, end := strings.Index(s, "AGENT-START\n"), strings.Index(s, "AGENT-END\n")
+			if start < 0 || end < start {
+				t.Fatalf("agent markers missing:\n%s", s)
+			}
+			before, during, after := s[:start], s[start+len("AGENT-START\n"):end], s[end+len("AGENT-END\n"):]
+			if during != "" {
+				t.Errorf("written into the agent's terminal while it ran: %q", during)
+			}
+			if got := strings.Contains(before, "no desktop notifications"); got != c.told {
+				t.Errorf("notice before the start: %v, want %v\n%s", got, c.told, before)
+			}
+			if got := strings.Contains(after, "apr-held-1: a connection scrim cannot read to git.example:2222"); got != c.told {
+				t.Errorf("summary after the exit: %v, want %v\n%s", got, c.told, after)
+			}
+		})
 	}
 }
