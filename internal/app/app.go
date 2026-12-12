@@ -77,6 +77,9 @@ type App struct {
 
 	configs *configDigests
 	stop    context.CancelFunc
+	// started is when New began, before the state backend opened: an
+	// approval created earlier belongs to a previous process.
+	started time.Time
 	// SnapshotSource builds data plane snapshots; nil sends an empty one.
 	SnapshotSource dataplane.SnapshotFunc
 
@@ -137,6 +140,7 @@ func redactRefs(cfg *config.Config) []string {
 // watching it for reloads until Close. Log output goes to logw.
 func New(ctx context.Context, opts config.Options, logw io.Writer) (*App, error) {
 	a := &App{
+		started:  time.Now(),
 		Scrubber: &obs.ScrubberSlot{},
 		Metrics:  obs.NewMetrics(),
 		Health:   obs.NewHealth(),

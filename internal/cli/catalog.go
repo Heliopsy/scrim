@@ -28,15 +28,19 @@ func (Commands) Catalog(e *Env) *cobra.Command {
 	return cmd
 }
 
-// lister returns the configured stores, or nil when none is configured or
-// the composition root cannot be built (the catalog then loads without
-// store listings and says so in its warnings).
-func lister(cmd *cobra.Command, e *Env) catalog.Lister {
-	a, err := e.App(cmd.Context())
-	if err != nil || len(a.Stores.Adapters()) == 0 {
-		return nil
+// lister returns the configured stores, opened without the state backend
+// (so a daemon holding it changes nothing), or nil when none is configured.
+// A store that cannot be opened is an error: the catalog would otherwise
+// load without its bulk and metadata entries and look complete.
+func lister(cmd *cobra.Command, e *Env) (catalog.Lister, error) {
+	set, err := e.Stores(cmd.Context())
+	if err != nil {
+		return nil, fmt.Errorf("opening the stores for their catalog listings: %w", err)
 	}
-	return a.Stores
+	if len(set.Adapters()) == 0 {
+		return nil, nil
+	}
+	return set, nil
 }
 
 func catalogShow(e *Env) *cobra.Command {
@@ -60,7 +64,11 @@ func catalogShow(e *Env) *cobra.Command {
 				sel.Profile = prof
 			}
 			sel.Agent, sel.Namespace = agent, ns
-			cat, err := catalog.Load(cmd.Context(), cfg, lister(cmd, e), sel)
+			l, err := lister(cmd, e)
+			if err != nil {
+				return err
+			}
+			cat, err := catalog.Load(cmd.Context(), cfg, l, sel)
 			if err != nil {
 				return err
 			}
@@ -207,7 +215,9 @@ func catalogSuggest(e *Env) *cobra.Command {
 				o.Prefixes = append(o.Prefixes, r)
 			}
 			if len(o.Prefixes) > 0 {
-				o.Lister = lister(cmd, e)
+				if o.Lister, err = lister(cmd, e); err != nil {
+					return err
+				}
 			}
 			cat, err := catalog.Load(cmd.Context(), cfg, o.Lister, catalog.SelectionFrom(cfg))
 			if err != nil {

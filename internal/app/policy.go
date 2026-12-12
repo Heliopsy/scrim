@@ -175,8 +175,9 @@ func (a *App) initPolicy(ctx context.Context, cfg *config.Config) error {
 	return nil
 }
 
-// RunPolicy runs the events bus, the approval sweeper and the break-glass
-// refresh until ctx ends, after announcing this replica's configuration
+// RunPolicy expires the approvals a previous process left pending on a
+// single-process state backend, then runs the events bus, the approval
+// sweeper and the break-glass refresh until ctx ends, after announcing this replica's configuration
 // digest. The control plane server calls it; one-shot CLI commands do not.
 func (a *App) RunPolicy(ctx context.Context) {
 	p := a.PolicyParts
@@ -186,6 +187,13 @@ func (a *App) RunPolicy(ctx context.Context) {
 	if a.Events != nil {
 		go a.Events.Run(ctx)
 		a.announceConfig(ctx, "start", 0)
+	}
+	// On a single-process backend the approvals the previous process left
+	// pending have nobody waiting on them any more (approval.Service.Recover).
+	if n, err := p.Approvals.Recover(ctx, a.started); err != nil {
+		a.Log.Warn("expiring approvals left pending by the previous process failed; the sweep expires them at their deadline", "err", err)
+	} else if n > 0 {
+		a.Log.Info("expired approvals left pending by the previous process", "count", n)
 	}
 	go p.Approvals.Run(ctx, time.Second)
 	p.BreakGlass.Run(ctx, breakglass.RefreshInterval.Get(a.Config.Current()), func(err error) {

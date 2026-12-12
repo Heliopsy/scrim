@@ -514,6 +514,11 @@ scrim grants revoke <id> --reason "done"
 Grants are read from the state backend on every use, never cached, so expiry, revocation and an
 exhausted use count take effect on the next request, on every replica that shares the backend.
 With the memory backend a restart drops every grant and approval, and held operations end denied.
+With SQLite grants survive a restart, but an approval still pending when the daemon stopped is
+expired when it starts again (audited as `approval.expired` with `cause=restart`): the operation it
+held ended with the old process, so answering it could not release anything. With PostgreSQL a
+pending approval survives the restart of a replica and can be answered until its deadline, because
+another replica may be holding the operation.
 
 ## Break-glass deny-all
 

@@ -594,6 +594,16 @@ func (s *Service) Wait(ctx context.Context, id string) (state.Approval, error) {
 
 // expire marks a pending approval past its deadline as expired.
 func (s *Service) expire(ctx context.Context, id string) error {
+	_, err := s.expireIf(ctx, id, "timeout", nil, func(a *state.Approval, now time.Time) bool {
+		return !now.Before(a.ExpiresAt)
+	})
+	return err
+}
+
+// expireIf marks pending approval id as expired when due reports true for
+// it, inside the transaction that reads it. via labels the metric; attrs go
+// on the audit entry. It reports whether it expired the approval.
+func (s *Service) expireIf(ctx context.Context, id, via string, attrs map[string]string, due func(*state.Approval, time.Time) bool) (bool, error) {
 	now := s.o.Now()
 	var a *state.Approval
 	err := state.Apply(ctx, s.o.State, func(tx state.Tx) (state.Change, error) {
@@ -602,7 +612,7 @@ func (s *Service) expire(ctx context.Context, id string) error {
 		if err != nil {
 			return state.Change{}, err
 		}
-		if a.Status != state.ApprovalPending || now.Before(a.ExpiresAt) {
+		if a.Status != state.ApprovalPending || !due(a, now) {
 			return state.Change{}, errNoop
 		}
 		if err := tx.DecideApproval(ctx, id, state.ApprovalExpired, "scrim", now); err != nil {
@@ -610,19 +620,58 @@ func (s *Service) expire(ctx context.Context, id string) error {
 		}
 		a.Status, a.DecidedAt, a.DecidedBy = state.ApprovalExpired, now, "scrim"
 		return state.Change{
-			Audit:  s.entry(a, ActionExpired, "scrim", now, "", nil),
+			Audit:  s.entry(a, ActionExpired, "scrim", now, "", attrs),
 			Events: []state.Event{{Kind: EventDecided, Subject: id, Time: now}},
 		}, nil
 	})
 	if errors.Is(err, errNoop) || errors.Is(err, state.ErrConflict) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return fmt.Errorf("approval: expire: %w", err)
+		return false, fmt.Errorf("approval: expire: %w", err)
 	}
-	s.observe(a, "timeout")
+	s.observe(a, via)
 	s.settledHere(id)
-	return nil
+	return true, nil
+}
+
+// singleProcessBackends are the state backends only one scrim process can
+// use at a time: SQLite holds an exclusive lock on its file and refuses
+// deployment.replicas above 1, and memory lives in the process.
+var singleProcessBackends = map[string]bool{"sqlite": true, "memory": true}
+
+// Recover runs once when the daemon starts. On a single-process state
+// backend every approval still pending from before started was created by a
+// process that is gone, together with the operation waiting on it, so it is
+// expired (audited as approval.expired with cause=restart) instead of
+// staying pending until its deadline and taking an answer nothing reads. On
+// a shared backend (postgres) it does nothing: another replica may still
+// hold the request, and the deadline sweep expires it if none does. It
+// returns how many it expired.
+func (s *Service) Recover(ctx context.Context, started time.Time) (int, error) {
+	if !singleProcessBackends[s.o.State.Backend()] {
+		return 0, nil
+	}
+	pending, err := s.List(ctx, state.ApprovalFilter{Status: state.ApprovalPending})
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, a := range pending {
+		if !a.CreatedAt.Before(started) {
+			continue
+		}
+		done, err := s.expireIf(ctx, a.ID, "restart", map[string]string{"cause": "restart"}, func(a *state.Approval, _ time.Time) bool {
+			return a.CreatedAt.Before(started)
+		})
+		if err != nil {
+			return n, err
+		}
+		if done {
+			n++
+		}
+	}
+	return n, nil
 }
 
 var errNoop = errors.New("noop")
