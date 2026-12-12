@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -14,6 +15,7 @@ use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::connect::dns::Name;
 use hyper_util::rt::TokioExecutor;
 use rustls::RootCertStore;
+use rustls::client::ResolvesClientCert;
 use rustls::pki_types::CertificateDer;
 use tower_service::Service;
 
@@ -163,6 +165,43 @@ fn client_with(
         .build(https))
 }
 
+/// A connection to an upstream, read and written untouched.
+pub(crate) type RawStream = Box<dyn RawIo>;
+
+/// What [`RawStream`] holds.
+pub(crate) trait RawIo: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin {}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin> RawIo for T {}
+
+/// What [`Upstreams::probe_tls`] found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum TlsProbe {
+    /// An intercepted request can reach the server.
+    Readable,
+    /// It cannot, and why: only the client's own TLS can talk to the server.
+    Unreadable(String),
+    /// The server could not be reached or spoke no TLS: nothing learnt.
+    Unknown,
+}
+
+/// A client certificate resolver that has none and remembers being asked for one.
+#[derive(Debug, Default)]
+struct AskedForCertificate(AtomicBool);
+
+impl ResolvesClientCert for AskedForCertificate {
+    fn resolve(
+        &self,
+        _root_hint_subjects: &[&[u8]],
+        _sigschemes: &[rustls::SignatureScheme],
+    ) -> Option<Arc<rustls::sign::CertifiedKey>> {
+        self.0.store(true, Ordering::SeqCst);
+        None
+    }
+
+    fn has_certs(&self) -> bool {
+        true
+    }
+}
+
 /// Most client certificate identities kept with their own connection pool.
 const MAX_IDENTITIES: usize = 64;
 
@@ -213,6 +252,140 @@ impl Upstreams {
                 self.settings.connect_timeout,
             )
         })
+    }
+
+    /// Addresses of `host` (port 0): the fixed overrides, then the system resolver, as the HTTP
+    /// client resolves them.
+    pub(crate) async fn resolve(&self, host: &str) -> std::io::Result<Vec<SocketAddr>> {
+        if let Ok(ip) = host.trim_start_matches('[').trim_end_matches(']').parse() {
+            return Ok(vec![SocketAddr::new(ip, 0)]);
+        }
+        if let Some(a) = self
+            .settings
+            .resolve_overrides
+            .get(&host.to_ascii_lowercase())
+        {
+            return Ok(a.clone());
+        }
+        scrim_dns::resolve(host).await
+    }
+
+    /// A TCP connection to `host:port` through the upstream proxy in force, or directly to the
+    /// first of `addrs` that answers.
+    pub(crate) async fn connect_tcp(
+        &self,
+        host: &str,
+        port: u16,
+        addrs: &[SocketAddr],
+    ) -> std::io::Result<RawStream> {
+        if let Some((proxy, tls, timeout)) = self.proxy_for(host, port) {
+            return scrim_upstream_proxy::connect(&proxy, &tls, host, port, timeout)
+                .await
+                .map(|s| Box::new(s) as RawStream)
+                .map_err(std::io::Error::other);
+        }
+        let mut last = std::io::Error::other(format!("{host} has no address"));
+        for a in addrs {
+            let a = SocketAddr::new(a.ip(), port);
+            match tokio::time::timeout(
+                self.settings.connect_timeout,
+                tokio::net::TcpStream::connect(a),
+            )
+            .await
+            {
+                Ok(Ok(s)) => {
+                    let _ = s.set_nodelay(true);
+                    return Ok(Box::new(s));
+                }
+                Ok(Err(e)) => last = e,
+                Err(_) => last = std::io::Error::other(format!("connecting to {a} timed out")),
+            }
+        }
+        Err(last)
+    }
+
+    /// Opens a TLS connection to `host:port` the way an intercepted request would, and reports
+    /// whether interception can work there: scrim trusts the server's certificate and the
+    /// server does not ask for a client certificate.
+    pub(crate) async fn probe_tls(&self, host: &str, port: u16) -> TlsProbe {
+        let addrs = if self.proxy_for(host, port).is_some() {
+            Vec::new()
+        } else {
+            match self.resolve(host).await {
+                Ok(a) => a,
+                Err(_) => return TlsProbe::Unknown,
+            }
+        };
+        let Ok(io) = self.connect_tcp(host, port, &addrs).await else {
+            return TlsProbe::Unknown;
+        };
+        let bare = host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_owned();
+        let Ok(name) = rustls::pki_types::ServerName::try_from(bare) else {
+            return TlsProbe::Unknown;
+        };
+        let asked = Arc::new(AskedForCertificate::default());
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let Ok(b) = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+        else {
+            return TlsProbe::Unknown;
+        };
+        let mut cfg = b
+            .with_root_certificates(Arc::clone(&self.roots))
+            .with_client_cert_resolver(Arc::clone(&asked) as Arc<dyn ResolvesClientCert>);
+        cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        let connector = tokio_rustls::TlsConnector::from(Arc::new(cfg));
+        let got =
+            tokio::time::timeout(self.settings.connect_timeout, connector.connect(name, io)).await;
+        let was_asked = || asked.0.load(Ordering::SeqCst);
+        match got {
+            Err(_) => TlsProbe::Unknown,
+            Ok(Ok(mut tls)) => {
+                let _ = tokio::io::AsyncWriteExt::shutdown(&mut tls).await;
+                if was_asked() {
+                    TlsProbe::Unreadable("the server asks for a client certificate".to_owned())
+                } else {
+                    TlsProbe::Readable
+                }
+            }
+            Ok(Err(e)) => match e.get_ref().and_then(|i| i.downcast_ref::<rustls::Error>()) {
+                Some(rustls::Error::InvalidCertificate(c)) => TlsProbe::Unreadable(format!(
+                    "scrim does not trust the server's certificate ({c:?}): the client brings its own trust"
+                )),
+                _ if was_asked() => {
+                    TlsProbe::Unreadable("the server asks for a client certificate".to_owned())
+                }
+                _ => TlsProbe::Unknown,
+            },
+        }
+    }
+
+    /// TLS over `io` to `host`, verified against the upstream roots, HTTP/1.1 only: for an
+    /// upgrade sent without the HTTP client.
+    pub(crate) async fn tls_http1(&self, io: RawStream, host: &str) -> std::io::Result<RawStream> {
+        let bare = host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_owned();
+        let name = rustls::pki_types::ServerName::try_from(bare)
+            .map_err(|_| std::io::Error::other("not a valid TLS server name"))?;
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let mut cfg = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(std::io::Error::other)?
+            .with_root_certificates(Arc::clone(&self.roots))
+            .with_no_client_auth();
+        cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+        let tls = tokio::time::timeout(
+            self.settings.connect_timeout,
+            tokio_rustls::TlsConnector::from(Arc::new(cfg)).connect(name, io),
+        )
+        .await
+        .map_err(|_| std::io::Error::other("TLS handshake timed out"))??;
+        Ok(Box::new(tls))
     }
 
     /// The client that presents the certificate in `value` (PEM chain and key).

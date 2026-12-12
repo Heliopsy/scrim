@@ -68,6 +68,7 @@ mod multipart;
 mod proto;
 mod proxy;
 mod redactor;
+mod relay;
 mod request;
 mod response;
 mod secret;

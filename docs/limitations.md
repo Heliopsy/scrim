@@ -182,7 +182,8 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   through the redactor and the guard: about 55 ms per MiB for an image and 250 ms per MiB for a
   text-heavy PDF on the reference machine (design.md of the `binary-parts-policy` change).
 - **Clients that pin certificates** fail to connect under TLS interception. That fails closed, but
-  such a client cannot be used through the forward proxy, transparent or DNS modes.
+  such a client cannot be used through the forward proxy, transparent or DNS modes, except from a
+  `scrim run` session, where scrim relays it unread after an `egress.raw` decision.
 
 ## How traffic reaches scrim
 
@@ -212,6 +213,16 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   the same files (`sops`, a deploy script that decrypts a project's secrets) fails inside the
   session. Keep a store's `root` apart from files the project needs
   ([sops.md](stores/sops.md#inside-scrim-run-sessions)).
+- **Connections scrim cannot intercept are relayed unread once allowed.** In a `scrim run` session,
+  a `CONNECT` tunnel to a host with its own CA or that asks for a client certificate (`kubectl`,
+  `talosctl`, `helm`, `flux`), and a WebSocket upgrade through the tool proxy, pass byte for byte
+  after an `egress.raw` decision: no credential injection, no response redaction and no value scan
+  on them ([interception.md](interception.md#connections-scrim-cannot-intercept)). Without a session
+  they fail as before.
+- **Browsers in the `scrim` and `proxy-only` networks run headless.** The display is masked on
+  purpose. Chromium in the session trusts scrim's CA through a session NSS database only when
+  `certutil` is installed and `~/.pki/nssdb` exists (namespace view); Firefox profiles are not
+  covered ([run.md](run.md#proxy-only-and-the-masked-sockets)).
 - **MCP-only use intercepts nothing.** The agent's model requests go straight to the provider.
 - **WebSocket restore covers the Realtime and Gemini Live protocols.** Client messages on every
   provider route are redacted and guarded like request bodies. Placeholders in provider messages

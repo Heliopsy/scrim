@@ -111,6 +111,7 @@ pub(crate) struct Shared {
     pub(crate) signers: Vec<Arc<dyn RequestSigner>>,
     pub(crate) settings: ToolProxySettings,
     pub(crate) unsupported: Mutex<BTreeMap<String, String>>,
+    pub(crate) probes: crate::relay::Probes,
 }
 
 /// Builder for [`ToolProxy`].
@@ -215,6 +216,7 @@ impl ToolProxyBuilder {
                 signers: self.signers,
                 settings: self.settings,
                 unsupported: Mutex::new(BTreeMap::new()),
+                probes: crate::relay::Probes::default(),
             }),
         })
     }
@@ -414,12 +416,27 @@ impl ToolProxy {
                 return refusal_response(&not_ready());
             };
             let redirected = crate::transparent::redirected(&engine, &req, &client);
+            // A tunnel scrim cannot intercept (the client brings its own trust or certificate)
+            // is decided and opened before the `200`, so a refusal is an answer to the CONNECT.
+            let relay = match redirected {
+                Some(_) => None,
+                None => match self.plan_connect(&engine, &dest, &client).await {
+                    crate::relay::ConnectPlan::Intercept => None,
+                    crate::relay::ConnectPlan::Relay(io) => Some(io),
+                    crate::relay::ConnectPlan::Refuse(r) => return refusal_response(&r),
+                },
+            };
             let this = self.clone();
             tokio::spawn(async move {
                 match hyper::upgrade::on(req).await {
-                    Ok(up) => match redirected {
-                        Some(conn) => this.serve_redirected(TokioIo::new(up), conn, client).await,
-                        None => this.tunnel(dest, TokioIo::new(up), client).await,
+                    Ok(up) => match (redirected, relay) {
+                        (Some(conn), _) => {
+                            this.serve_redirected(TokioIo::new(up), conn, client).await;
+                        }
+                        (None, Some(upstream)) => {
+                            crate::transparent::relay_raw(TokioIo::new(up), upstream, &dest).await;
+                        }
+                        (None, None) => this.tunnel(dest, TokioIo::new(up), client).await,
                     },
                     Err(e) => tracing::debug!(error = %e, "CONNECT upgrade failed"),
                 }
@@ -528,7 +545,8 @@ impl ToolProxy {
             async move { Ok::<_, Infallible>(this.route(dest, req, misdirected).await) }
         });
         // Upgrades are served so that a WebSocket to a host the LLM proxy claims reaches it
-        // (its handler redacts the messages); every other upgrade is refused in `handle`.
+        // (its handler redacts the messages); every other upgrade is relayed unread after its
+        // `egress.raw` decision for a session's client, and refused otherwise (`handle`).
         if let Err(e) = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new())
             .serve_connection_with_upgrades(TokioIo::new(tls), svc)
             .await
@@ -593,6 +611,18 @@ impl ToolProxy {
         };
         if !engine.redactors.is_ready() {
             return refusal_response(&not_ready());
+        }
+        // An upgrade from a session's client is relayed unread after its decision; any other
+        // is refused in `prepare_request`.
+        if req.method() != Method::CONNECT
+            && req.headers().contains_key(http::header::UPGRADE)
+            && let Some(client) = req.extensions().get::<ClientInfo>().cloned()
+            && let Some(decider) = Self::unread_decider(&engine, &client)
+        {
+            return match self.relay_upgrade(&decider, dest, req, &client).await {
+                Ok(r) => r,
+                Err(r) => refusal_response(&r),
+            };
         }
         let shared = &*self.shared;
         let prepared = match engine.prepare_request(shared, &dest, req).await {

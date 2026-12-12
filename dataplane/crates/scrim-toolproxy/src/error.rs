@@ -44,7 +44,9 @@ pub enum ErrorCode {
     BodyTooLarge,
     /// The request carries a signature or digest scrim cannot recompute after substitution. 422.
     ResigningUnsupported,
-    /// Protocol upgrades (WebSocket and similar) cannot be scanned and are refused. 501.
+    /// Protocol upgrades (WebSocket and similar) cannot be scanned: refused for a client that
+    /// proves no `scrim run` session (a session's are relayed unread after an `egress.raw`
+    /// decision). 501.
     UpgradeUnsupported,
     /// The request is not a proxy request scrim can handle. 400.
     BadRequest,
@@ -67,7 +69,8 @@ pub enum ErrorCode {
     SignatureInvalid,
     /// A value a `scrim run` session reads in clear was found in a request toward a host its
     /// binding does not name, and a rule or a person refused it ([`crate::Egress`]). Nothing
-    /// was sent upstream. 403.
+    /// was sent upstream; or a connection scrim cannot read (a tunnel it cannot intercept, a
+    /// protocol upgrade) was refused by its `egress.raw` decision. 403.
     EgressDenied,
 }
 

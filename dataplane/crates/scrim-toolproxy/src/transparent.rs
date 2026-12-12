@@ -578,6 +578,15 @@ where
     }
 }
 
+/// Relays bytes both ways between a client stream and an upstream connection, untouched.
+pub(crate) async fn relay_raw<IO, U>(io: IO, upstream: U, dest: &Destination)
+where
+    IO: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+    U: AsyncRead + AsyncWrite + Unpin,
+{
+    relay(Prefixed::new(Bytes::new(), io), upstream, dest).await;
+}
+
 /// Whether `dest`'s name resolves to a loopback or unspecified address: relaying there would reach
 /// this host's services as scrim, or come back to scrim. Names that do not resolve count as not.
 async fn resolves_here(dest: &Destination) -> bool {
