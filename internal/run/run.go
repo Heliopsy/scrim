@@ -808,6 +808,9 @@ func (p *Prepared) Start(ctx context.Context) error {
 				v = nil
 			}
 		}
+		if beforeViewWrap != nil {
+			beforeViewWrap(v)
+		}
 		launch, err := fsview.Wrap(cmd, o.FSView.helper(), v, fn)
 		if err != nil {
 			return refused("%s: %v", what, err)
@@ -822,6 +825,7 @@ func (p *Prepared) Start(ctx context.Context) error {
 			if err := launch.Started(); err != nil {
 				return refused("%s: %v", what, err)
 			}
+			logVanished(o.Log, launch.Skipped())
 			var sn *sessionNet
 			if netPlan.Scrim() {
 				var err error
@@ -869,11 +873,13 @@ func (p *Prepared) Start(ctx context.Context) error {
 			if err := inner(); err != nil {
 				return err
 			}
-			watch(newViewWatch(keeper, v.Entries, p.viewSeen, p.projectDir(), o.say, func() {
+			w := newViewWatch(keeper, v.Entries, p.viewSeen, p.projectDir(), o.say, func() {
 				if cmd.Process != nil {
 					_ = cmd.Process.Kill()
 				}
-			}))
+			})
+			w.log = o.Log
+			watch(w)
 			return nil
 		}
 	}
@@ -895,6 +901,19 @@ func (p *Prepared) Start(ctx context.Context) error {
 		}
 	}
 	return err
+}
+
+// beforeViewWrap, set by tests only, sees the planned view just before the
+// helper that mounts it is set up.
+var beforeViewWrap func(*fsview.Plan)
+
+// logVanished logs, at debug level, covered paths the view did not mount
+// because they no longer existed.
+func logVanished(log *slog.Logger, targets []string) {
+	if log == nil || len(targets) == 0 {
+		return
+	}
+	log.Debug("the session filesystem view skipped covered paths that no longer exist", "paths", targets)
 }
 
 // protections says, one line each, what protects the session and what does

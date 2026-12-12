@@ -491,6 +491,10 @@ While the agent runs:
   and that check the new file is readable, and the editor's temporary file is never covered. If the
   keeper is gone (the agent can kill it, as any process of its user) and a covered path changes,
   `scrim run` stops the agent instead of leaving the file readable.
+- A covered path that no longer exists when the view is mounted, or when the keeper covers it
+  again (a build or temporary directory another program removed), has nothing left to hide: it is
+  skipped and logged at debug level, and the session starts or keeps running. Any other failure to
+  mount the view still refuses the start.
 
 Without the namespace view (macOS, Windows, Linux hosts without unprivileged user namespaces,
 `run.fs-view: home` or `off`) the overlay cannot be mounted: the real files stay readable, their
