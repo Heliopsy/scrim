@@ -270,6 +270,11 @@ fn low_byte(v: u32) -> u8 {
     v.to_le_bytes()[0]
 }
 
+/// Whether `b` is a PDF document (its header within the first KiB, as [`scan_views`] reads it).
+pub(crate) fn is_pdf(b: &[u8]) -> bool {
+    memmem::find(b.get(..1024).unwrap_or(b), b"%PDF-").is_some()
+}
+
 // ---------------------------------------------------------------------------------------------
 // scan driver
 

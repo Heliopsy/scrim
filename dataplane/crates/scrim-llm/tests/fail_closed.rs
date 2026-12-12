@@ -513,7 +513,7 @@ fn png_with_text(text: &[u8]) -> Vec<u8> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn binary_scan_refuses_secret_in_image_metadata() {
+async fn binary_scan_holds_back_an_image_with_a_secret_in_its_metadata() {
     use base64::Engine as _;
     let fx = fixture();
     assert_eq!(fx.binary, BinaryPolicy::Scan, "scan is the default");
@@ -522,24 +522,27 @@ async fn binary_scan_refuses_secret_in_image_metadata() {
         r#"{{"model":"m","messages":[{{"role":"user","content":[{{"type":"image","source":{{"type":"base64","media_type":"image/png","data":"{}"}}}},{{"type":"text","text":"what is this?"}}]}}]}}"#,
         base64::engine::general_purpose::STANDARD.encode(png)
     );
-    let (r, ev) = expect_refused(
-        Some(&fx),
-        "/anthropic/v1/messages",
-        H,
-        b,
-        422,
-        "secret_in_binary",
-        |_| {},
-    )
-    .await;
-    let msg = r.json()["error"]["message"].as_str().unwrap().to_string();
-    assert!(msg.contains("binary part 1 (image/png)"), "{msg}");
-    assert!(msg.contains("references: s0"), "{msg}");
-    match &ev[0] {
-        AuditEvent::Refused { reason, refs, .. } => {
-            assert_eq!(*reason, RefusalReason::SecretInBinary);
-            assert_eq!(refs, &vec![SecretRef::new("s0")]);
-        }
+    let up = FakeUpstream::start(Scripted::json(200, "{}")).await;
+    let h = start(Some(&fx), up, |_| {}).await;
+    assert_eq!(
+        send(&h, "/anthropic/v1/messages", H, b, false).await.status,
+        200
+    );
+    let sent = &h.upstream.received()[0].body;
+    assert!(fx.leaks(sent).is_empty());
+    let v: serde_json::Value = serde_json::from_slice(sent).unwrap();
+    let content = &v["messages"][0]["content"];
+    assert_eq!(content[0]["type"], "text", "the image gave way to a note");
+    assert!(
+        content[0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("[scrim held back an image (image/png) here"),
+        "{content}"
+    );
+    assert_eq!(content[1]["text"], "what is this?");
+    match &h.audit.events()[0] {
+        AuditEvent::Forwarded { refs, .. } => assert_eq!(refs, &vec![SecretRef::new("s0")]),
         e => panic!("unexpected {e:?}"),
     }
 }

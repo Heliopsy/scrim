@@ -295,7 +295,32 @@ impl Redactor for FakeRedactor {
         out.extend_from_slice(&tmp[pos..]);
         Ok(rep)
     }
+
+    /// Like the production redactor: values shorter than [`SHORT`] do not count.
+    fn find_long(&self, input: &[u8]) -> Result<RedactReport, EngineError> {
+        let mut out = Vec::new();
+        let mut r = self.redact(input, &mut out)?;
+        let long: Vec<SecretRef> = r
+            .refs
+            .iter()
+            .filter(|x| {
+                self.entries
+                    .iter()
+                    .any(|e| &e.reference == *x && e.value.expose().len() >= SHORT)
+            })
+            .cloned()
+            .collect();
+        if long.is_empty() && r.detectors.is_empty() {
+            return Ok(RedactReport::default());
+        }
+        r.refs = long;
+        Ok(r)
+    }
 }
+
+/// Values shorter than this are short values: matched as words of text, not looked for in
+/// binary data, thinking or protocol headers ([`Redactor::find_long`], [`Guard::find_long`]).
+const SHORT: usize = 8;
 
 impl FakeRedactor {
     fn redact_known(&self, input: &[u8], out: &mut Vec<u8>) -> Result<RedactReport, EngineError> {
@@ -385,6 +410,22 @@ impl Guard for FakeGuard {
                 why: GuardRefusal::StillPresent,
             },
         })
+    }
+
+    /// Like the production guard: values shorter than [`SHORT`] do not count.
+    fn find_long(&self, bytes: &[u8]) -> Result<Vec<SecretRef>, EngineError> {
+        let refs = match self.check(bytes)? {
+            GuardVerdict::Clean => return Ok(Vec::new()),
+            GuardVerdict::Repaired { refs, .. } | GuardVerdict::Refused { refs, .. } => refs,
+        };
+        Ok(refs
+            .into_iter()
+            .filter(|x| {
+                self.entries
+                    .iter()
+                    .any(|e| &e.reference == x && e.value.expose().len() >= SHORT)
+            })
+            .collect())
     }
 }
 

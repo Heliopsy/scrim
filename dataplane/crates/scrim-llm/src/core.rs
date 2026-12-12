@@ -37,6 +37,8 @@ struct Inner {
     restore_sessions: HashMap<rc::EntryId, Arc<[Arc<str>]>>,
     /// Plans of conversation elements seen under this snapshot.
     plan_cache: Option<PlanCache>,
+    /// Verdicts on binary parts and thinking blocks under this snapshot.
+    verdicts: crate::verdicts::Verdicts,
 }
 
 impl Inner {
@@ -105,6 +107,7 @@ impl CoreEngine {
         Self {
             inner: Arc::new(Inner {
                 plan_cache: (entries > 0).then(|| PlanCache::new((entries / 4).max(1))),
+                verdicts: crate::verdicts::Verdicts::default(),
                 snap,
                 refs: refs.into_iter().collect(),
                 restore_sessions: sessions
@@ -187,6 +190,42 @@ impl Redactor for CoreRedactor {
     fn plan_cache(&self) -> Option<&PlanCache> {
         self.0.plan_cache.as_ref()
     }
+
+    fn verdicts(&self) -> Option<&crate::verdicts::Verdicts> {
+        Some(&self.0.verdicts)
+    }
+
+    fn find_long(&self, input: &[u8]) -> Result<RedactReport, EngineError> {
+        let inner = &self.0;
+        let redactor = inner.snap.redactor();
+        let mut ids: Vec<rc::EntryId> = Vec::new();
+        let mut detectors: Vec<String> = Vec::new();
+        let mut found = 0usize;
+        let mut out = Vec::with_capacity(input.len());
+        let r = redactor.redact_with(input, &mut out, &mut |hit| match hit {
+            rc::Hit::Known { meta, .. } => {
+                if !redactor.is_short(meta.id) {
+                    found += 1;
+                    if !ids.contains(&meta.id) {
+                        ids.push(meta.id);
+                    }
+                }
+            }
+            rc::Hit::Detected { rule, .. } => {
+                found += 1;
+                if !detectors.iter().any(|d| d == rule) {
+                    detectors.push(rule.to_owned());
+                }
+            }
+        });
+        zeroize::Zeroize::zeroize(&mut out);
+        r.map_err(|e| EngineError::new(e.to_string()))?;
+        Ok(RedactReport {
+            replacements: found,
+            refs: ids.into_iter().map(|id| inner.reference_of(id)).collect(),
+            detectors,
+        })
+    }
 }
 
 thread_local! {
@@ -252,6 +291,39 @@ impl Guard for CoreGuard {
             Ok(mut scratch) => Ok(run(&mut scratch)),
             // Re-entered on the same thread (never expected): use fresh buffers.
             Err(_) => Ok(run(&mut rc::GuardScratch::new())),
+        })
+    }
+
+    fn find_long(&self, bytes: &[u8]) -> Result<Vec<SecretRef>, EngineError> {
+        Ok(self.long_refs(bytes))
+    }
+}
+
+impl CoreGuard {
+    /// [`Guard::find_long`]: the long values among the guard's findings.
+    fn long_refs(&self, bytes: &[u8]) -> Vec<SecretRef> {
+        let inner = &self.0;
+        let redactor = inner.snap.redactor();
+        let run = |scratch: &mut rc::GuardScratch| {
+            let refs = match inner.snap.guard().check(bytes, scratch) {
+                rc::Verdict::Clean => Vec::new(),
+                rc::Verdict::Repaired { findings, .. } => {
+                    let long: Vec<rc::GuardFinding> = findings
+                        .iter()
+                        .copied()
+                        .filter(|f| !redactor.is_short(f.entry))
+                        .collect();
+                    refs_of(inner, &long)
+                }
+                // Not repaired: every value it names counts.
+                rc::Verdict::Withhold(_) => refs_of(inner, scratch.withheld().0),
+            };
+            scratch.wipe();
+            refs
+        };
+        SCRATCH.with(|cell| match cell.try_borrow_mut() {
+            Ok(mut scratch) => run(&mut scratch),
+            Err(_) => run(&mut rc::GuardScratch::new()),
         })
     }
 }

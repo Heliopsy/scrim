@@ -79,6 +79,16 @@ pub fn exposed(values: &[&[u8]], out: &[u8], needle: &[u8]) -> bool {
     if needle.is_empty() {
         return false;
     }
+    let spans = placeholder_spans(values, out);
+    memchr::memmem::find_iter(out, needle).any(|at| {
+        !spans
+            .iter()
+            .any(|&(a, b)| a <= at && at + needle.len() <= b)
+    })
+}
+
+/// Where the placeholders of `values` (in either form) sit in `out`.
+fn placeholder_spans(values: &[&[u8]], out: &[u8]) -> Vec<(usize, usize)> {
     let kr = keyring();
     let mut spans = Vec::new();
     for (i, v) in values.iter().enumerate() {
@@ -91,10 +101,24 @@ pub fn exposed(values: &[&[u8]], out: &[u8], needle: &[u8]) -> bool {
             spans.extend(memchr::memmem::find_iter(out, form).map(|at| (at, at + form.len())));
         }
     }
-    memchr::memmem::find_iter(out, needle).any(|at| {
-        !spans
-            .iter()
-            .any(|&(a, b)| a <= at && at + needle.len() <= b)
+    spans
+}
+
+/// [`exposed`] for a short value: whether `needle` stands as a whole word in `out` outside the
+/// placeholders (an ASCII letter or digit at either end of it has none next to it).
+#[allow(dead_code)]
+pub fn exposed_word(values: &[&[u8]], out: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() || needle.len() > out.len() {
+        return false;
+    }
+    let spans = placeholder_spans(values, out);
+    let w = |c: u8| c.is_ascii_alphanumeric();
+    (0..=out.len() - needle.len()).any(|at| {
+        let end = at + needle.len();
+        out[at..end] == *needle
+            && (!w(needle[0]) || at == 0 || !w(out[at - 1]))
+            && (!w(needle[needle.len() - 1]) || end == out.len() || !w(out[end]))
+            && !spans.iter().any(|&(a, b)| a <= at && end <= b)
     })
 }
 
