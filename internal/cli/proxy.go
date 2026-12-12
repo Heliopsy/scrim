@@ -90,12 +90,24 @@ func (Commands) Proxy(e *Env) *cobra.Command {
 					}
 				}
 			}
-			if _, err := e.Config(); err != nil {
+			cfg, err := e.Config()
+			if err != nil {
 				return err
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
-			err := daemon.Run(ctx, daemon.Options{Config: e.ConfigOptions(), LogOutput: e.Stderr, ExitWhenIdle: exitWhenIdle})
+			if exitWhenIdle == 0 {
+				// A daemon scrim run left running in the background
+				// with no session would hold the listeners.
+				pid, err := daemon.StopIdleBackground(ctx, cfg)
+				if err != nil {
+					return fmt.Errorf("proxy: %w", err)
+				}
+				if pid > 0 {
+					_, _ = fmt.Fprintf(e.Stderr, "scrim proxy: stopped the idle daemon scrim run had started in the background (pid %d)\n", pid)
+				}
+			}
+			err = daemon.Run(ctx, daemon.Options{Config: e.ConfigOptions(), LogOutput: e.Stderr, ExitWhenIdle: exitWhenIdle})
 			if err != nil && !errors.Is(err, context.Canceled) {
 				return fmt.Errorf("proxy: %w", err)
 			}

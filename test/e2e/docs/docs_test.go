@@ -349,6 +349,10 @@ func newEnv(t *testing.T, bin harness.Binaries, upstream string, blocks []Block)
 		"XDG_CACHE_HOME=" + filepath.Join(e.home, ".cache"),
 		"SCRIM_DATAPLANE_PATH=" + bin.DataPlane,
 		"SCRIM_SECRET_GITHUB_TOKEN=" + e.seed.Value(),
+		// The daemon scrim run starts in the background exits a second
+		// after the last session (waitBackground), so it never holds the
+		// listeners of the next document's daemon.
+		"SCRIM_RUN_DAEMON_IDLE_TIMEOUT=1s",
 	}
 	if v := os.Getenv("XDG_RUNTIME_DIR"); v != "" {
 		e.vars = append(e.vars, "XDG_RUNTIME_DIR="+v)
@@ -553,6 +557,18 @@ func (e *env) ensureProxy() {
 	}
 }
 
+// waitBackground waits until no daemon answers on the environment's admin
+// socket: one that scrim run started exits after its idle timeout.
+func (e *env) waitBackground() {
+	for range 100 {
+		if _, err := os.Stat(filepath.Join(e.dir, "admin.sock")); err != nil {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	e.t.Errorf("a scrim daemon still runs on %s after the document's sessions ended", filepath.Join(e.dir, "admin.sock"))
+}
+
 func (e *env) stopProxy() {
 	if e.proxy == nil {
 		return
@@ -599,6 +615,9 @@ func (e *env) block(b Block) {
 		e.run(b, b.Body)
 	case "daemon":
 		e.stopProxy()
+		// A daemon an earlier `scrim run` started in the background
+		// would answer the readiness probe for the one this block starts.
+		e.waitBackground()
 		for _, c := range commands(b.Body) {
 			cmd, done, log, err := e.start(c)
 			if err != nil {
@@ -627,6 +646,7 @@ func TestDocumentedCommands(t *testing.T) {
 		t.Run(f, func(t *testing.T) {
 			e := newEnv(t, bin, provider.URL, docs["docs/getting-started.md"])
 			seeds = append(seeds, e.seed)
+			defer e.waitBackground()
 			defer e.stopProxy()
 			for _, b := range docs[f] {
 				if b.Test {

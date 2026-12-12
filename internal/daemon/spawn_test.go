@@ -342,3 +342,45 @@ func TestVersionNotice(t *testing.T) {
 		t.Errorf("service daemon notice: %s", n)
 	}
 }
+
+// `scrim proxy` started by hand stops a background daemon with no session
+// left, and refuses while one still serves a session.
+func TestStopIdleBackground(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("reads /proc")
+	}
+	h := newHarness(t, seed(t, "tok-"))
+	o := spawnOptions(t, h, time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	l, err := Acquire(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Build(h.opts.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := Connect(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := startSession(t, l.Endpoints().APISocket)
+	if _, err := StopIdleBackground(ctx, cfg); err == nil || !strings.Contains(err.Error(), "still serves 1 session") {
+		t.Fatalf("with a session open: %v", err)
+	}
+	if got := s.ask(t, "end"); got != "ended" {
+		t.Fatal(got)
+	}
+	_ = l.Release(ctx)
+	pid, err := StopIdleBackground(ctx, cfg)
+	if err != nil || pid != info.PID {
+		t.Fatalf("stopped pid %d (want %d): %v", pid, info.PID, err)
+	}
+	if _, err := Connect(ctx, cfg); !errors.Is(err, ErrNotRunning) {
+		t.Fatalf("the daemon still answers: %v", err)
+	}
+	if !cannotBind(map[string]string{"dataplane listeners": "llm: cannot bind 127.0.0.1:9790: Address already in use"}) || cannotBind(map[string]string{"x": "not ready"}) {
+		t.Fatal("cannotBind")
+	}
+}

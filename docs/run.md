@@ -1599,6 +1599,8 @@ agent exits, and the other sessions carry on. Once the last session has ended it
 `run.daemon-idle-timeout` (30 seconds), so the next `scrim run` starts the installed version. Runs
 started at the same moment start one daemon between them. `scrim run --print-env` mints no session:
 a daemon it has to start runs in its own process and stops when it has printed the plan.
+`scrim proxy` started by hand stops such a background daemon when it has no session left, so its
+listeners are free, and refuses while it still serves one.
 
 When the daemon runs another version than the `scrim` you start, `scrim run` says so before the
 agent starts:

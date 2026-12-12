@@ -20,6 +20,12 @@ Concurrent runs SHALL start at most one daemon between them.
 - **THEN** the daemon exits after `run.daemon-idle-timeout`, and the next `scrim run` starts the
   installed version
 
+#### Scenario: scrim proxy started after a session
+
+- **WHEN** a user starts `scrim proxy` while the daemon a `scrim run` started has no session left
+- **THEN** that daemon stops and `scrim proxy` takes its listeners; while it still serves a session,
+  `scrim proxy` refuses and says so
+
 #### Scenario: Two runs start together
 
 - **WHEN** two `scrim run` start at the same moment with no daemon running
