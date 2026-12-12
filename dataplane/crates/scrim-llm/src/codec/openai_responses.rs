@@ -16,6 +16,7 @@
 
 use std::collections::BTreeMap;
 
+use super::TextBlock;
 use super::{
     DeltaOut, Edits, Plan, PlanError, StreamBlock, StreamCodec, StreamLimits, block_site,
     data_url_media_type, feed_delta, flush_block, keep_allowlisted, members_except, restore_string,
@@ -131,7 +132,7 @@ fn plan_parts(plan: &mut Plan, content: Value<'_, '_>) -> Result<(), PlanError> 
                     && let Some(text) = u.as_str()
                 {
                     match data_url_media_type(&text) {
-                        Some(mt) => plan.binary(u, mt),
+                        Some(mt) => plan.binary_in(u, mt, Some((part, TextBlock::InputText))),
                         None => plan.reference(
                             Target::Url(text.into_owned()),
                             Edit::DataUrl { span: u.span() },
@@ -165,7 +166,7 @@ fn plan_parts(plan: &mut Plan, content: Value<'_, '_>) -> Result<(), PlanError> 
                         .and_then(data_url_media_type)
                         .unwrap_or("application/octet-stream")
                         .to_string();
-                    plan.binary(d, &mt);
+                    plan.binary_in(d, &mt, Some((part, TextBlock::InputText)));
                 }
             }
             Some("input_audio") => {
@@ -173,7 +174,11 @@ fn plan_parts(plan: &mut Plan, content: Value<'_, '_>) -> Result<(), PlanError> 
                     && let Some(d) = a.get("data")?
                 {
                     let fmt = a.get_str("format")?.unwrap_or_default();
-                    plan.binary(d, &format!("audio/{fmt}"));
+                    plan.binary_in(
+                        d,
+                        &format!("audio/{fmt}"),
+                        Some((part, TextBlock::InputText)),
+                    );
                 }
             }
             _ => {}

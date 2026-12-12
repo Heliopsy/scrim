@@ -133,17 +133,26 @@ fn minimum_length_rule() {
             // Whole value: replaced.
             let out = redact(&s, &[b"a ", v.as_slice(), b" b"].concat());
             assert!(!contains(&out, &v), "len {len} min {min_len}");
-            // Whole base64 encoding: replaced for short and long values.
+            // Inside a longer word: only long values.
+            let inside = [b"x".as_slice(), v.as_slice(), b"y"].concat();
+            assert_eq!(
+                redact(&s, &inside) == inside,
+                len < min_len,
+                "inside a word len {len} min {min_len}"
+            );
+            // Whole base64 encoding and hex: replaced for long values only; a short value's
+            // are a few characters of the alphabets of ordinary words.
             let whole = b64(&v, false, true);
-            assert!(
-                !contains(&redact(&s, whole.as_bytes()), whole.as_bytes()),
+            assert_eq!(
+                contains(&redact(&s, whole.as_bytes()), whole.as_bytes()),
+                len < min_len,
                 "b64 whole len {len}"
             );
-            // Hex: replaced.
-            assert!(!contains(
-                &redact(&s, hex(&v).as_bytes()),
-                hex(&v).as_bytes()
-            ));
+            assert_eq!(
+                contains(&redact(&s, hex(&v).as_bytes()), hex(&v).as_bytes()),
+                len < min_len,
+                "hex len {len}"
+            );
             // An inner base64 fragment (value at offset 1 of a stream): only long values.
             let frag = b64(&[b"#".as_slice(), &v, b"~~~"].concat(), false, true);
             let out = redact(&s, frag.as_bytes());

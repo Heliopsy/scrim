@@ -41,10 +41,10 @@
 //! * Values of several words (a name, an address) are also matched as every run the guard's
 //!   fragment rule counts (half the value, at least [`Config::min_len`]), so text repeating a
 //!   first name is redacted rather than left to the guard ([`Variant::Fragment`]).
-//! * Values shorter than [`Config::min_len`] are matched only whole (verbatim and in complete
-//!   encodings). Values shorter than [`Config::short_floor`] are matched only as whole words
-//!   (`abc` alone, not inside `fabric`) and are not checked by the guard; only empty values are
-//!   rejected ([`BuildReport::rejected`]).
+//! * Values shorter than [`Config::min_len`] (8 bytes) are matched only as whole words (`main`
+//!   alone, not inside `domain`; `3000` alone, not inside `130005`), in their textual forms, by
+//!   the redactor and the guard alike. Values shorter than [`Config::short_floor`] are not
+//!   checked by the guard; only empty values are rejected ([`BuildReport::rejected`]).
 //!
 //! # Thread safety
 //!

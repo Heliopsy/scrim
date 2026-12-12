@@ -138,7 +138,7 @@ async fn inline_fetches_scans_and_inlines_an_anthropic_image() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn inline_refuses_a_fetched_image_or_pdf_with_a_secret() {
+async fn inline_sends_text_in_place_of_a_fetched_image_or_pdf_with_a_secret() {
     let mut fx = fixture();
     loopback_allowed(&mut fx);
     let secret = fx.value("s0");
@@ -147,7 +147,18 @@ async fn inline_refuses_a_fetched_image_or_pdf_with_a_secret() {
         ("/leak.pdf", "application/pdf", pdf_with_text(&secret)),
     ])
     .await;
-    for (path, kind) in [("/leak.png", "image"), ("/leak.pdf", "document")] {
+    for (path, kind, starts) in [
+        (
+            "/leak.png",
+            "image",
+            "[scrim held back an image (image/png) here",
+        ),
+        (
+            "/leak.pdf",
+            "document",
+            "[scrim sent the text of a PDF document here",
+        ),
+    ] {
         let h = start(
             Some(&fx),
             FakeUpstream::start(Scripted::json(200, "{}")).await,
@@ -156,13 +167,17 @@ async fn inline_refuses_a_fetched_image_or_pdf_with_a_secret() {
         .await;
         let body = anthropic_url(&format!("{}{path}", srv.url()), kind);
         let r = send(&h, "/anthropic/v1/messages", H, body, false).await;
-        assert_eq!(r.status, 422, "{path}: {}", r.text());
-        assert_eq!(r.headers[scrim_llm::ERROR_HEADER], "secret_in_binary");
-        assert!(
-            h.upstream.received().is_empty(),
-            "{path}: nothing reaches the provider"
-        );
-        assert!(fx.leaks(&r.body).is_empty());
+        assert_eq!(r.status, 200, "{path}: {}", r.text());
+        let sent = &h.upstream.received()[0].body;
+        assert!(fx.leaks(sent).is_empty(), "{path}");
+        let v: serde_json::Value = serde_json::from_slice(sent).unwrap();
+        let block = &v["messages"][0]["content"][0];
+        assert_eq!(block["type"], "text", "{path}: {block}");
+        let text = block["text"].as_str().unwrap();
+        assert!(text.starts_with(starts), "{path}: {text}");
+        if kind == "document" {
+            assert!(text.contains("\u{27e6}scrim:s0:"), "{path}: {text}");
+        }
     }
 }
 

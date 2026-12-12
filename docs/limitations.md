@@ -141,12 +141,26 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   are each checked alone: only a piece of at least half the value (at least the minimum length, at
   most 24 bytes) is caught. Within one request, pieces of at least the minimum length that
   together cover the value are caught wherever they sit (`split-fragments`).
-- **Short values.** Values shorter than the minimum length (8 bytes by default) are matched only
-  whole and in their encoded forms, never as fragments (`redaction.min-value-length`). scrim does
-  not name them: `scrim status` and the admin API's `GET /v1/daemon` report only how many there
-  are (`data_plane.short_values`). Values of one to three bytes are replaced only where they stand
-  as a whole word (`abc` alone, not inside `fabric`), raw, JSON-escaped or percent-encoded, and the
-  guard does not check them.
+- **Short values.** Values shorter than the minimum length (8 bytes by default,
+  `redaction.min-value-length`) are replaced only where they stand as a whole word: `main` in
+  `git checkout main` or `/srv/main/`, not inside `domain`, `toolu_01mainX` or `130005` for
+  `3000`. A letter or digit at an edge of the value needs a byte that is not one next to it, so
+  `dev` is still found in `/dev/null`. They are matched raw, JSON-escaped and percent-encoded, in
+  any case, and in the text an attachment carries (a PDF's text, image comments and metadata),
+  never in base64 or hex, in an attachment's bytes, in the model's thinking or in protocol
+  headers, and never as fragments. The guard checks values of four to seven bytes by the same rule;
+  values of one to three bytes only the redactor replaces. scrim does not name short values: `scrim
+  status` and the admin API's `GET /v1/daemon` report only how many there are
+  (`data_plane.short_values`).
+- **Protocol tokens are never replaced.** Keys, roles, block types, tool call ids, tool names, the
+  model name, media types, numbers and tool schemas of a provider request leave as the agent sent
+  them, and so do the `user-agent`, `x-app`, `anthropic-*` and `x-stainless-*` headers unless a
+  value of the minimum length or more is in them. A value registered as `3000` therefore still
+  reaches the provider as `"max_tokens":3000`; it is replaced in text, tool input and tool output.
+- **Thinking with a value in it.** The model's thinking sent back is signed, so scrim never edits
+  it. A thinking block of an earlier turn that holds a value of the minimum length or more is
+  dropped from the request. One in the current turn (since you last wrote) refuses the request
+  with `guard_refused`; write a new message and the block is dropped from then on.
 - **Runs of values.** The redactor replaces runs of at least half a value (the first name and the
   space after it, for a name) only for values of several words of up to 64 bytes. A run of another
   value (half a token the agent truncated, a reversed line) is left to the guard, which repairs it
@@ -158,8 +172,10 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   the value as stored. The `scrim exec` broker does not read the case suffix and refuses a
   command that holds one.
 - **Text in image pixels is not read.** Under the default `redaction.binary: scan`, scrim decodes
-  images, PDFs and other attachments and scans their bytes, metadata and document text, and refuses
-  a request whose attachment holds a secret. It does not recognise text rendered into pixels (no
+  images, PDFs and other attachments and scans their bytes, metadata and document text. A PDF
+  holding a secret is sent as its text with the secret replaced; any other attachment holding one
+  is replaced by a note saying scrim held it back, so the model does not see it. It does not
+  recognise text rendered into pixels (no
   OCR), audio or video content, or PDF text drawn with fonts whose encoding needs a ToUnicode map to
   read. A screenshot of a terminal showing a secret reaches the provider. Keep secrets off screen
   when the agent takes screenshots.
@@ -173,11 +189,12 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   that route; Cloud Storage and S3 locations,
   YouTube URIs and other file IDs are refused, and so is any reference in a WebSocket message.
   `pass` forwards references unfetched (weakening, reported by `scrim status` and `scrim doctor`).
-- **Attachments scrim cannot decode are refused.** Encrypted PDFs, archives other than gzip and
+- **Attachments scrim cannot decode are held back.** Encrypted PDFs, archives other than gzip and
   ZIP with deflate, and parts past the scan bounds (64 MiB decoded or inflated, 100,000 objects,
-  nesting depth 4, 2 seconds plus 250 ms per MiB) are refused under `scan` with
-  `unscannable_content`. Set `redaction.binary: pass` to forward them unscanned; that is weakening
-  and reported by `scrim status` and `scrim doctor`.
+  nesting depth 4, 2 seconds plus 250 ms per MiB) are replaced by a note under `scan`, or refused
+  with `unscannable_content` where the API has no text block to put there (realtime audio, Gemini
+  Live). Set `redaction.binary: pass` to forward them unscanned; that is weakening and reported by
+  `scrim status` and `scrim doctor`.
 - **Large attachments add latency under `scan`.** Each part is decoded and every view of it goes
   through the redactor and the guard: about 55 ms per MiB for an image and 250 ms per MiB for a
   text-heavy PDF on the reference machine (design.md of the `binary-parts-policy` change).

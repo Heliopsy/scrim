@@ -14,6 +14,7 @@
 
 use std::collections::BTreeMap;
 
+use super::TextBlock;
 use super::{
     DeltaOut, Edits, Plan, PlanError, StreamBlock, StreamCodec, StreamLimits, data_url_media_type,
     feed_delta, flush_block, keep_allowlisted, restore_string,
@@ -82,7 +83,7 @@ pub(crate) fn plan_parts(plan: &mut Plan, content: Value<'_, '_>) -> Result<(), 
                         && let Some(text) = u.as_str()
                     {
                         match data_url_media_type(&text) {
-                            Some(mt) => plan.binary(u, mt),
+                            Some(mt) => plan.binary_in(u, mt, Some((part, TextBlock::Typed))),
                             None => plan.reference(
                                 Target::Url(text.into_owned()),
                                 Edit::DataUrl { span: u.span() },
@@ -96,7 +97,7 @@ pub(crate) fn plan_parts(plan: &mut Plan, content: Value<'_, '_>) -> Result<(), 
                     && let Some(d) = a.get("data")?
                 {
                     let fmt = a.get_str("format")?.unwrap_or_default();
-                    plan.binary(d, &format!("audio/{fmt}"));
+                    plan.binary_in(d, &format!("audio/{fmt}"), Some((part, TextBlock::Typed)));
                 }
             }
             Some("file") => {
@@ -114,7 +115,7 @@ pub(crate) fn plan_parts(plan: &mut Plan, content: Value<'_, '_>) -> Result<(), 
                         .and_then(data_url_media_type)
                         .unwrap_or("application/octet-stream")
                         .to_string();
-                    plan.binary(d, &mt);
+                    plan.binary_in(d, &mt, Some((part, TextBlock::Typed)));
                 }
             }
             _ => {}

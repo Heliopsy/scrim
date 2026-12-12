@@ -19,9 +19,13 @@
 //! the same bytes come out of the target's own percent-encoding.
 //!
 //! Only the agent's own provider credentials ([`PASSTHROUGH`], and on a Gemini route the `key`
-//! and `access_token` query parameters, [`crate::Provider::query_credentials`]) are forwarded
-//! untouched: they skip both checks, as the spec requires, and capture masks them. Every other
-//! header and query parameter is redacted, known or not (design D4 applied to headers).
+//! and `access_token` query parameters, [`crate::Provider::query_credentials`]) and the protocol
+//! headers ([`PROTOCOL`]: client name and version, `anthropic-*` options) when no long value or
+//! detector match is in them are forwarded untouched: they skip both checks, as the spec
+//! requires, and capture masks the credentials.
+//! Every other header and query parameter is redacted, known or not (design D4 applied to
+//! headers). The guard reads header values; header names are checked for long values only, as
+//! a short value such as `user` or `content` is a word of many standard header names.
 
 use http::header::{HeaderMap, HeaderName, HeaderValue};
 
@@ -35,6 +39,39 @@ use crate::error::Refusal;
 /// authentication. Capture masks them (they are not in [`crate::capture::RECORDED_HEADERS`])
 /// and nothing logs header values.
 pub const PASSTHROUGH: &[&str] = &["authorization", "x-api-key", "x-goog-api-key"];
+
+/// Request headers that are protocol: the agent's client name and version (`user-agent`,
+/// `x-app`, the `x-stainless-*` SDK headers) and the provider's own options (`anthropic-*`:
+/// version, beta flags). A short registered value such as `user` or `cli` must not turn
+/// `claude-cli/2.1 (external, cli)` or a beta flag into a placeholder the provider rejects, so
+/// short values are not looked for in them: a protocol header with no long value and no
+/// detector match leaves byte for byte; one with a long value is redacted like any header.
+const PROTOCOL: &[&str] = &["user-agent", "x-app"];
+
+/// Prefixes of the protocol headers ([`PROTOCOL`]).
+const PROTOCOL_PREFIXES: &[&str] = &["anthropic-", "x-stainless-"];
+
+/// Whether the header `name` (lowercase) with `value` is forwarded without redaction or guard.
+fn passes(snap: &Snapshot, name: &str, value: &[u8]) -> Result<bool, Refusal> {
+    if PASSTHROUGH.contains(&name) {
+        return Ok(true);
+    }
+    if !(PROTOCOL.contains(&name) || PROTOCOL_PREFIXES.iter().any(|p| name.starts_with(p))) {
+        return Ok(false);
+    }
+    let r = snap
+        .redactor
+        .find_long(value)
+        .map_err(|e| Refusal::new(RefusalReason::RedactorFailed, e.message().to_string()))?;
+    if r.replacements > 0 {
+        return Ok(false);
+    }
+    let refs = snap
+        .guard
+        .find_long(value)
+        .map_err(|e| Refusal::new(RefusalReason::GuardFailed, e.message().to_string()))?;
+    Ok(refs.is_empty())
+}
 
 /// What the head checks did.
 #[derive(Debug, Default)]
@@ -145,7 +182,7 @@ pub fn prepare_with(
                 None => continue,
             },
         };
-        let pass = PASSTHROUGH.contains(&name.as_str());
+        let pass = passes(snap, name.as_str(), value.as_bytes())?;
         let bytes = if pass {
             value.as_bytes().to_vec()
         } else {
@@ -415,27 +452,28 @@ fn target_clean(
     Ok(matches!(guard(snap, &view)?, GuardVerdict::Clean))
 }
 
-/// One guard pass over the exact header block as it leaves, credentials excepted.
+/// One guard pass over the header values as they leave, credentials and protocol headers
+/// excepted, one per line, and one pass over their names for long values.
 fn headers_clean(snap: &Snapshot, values: &[(HeaderName, Vec<u8>, bool)]) -> Result<bool, Refusal> {
-    let mut block = Vec::with_capacity(
-        values
-            .iter()
-            .map(|(n, v, _)| n.as_str().len() + v.len() + 4)
-            .sum(),
-    );
+    let mut block = Vec::with_capacity(values.iter().map(|(_, v, _)| v.len() + 2).sum());
+    let mut names = Vec::new();
     for (n, v, pass) in values {
         if *pass {
             continue;
         }
-        block.extend_from_slice(n.as_str().as_bytes());
-        block.extend_from_slice(b": ");
+        names.extend_from_slice(n.as_str().as_bytes());
+        names.push(b'\n');
         block.extend_from_slice(v);
         block.extend_from_slice(b"\r\n");
     }
     if block.is_empty() {
         return Ok(true);
     }
-    Ok(matches!(guard(snap, &block)?, GuardVerdict::Clean))
+    let in_names = snap
+        .guard
+        .find_long(&names)
+        .map_err(|e| Refusal::new(RefusalReason::GuardFailed, e.message().to_string()))?;
+    Ok(in_names.is_empty() && matches!(guard(snap, &block)?, GuardVerdict::Clean))
 }
 
 fn join_query(pairs: &[(Vec<u8>, Option<Vec<u8>>)]) -> Vec<u8> {
@@ -599,6 +637,29 @@ mod tests {
             PASSTHROUGH,
             ["authorization", "x-api-key", "x-goog-api-key"]
         );
+    }
+
+    #[test]
+    fn protocol_headers_pass_through() {
+        let fx = Fixture::new(&[("u", "user"), ("c", "cli")]);
+        let mut h = headers(&[
+            ("user-agent", "claude-cli/2.1.0 (external, cli)"),
+            ("x-app", "cli"),
+            ("anthropic-beta", "claude-cli-2026,user-flags"),
+            ("anthropic-version", "2023-06-01"),
+            ("x-stainless-runtime", "user"),
+            ("x-custom", "user"),
+        ]);
+        let head = run(&fx, "/v1/messages", None, &mut h).unwrap();
+        assert_eq!(h["user-agent"], "claude-cli/2.1.0 (external, cli)");
+        assert_eq!(h["x-app"], "cli");
+        assert_eq!(h["anthropic-beta"], "claude-cli-2026,user-flags");
+        assert_eq!(h["x-stainless-runtime"], "user");
+        assert_eq!(
+            h["x-custom"].as_bytes(),
+            fx.placeholder_ascii("u").as_bytes()
+        );
+        assert_eq!(head.report.replacements, 1);
     }
 
     /// RFC 9110 `field-value` without obs-text: visible ASCII, space and tab.

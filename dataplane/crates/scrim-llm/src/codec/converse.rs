@@ -16,6 +16,7 @@
 
 use std::collections::BTreeMap;
 
+use super::TextBlock;
 use super::{
     DeltaOut, Edits, Plan, PlanError, StreamBlock, StreamLimits, feed_delta, flush_block,
     keep_allowlisted, restore_json_source, restore_string,
@@ -89,7 +90,11 @@ fn plan_blocks(plan: &mut Plan, content: Value<'_, '_>, depth: usize) -> Result<
             {
                 if let Some(bytes) = src.get("bytes")? {
                     let format = m.get_str("format")?.unwrap_or_default();
-                    plan.binary(bytes, &format!("{prefix}/{format}"));
+                    plan.binary_in(
+                        bytes,
+                        &format!("{prefix}/{format}"),
+                        Some((b, TextBlock::Plain)),
+                    );
                 }
                 if src.get("s3Location")?.is_some() {
                     plan.reference(

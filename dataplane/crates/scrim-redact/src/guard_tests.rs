@@ -83,6 +83,50 @@ fn assert_agrees(s: &Snapshot, body: &[u8]) {
     );
 }
 
+/// Short values (four to seven bytes) count only as whole words, in every view the guard reads
+/// them in, and the oracle agrees.
+#[test]
+fn short_values_are_found_only_as_whole_words() {
+    let values = vec![
+        b"main".to_vec(),
+        b"3000".to_vec(),
+        b"admin".to_vec(),
+        b"user".to_vec(),
+    ];
+    for threads in [1, 3] {
+        let s = snap_par(&values, 8, 64, threads, 8).unwrap();
+        let mut scratch = GuardScratch::new();
+        for clean in [
+            &b"domain 130005 Administrator users"[..],
+            br#"{"id":"toolu_01mainadmin3000x","text":"remains 13000 Admins"}"#,
+            br#"{"t":"\u0041main x\u00413000"}"#,
+        ] {
+            assert_eq!(
+                s.guard().check(clean, &mut scratch),
+                Verdict::Clean,
+                "{clean:?}"
+            );
+            assert_agrees(&s, clean);
+        }
+        for found in [
+            &b"branch main"[..],
+            b"port 3000.",
+            br#"{"role":"user"}"#,
+            br#"{"t":"line\nadmin\n"}"#,
+            br#"{"t":"\"main\""}"#,
+        ] {
+            assert!(
+                matches!(
+                    s.guard().check(found, &mut scratch),
+                    Verdict::Repaired { .. }
+                ),
+                "{found:?}"
+            );
+            assert_agrees(&s, found);
+        }
+    }
+}
+
 /// Bytes values are drawn from: base64 and hex characters, JSON and URL specials, case pairs,
 /// line breaks and non-ASCII.
 fn value_byte() -> impl Strategy<Value = u8> {

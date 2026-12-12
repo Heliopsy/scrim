@@ -142,6 +142,62 @@ async fn guard_error_and_guard_refusal() {
     }
 }
 
+/// Past the guard's limit with `on-limit: repair`, the first request is sent repaired and
+/// reported degraded with every new place counted, and the same body sent again counts none.
+/// The places are counted once, by the check of the body with its protocol tokens hidden.
+#[test]
+fn repairs_past_the_limit_are_counted_once() {
+    const REF: &str = "project://eltpostgres/docker-compose.yml#POSTGRES_PASSWORD";
+    let value = scrim_llm::testing::random_value("pg_");
+    let keyring = Arc::new(rc::Keyring::new(
+        rc::PlaceholderKey::new(1, &[7u8; 32]).unwrap(),
+    ));
+    let core = rc::Snapshot::build(
+        vec![rc::Entry::new(
+            0,
+            rc::RefSlug::new("pg").unwrap(),
+            rc::ValueClass::Credential,
+            rc::SecretValue::from_slice(value.as_bytes()),
+        )],
+        keyring,
+        &rc::Config {
+            guard_max_repairs: 4,
+            guard_on_limit: rc::OnLimit::Repair,
+            ..rc::Config::default()
+        },
+    )
+    .unwrap();
+    let core = CoreEngine::new(Arc::new(core), [(rc::EntryId(0), SecretRef::new(REF))]);
+    let mut fx = fixture();
+    fx.redactor_misses = vec!["s0".into(), "s1".into(), "s2".into()];
+    let mut snap = fx.snapshot();
+    snap.guard = core.redaction().guard;
+    let variants = [
+        value.clone(),
+        value.to_uppercase(),
+        value.to_lowercase(),
+        value.to_uppercase(),
+        value.clone(),
+    ];
+    let pad = "ordinary words of a conversation. ".repeat(200);
+    let text = format!("{pad}{}{pad}", variants.join(" and "));
+    let req = serde_json::json!({"model": "m", "messages": [{"role": "user", "content": text}]})
+        .to_string();
+    let first = scrim_llm::outgoing::prepare(&snap, Api::AnthropicMessages, req.as_bytes())
+        .expect("sent repaired");
+    let d = first.degraded.expect("reported degraded");
+    assert_eq!((d.repairs, d.limit, d.withheld), (5, 4, 0));
+    assert!(
+        !String::from_utf8_lossy(&first.body)
+            .to_lowercase()
+            .contains(&value.to_lowercase())
+    );
+    let again = scrim_llm::outgoing::prepare(&snap, Api::AnthropicMessages, req.as_bytes())
+        .expect("sent repaired");
+    assert_eq!(again.degraded, None);
+    assert_eq!(again.body, first.body);
+}
+
 /// The production guard (scrim-redact) behind a redactor that misses a value written in many
 /// cases: the guard needs more repairs than its limit, and `redaction.guard.on-limit` is
 /// `refuse`. The 422 says so in plain words, with the count, the limit, the reference and a next
@@ -513,7 +569,7 @@ fn png_with_text(text: &[u8]) -> Vec<u8> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn binary_scan_refuses_secret_in_image_metadata() {
+async fn binary_scan_holds_back_an_image_with_a_secret_in_its_metadata() {
     use base64::Engine as _;
     let fx = fixture();
     assert_eq!(fx.binary, BinaryPolicy::Scan, "scan is the default");
@@ -522,24 +578,27 @@ async fn binary_scan_refuses_secret_in_image_metadata() {
         r#"{{"model":"m","messages":[{{"role":"user","content":[{{"type":"image","source":{{"type":"base64","media_type":"image/png","data":"{}"}}}},{{"type":"text","text":"what is this?"}}]}}]}}"#,
         base64::engine::general_purpose::STANDARD.encode(png)
     );
-    let (r, ev) = expect_refused(
-        Some(&fx),
-        "/anthropic/v1/messages",
-        H,
-        b,
-        422,
-        "secret_in_binary",
-        |_| {},
-    )
-    .await;
-    let msg = r.json()["error"]["message"].as_str().unwrap().to_string();
-    assert!(msg.contains("binary part 1 (image/png)"), "{msg}");
-    assert!(msg.contains("references: s0"), "{msg}");
-    match &ev[0] {
-        AuditEvent::Refused { reason, refs, .. } => {
-            assert_eq!(*reason, RefusalReason::SecretInBinary);
-            assert_eq!(refs, &vec![SecretRef::new("s0")]);
-        }
+    let up = FakeUpstream::start(Scripted::json(200, "{}")).await;
+    let h = start(Some(&fx), up, |_| {}).await;
+    assert_eq!(
+        send(&h, "/anthropic/v1/messages", H, b, false).await.status,
+        200
+    );
+    let sent = &h.upstream.received()[0].body;
+    assert!(fx.leaks(sent).is_empty());
+    let v: serde_json::Value = serde_json::from_slice(sent).unwrap();
+    let content = &v["messages"][0]["content"];
+    assert_eq!(content[0]["type"], "text", "the image gave way to a note");
+    assert!(
+        content[0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("[scrim held back an image (image/png) here"),
+        "{content}"
+    );
+    assert_eq!(content[1]["text"], "what is this?");
+    match &h.audit.events()[0] {
+        AuditEvent::Forwarded { refs, .. } => assert_eq!(refs, &vec![SecretRef::new("s0")]),
         e => panic!("unexpected {e:?}"),
     }
 }
