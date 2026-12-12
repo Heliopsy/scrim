@@ -62,6 +62,11 @@ the same key twice in one file is an error.
 A path given explicitly must exist. When no file is found, defaults, the environment and flags
 apply.
 
+`scrim run` reads its session's configuration differently: the user/global file of step 3 first,
+then the repository's own files (`--config` or `SCRIM_CONFIG` when set, else `.scrim.yaml` and
+`.scrim.local.yaml` of the repository), and the daemon it uses runs on step 3 alone. See
+[run.md](run.md#configuration-per-repository).
+
 ### Includes
 
 A file can pull in other files after its own settings:

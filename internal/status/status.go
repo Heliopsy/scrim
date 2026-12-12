@@ -144,6 +144,26 @@ type Report struct {
 	// upstream proxy as scheme://host:port (never its credentials),
 	// "direct", or why the configured one cannot be used.
 	UpstreamProxy string `json:"upstream_proxy,omitempty"`
+	// SessionProfiles are the configurations of the running daemon's
+	// `scrim run` sessions started in a repository with its own config
+	// files, as the daemon reports them.
+	SessionProfiles []SessionProfile `json:"session_profiles,omitempty"`
+}
+
+// SessionProfile is one per-session configuration profile of a daemon
+// (docs/run.md, "Configuration per repository"): the repository's config
+// files and what they add. Files and names, never values.
+type SessionProfile struct {
+	ID       string    `json:"id"`
+	Files    []string  `json:"files"`
+	Sessions []string  `json:"sessions"`
+	Stores   []string  `json:"stores,omitempty"`
+	Catalog  []string  `json:"catalog,omitempty"`
+	Rules    bool      `json:"rules,omitempty"`
+	MCP      bool      `json:"mcp,omitempty"`
+	Chain    bool      `json:"chain,omitempty"`
+	Warnings []string  `json:"warnings,omitempty"`
+	Created  time.Time `json:"created"`
 }
 
 // RunView is the session filesystem view of `scrim run` on this host
@@ -351,6 +371,8 @@ type Sources struct {
 	RunNetwork *RunNetwork
 	// ApprovalReach is Report.ApprovalReach.
 	ApprovalReach, ApprovalReachFix string
+	// SessionProfiles is Report.SessionProfiles.
+	SessionProfiles []SessionProfile
 }
 
 // Collect gathers a report and derives the degraded list.
@@ -407,6 +429,7 @@ func Collect(ctx context.Context, src Sources) Report {
 		r.DataPlane = DataPlane{Detail: "data plane not reported"}
 	}
 
+	r.SessionProfiles = append(r.SessionProfiles, src.SessionProfiles...)
 	r.AgentModes = append(r.AgentModes, src.AgentModes...)
 	if hooksOnly(r) {
 		r.Coverage = CoveragePartial

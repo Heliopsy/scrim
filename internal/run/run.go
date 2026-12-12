@@ -130,6 +130,15 @@ type Options struct {
 	// approval; scrim run then warns when the session leaves the agent a
 	// way to have approvals decided outside it (see [ApprovalReach]).
 	ApprovalRules bool
+	// SessionConfig are the project config files of the repository the
+	// session starts in (config.ResolveSession). The daemon layers them
+	// over its user/global configuration for this session, and hides their
+	// own files from it (docs/run.md, "Configuration per repository").
+	SessionConfig []string
+	// OwnPaths are the own files of the configuration this scrim run
+	// resolved, hidden from the session along with those the daemon names,
+	// so an older daemon that does not read SessionConfig still hides them.
+	OwnPaths []fsview.OwnPath
 
 	// dryRun builds the plan only (PrintEnv).
 	dryRun bool
@@ -258,6 +267,9 @@ type Prepared struct {
 	own     []fsview.OwnPath
 	ownWarn string
 	ownErr  error
+	// configNotes are what the daemon said about the session's
+	// configuration, for the plan's warnings.
+	configNotes []string
 }
 
 // Prepare ensures scrim runs, mints the session, writes the session
@@ -299,7 +311,8 @@ func Prepare(ctx context.Context, o Options) (*Prepared, error) {
 		// Asked before the session exists: the daemon answers this only
 		// to a process outside every session, and this one is the
 		// session's root once it has minted.
-		p.own, p.ownWarn, p.ownErr = ownPaths(ctx, ep.APISocket)
+		p.own, p.ownWarn, p.ownErr = ownPaths(ctx, ep.APISocket, o.SessionConfig)
+		p.own = mergeOwn(p.own, o.OwnPaths)
 	}
 	if err := p.resolveNetwork(ctx, ep); err != nil {
 		p.Close(ctx)
@@ -313,14 +326,31 @@ func Prepare(ctx context.Context, o Options) (*Prepared, error) {
 		}
 		// A closed network gets desktop notifications with buttons: the
 		// session cannot reach the session bus to press them.
-		m, err := p.client.Mint(ctx, localapi.MintInput{Name: name, TTLSeconds: int(o.SessionTTL / time.Second), Chain: o.Chain,
-			NetworkClosed: p.net.Namespaced()})
+		in := localapi.MintInput{Name: name, TTLSeconds: int(o.SessionTTL / time.Second), Chain: o.Chain,
+			NetworkClosed: p.net.Namespaced()}
+		if len(o.SessionConfig) > 0 {
+			in.Config = &localapi.SessionConfig{Files: o.SessionConfig}
+		}
+		m, err := p.client.Mint(ctx, in)
+		if err != nil && in.Config != nil && olderMint(err) {
+			// A daemon that predates per-session configuration refuses the
+			// field: the session runs on the daemon's configuration.
+			in.Config = nil
+			m, err = p.client.Mint(ctx, in)
+			if err == nil {
+				p.configNotes = append(p.configNotes, "this scrim daemon predates per-session configuration: the session runs on the daemon's "+
+					"configuration, not this repository's ("+strings.Join(o.SessionConfig, ", ")+"); restart the daemon")
+			}
+		}
 		p.client.Close()
 		p.client = nil
 		if err != nil {
 			return p.unprotected(fmt.Errorf("minting a session failed: %w", err))
 		}
 		p.token, p.Session, p.notifiers = m.Token, m.Session, m.ApprovalNotifiers
+		for _, w := range m.Config.Warnings {
+			p.configNotes = append(p.configNotes, "session configuration: "+w)
+		}
 		p.client = localapi.NewClient(ep.APISocket, p.token)
 	}
 	if err := p.build(ctx, ep); err != nil {
@@ -389,6 +419,7 @@ func (p *Prepared) build(ctx context.Context, ep Endpoints) error {
 	}
 	p.Plan = plan
 	plan.Warnings = append(plan.Warnings, notes...)
+	plan.Warnings = append(plan.Warnings, p.configNotes...)
 	p.envVars = secretEnv(plan, o.environ())
 	if o.ScanProject {
 		if err := p.scanProject(ctx); err != nil {
@@ -625,10 +656,16 @@ func (p *Prepared) buildView(ctx context.Context, ep Endpoints, dir, scrimPath s
 // or key material from. A daemon too old to say gives a warning and no
 // paths; any other failure is an error, so the view never silently misses
 // them.
-func ownPaths(ctx context.Context, socket string) ([]fsview.OwnPath, string, error) {
+func ownPaths(ctx context.Context, socket string, configFiles []string) ([]fsview.OwnPath, string, error) {
 	c := localapi.NewClient(socket, secret.Value{})
 	defer c.Close()
-	got, err := c.OwnPaths(ctx)
+	got, err := c.OwnPaths(ctx, configFiles...)
+	if err != nil && len(configFiles) > 0 && agenttools.CodeOf(err) == agenttools.CodeInvalid {
+		// The daemon cannot read the session's config files; the mint
+		// says why. Its own files are still hidden, and this scrim run
+		// adds those of the files it read (Options.OwnPaths).
+		got, err = c.OwnPaths(ctx)
+	}
 	if agenttools.CodeOf(err) == agenttools.CodeNotFound {
 		return nil, "filesystem view: this scrim does not report its own files (an older version), so they are not hidden; restart it", nil
 	}
@@ -640,6 +677,30 @@ func ownPaths(ctx context.Context, socket string) ([]fsview.OwnPath, string, err
 		out = append(out, fsview.OwnPath{Path: g.Path, Origin: g.Origin, ReadOnly: g.ReadOnly})
 	}
 	return out, "", nil
+}
+
+// mergeOwn adds to own the paths of more it lacks. A path listed both
+// read-only and hidden stays hidden.
+func mergeOwn(own, more []fsview.OwnPath) []fsview.OwnPath {
+	idx := make(map[string]int, len(own)+len(more))
+	out := make([]fsview.OwnPath, 0, len(own)+len(more))
+	for _, list := range [][]fsview.OwnPath{own, more} {
+		for _, p := range list {
+			if i, ok := idx[p.Path]; ok {
+				out[i].ReadOnly = out[i].ReadOnly && p.ReadOnly
+				continue
+			}
+			idx[p.Path] = len(out)
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// olderMint reports whether a mint was refused for a field the daemon does
+// not know: a daemon older than the field.
+func olderMint(err error) bool {
+	return agenttools.CodeOf(err) == agenttools.CodeInvalid && strings.Contains(err.Error(), "not valid JSON for this route")
 }
 
 // controlPaths are the daemon's admin socket and info file, hidden from the

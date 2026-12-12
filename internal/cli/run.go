@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -57,11 +58,12 @@ func (Commands) Run(e *Env) *cobra.Command {
 		Example: "  scrim run -- claude\n  scrim run -- codex exec 'fix the failing test'\n  scrim run -- opencode run 'fix the failing test'\n  scrim run -- gemini -p 'fix the failing test'\n  scrim run --print-env -- claude",
 		Args:    cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := e.Config()
+			sess, cfg, err := sessionConfig(e)
 			if err != nil {
 				return err
 			}
 			o := agentrun.Options{
+				SessionConfig: sess.Project, OwnPaths: ownPathsOf(cfg),
 				Command: args, Environ: e.Environ, Stdin: e.Stdin, Stdout: e.Stdout, Stderr: e.Stderr,
 				MCP: agentrun.MCP.Get(cfg), SessionName: name, SessionTTL: ttl,
 				AllowUnredacted:         agentrun.AllowUnredactedStart.Get(cfg),
@@ -154,6 +156,49 @@ func (Commands) Run(e *Env) *cobra.Command {
 	f.StringVar(&chain, "chain", "", "send this session's provider requests through this chained upstream (run.chain); scrim must allow it in proxy.chain.url or proxy.chain.allowed")
 	f.BoolVar(&noChain, "no-chain", false, "send this session's provider requests to the provider directly, without scrim's chained upstream (run.chain: none)")
 	return cmd
+}
+
+// sessionConfig resolves the configuration of a session started here: the
+// user/global configuration with the repository's own files (.scrim.yaml,
+// .scrim.local.yaml, or --config and SCRIM_CONFIG) layered over it, the way
+// the daemon builds the session's profile (docs/run.md, "Configuration per
+// repository").
+func sessionConfig(e *Env) (config.Session, *config.Config, error) {
+	o := e.ConfigOptions()
+	dir, err := os.Getwd()
+	if err != nil {
+		dir = ""
+	}
+	sess, err := config.ResolveSession(o.ConfigPaths, envOf(o.Environ), dir, o.SystemDir)
+	if err != nil {
+		return config.Session{}, nil, err
+	}
+	cfg, err := config.Build(sess.Options(o))
+	if err != nil {
+		return config.Session{}, nil, err
+	}
+	return sess, cfg, nil
+}
+
+// envOf maps environ (os.Environ form).
+func envOf(environ []string) map[string]string {
+	m := make(map[string]string, len(environ))
+	for _, kv := range environ {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			m[k] = v
+		}
+	}
+	return m
+}
+
+// ownPathsOf are cfg's own files in the session view's form.
+func ownPathsOf(cfg *config.Config) []fsview.OwnPath {
+	own := cfg.OwnPaths()
+	out := make([]fsview.OwnPath, 0, len(own))
+	for _, p := range own {
+		out = append(out, fsview.OwnPath{Path: p.Path, Origin: p.Origin, ReadOnly: p.ReadOnly})
+	}
+	return out
 }
 
 // runChain is the session's chain: --chain or --no-chain over run.chain.

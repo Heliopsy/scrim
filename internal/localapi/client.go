@@ -156,6 +156,9 @@ type Minted struct {
 	// outside any terminal; nil when the daemon does not say (older than
 	// 3.0.3), empty when it has none.
 	ApprovalNotifiers []string
+	// Config is the configuration the session got; zero from a daemon
+	// that predates per-session configuration.
+	Config MintedConfig
 }
 
 // Mint asks for a session token bound to the calling process tree.
@@ -164,6 +167,7 @@ func (c *Client) Mint(ctx context.Context, in MintInput) (Minted, error) {
 		Token             json.RawMessage `json:"token"`
 		Session           SessionInfo     `json:"session"`
 		ApprovalNotifiers []string        `json:"approval_notifiers"`
+		Config            MintedConfig    `json:"config"`
 	}
 	if err := c.json(ctx, http.MethodPost, "/sessions", in, &out); err != nil {
 		return Minted{}, err
@@ -173,14 +177,19 @@ func (c *Client) Mint(ctx context.Context, in MintInput) (Minted, error) {
 	if !identity.LooksLikeToken(raw) {
 		return Minted{}, fmt.Errorf("%w: no session token in the answer", errUnexpected)
 	}
-	return Minted{Token: secret.New(raw), Session: out.Session, ApprovalNotifiers: out.ApprovalNotifiers}, nil
+	return Minted{Token: secret.New(raw), Session: out.Session, ApprovalNotifiers: out.ApprovalNotifiers, Config: out.Config}, nil
 }
 
 // OwnPaths lists the files and directories the daemon reads secrets or key
-// material from. Only a caller that may mint sessions gets an answer.
-func (c *Client) OwnPaths(ctx context.Context) ([]OwnPath, error) {
+// material from, with those of the session configuration of configFiles
+// when given. Only a caller that may mint sessions gets an answer.
+func (c *Client) OwnPaths(ctx context.Context, configFiles ...string) ([]OwnPath, error) {
 	var out OwnPathsOutput
-	if err := c.do(ctx, http.MethodGet, "/own-paths", nil, nil, "", &out); err != nil {
+	var q url.Values
+	if len(configFiles) > 0 {
+		q = url.Values{"config": configFiles}
+	}
+	if err := c.do(ctx, http.MethodGet, "/own-paths", q, nil, "", &out); err != nil {
 		return nil, err
 	}
 	return out.Paths, nil

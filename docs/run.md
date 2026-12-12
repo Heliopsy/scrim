@@ -1627,6 +1627,60 @@ set
   Each needs unprivileged user namespaces; on Ubuntu 24.04 with AppArmor's restriction on, run
   `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` first.
 
+## Configuration per repository
+
+One daemon serves every `scrim run` session of a user, whichever repository each one starts in.
+The daemon runs on the user/global configuration only: the first file that exists of
+`$XDG_CONFIG_HOME/scrim/config.yaml`, `~/.config/scrim/config.yaml` and `/etc/scrim/config.yaml`
+([configuration.md](configuration.md#where-scrim-looks)). A daemon that `scrim run` starts in its
+own process reads it too, never the files of the repository that run was started in. The exception
+is files that point the run at another daemon (`admin.url` or `api.socket` set to another value
+than the user configuration's): they are that daemon's configuration, as with `scrim --config
+<file> proxy`, and a daemon the run starts uses them whole.
+
+Each session gets its repository's configuration layered over that:
+
+1. the files named by `--config` or `SCRIM_CONFIG`, when either is set (a file that is the
+   user configuration itself is not read twice);
+2. otherwise `.scrim.yaml` and then `.scrim.local.yaml` from the closest directory, from the one
+   `scrim run` starts in up to the repository root (the first directory holding `.git`), that
+   holds either. Neither the home directory nor a directory above it counts.
+
+`.scrim.yaml` is meant to be tracked (it may be a symbolic link to a file elsewhere in the
+repository) and `.scrim.local.yaml` to stay untracked, for one machine's paths. A session started
+outside any repository with a config gets the user configuration alone.
+
+`scrim run` sends the paths at mint. The daemon reads the files itself, refuses one that another
+user owns or that other users can write, builds the session's profile and caches it by the files'
+content: a session started after a file changed gets a new profile, while running sessions keep
+theirs (included files are not part of that check). What a profile serves per session:
+
+| Repository setting | Effect |
+| --- | --- |
+| `stores.<name>` added | opened for the profile; while one of its sessions runs its values are redacted for every session (redacting more is safe), and they are injected only for the profile's sessions. A session of another repository, or outside any, does not redact them once the profile's last session has ended: put a store every session must redact in the user configuration |
+| `catalog.*` entries added | bind the profile's secrets, and the user configuration's, under the profile's names and placeholders, for its sessions only |
+| `policy.rules-file`, `policy.default` | the repository's rules and default decide its sessions; the user configuration's rules (not the built-in ones) decide the others |
+| `mcp.servers` | the brokered MCP servers of the profile's sessions |
+| `proxy.chain.*` | the chain of the profile's sessions |
+| files the configuration reads secrets from | hidden from the profile's sessions, like [scrim's own files](#scrims-own-files) |
+| `run.*`, `log.*` | read by `scrim run` itself |
+
+Everything else (listeners, ports, the state backend, the CA, notifiers, the admin API, redaction
+settings) is daemon-wide. A repository that sets one to another value gets a warning when the
+session starts, naming the setting, and the daemon keeps the user configuration's value: set it
+there instead.
+
+A repository can add stores and catalog entries but not redefine the user configuration's: a store
+or catalog entry of the same name defined differently, or a placeholder another entry declares,
+refuses the session with an error naming it. So do two repositories whose running sessions define
+the same store or entry differently; give one of them another name. Values share one data plane
+snapshot, so their references and placeholders must not collide.
+
+`scrim status` lists the active profiles (Session configurations) with their files, sessions,
+what each adds and its warnings. Profile rules that name the session are decided by the control
+plane, which verifies the session's token: while a repository with its own rules has a session
+running, every request that a rule of the user configuration decides takes that round trip.
+
 ## Which scrim serves the run
 
 With neither `admin.url` nor `api.socket` set, `scrim run` looks for this user's daemon (its admin

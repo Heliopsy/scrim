@@ -5,6 +5,7 @@ package localapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -131,5 +132,102 @@ func TestSessionApprovalsRoute(t *testing.T) {
 	got, err := c.SessionApprovals(bg)
 	if err != nil || len(got) != 1 || got[0].ID != "ap-"+m.Session.ID || !got[0].Always {
 		t.Fatalf("session: %v %+v", err, got)
+	}
+}
+
+// fakeConfigs is a SessionConfigs that records what it was asked.
+type fakeConfigs struct {
+	mu       sync.Mutex
+	bound    map[string][]string
+	canceled int
+	fail     error
+	bindErr  error
+}
+
+func (f *fakeConfigs) Prepare(_ context.Context, files []string) (PreparedConfig, error) {
+	if f.fail != nil {
+		return PreparedConfig{}, f.fail
+	}
+	return PreparedConfig{
+		MintedConfig: MintedConfig{Profile: "p1", Warnings: []string{"state.backend applies to the whole daemon"}},
+		Bind: func(_ context.Context, id string) error {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.bindErr != nil {
+				return f.bindErr
+			}
+			f.bound[id] = files
+			return nil
+		},
+		Cancel: func() { f.mu.Lock(); f.canceled++; f.mu.Unlock() },
+	}, nil
+}
+
+func (f *fakeConfigs) OwnPaths(_ context.Context, files []string) ([]OwnPath, error) {
+	out := make([]OwnPath, 0, len(files))
+	for _, p := range files {
+		out = append(out, OwnPath{Path: p, Origin: "config file", ReadOnly: true})
+	}
+	return append(out, OwnPath{Path: "/repo/secrets", Origin: "stores.repo.root"}), nil
+}
+
+func TestMintBindsTheSessionConfiguration(t *testing.T) {
+	fc := &fakeConfigs{bound: map[string][]string{}}
+	h := startWith(t, func(s *Server) {
+		s.SessionConfigs = fc
+		s.OwnPaths = func() []OwnPath {
+			return []OwnPath{{Path: "/home/u/.config/scrim/config.yaml", Origin: "config file", ReadOnly: true}}
+		}
+	})
+	own, err := h.peer.OwnPaths(bg, "/repo/.scrim.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, p := range own {
+		paths = append(paths, p.Path)
+	}
+	if strings.Join(paths, ",") != "/home/u/.config/scrim/config.yaml,/repo/.scrim.yaml,/repo/secrets" {
+		t.Fatalf("own paths %v", paths)
+	}
+	m, err := h.peer.Mint(bg, MintInput{Name: "agent", Config: &SessionConfig{Files: []string{"/repo/.scrim.yaml"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Config.Profile != "p1" || len(m.Config.Warnings) != 1 {
+		t.Fatalf("minted config %+v", m.Config)
+	}
+	fc.mu.Lock()
+	if strings.Join(fc.bound[m.Session.ID], ",") != "/repo/.scrim.yaml" {
+		t.Errorf("bound %v", fc.bound)
+	}
+	fc.mu.Unlock()
+}
+
+func TestMintRefusesAConfigurationThatCannotServe(t *testing.T) {
+	fc := &fakeConfigs{bound: map[string][]string{}, fail: errors.New("store repo is defined differently")}
+	h := startWith(t, func(s *Server) { s.SessionConfigs = fc })
+	_, err := h.peer.Mint(bg, MintInput{Config: &SessionConfig{Files: []string{"/repo/.scrim.yaml"}}})
+	if codeOf(t, err) != agenttools.CodeInvalid || !strings.Contains(err.Error(), "defined differently") {
+		t.Fatalf("mint: %v", err)
+	}
+	// Without a SessionConfigs, config files are refused rather than
+	// ignored: the session would run on another configuration.
+	h2 := startWith(t, nil)
+	if _, err := h2.peer.Mint(bg, MintInput{Config: &SessionConfig{Files: []string{"/repo/.scrim.yaml"}}}); codeOf(t, err) != agenttools.CodeInvalid {
+		t.Fatalf("mint without session configs: %v", err)
+	}
+	// A failed bind ends the session it minted.
+	fc2 := &fakeConfigs{bound: map[string][]string{}, bindErr: errors.New("push failed")}
+	var ended []string
+	h3 := startWith(t, func(s *Server) {
+		s.SessionConfigs = fc2
+		s.SessionEnded = func(id string) { ended = append(ended, id) }
+	})
+	if _, err := h3.peer.Mint(bg, MintInput{Config: &SessionConfig{Files: []string{"/repo/.scrim.yaml"}}}); codeOf(t, err) != agenttools.CodeUnavailable {
+		t.Fatalf("mint with a failing bind: %v", err)
+	}
+	if len(ended) != 1 {
+		t.Fatalf("ended %v", ended)
 	}
 }
