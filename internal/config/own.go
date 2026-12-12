@@ -33,6 +33,11 @@ type OwnPath struct {
 	// Origin names what points at it: the setting or field key, or one of
 	// the OwnOrigin constants.
 	Origin string `json:"origin"`
+	// ReadOnly says sessions may read the path but not change it, rather
+	// than not see it: a config file that holds no literal secret. The
+	// agent can read its own policy and a repository that tracks the file
+	// works in the session; a write, which scrim would load, is refused.
+	ReadOnly bool `json:"read_only,omitempty"`
 }
 
 // OwnPaths lists the files and directories this configuration makes scrim
@@ -132,8 +137,26 @@ func (c *Config) OwnPaths() []OwnPath {
 	if dir, err := c.StateDir(); err == nil {
 		add(dir, OwnOriginStateDir)
 	}
+	literal := map[string]bool{}
+	for _, f := range c.secretFields() {
+		if f.ref.Kind() == RefLiteral && f.source.Kind == SourceFile {
+			// The source names the file and the line: /path/config.yaml:4.
+			name := f.source.Name
+			if i := strings.LastIndexByte(name, ':'); i > 0 {
+				if _, err := strconv.Atoi(name[i+1:]); err == nil {
+					name = name[:i]
+				}
+			}
+			literal[filepath.Clean(name)] = true
+		}
+	}
 	for _, f := range c.files {
-		add(f, OwnOriginConfigFile)
+		f = filepath.Clean(f)
+		if seen[f] || f == "" || !filepath.IsAbs(f) {
+			continue
+		}
+		seen[f] = true
+		out = append(out, OwnPath{Path: f, Origin: OwnOriginConfigFile, ReadOnly: !literal[f]})
 	}
 	slices.SortFunc(out, func(a, b OwnPath) int { return strings.Compare(a.Path, b.Path) })
 	return out

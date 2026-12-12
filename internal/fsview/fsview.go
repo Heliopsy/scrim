@@ -142,6 +142,10 @@ type OwnPath struct {
 	// outside $HOME, leaves it out instead of refusing the session (a gap
 	// it lists).
 	Control bool
+	// ReadOnly marks a file the session may read but not change (a config
+	// file without literal secrets). The view marks its entry ReadOnly and
+	// leaves it hidden; the caller shows a copy (Entry.Source) when it can.
+	ReadOnly bool
 }
 
 // Path is a home-relative path to cover.
@@ -619,7 +623,7 @@ func ownEntries(own []OwnPath, keep []string) (out []Entry, blocked []string) {
 			blocked = append(blocked, target+" ("+o.Origin+") holds "+needed+", which the session needs")
 			continue
 		}
-		out = append(out, Entry{Target: target, Dir: st.IsDir(), Origin: o.Origin, Own: true, Control: o.Control})
+		out = append(out, Entry{Target: target, Dir: st.IsDir(), Origin: o.Origin, Own: true, Control: o.Control, ReadOnly: o.ReadOnly && !st.IsDir()})
 	}
 	return out, blocked
 }

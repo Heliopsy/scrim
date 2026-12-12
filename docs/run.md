@@ -959,15 +959,17 @@ agent's user can read:
 - the target of every `file:` reference in scrim's configuration, wherever it is: settings, entries
   of map settings such as `identity.store-credentials`, store fields, and nested values such as a
   brokered MCP server's `env` or `args` item `{secret: file:...}`, with `~` and `${NAME}` expanded;
-- scrim's config files;
+- scrim's config files, which the namespace view shows read-only instead of hiding unless one holds
+  a literal secret (see below);
 - the state directory (`$XDG_STATE_HOME/scrim`: CA keys, placeholder key, issuer keys, the SQLite
   database), and those directories or files wherever their settings move them (`tool-proxy.ca.dir`,
   `edge.ca.dir`, `redaction.placeholder-key-dir`, `identity.issuer.key-dir`, `state.sqlite.path`
   with its `-wal`, `-shm` and `-journal` files, `proxy.capture.dir`);
 - token and credential files (`identity.kubernetes.token-file`, `nats.credentials-file`,
   `edge-forwarder.client-key-file`, `edge-forwarder.token-file`);
-- store files: the file and sops stores' `root` (the whole directory), each file a sops store lists
-  in `files` (only those files, so the rest of their directories stays usable), a Kubernetes store's
+- store files: the file store's `root` (the whole directory), a sops store's files that are not
+  sops encrypted (its encrypted files stay visible, see
+  [sops.md](stores/sops.md#inside-scrim-run-sessions)), a Kubernetes store's
   `auth.kubeconfig`, and `auth.*token-file` options;
 - the daemon's admin socket and its info file (`daemon.json`) when the daemon runs as the agent's
   user. Neither holds a secret, and the admin API refuses processes of a session in any case (see
@@ -987,6 +989,15 @@ cover and is skipped. The namespace view mounts the empty 0000 file or directory
 inside or outside the home, and the Seatbelt view denies each one by its path. The home mirror can
 only leave out paths under `$HOME`; it does not hide them from a process that opens the absolute path
 (see its gaps below).
+
+A config file that holds only references (`env:`, `file:`, `cred:`, store references) is shown to
+the session as a read-only copy of its content when the session started, mounted over the file (and
+over its target when the path is a link). The agent can read its policy and a repository that tracks
+the file sees it unchanged, so `git status`, `git stash` and `git pull --autostash` work; writing it
+fails with "Read-only file system", so the agent cannot change what scrim loads. A config file with a
+literal secret in a secret field (the one `scrim config validate` warns about) stays hidden, and so
+does every config file under the home mirror and the Seatbelt view. Scrim commands run inside the
+session still read an empty configuration (`SCRIM_CONFIG`), not these copies.
 
 Hiding applies to the whole session, not to the agent alone: every process it starts gets the same
 view. A tool that reads one of these files fails there like the agent would, with "Permission
