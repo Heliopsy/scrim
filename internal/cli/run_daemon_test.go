@@ -108,7 +108,7 @@ func TestRunSpawnOptions(t *testing.T) {
 	for p, body := range map[string]string{
 		userCfg:              "run: {daemon-idle-timeout: 45s}\n",
 		".scrim.yaml":        "run: {daemon-idle-timeout: 5m}\nlog: {level: debug}\n",
-		"dedicated.yaml":     "admin: {url: \"unix:" + filepath.Join(home, "other.sock") + "\"}\nrun: {daemon-idle-timeout: 50s}\n",
+		"dedicated.yaml":     "admin: {url: 'unix:" + filepath.Join(home, "other.sock") + "'}\nrun: {daemon-idle-timeout: 50s}\n",
 		"repo-explicit.yaml": "log: {level: debug}\n",
 	} {
 		if err := os.WriteFile(p, []byte(head+body), 0o600); err != nil {

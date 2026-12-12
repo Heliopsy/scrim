@@ -99,6 +99,10 @@ type Options struct {
 	// in the background serves every session of the user and exits after
 	// the last one, so the next run starts the installed version.
 	ExitWhenIdle time.Duration
+	// Started, when set, is called once by Run when Start has returned,
+	// whether it succeeded or not: `scrim proxy` releases the spawn lock
+	// there (see [StopIdleBackground]).
+	Started func()
 	// Spawn, when set, makes Ensure and Acquire start a missing daemon as
 	// a detached process instead of in this process (see [SpawnOptions]).
 	Spawn *SpawnOptions
@@ -291,6 +295,9 @@ type Daemon struct {
 // gracefully. It is `scrim proxy`.
 func Run(ctx context.Context, o Options) error {
 	d, err := Start(ctx, o)
+	if o.Started != nil {
+		o.Started()
+	}
 	if err != nil {
 		return err
 	}

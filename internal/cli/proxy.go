@@ -96,18 +96,22 @@ func (Commands) Proxy(e *Env) *cobra.Command {
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
+			started := func() {}
 			if exitWhenIdle == 0 {
 				// A daemon scrim run left running in the background
-				// with no session would hold the listeners.
-				pid, err := daemon.StopIdleBackground(ctx, cfg)
+				// with no session would hold the listeners and the state
+				// file. The spawn lock stays held until this daemon has
+				// started, so no scrim run starts another one meanwhile.
+				pid, release, err := daemon.StopIdleBackground(ctx, cfg, daemon.SpawnLockPath())
 				if err != nil {
 					return fmt.Errorf("proxy: %w", err)
 				}
+				started = release
 				if pid > 0 {
 					_, _ = fmt.Fprintf(e.Stderr, "scrim proxy: stopped the idle daemon scrim run had started in the background (pid %d)\n", pid)
 				}
 			}
-			err = daemon.Run(ctx, daemon.Options{Config: e.ConfigOptions(), LogOutput: e.Stderr, ExitWhenIdle: exitWhenIdle})
+			err = daemon.Run(ctx, daemon.Options{Config: e.ConfigOptions(), LogOutput: e.Stderr, ExitWhenIdle: exitWhenIdle, Started: started})
 			if err != nil && !errors.Is(err, context.Canceled) {
 				return fmt.Errorf("proxy: %w", err)
 			}

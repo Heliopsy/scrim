@@ -31,8 +31,10 @@ configuration only.
 #### Scenario: scrim proxy started after a session
 
 - **WHEN** a user starts `scrim proxy` while the daemon a `scrim run` started has no session left
-- **THEN** that daemon stops and `scrim proxy` takes its listeners; while it still serves a session,
-  `scrim proxy` refuses and says so
+- **THEN** that daemon stops and has exited before `scrim proxy` opens the state and takes its
+  listeners; while it still serves a session, `scrim proxy` refuses and says so
+- **AND** a `scrim run` started meanwhile starts no other daemon and uses the one `scrim proxy`
+  starts
 
 #### Scenario: Two runs start together
 

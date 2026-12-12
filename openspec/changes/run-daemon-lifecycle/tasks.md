@@ -5,7 +5,7 @@
 - [x] 1.3 A lock in the runtime directory: concurrent runs start one daemon
 - [x] 1.4 The daemon exits `run.daemon-idle-timeout` after the last session; a run asking for its endpoints keeps it up while it mints
 - [x] 1.5 `--print-env` keeps the in-process daemon for the dry run
-- [x] 1.6 `scrim proxy` stops an idle background daemon and refuses while it serves sessions; a spawned daemon that cannot bind its listeners fails the run at once
+- [x] 1.6 `scrim proxy` stops an idle background daemon, waits for it to exit and holds the spawn lock until its own daemon has started, and refuses while it serves sessions; a spawned daemon that cannot bind its listeners fails the run at once
 
 ## 2. Notices
 

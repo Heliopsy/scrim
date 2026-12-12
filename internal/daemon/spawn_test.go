@@ -366,14 +366,15 @@ func TestStopIdleBackground(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := startSession(t, l.Endpoints().APISocket)
-	if _, err := StopIdleBackground(ctx, cfg); err == nil || !strings.Contains(err.Error(), "still serves 1 session") {
+	if _, _, err := StopIdleBackground(ctx, cfg, ""); err == nil || !strings.Contains(err.Error(), "still serves 1 session") {
 		t.Fatalf("with a session open: %v", err)
 	}
 	if got := s.ask(t, "end"); got != "ended" {
 		t.Fatal(got)
 	}
 	_ = l.Release(ctx)
-	pid, err := StopIdleBackground(ctx, cfg)
+	pid, release, err := StopIdleBackground(ctx, cfg, "")
+	release()
 	if err != nil || pid != info.PID {
 		t.Fatalf("stopped pid %d (want %d): %v", pid, info.PID, err)
 	}
@@ -383,4 +384,59 @@ func TestStopIdleBackground(t *testing.T) {
 	if !cannotBind(map[string]string{"dataplane listeners": "llm: cannot bind 127.0.0.1:9790: Address already in use"}) || cannotBind(map[string]string{"x": "not ready"}) {
 		t.Fatal("cannotBind")
 	}
+}
+
+// TestStopIdleBackgroundHoldsTheSpawnLock: between stopping the idle
+// background daemon and starting its own, `scrim proxy` holds the spawn
+// lock, so a `scrim run` started in that gap does not start another
+// background daemon that would take the state file and the listeners first
+// (CI: "SQLite file ... is in use by process N" right after "stopped the
+// idle daemon"). Once released, the run starts one as usual.
+func TestStopIdleBackgroundHoldsTheSpawnLock(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("reads /proc")
+	}
+	h := newHarness(t, seed(t, "tok-"))
+	o := spawnOptions(t, h, time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	l, err := Acquire(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = l.Release(ctx)
+	cfg, err := config.Build(h.opts.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := Connect(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, release, err := StopIdleBackground(ctx, cfg, o.Spawn.LockPath)
+	if err != nil || pid != first.PID {
+		t.Fatalf("stopped pid %d (want %d): %v", pid, first.PID, err)
+	}
+	// A run starts in the gap.
+	type acquired struct {
+		l   *Lease
+		err error
+	}
+	run := make(chan acquired, 1)
+	go func() {
+		l, err := Acquire(ctx, o)
+		run <- acquired{l, err}
+	}()
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if in, err := Connect(ctx, cfg); err == nil {
+			release()
+			t.Fatalf("a run started daemon %d while scrim proxy was starting its own", in.PID)
+		}
+	}
+	release()
+	a := <-run
+	if a.err != nil {
+		t.Fatalf("the run after the release: %v", a.err)
+	}
+	_ = a.l.Release(ctx)
 }

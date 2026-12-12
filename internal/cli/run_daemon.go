@@ -18,7 +18,6 @@ import (
 	"github.com/heliopsy/scrim/internal/config"
 	"github.com/heliopsy/scrim/internal/daemon"
 	agentrun "github.com/heliopsy/scrim/internal/run"
-	"github.com/heliopsy/scrim/internal/runtimedir"
 )
 
 // runDaemonFor adapts internal/daemon to scrim run's Daemon contract.
@@ -169,7 +168,7 @@ func (a runDaemonAdapter) spawnOptions(opts config.Options, dir, logPath string)
 		}
 	}
 	return &daemon.SpawnOptions{Command: args, Env: env, Dir: dir, LogPath: logPath,
-		LockPath: filepath.Join(runtimedir.Dir(), "run-daemon.lock")}, nil
+		LockPath: daemon.SpawnLockPath()}, nil
 }
 
 // lazyLog appends to path, creating it (and its directory, 0700) on the

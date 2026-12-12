@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/heliopsy/scrim/internal/config"
+	"github.com/heliopsy/scrim/internal/runtimedir"
 )
 
 // SpawnOptions start a missing daemon as a process of its own, detached
@@ -230,13 +231,41 @@ func stopProcess(pid int) {
 	_ = p.Release()
 }
 
+// SpawnLockPath is the lock scrim run holds while it starts the background
+// daemon, in the user's runtime directory.
+func SpawnLockPath() string { return filepath.Join(runtimedir.Dir(), "run-daemon.lock") }
+
 // StopIdleBackground makes room for a daemon started by hand (`scrim
 // proxy`): a daemon `scrim run` started in the background that has no
-// session left is stopped, so its listeners are free; one that still serves
-// sessions is an error that says so. Anything else (no daemon, a daemon not
-// started by scrim run, one that does not answer) is left to Start. It
-// reports whether it stopped one.
-func StopIdleBackground(ctx context.Context, cfg *config.Config) (int, error) {
+// session left is stopped and waited for, so its listeners and state file
+// are free; one that still serves sessions is an error that says so.
+// Anything else (no daemon, a daemon not started by scrim run, one that does
+// not answer) is left to Start. It returns the PID it stopped, if any.
+//
+// With lockPath (the spawn lock scrim run takes, SpawnOptions.LockPath) it
+// first takes that lock and keeps it: call release once the caller's own
+// daemon has started or failed to, so that no scrim run starts another
+// background daemon in the meantime. On error the lock is already released.
+func StopIdleBackground(ctx context.Context, cfg *config.Config, lockPath string) (pid int, release func(), err error) {
+	release = func() {}
+	if lockPath != "" {
+		lctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+		unlock, err := lockFile(lctx, lockPath)
+		cancel()
+		if err != nil {
+			return 0, release, fmt.Errorf("waiting for a scrim run that is starting a daemon (%s): %w", lockPath, err)
+		}
+		release = unlock
+	}
+	pid, err = stopIdle(ctx, cfg)
+	if err != nil {
+		release()
+		return 0, func() {}, err
+	}
+	return pid, release, nil
+}
+
+func stopIdle(ctx context.Context, cfg *config.Config) (int, error) {
 	in, err := Connect(ctx, cfg)
 	if err != nil {
 		// No daemon, or one that does not answer: Start reports what is
@@ -251,7 +280,8 @@ func StopIdleBackground(ctx context.Context, cfg *config.Config) (int, error) {
 			"it exits once they have ended, or end them now", in.PID, n)
 	}
 	stopProcess(in.PID)
-	for i := 0; i < 300 && processAlive(in.PID); i++ {
+	// Bounded: the daemon's own shutdown takes at most 15s.
+	for i := 0; i < 400 && processAlive(in.PID); i++ {
 		select {
 		case <-ctx.Done():
 			return 0, ctx.Err()
@@ -259,7 +289,7 @@ func StopIdleBackground(ctx context.Context, cfg *config.Config) (int, error) {
 		}
 	}
 	if processAlive(in.PID) {
-		return 0, fmt.Errorf("the idle scrim daemon that scrim run started (pid %d) did not stop", in.PID)
+		return 0, fmt.Errorf("the idle scrim daemon that scrim run started (pid %d) did not stop within 20s", in.PID)
 	}
 	return in.PID, nil
 }
