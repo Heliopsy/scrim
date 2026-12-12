@@ -77,6 +77,10 @@ type Server struct {
 	// SessionApprovals, when set, serves GET /v1/sessions/self/approvals:
 	// the pending approvals of a session, for its scrim run to print.
 	SessionApprovals func(ctx context.Context, sessionID string) ([]PendingApproval, error)
+	// SessionAsks, when set, serves GET /v1/sessions/self/asks: the open
+	// secret_ask_human requests of a session with their entry links, for
+	// its scrim run to print after the agent exits.
+	SessionAsks func(ctx context.Context, sessionID string) ([]PendingAsk, error)
 	// ApprovalNotifiers, when set, names the notifiers that deliver
 	// approvals outside any terminal (desktop, ntfy, webhook, plugins),
 	// returned with a minted session so its scrim run knows whether
@@ -378,6 +382,7 @@ func (s *Server) Handler() http.Handler {
 	authed("DELETE "+v+"/sessions/{id}", s.revoke)
 	authed("PUT "+v+"/sessions/self/values", s.sessionValues)
 	authed("GET "+v+"/sessions/self/approvals", s.sessionApprovals)
+	authed("GET "+v+"/sessions/self/asks", s.sessionAsks)
 	authed("POST "+v+"/sessions/self/egress/name", s.egressName)
 	authed("GET "+v+"/secrets", s.list)
 	authed("POST "+v+"/secrets/request", s.request)

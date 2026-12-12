@@ -130,7 +130,9 @@ type Message struct {
 	Message  string   `json:"message"`
 	Tags     []string `json:"tags,omitempty"`
 	Priority int      `json:"priority,omitempty"`
-	Actions  []Action `json:"actions,omitempty"`
+	// Click is the URL opened when the message itself is tapped.
+	Click   string   `json:"click,omitempty"`
+	Actions []Action `json:"actions,omitempty"`
 }
 
 // Action is an ntfy action button.
@@ -163,9 +165,35 @@ func (n *Notifier) Build(r notify.Request) Message {
 	return m
 }
 
+// BuildAsk returns the message for an entry link: tapping it or its Open
+// button opens the link.
+func (n *Notifier) BuildAsk(a notify.Ask) Message {
+	return Message{
+		Topic:    n.topic,
+		Title:    "scrim: agent " + a.Agent + " asks you for " + a.Ref,
+		Message:  a.Prompt + "\n\nOne-time link, expires " + a.ExpiresAt.Local().Format(time.Kitchen) + ".",
+		Tags:     []string{"key", "scrim"},
+		Priority: n.priority,
+		Click:    a.URL,
+		Actions:  []Action{{Action: "view", Label: "Open", URL: a.URL, Clear: true}},
+	}
+}
+
 // Notify implements notify.Notifier.
 func (n *Notifier) Notify(ctx context.Context, r notify.Request) error {
-	body, err := json.Marshal(n.Build(r))
+	return n.publish(ctx, n.Build(r))
+}
+
+// Ask implements notify.Asker.
+func (n *Notifier) Ask(ctx context.Context, a notify.Ask) error {
+	if !notify.Absolute(a.URL) {
+		return errors.New("ntfy: the entry link is not an absolute URL")
+	}
+	return n.publish(ctx, n.BuildAsk(a))
+}
+
+func (n *Notifier) publish(ctx context.Context, m Message) error {
+	body, err := json.Marshal(m)
 	if err != nil {
 		return err
 	}

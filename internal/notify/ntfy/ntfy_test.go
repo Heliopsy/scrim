@@ -105,3 +105,33 @@ func TestValidation(t *testing.T) {
 		}
 	}
 }
+
+// TestAskCarriesTheEntryLink: an entry link is the message's click target
+// and an Open button.
+func TestAskCarriesTheEntryLink(t *testing.T) {
+	var got Message
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		if err := json.Unmarshal(b, &got); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer srv.Close()
+	n, err := New(Options{URL: srv.URL, Topic: "scrim-approvals"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := "http://127.0.0.1:9792/e/entry-token"
+	if err := n.Ask(context.Background(), notify.Ask{ID: "ask_1", Agent: "claude-laptop", Ref: "bao://kv/agents/github",
+		Prompt: "GitHub token for CI", URL: link, ExpiresAt: time.Now().Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if got.Click != link || len(got.Actions) != 1 || got.Actions[0].Action != "view" || got.Actions[0].URL != link {
+		t.Fatalf("message %+v", got)
+	}
+	for _, want := range []string{"claude-laptop", "bao://kv/agents/github", "GitHub token for CI"} {
+		if !strings.Contains(got.Title+got.Message, want) {
+			t.Errorf("message lacks %q: %+v", want, got)
+		}
+	}
+}

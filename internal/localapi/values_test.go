@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/heliopsy/scrim/internal/agenttools"
 	"github.com/heliopsy/scrim/internal/secret"
@@ -130,6 +131,28 @@ func TestSessionApprovalsRoute(t *testing.T) {
 	defer c.Close()
 	got, err := c.SessionApprovals(bg)
 	if err != nil || len(got) != 1 || got[0].ID != "ap-"+m.Session.ID || !got[0].Always {
+		t.Fatalf("session: %v %+v", err, got)
+	}
+}
+
+func TestSessionAsksRoute(t *testing.T) {
+	exp := time.Now().Add(time.Minute).UTC().Truncate(time.Second)
+	h := startWith(t, func(s *Server) {
+		s.SessionAsks = func(_ context.Context, sid string) ([]PendingAsk, error) {
+			return []PendingAsk{{ID: "ask_" + sid, Ref: "bao://kv/x", Prompt: "token", URL: "http://127.0.0.1:1/entry/t", ExpiresAt: exp}}, nil
+		}
+	})
+	if _, err := h.peer.SessionAsks(bg); codeOf(t, err) != agenttools.CodeForbidden {
+		t.Fatalf("peer: %v", err)
+	}
+	m, err := h.peer.Mint(bg, MintInput{Name: "agent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := NewClient(h.socket, m.Token)
+	defer c.Close()
+	got, err := c.SessionAsks(bg)
+	if err != nil || len(got) != 1 || got[0].ID != "ask_"+m.Session.ID || got[0].URL != "http://127.0.0.1:1/entry/t" || !got[0].ExpiresAt.Equal(exp) {
 		t.Fatalf("session: %v %+v", err, got)
 	}
 }

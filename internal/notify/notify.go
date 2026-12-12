@@ -66,6 +66,24 @@ type Noticer interface {
 	Notice(ctx context.Context, n Notice) error
 }
 
+// Ask is a request for a human to enter a value on scrim's entry page
+// (secret_ask_human). URL is the one-time entry link: a credential for that
+// one entry, so it goes only to notifiers that show it to the human, never to
+// the agent, a log or an audit entry.
+type Ask struct {
+	ID        string
+	Agent     string
+	Ref       string
+	Prompt    string
+	URL       string
+	ExpiresAt time.Time
+}
+
+// Asker is a notifier that shows the human an [Ask] with its entry link.
+type Asker interface {
+	Ask(ctx context.Context, a Ask) error
+}
+
 // Multi delivers to every notifier and succeeds if at least one did, so one
 // broken channel does not strand an approval. All failures are returned
 // joined when none succeeded.
@@ -109,6 +127,7 @@ type Recorder struct {
 	sent      []Request
 	withdrawn []string
 	notices   []Notice
+	asks      []Ask
 }
 
 // Name implements [Notifier].
@@ -154,6 +173,21 @@ func (r *Recorder) Notices() []Notice {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]Notice(nil), r.notices...)
+}
+
+// Ask implements [Asker].
+func (r *Recorder) Ask(_ context.Context, a Ask) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.asks = append(r.asks, a)
+	return r.Fail
+}
+
+// Asks returns the asks shown, in order.
+func (r *Recorder) Asks() []Ask {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]Ask(nil), r.asks...)
 }
 
 // Sent returns a copy of what was delivered.

@@ -411,6 +411,16 @@ scrim run: 1 approval was asked while the agent ran:
 scrim run:   6f1c...: a request to paste.example carries the value of project://app/.env#DB_PASSWORD (rule default)
 ```
 
+A value the agent asked you for with `secret_ask_human` works the same way: the one-time entry
+link goes to the desktop notification (click it to open the entry page), ntfy and the daemon's
+log, never into the agent's terminal, and once the agent exits `scrim run` lists every link of the
+session still open ([agent-tools.md](agent-tools.md#secret_ask_human)):
+
+```text
+scrim run: 1 value the agent asked you for is still waiting:
+scrim run:   bao://kv/agents/hcloud (Hetzner Cloud API token): enter it at http://127.0.0.1:41721/entry/... (one-time link, expires 3:04PM)
+```
+
 "Allow once" releases the held request. "Always" also allows that value toward that host from now
 on, for every session of the same agent identity, without editing configuration: it is a grant on
 the value's fingerprint (an HMAC with the placeholder key, never the value) that does not expire;
@@ -1589,11 +1599,31 @@ system service's agent API at `/run/scrim/api.sock`
 ([service.md](service.md#how-agents-find-the-service)). With either setting
 given it skips the system service and asks only the daemon behind `admin.url` (by default this
 user's admin socket). When one runs, the agent uses it and it keeps running after the
-agent exits; a system service that does not answer or is not ready is an error. When none runs,
-`scrim run` starts one in its own process for the session, waits until its data plane is ready, logs
-it to `$XDG_STATE_HOME/scrim/run-daemon.log` and stops it when the agent exits. With the SQLite state
-backend only one of them can hold the state file, so a second concurrent `scrim run` without a
-`scrim proxy` reuses the first run's daemon while it lives.
+agent exits; a system service that does not answer or is not ready is an error.
+
+When none runs, `scrim run` starts one in the background (`scrim proxy` with the run's config flags
+and environment), detached from the terminal, waits until its data plane is ready and logs it to
+`$XDG_STATE_HOME/scrim/run-daemon.log`. Every later `scrim run` of the user shares it, and it keeps
+running while any of their sessions is open: the run that started it returns to the shell when its
+agent exits, and the other sessions carry on. Once the last session has ended it exits after
+`run.daemon-idle-timeout` (30 seconds), so the next `scrim run` starts the installed version. Runs
+started at the same moment start one daemon between them. `scrim run --print-env` mints no session:
+a daemon it has to start runs in its own process and stops when it has printed the plan.
+`scrim proxy` started by hand stops such a background daemon when it has no session left, so its
+listeners are free, and refuses while it still serves one.
+
+When the daemon runs another version than the `scrim` you start, `scrim run` says so before the
+agent starts:
+
+```text
+scrim run: the scrim daemon (pid 4242) runs version 3.0.1 and this scrim is 3.0.2: 3.0.2 takes over once every scrim run session using that daemon has ended
+```
+
+A daemon run by `scrim proxy` or a service never exits on its own; the line then asks you to restart
+it. A daemon of another major version is refused instead. While the agent runs, `scrim run` checks
+the daemon every 15 seconds. When it stops answering (the agent's model and tool requests fail
+until it is back) and when it answers again, `scrim run` records the time and says so with its
+other held lines once the agent exits.
 
 ## Limitations
 

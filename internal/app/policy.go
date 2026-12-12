@@ -60,6 +60,19 @@ func (p *Policy) OutsideNotifiers() []string {
 	return out
 }
 
+// Askers are the notifiers that show a secret_ask_human entry link to the
+// human outside any terminal: the desktop and ntfy notifiers. The link is a
+// one-time credential, so only notifiers built to show it get it.
+func (p *Policy) Askers() []notify.Asker {
+	var out []notify.Asker
+	for _, n := range p.Notifiers {
+		if a, ok := n.(notify.Asker); ok {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
 // initPolicy builds the rule set, break-glass switch, grants, notifiers,
 // approvals and the gate from cfg. It starts nothing; [App.RunPolicy] runs
 // the background loops.

@@ -273,6 +273,9 @@ type Options struct {
 	// Env is added to the daemon's environment, where it overrides the
 	// configuration file (SCRIM_STATE_BACKEND=sqlite, for one).
 	Env []string
+	// NoStart writes the configuration without starting `scrim proxy`:
+	// the first `scrim run` starts the daemon itself.
+	NoStart bool
 }
 
 // Daemon is a running `scrim proxy`.
@@ -356,6 +359,9 @@ dataplane:
 		t.Fatal(err)
 	}
 
+	if o.NoStart {
+		return d
+	}
 	d.cmd = exec.Command(b.Scrim, "--config", d.Config, "proxy") //nolint:gosec // the binary under test
 	d.cmd.Env = d.Env(o.Env...)
 	d.cmd.Stdout, d.cmd.Stderr = d.Log, d.Log

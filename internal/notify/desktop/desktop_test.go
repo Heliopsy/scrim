@@ -403,3 +403,75 @@ func TestNoticeIsShown(t *testing.T) {
 		t.Fatalf("calls: %+v", c)
 	}
 }
+
+func linkAsk() notify.Ask {
+	return notify.Ask{ID: "ask_1", Agent: "uid:1000/claude", Ref: "bao://kv/agents/github", Prompt: "GitHub token <for> CI",
+		URL: "http://127.0.0.1:9792/e/entry-token", ExpiresAt: time.Now().Add(time.Minute)}
+}
+
+// TestAskOpensTheEntryLink: an entry link is shown with an Open button and
+// a clickable body, and pressing either opens the link once.
+func TestAskOpensTheEntryLink(t *testing.T) {
+	addr := privateBus(t)
+	srv := startServer(t, addr, true)
+	opened := make(chan string, 4)
+	n, err := New(Options{Conn: connect(t, addr), Settle: func(context.Context, string, bool, bool) error { return nil },
+		Open: func(u string) error { opened <- u; return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(n.Close)
+	if err := n.Ask(t.Context(), linkAsk()); err != nil {
+		t.Fatal(err)
+	}
+	c := srv.calls()
+	if len(c) != 1 || strings.Join(c[0].actions, ",") != "default,Open,open,Open" {
+		t.Fatalf("calls: %+v", c)
+	}
+	for _, want := range []string{"http://127.0.0.1:9792/e/entry-token", "GitHub token &lt;for&gt; CI"} {
+		if !strings.Contains(c[0].body, want) {
+			t.Errorf("body lacks %q: %q", want, c[0].body)
+		}
+	}
+	if !strings.Contains(c[0].summary, "bao://kv/agents/github") || c[0].timeout <= 0 {
+		t.Errorf("summary %q timeout %d", c[0].summary, c[0].timeout)
+	}
+	// Another client of the bus cannot open it.
+	spoof := connect(t, addr)
+	_ = spoof.Emit(busPath, busIface+".ActionInvoked", uint32(1), keyOpen)
+	select {
+	case u := <-opened:
+		t.Fatalf("a signal from another client opened %s", u)
+	case <-time.After(300 * time.Millisecond):
+	}
+	press(t, srv, 1, keyDefault)
+	select {
+	case u := <-opened:
+		if u != linkAsk().URL {
+			t.Errorf("opened %q", u)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("clicking the notification opened nothing")
+	}
+	press(t, srv, 1, keyOpen)
+	select {
+	case u := <-opened:
+		t.Fatalf("opened twice: %s", u)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// TestAskWithoutActionsShowsTheLink: a server without buttons still shows
+// the link as text.
+func TestAskWithoutActionsShowsTheLink(t *testing.T) {
+	addr := privateBus(t)
+	srv := startServer(t, addr, false)
+	n, _ := newNotifier(t, addr)
+	if err := n.Ask(t.Context(), linkAsk()); err != nil {
+		t.Fatal(err)
+	}
+	c := srv.calls()
+	if len(c) != 1 || len(c[0].actions) != 0 || !strings.Contains(c[0].body, linkAsk().URL) {
+		t.Fatalf("calls: %+v", c)
+	}
+}

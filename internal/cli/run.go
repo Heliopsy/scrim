@@ -121,6 +121,12 @@ func (Commands) Run(e *Env) *cobra.Command {
 			if err != nil {
 				return &ExitCodeError{Code: ExitRunRefused, Err: err}
 			}
+			if a, ok := d.(runDaemonAdapter); ok && printEnv {
+				// --print-env mints no session: a daemon it has to start
+				// runs for it only, in this process.
+				a.inProcess = true
+				d = a
+			}
 			o.Daemon = d
 			if printEnv {
 				plan, err := agentrun.PrintEnv(ctx, o)

@@ -53,7 +53,7 @@ what the agent was sending (files it read, command output, pasted text), not in 
 
 The data plane's log line for the refusal, `request refused` (or `websocket message refused`),
 carries `reason=guard_refused`, `why` (the reason in words) and `refs` (every reference, not only
-the first three). A daemon that `scrim run` started logs to
+the first three). A daemon that `scrim run` started in the background logs to
 `$XDG_STATE_HOME/scrim/run-daemon.log` (`~/.local/state/scrim/run-daemon.log`); a service logs to
 its journal ([service.md](service.md)).
 
