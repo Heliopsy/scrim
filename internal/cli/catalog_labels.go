@@ -34,7 +34,11 @@ func catalogLabels(e *Env) *cobra.Command {
 			}
 			ref, err := stores.ParseRef(args[0])
 			if err != nil {
-				cat, cerr := catalog.Load(cmd.Context(), cfg, lister(cmd, e), catalog.SelectionFrom(cfg))
+				l, lerr := lister(cmd, e)
+				if lerr != nil {
+					return lerr
+				}
+				cat, cerr := catalog.Load(cmd.Context(), cfg, l, catalog.SelectionFrom(cfg))
 				if cerr != nil {
 					return cerr
 				}
@@ -68,24 +72,24 @@ type labelSet struct {
 // secretLabels reads ref's metadata from its store (stores.Set.Metadata: no
 // value is kept) and composes the labels policy sees.
 func secretLabels(ctx context.Context, e *Env, ref stores.Ref) (labelSet, error) {
-	a, err := e.App(ctx)
+	set, err := e.Stores(ctx)
 	if err != nil {
 		return labelSet{}, err
 	}
-	ad, err := a.Stores.Lookup(ref)
+	ad, err := set.Lookup(ref)
 	if err != nil {
 		return labelSet{}, err
 	}
 	var out labelSet
-	m, exists, err := a.Stores.Metadata(ctx, ref)
+	m, exists, err := set.Metadata(ctx, ref)
 	if err != nil {
 		return labelSet{}, err
 	}
 	out.native, out.exists = m.Labels, exists
 	if out.exists {
-		out.labels = a.Stores.Labels(ref, out.native)
+		out.labels = set.Labels(ref, out.native)
 	} else {
-		out.labels = a.Stores.WriteLabels(ref)
+		out.labels = set.WriteLabels(ref)
 		if wl, ok := ad.(stores.WriteLabeler); ok {
 			out.native = wl.WriteLabels(ref)
 		}

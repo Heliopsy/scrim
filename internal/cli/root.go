@@ -51,6 +51,9 @@ type Env struct {
 	cfg     *config.Config
 	cfgErr  error
 	app     *app.App
+	// stores and storesClose are the stores [Env.Stores] opened.
+	stores      *storeconfig.Opened
+	storesClose func() error
 }
 
 // Config returns the effective configuration, loaded once after flags are
@@ -181,6 +184,11 @@ func Run(ctx context.Context, e *Env, args []string) int {
 	err := root.ExecuteContext(ctx)
 	if e.app != nil {
 		if cerr := e.app.Close(); err == nil {
+			err = cerr
+		}
+	}
+	if e.storesClose != nil {
+		if cerr := e.storesClose(); err == nil {
 			err = cerr
 		}
 	}

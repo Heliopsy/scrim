@@ -16,9 +16,11 @@ Defaults per profile: `local` (the default profile) uses `sqlite`; `ci` and `k8s
 `postgres` for shared state in Kubernetes). The SQLite path follows the environment scrim was
 started with, so a service or a test with its own `XDG_STATE_HOME` never touches the user's file.
 
-While `scrim proxy` holds the SQLite file, commands that open state themselves (`scrim catalog`,
-`scrim api serve`) cannot open it; `scrim status` reports it as in use, and operator commands go
-through the admin API instead.
+While `scrim proxy` holds the SQLite file, commands that open state themselves (`scrim api serve`)
+cannot open it. `scrim status`, `scrim doctor` and `scrim audit log` read it read-only and report it
+as in use, the catalog commands never open state at all, and operator commands go through the admin
+API instead. `scrim audit log` refuses a file the running scrim keeps at another schema version and
+names both versions.
 
 ### SQLite
 
@@ -29,6 +31,10 @@ through the admin API instead.
   process refuses to start and names the file and the holding PID. `scrim status` and `scrim
   doctor` open the file read-only and take no lock, so running them while the service starts
   never makes it fail; before the first start they report the file as not created yet.
+- Approvals the previous process left pending are expired when the daemon starts: the operation
+  waiting on each ended with that process, and no other process can hold it. The audit log records
+  them as `approval.expired` with `cause=restart`. With `postgres` they stay pending, since another
+  replica may hold the request.
 - The directory is created `0700` and the file `0600`.
 - A file on NFS, SMB, sshfs or another network filesystem is refused. The weakening setting
   `state.sqlite.allow-network-filesystem` overrides that; it is logged at start-up and listed by

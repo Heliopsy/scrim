@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -10,7 +11,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/heliopsy/scrim/internal/auditlog"
+	"github.com/heliopsy/scrim/internal/config"
 	"github.com/heliopsy/scrim/internal/state"
+	"github.com/heliopsy/scrim/internal/state/migrate"
 	"github.com/heliopsy/scrim/internal/state/sqlite"
 	"github.com/heliopsy/scrim/internal/status"
 )
@@ -58,18 +61,11 @@ func auditLog(e *Env) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			s, err := state.Open(cmd.Context(), cfg)
-			var locked *sqlite.LockedError
-			if errors.As(err, &locked) {
-				return fmt.Errorf("%w; stop it or query its admin API", err)
-			}
+			s, err := openAuditState(cmd.Context(), cfg)
 			if err != nil {
 				return err
 			}
 			defer func() { _ = s.Close() }()
-			if err := s.Migrate(cmd.Context()); err != nil {
-				return err
-			}
 			p, err := auditlog.Run(cmd.Context(), s, f)
 			if err != nil {
 				return err
@@ -92,4 +88,49 @@ func auditLog(e *Env) *cobra.Command {
 	fl.Int64Var(&f.Before, "before", 0, "page cursor: entries with an ID below this")
 	fl.IntVar(&f.Limit, "limit", auditlog.DefaultLimit, "maximum entries")
 	return c
+}
+
+// openAuditState opens the state backend for reading the audit log. A
+// SQLite file held by a running scrim is opened read-only, without its
+// process lock, as `scrim status` does; the daemon keeps it migrated.
+// Otherwise the backend is opened and migrated as usual.
+func openAuditState(ctx context.Context, cfg *config.Config) (state.Store, error) {
+	s, err := state.Open(ctx, cfg)
+	var locked *sqlite.LockedError
+	if errors.As(err, &locked) {
+		ro, rerr := sqlite.OpenReadOnly(ctx, locked.Path)
+		if rerr != nil {
+			return nil, fmt.Errorf("%w; opening it read-only failed too: %w", err, rerr)
+		}
+		return ro, checkSchema(ctx, ro)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Migrate(ctx); err != nil {
+		_ = s.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// checkSchema refuses a read-only SQLite state whose schema is not the one
+// this binary reads: the daemon holding it is a different scrim version.
+func checkSchema(ctx context.Context, s *sqlite.Store) error {
+	all, err := sqlite.Migrations()
+	if err != nil {
+		_ = s.Close()
+		return err
+	}
+	have, err := s.SchemaVersion(ctx)
+	if err != nil {
+		_ = s.Close()
+		return fmt.Errorf("state: reading the schema version of %s: %w", s.Path(), err)
+	}
+	if want := migrate.Latest(all); have != want {
+		_ = s.Close()
+		return fmt.Errorf("state: %s is at schema version %d but this scrim reads version %d: "+
+			"the scrim process holding it is a different version; run the same version or restart it", s.Path(), have, want)
+	}
+	return nil
 }
