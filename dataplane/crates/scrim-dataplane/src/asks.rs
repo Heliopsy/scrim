@@ -4,10 +4,14 @@
 //! (design D7, D12). Anything other than an explicit allow answer before the
 //! deadline is a deny: no control plane attached, the call ended, a timeout,
 //! or an answer with any other effect.
+//!
+//! A waiter that gives up before the answer (its deadline passed, or its future was dropped
+//! because the client went away) withdraws the ask (`AskRequest.withdraw`), when the control
+//! plane said in its Hello that it understands withdrawals.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hmac::{Hmac, KeyInit as _, Mac as _};
@@ -48,6 +52,10 @@ pub struct Answer {
     pub grant_id: String,
     /// When that grant expires (Unix nanoseconds).
     pub grant_expires_unix_nano: i64,
+    /// The approval the ask waited on, if the control plane created one; empty otherwise.
+    pub approval_id: String,
+    /// One line for the agent on what to do next after a refusal; empty when there is none.
+    pub hint: String,
 }
 
 impl Answer {
@@ -57,6 +65,8 @@ impl Answer {
             reason: reason.to_owned(),
             grant_id: String::new(),
             grant_expires_unix_nano: 0,
+            approval_id: String::new(),
+            hint: String::new(),
         }
     }
 }
@@ -67,6 +77,7 @@ pub struct Broker {
     next: AtomicU64,
     pending: Mutex<HashMap<u64, oneshot::Sender<v1::AskAnswer>>>,
     out: Mutex<Option<mpsc::Sender<v1::AskRequest>>>,
+    withdraw: AtomicBool,
 }
 
 impl Broker {
@@ -80,6 +91,11 @@ impl Broker {
         let (tx, rx) = mpsc::channel(256);
         *out = Some(tx);
         Some(rx)
+    }
+
+    /// Records whether the control plane understands withdrawals (`HelloRequest.ask_withdraw`).
+    pub fn set_withdraw(&self, on: bool) {
+        self.withdraw.store(on, Ordering::Relaxed);
     }
 
     /// Detaches the control plane; every pending ask is denied.
@@ -145,6 +161,14 @@ impl Broker {
         if let Ok(mut p) = self.pending.lock() {
             p.insert(id, tx);
         }
+        // From here on the guard forgets the waiter however this future ends, and withdraws the
+        // ask when it was sent and is still unanswered.
+        let mut waiting = Waiting {
+            broker: self,
+            out: out.clone(),
+            id,
+            sent: false,
+        };
         let deadline = SystemTime::now() + timeout;
         let deadline_unix_nano = deadline
             .duration_since(UNIX_EPOCH)
@@ -162,18 +186,18 @@ impl Broker {
             reason: reason.to_owned(),
             deadline_unix_nano,
             caller,
+            withdraw: false,
         };
         if out.send(msg).await.is_err() {
-            self.forget(id);
             return Answer::deny("control plane not connected");
         }
+        waiting.sent = true;
         let answer = match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(a)) => a,
             Ok(Err(_)) => {
                 return Answer::deny("control plane went away");
             }
             Err(_) => {
-                self.forget(id);
                 return Answer::deny("approval timed out");
             }
         };
@@ -185,18 +209,52 @@ impl Broker {
             reason: answer.reason,
             grant_id: answer.grant_id,
             grant_expires_unix_nano: answer.grant_expires_unix_nano,
+            approval_id: answer.approval_id,
+            hint: answer.hint,
         }
     }
 
-    fn forget(&self, id: u64) {
-        if let Ok(mut p) = self.pending.lock() {
-            p.remove(&id);
+    /// Forgets the waiter of `id`; whether it was still waiting.
+    fn forget(&self, id: u64) -> bool {
+        self.pending
+            .lock()
+            .is_ok_and(|mut p| p.remove(&id).is_some())
+    }
+}
+
+/// One ask in flight. Dropped when the ask ends: answered, timed out, or its future dropped
+/// because the client went away (the request or connection future was cancelled).
+struct Waiting<'a> {
+    broker: &'a Broker,
+    out: mpsc::Sender<v1::AskRequest>,
+    id: u64,
+    sent: bool,
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        // An answered ask was already removed by `Broker::answer`, and a detach cleared them
+        // all: neither is withdrawn.
+        if !self.broker.forget(self.id) || !self.sent {
+            return;
         }
+        if !self.broker.withdraw.load(Ordering::Relaxed) {
+            return; // an older control plane: it does not know the message
+        }
+        // Drop cannot wait, so the withdrawal is best effort: when the channel is full (or the
+        // control plane is gone) it is dropped, and the control plane's own deadline for the
+        // ask expires it as before.
+        let _ = self.out.try_send(v1::AskRequest {
+            protocol: v1::PROTOCOL,
+            id: self.id,
+            withdraw: true,
+            ..Default::default()
+        });
     }
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use std::sync::Arc;
 
@@ -281,6 +339,121 @@ mod tests {
             ..Default::default()
         });
         let _ = h.await;
+    }
+
+    /// Receives the next message, or `None` when nothing comes within 200 ms.
+    async fn next(rx: &mut mpsc::Receiver<v1::AskRequest>) -> Option<v1::AskRequest> {
+        tokio::time::timeout(Duration::from_millis(200), rx.recv())
+            .await
+            .ok()
+            .flatten()
+    }
+
+    fn assert_withdrawal(msg: &v1::AskRequest, id: u64) {
+        assert!(msg.withdraw, "{msg:?}");
+        assert_eq!(msg.id, id);
+        assert_eq!(msg.protocol, v1::PROTOCOL);
+        assert!(msg.request.is_none() && msg.caller.is_none());
+        assert!(msg.rule.is_empty() && msg.reason.is_empty());
+        assert_eq!(msg.deadline_unix_nano, 0);
+    }
+
+    #[tokio::test]
+    async fn timeout_withdraws_only_when_advertised() {
+        let b = Broker::default();
+        let mut rx = b.attach().unwrap();
+        b.set_withdraw(true);
+        let a = b
+            .ask(
+                v1::PolicyRequest::default(),
+                "r",
+                "",
+                Duration::from_millis(20),
+            )
+            .await;
+        assert_eq!(a.reason, "approval timed out");
+        let asked = next(&mut rx).await.unwrap();
+        assert!(!asked.withdraw);
+        assert_withdrawal(&next(&mut rx).await.unwrap(), asked.id);
+
+        // A later Hello without the capability turns it off again.
+        b.set_withdraw(false);
+        let a = b
+            .ask(
+                v1::PolicyRequest::default(),
+                "r",
+                "",
+                Duration::from_millis(20),
+            )
+            .await;
+        assert!(!a.allowed);
+        assert!(!next(&mut rx).await.unwrap().withdraw);
+        assert!(
+            next(&mut rx).await.is_none(),
+            "no withdrawal without the capability"
+        );
+    }
+
+    #[tokio::test]
+    async fn dropped_ask_withdraws_only_when_advertised() {
+        for advertised in [true, false] {
+            let b = Arc::new(Broker::default());
+            let mut rx = b.attach().unwrap();
+            b.set_withdraw(advertised);
+            let b2 = Arc::clone(&b);
+            let h = tokio::spawn(async move {
+                b2.ask(
+                    v1::PolicyRequest::default(),
+                    "r",
+                    "",
+                    Duration::from_secs(60),
+                )
+                .await
+            });
+            let asked = next(&mut rx).await.unwrap();
+            h.abort(); // the client went away: the request future is dropped
+            assert!(h.await.unwrap_err().is_cancelled());
+            match next(&mut rx).await {
+                Some(m) if advertised => assert_withdrawal(&m, asked.id),
+                None if !advertised => {}
+                other => panic!("advertised={advertised}: {other:?}"),
+            }
+            assert!(
+                b.pending.lock().unwrap().is_empty(),
+                "the waiter is forgotten"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn answered_ask_is_not_withdrawn() {
+        let b = Arc::new(Broker::default());
+        let mut rx = b.attach().unwrap();
+        b.set_withdraw(true);
+        let b2 = Arc::clone(&b);
+        let h = tokio::spawn(async move {
+            b2.ask(
+                v1::PolicyRequest::default(),
+                "r",
+                "",
+                Duration::from_secs(5),
+            )
+            .await
+        });
+        let asked = next(&mut rx).await.unwrap();
+        b.answer(v1::AskAnswer {
+            protocol: v1::PROTOCOL,
+            id: asked.id,
+            reason: "refused by alice".into(),
+            approval_id: "apr_123".into(),
+            hint: "ask the owner to approve it, then retry".into(),
+            ..Default::default()
+        });
+        let a = h.await.unwrap();
+        assert!(!a.allowed);
+        assert_eq!(a.approval_id, "apr_123");
+        assert_eq!(a.hint, "ask the owner to approve it, then retry");
+        assert!(next(&mut rx).await.is_none());
     }
 
     #[tokio::test]

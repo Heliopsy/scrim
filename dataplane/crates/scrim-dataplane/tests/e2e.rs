@@ -224,6 +224,7 @@ impl DataPlane {
             .hello(v1::HelloRequest {
                 protocol: v1::PROTOCOL,
                 control_plane_version: "e2e".into(),
+                ..Default::default()
             })
             .await
             .unwrap()
@@ -1343,6 +1344,7 @@ impl Approver {
                             reason: "answered by the e2e approver".into(),
                             grant_id: grant,
                             grant_expires_unix_nano: 0,
+                            ..Default::default()
                         })
                         .await;
                 }

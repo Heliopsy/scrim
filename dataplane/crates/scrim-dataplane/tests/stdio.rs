@@ -75,6 +75,7 @@ async fn hello_over_stdio_then_exit_on_eof() {
         client.hello(v1::HelloRequest {
             protocol: v1::PROTOCOL,
             control_plane_version: "stdio-test".into(),
+            ..Default::default()
         }),
     )
     .await

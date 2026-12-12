@@ -37,7 +37,7 @@ use scrim_policy::{
     Settings, Table, ValueIndex,
 };
 use scrim_proto::v1;
-use scrim_toolproxy::{InjectionDecision, InjectionPolicy, InjectionRequest};
+use scrim_toolproxy::{Denial, InjectionDecision, InjectionPolicy, InjectionRequest};
 
 use crate::asks::Broker;
 use crate::events::Bus;
@@ -55,7 +55,7 @@ const _: () = assert!(
 );
 
 /// How long an ask waits when the snapshot does not say (`approvals.timeout`'s default).
-pub const DEFAULT_ASK_TIMEOUT: Duration = Duration::from_secs(120);
+pub const DEFAULT_ASK_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// Where decisions send asks and events. Shared by every bundle.
 #[derive(Clone, Debug)]
@@ -86,7 +86,7 @@ impl fmt::Display for PolicyError {
 }
 
 /// The outcome of one decision that may have gone to the control plane.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Verdict {
     /// Whether the operation may proceed.
     pub allowed: bool,
@@ -96,6 +96,25 @@ pub struct Verdict {
     pub reason: String,
     /// Whether the control plane was asked.
     pub asked: bool,
+    /// The approval the ask waited on, when the control plane created one; empty otherwise.
+    pub approval_id: String,
+    /// One line for the agent on what to do next after a refusal; empty when there is none.
+    pub hint: String,
+}
+
+impl Verdict {
+    /// The tool proxy's decision: allow, or a denial naming the approval and the hint.
+    pub fn decision(self) -> InjectionDecision {
+        if self.allowed {
+            return InjectionDecision::Allow;
+        }
+        let some = |s: String| (!s.is_empty()).then_some(s);
+        InjectionDecision::Deny(Denial {
+            reason: self.reason,
+            approval_id: some(self.approval_id),
+            hint: some(self.hint),
+        })
+    }
 }
 
 /// The decisions of one snapshot.
@@ -228,6 +247,7 @@ impl Decisions {
                 rule: String::new(),
                 reason: String::new(),
                 asked: false,
+                ..Verdict::default()
             };
         }
         let d = self.table.evaluate(req);
@@ -244,6 +264,7 @@ impl Decisions {
                 rule: self.table.rule_name(d.by).to_owned(),
                 reason: String::new(),
                 asked: false,
+                ..Verdict::default()
             };
         }
         self.settle(req, who, target, d.outcome, d.ask, d.by, "")
@@ -290,6 +311,7 @@ impl Decisions {
                 rule,
                 reason: rule_reason,
                 asked: false,
+                ..Verdict::default()
             },
             Outcome::Deny => Verdict {
                 allowed: false,
@@ -302,6 +324,7 @@ impl Decisions {
                 },
                 rule,
                 asked: false,
+                ..Verdict::default()
             },
             Outcome::ControlPlane => {
                 let why = match ask {
@@ -340,6 +363,8 @@ impl Decisions {
                     },
                     rule,
                     asked: true,
+                    approval_id: a.approval_id,
+                    hint: a.hint,
                 }
             }
         };
@@ -475,12 +500,9 @@ impl InjectionPolicy for ToolGate {
                 // No labels from the control plane: a rule on them could match.
                 req.unknown = req.unknown.with(Field::SecretLabels);
             }
-            let v = d.decide(&req, &who, &r.destination.to_string()).await;
-            if v.allowed {
-                InjectionDecision::Allow
-            } else {
-                InjectionDecision::Deny(v.reason)
-            }
+            d.decide(&req, &who, &r.destination.to_string())
+                .await
+                .decision()
         })
     }
 }
@@ -534,6 +556,8 @@ mod tests {
         });
         assert_eq!(d.table().rules().len(), 0);
         assert_eq!(d.ask_timeout(), DEFAULT_ASK_TIMEOUT);
+        // approvals.timeout's default on the control plane.
+        assert_eq!(DEFAULT_ASK_TIMEOUT, Duration::from_secs(90));
         let mut legacy = v1::Policy {
             rules: vec![v1::PolicyRule::default()],
             ..Default::default()
@@ -585,6 +609,55 @@ mod tests {
         };
         sess.apply(&mut r);
         assert!(d.decide(&r, &sess, "t").await.asked);
+    }
+
+    #[tokio::test]
+    async fn a_refused_approval_reaches_the_decision_with_its_id_and_hint() {
+        use scrim_toolproxy::{Denial, Destination, Scheme};
+        let hooks = Hooks::default();
+        let mut rx = hooks.asks.attach().unwrap();
+        let mut policy = v1::Policy {
+            table_format: 1,
+            table: vec![rule(
+                "ask",
+                v1::Effect::Ask,
+                vec![cond("dest.host", "ask.test")],
+            )],
+            ..Default::default()
+        };
+        normalise(&mut policy);
+        let d =
+            Arc::new(Decisions::new(1, &policy, None, ValueIndex::new(), hooks.clone()).unwrap());
+        let broker = Arc::clone(&hooks.asks);
+        tokio::spawn(async move {
+            let req = rx.recv().await.unwrap();
+            broker.answer(v1::AskAnswer {
+                protocol: v1::PROTOCOL,
+                id: req.id,
+                effect: v1::Effect::Deny.into(),
+                reason: "refused by alice".into(),
+                approval_id: "apr_42".into(),
+                hint: "ask alice before retrying".into(),
+                ..Default::default()
+            });
+        });
+        let req = InjectionRequest {
+            credential: "gh".into(),
+            reference: "vw://gh#v".into(),
+            destination: Destination::new(Scheme::Https, "ask.test", 443),
+            method: "GET".into(),
+            path: "/".into(),
+        };
+        assert_eq!(
+            d.injection_policy()
+                .decide(&req, &http::Extensions::new())
+                .await,
+            InjectionDecision::Deny(Denial {
+                reason: "rule `ask`: refused by alice".into(),
+                approval_id: Some("apr_42".into()),
+                hint: Some("ask alice before retrying".into()),
+            })
+        );
     }
 
     #[tokio::test]
@@ -649,7 +722,9 @@ mod tests {
             InjectionDecision::Allow
         );
         match gate.decide(&decide("prod"), &ext).await {
-            InjectionDecision::Deny(why) => assert!(why.contains("prod-collection"), "{why}"),
+            InjectionDecision::Deny(why) => {
+                assert!(why.reason.contains("prod-collection"), "{why:?}");
+            }
             InjectionDecision::Allow => panic!("a prod credential was injected"),
         }
         // Without labels from the control plane the rule could match: it asks, and with no

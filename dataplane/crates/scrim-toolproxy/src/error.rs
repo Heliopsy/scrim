@@ -8,6 +8,9 @@
 //!            "message": "credential `acme` is not bound to https://evil.test:443"}}
 //! ```
 //!
+//! A refusal that came from an approval also carries `"approval_id"` and, when the control plane
+//! gave one, a one-line `"hint"` on what to do next, inside the `"error"` object.
+//!
 //! Messages name credentials by their alias, destinations, methods and encodings. They never
 //! contain a secret value.
 
@@ -138,6 +141,10 @@ pub struct Refusal {
     pub code: ErrorCode,
     /// Human-readable explanation. Never contains a secret value.
     pub message: String,
+    /// The approval a person refused or let expire, when the refusal came from one.
+    pub approval_id: Option<String>,
+    /// One line for the agent on what to do next, from the control plane.
+    pub hint: Option<String>,
 }
 
 impl Refusal {
@@ -146,18 +153,36 @@ impl Refusal {
         Self {
             code,
             message: message.into(),
+            approval_id: None,
+            hint: None,
         }
+    }
+
+    /// Adds the approval the refusal came from and a hint for the agent; empty strings are
+    /// left out.
+    #[must_use]
+    pub fn with_approval(mut self, approval_id: Option<String>, hint: Option<String>) -> Self {
+        self.approval_id = approval_id.filter(|s| !s.is_empty());
+        self.hint = hint.filter(|s| !s.is_empty());
+        self
     }
 
     /// The HTTP response the agent receives for this refusal.
     pub fn to_response(&self) -> Response<Bytes> {
-        let body = serde_json::json!({
-            "error": {
-                "type": "scrim_tool_proxy_error",
-                "code": self.code.as_str(),
-                "message": self.message,
-            }
+        let mut error = serde_json::json!({
+            "type": "scrim_tool_proxy_error",
+            "code": self.code.as_str(),
+            "message": self.message,
         });
+        if let Some(o) = error.as_object_mut() {
+            if let Some(id) = &self.approval_id {
+                o.insert("approval_id".into(), id.as_str().into());
+            }
+            if let Some(h) = &self.hint {
+                o.insert("hint".into(), h.as_str().into());
+            }
+        }
+        let body = serde_json::json!({ "error": error });
         let mut resp = Response::new(Bytes::from(body.to_string()));
         *resp.status_mut() = self.code.status();
         let h = resp.headers_mut();
@@ -195,5 +220,32 @@ mod tests {
         let v: serde_json::Value = serde_json::from_slice(resp.body()).unwrap();
         assert_eq!(v["error"]["code"], "unbound_destination");
         assert_eq!(v["error"]["type"], "scrim_tool_proxy_error");
+    }
+
+    #[test]
+    fn approval_and_hint_only_when_set() {
+        let r = Refusal::new(ErrorCode::EgressDenied, "refused");
+        let v: serde_json::Value = serde_json::from_slice(r.to_response().body()).unwrap();
+        let e = v["error"].as_object().unwrap();
+        assert!(
+            !e.contains_key("approval_id") && !e.contains_key("hint"),
+            "{v}"
+        );
+
+        let r = Refusal::new(ErrorCode::EgressDenied, "refused")
+            .with_approval(Some("apr_7".into()), Some("ask alice, then retry".into()));
+        let v: serde_json::Value = serde_json::from_slice(r.to_response().body()).unwrap();
+        assert_eq!(v["error"]["approval_id"], "apr_7");
+        assert_eq!(v["error"]["hint"], "ask alice, then retry");
+        assert_eq!(v["error"]["code"], "egress_denied");
+
+        let r = Refusal::new(ErrorCode::EgressDenied, "refused")
+            .with_approval(None, Some(String::new()));
+        let v: serde_json::Value = serde_json::from_slice(r.to_response().body()).unwrap();
+        let e = v["error"].as_object().unwrap();
+        assert!(
+            !e.contains_key("approval_id") && !e.contains_key("hint"),
+            "{v}"
+        );
     }
 }

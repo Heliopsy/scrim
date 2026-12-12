@@ -165,8 +165,11 @@ impl DataPlane for Service {
         check(req.protocol)?;
         tracing::info!(
             control_plane = req.control_plane_version.as_str(),
+            ask_withdraw = req.ask_withdraw,
             "control plane connected"
         );
+        // Every Hello says it again: a control plane that reattaches may be older.
+        self.shared.asks.set_withdraw(req.ask_withdraw);
         Ok(Response::new(v1::HelloResponse {
             protocol: v1::PROTOCOL,
             data_plane_version: VERSION.to_owned(),
