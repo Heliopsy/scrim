@@ -438,8 +438,8 @@ session goes through scrim. What it does not cover:
   container through the podman or docker socket) that read the files as you do and are not watched.
   `scrim run` says so when it starts such a session.
 - **A connection scrim cannot read is decided by address, not by content.** TLS without a server
-  name, ssh, a database protocol or any other protocol that is not HTTP or TLS: to a loopback or
-  private address it goes through unchecked, to a public address it is asked about once per address
+  name, ssh, a database protocol or any other protocol that is not HTTP or TLS: to a private
+  address it goes through unchecked, to a public address it is asked about once per address
   (an "always" answer lets every later connection to it through). A value carried that way, or to a
   private address (a host on your LAN, a VPN peer in a private range), is not seen. A client that
   pins its own certificate fails its first connection to a host; later connections to that host are
@@ -453,7 +453,8 @@ session goes through scrim. What it does not cover:
   (shell rc files, systemd user units, autostart entries, git hooks of other repositories) carry a
   value out once the session is over; a Unix socket at a path not on the mask list, or one created
   after the session starts, still reaches a service outside it. A server the session starts listens
-  on its own loopback, which the host cannot reach.
+  on its own loopback, which the host cannot reach, and the host's loopback services (a database a
+  container publishes on `127.0.0.1`) are not reachable from the session.
 - **Podman in the session pulls its images again.** Its store is the session's own and is removed
   when the session ends; a container cannot reach the podman socket of the host, and docker is not
   available in the session.

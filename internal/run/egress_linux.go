@@ -22,7 +22,6 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 	"golang.org/x/sys/unix"
 
-	"github.com/heliopsy/scrim/internal/fsview"
 	"github.com/heliopsy/scrim/internal/localapi"
 )
 
@@ -35,8 +34,8 @@ import (
 //     connection to scrim's forward proxy as a CONNECT that says it was
 //     redirected, with the name the session's DNS gave the address. The
 //     forward proxy reads what it can (TLS, HTTP) and decides the rest.
-//     A connection to a loopback port the session listens on itself (a dev
-//     server) goes back into the namespace through the keeper;
+//     Connections to loopback are not redirected: they stay in the
+//     session's namespace;
 //   - the DNS listeners answer queries by forwarding them to the host's
 //     resolvers, after asking the daemon whether the name carries a value
 //     the session watches; such a name is answered REFUSED. Addresses in
@@ -49,11 +48,11 @@ const nameTTL = 10 * time.Minute
 type sessionNet struct {
 	proxy    string // the forward proxy, host:port
 	auth     func() string
-	pid      func() int
-	keeper   *fsview.Launch
 	client   *localapi.Client
 	upstream []string // host resolvers, host:port
 	log      func(format string, a ...any)
+	// warn logs a connection out of the session that failed.
+	warn func(msg string, a ...any)
 
 	mu      sync.Mutex
 	names   map[netip.Addr]named
@@ -66,13 +65,18 @@ type named struct {
 }
 
 // newSessionNet prepares the session network's services.
-func (p *Prepared) newSessionNet(keeper *fsview.Launch, pid func() int) (*sessionNet, error) {
+func (p *Prepared) newSessionNet() (*sessionNet, error) {
 	host, err := proxyHostPort(p.forwardProxy)
 	if err != nil {
 		return nil, err
 	}
+	id := p.Session.ID
+	netLog := p.opts.NetLog
+	if netLog == nil {
+		netLog = p.opts.Log
+	}
 	s := &sessionNet{
-		proxy: host, pid: pid, keeper: keeper, client: p.client,
+		proxy: host, client: p.client,
 		upstream: resolvers("/etc/resolv.conf"),
 		names:    map[netip.Addr]named{}, checked: map[string]bool{},
 		log: func(format string, a ...any) {
@@ -80,8 +84,12 @@ func (p *Prepared) newSessionNet(keeper *fsview.Launch, pid func() int) (*sessio
 				p.opts.Log.Debug(fmt.Sprintf(format, a...))
 			}
 		},
+		warn: func(msg string, a ...any) {
+			if netLog != nil {
+				netLog.Warn(msg, append([]any{"session", id}, a...)...)
+			}
+		},
 	}
-	id := p.Session.ID
 	s.auth = func() string {
 		var out string
 		_ = p.token.Expose(func(tok []byte) error {
@@ -125,22 +133,19 @@ func (s *sessionNet) egress(c net.Conn) {
 	defer func() { _ = c.Close() }()
 	dst, err := originalDst(c)
 	if err != nil {
-		s.log("session egress: no original destination: %v", err)
+		s.warn("session egress: a connection without its original destination was closed", "error", err)
 		return
 	}
-	if dst.Addr().IsLoopback() && listens(s.pid(), dst.Port()) {
-		up, err := s.keeper.Dial(dst.String())
-		if err != nil {
-			s.log("session egress: %s inside the session: %v", dst, err)
-			return
-		}
-		defer func() { _ = up.Close() }()
-		pipe(c, up, up)
+	// The redirect leaves loopback alone: a loopback destination here was
+	// not sent by it, and the host's loopback services are no business of
+	// the session's.
+	if dst.Addr().Unmap().IsLoopback() || dst.Addr().IsUnspecified() {
+		s.warn("session egress: a connection to loopback was refused", "destination", dst.String())
 		return
 	}
 	up, err := net.DialTimeout("tcp", s.proxy, 10*time.Second)
 	if err != nil {
-		s.log("session egress: the forward proxy: %v", err)
+		s.warn("session egress: scrim's forward proxy cannot be reached", "destination", dst.String(), "error", err)
 		return
 	}
 	defer func() { _ = up.Close() }()
@@ -156,12 +161,12 @@ func (s *sessionNet) egress(c net.Conn) {
 	br := bufio.NewReader(up)
 	resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodConnect})
 	if err != nil {
-		s.log("session egress: %s: %v", dst, err)
+		s.warn("session egress: scrim's forward proxy did not answer", "destination", dst.String(), "error", err)
 		return
 	}
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		s.log("session egress: %s refused: %s", dst, resp.Status)
+		s.warn("session egress: the connection was refused", "destination", dst.String(), "status", resp.Status)
 		return
 	}
 	_ = up.SetDeadline(time.Time{})
@@ -215,28 +220,6 @@ func originalDst(c net.Conn) (netip.AddrPort, error) {
 		return netip.AddrPort{}, cerr
 	}
 	return out, serr
-}
-
-// listens reports whether process pid's network namespace has a TCP socket
-// listening on port, on loopback or any address.
-func listens(pid int, port uint16) bool {
-	if pid <= 0 {
-		return false
-	}
-	want := fmt.Sprintf(":%04X", port)
-	for _, f := range []string{"tcp", "tcp6"} {
-		data, err := os.ReadFile(fmt.Sprintf("/proc/%d/net/%s", pid, f))
-		if err != nil {
-			continue
-		}
-		for _, line := range strings.Split(string(data), "\n")[1:] {
-			fields := strings.Fields(line)
-			if len(fields) > 3 && fields[3] == "0A" && strings.HasSuffix(fields[1], want) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // nameOf is the name the session's DNS last gave addr, or "".

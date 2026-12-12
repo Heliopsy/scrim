@@ -159,7 +159,7 @@ func probe() int {
 				_, _ = fmt.Fprintf(os.Stderr, "installing the session's nftables redirect failed: %v\n", err)
 				return 1
 			}
-			if err := defaultRoutes(); err != nil {
+			if err := defaultRoutes(true); err != nil {
 				_, _ = fmt.Fprintf(os.Stderr, "adding the session's routes failed: %v\n", err)
 				return 1
 			}
@@ -310,16 +310,17 @@ func readOnly(d DirRef) error {
 // (it holds a capability the agent does not); its channel is held by it and
 // scrim run only. When the channel closes it exits.
 
-// keepRequest asks the keeper to make sure each mount covers its target, or
-// to connect to Dial (a loopback address) inside the namespace and send the
-// socket back.
+// keepRequest asks the keeper to make sure each mount covers its target.
+// ID is echoed in the reply, so an answer that arrives after its request
+// timed out is never taken for the answer to a later one.
 type keepRequest struct {
+	ID     uint64  `json:"id"`
 	Mounts []mount `json:"mounts,omitempty"`
-	Dial   string  `json:"dial,omitempty"`
 }
 
-// keepReply says which mounts failed.
+// keepReply says which mounts of request ID failed.
 type keepReply struct {
+	ID     uint64   `json:"id"`
 	Errors []string `json:"errors,omitempty"`
 }
 
@@ -412,12 +413,7 @@ func serveKeeper(fd int, dir string) {
 		if err := json.Unmarshal(buf[:n], &req); err != nil {
 			reply.Errors = append(reply.Errors, "malformed request")
 		}
-		if req.Dial != "" {
-			if !sendDialed(fd, req.Dial) {
-				return
-			}
-			continue
-		}
+		reply.ID = req.ID
 		for _, m := range req.Mounts {
 			if err := ensure(m, dir); err != nil {
 				reply.Errors = append(reply.Errors, err.Error())
@@ -428,53 +424,6 @@ func serveKeeper(fd int, dir string) {
 			return
 		}
 	}
-}
-
-// sendDialed connects to addr, a loopback address, with the bypass mark and
-// sends the socket on fd, or the error. It reports whether fd still works.
-func sendDialed(fd int, addr string) bool {
-	var reply keepReply
-	var oob []byte
-	c, err := dialMarked(addr)
-	if err != nil {
-		reply.Errors = []string{err.Error()}
-	} else {
-		defer func() { _ = unix.Close(c) }()
-		oob = unix.UnixRights(c)
-	}
-	out, _ := json.Marshal(reply)
-	return unix.Sendmsg(fd, out, oob, nil, 0) == nil
-}
-
-// dialMarked connects to a loopback address in the namespace with
-// [BypassMark], which the redirect leaves alone.
-func dialMarked(addr string) (int, error) {
-	ap, err := netAddrPort(addr)
-	if err != nil {
-		return -1, err
-	}
-	if !ap.Addr().IsLoopback() {
-		return -1, fmt.Errorf("%s is not a loopback address", addr)
-	}
-	family := unix.AF_INET6
-	var sa unix.Sockaddr = &unix.SockaddrInet6{Port: int(ap.Port()), Addr: ap.Addr().As16()}
-	if ap.Addr().Is4() {
-		family = unix.AF_INET
-		sa = &unix.SockaddrInet4{Port: int(ap.Port()), Addr: ap.Addr().As4()}
-	}
-	c, err := unix.Socket(family, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
-	if err != nil {
-		return -1, err
-	}
-	if err := unix.SetsockoptInt(c, unix.SOL_SOCKET, unix.SO_MARK, BypassMark); err != nil {
-		_ = unix.Close(c)
-		return -1, fmt.Errorf("marking the connection: %w", err)
-	}
-	if err := unix.Connect(c, sa); err != nil {
-		_ = unix.Close(c)
-		return -1, err
-	}
-	return c, nil
 }
 
 // ensure mounts m again unless its target already shows its source. A
@@ -574,7 +523,7 @@ func network(n *Network) string {
 		if err := installRedirect(n.Redirect); err != nil {
 			return fmt.Sprintf("installing the agent's network redirect failed: %v", err)
 		}
-		if err := defaultRoutes(); err != nil {
+		if err := defaultRoutes(n.Redirect.IPv6); err != nil {
 			return fmt.Sprintf("routing the agent's network namespace through loopback failed: %v", err)
 		}
 	}
@@ -813,6 +762,7 @@ func sysProcAttrFor(withNet, subordinate bool) *syscall.SysProcAttr {
 // Launch is a command wrapped by [Wrap].
 type Launch struct {
 	mu           sync.Mutex // the keeper's channel
+	keepID       uint64     // the last request sent to the keeper
 	cmd          *exec.Cmd
 	data         []byte      // the spec, written by Started when maps come first
 	containers   *Containers // ID maps Started writes first
@@ -1053,22 +1003,10 @@ func (l *Launch) Ensure(entries []Entry) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	data, err := json.Marshal(keepRequest{Mounts: l.plan.mounts(entries)})
+	l.keepID++
+	reply, err := keeperExchange(l.keep, keepRequest{ID: l.keepID, Mounts: l.plan.mounts(entries)}, keeperTimeout)
 	if err != nil {
 		return err
-	}
-	_ = l.keep.SetDeadline(time.Now().Add(10 * time.Second))
-	if _, err := l.keep.Write(data); err != nil {
-		return fmt.Errorf("the filesystem view's keeper is gone: %w", err)
-	}
-	buf := make([]byte, 64*1024)
-	n, err := l.keep.Read(buf)
-	if err != nil {
-		return fmt.Errorf("the filesystem view's keeper did not answer: %w", err)
-	}
-	var reply keepReply
-	if err := json.Unmarshal(buf[:n], &reply); err != nil {
-		return errors.New("the filesystem view's keeper sent a malformed answer")
 	}
 	if len(reply.Errors) > 0 {
 		return errors.New(strings.Join(reply.Errors, "; "))
@@ -1076,67 +1014,36 @@ func (l *Launch) Ensure(entries []Entry) error {
 	return nil
 }
 
-// Dial connects to addr, a loopback address inside the agent's network
-// namespace (a server the session listens on), through the keeper: the
-// connection is not redirected to scrim.
-func (l *Launch) Dial(addr string) (net.Conn, error) {
-	if l.keep == nil {
-		return nil, errors.New("the session has no keeper")
-	}
-	data, err := json.Marshal(keepRequest{Dial: addr})
+// keeperTimeout is how long Ensure waits for the keeper's answer.
+var keeperTimeout = 10 * time.Second
+
+// keeperExchange sends req on the keeper's channel and waits for the reply
+// that carries req's ID. Replies to earlier requests that timed out are
+// read and dropped: a late answer, an empty error list included, must
+// never pass for this request's.
+func keeperExchange(keep *os.File, req keepRequest, timeout time.Duration) (keepReply, error) {
+	data, err := json.Marshal(req)
 	if err != nil {
-		return nil, err
+		return keepReply{}, err
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	_ = l.keep.SetDeadline(time.Now().Add(10 * time.Second))
-	if _, err := l.keep.Write(data); err != nil {
-		return nil, fmt.Errorf("the session's keeper is gone: %w", err)
+	_ = keep.SetDeadline(time.Now().Add(timeout))
+	if _, err := keep.Write(data); err != nil {
+		return keepReply{}, fmt.Errorf("the filesystem view's keeper is gone: %w", err)
 	}
-	raw, err := l.keep.SyscallConn()
-	if err != nil {
-		return nil, err
-	}
-	buf := make([]byte, 4096)
-	oob := make([]byte, unix.CmsgSpace(4))
-	var n, oobn int
-	var rerr error
-	if err := raw.Read(func(fd uintptr) bool {
-		n, oobn, _, _, rerr = unix.Recvmsg(int(fd), buf, oob, unix.MSG_CMSG_CLOEXEC)
-		return rerr != unix.EAGAIN
-	}); err != nil {
-		return nil, err
-	}
-	if rerr != nil {
-		return nil, fmt.Errorf("the session's keeper did not answer: %w", rerr)
-	}
-	var reply keepReply
-	if err := json.Unmarshal(buf[:n], &reply); err != nil {
-		return nil, errors.New("the session's keeper sent a malformed answer")
-	}
-	var fds []int
-	if oobn > 0 {
-		msgs, err := unix.ParseSocketControlMessage(oob[:oobn])
-		if err == nil {
-			for _, m := range msgs {
-				if got, err := unix.ParseUnixRights(&m); err == nil {
-					fds = append(fds, got...)
-				}
-			}
+	buf := make([]byte, 64*1024)
+	for {
+		n, err := keep.Read(buf)
+		if err != nil {
+			return keepReply{}, fmt.Errorf("the filesystem view's keeper did not answer: %w", err)
+		}
+		var reply keepReply
+		if err := json.Unmarshal(buf[:n], &reply); err != nil {
+			return keepReply{}, errors.New("the filesystem view's keeper sent a malformed answer")
+		}
+		if reply.ID == req.ID {
+			return reply, nil
 		}
 	}
-	if len(reply.Errors) > 0 || len(fds) != 1 {
-		for _, fd := range fds {
-			_ = unix.Close(fd)
-		}
-		if len(reply.Errors) > 0 {
-			return nil, errors.New(strings.Join(reply.Errors, "; "))
-		}
-		return nil, errors.New("the session's keeper sent no connection")
-	}
-	f := os.NewFile(uintptr(fds[0]), "dialed")
-	defer func() { _ = f.Close() }()
-	return net.FileConn(f)
 }
 
 // Close releases the descriptors and closes the listeners.

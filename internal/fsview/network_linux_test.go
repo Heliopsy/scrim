@@ -189,12 +189,22 @@ func TestNetworkListenFailsClosed(t *testing.T) {
 }
 
 // TestNetworkRedirect: with a redirect, a TCP connection to any address
-// reaches the egress listener and a DNS query to any address the DNS
-// listener; other UDP is rejected.
+// that is not loopback reaches the egress listener and a DNS query to any
+// address (a loopback stub included) the DNS listener; other UDP is
+// rejected. Loopback stays the namespace's own: a closed port refuses the
+// connection instead of reaching the egress listener. Without IPv6 an IPv6
+// connection fails at once, so clients fall back to IPv4.
 func TestNetworkRedirect(t *testing.T) {
 	requireNetns(t)
+	for _, v6 := range []bool{false, true} {
+		t.Run(fmt.Sprintf("ipv6=%v", v6), func(t *testing.T) { testNetworkRedirect(t, v6) })
+	}
+}
+
+func testNetworkRedirect(t *testing.T, v6 bool) {
 	exe, _ := os.Executable()
-	targets := []string{"tcp:203.0.113.10:5432", "tcp:[2001:db8::1]:443", "udp:192.0.2.53:53", "udp:192.0.2.53:123"}
+	targets := []string{"tcp:203.0.113.10:5432", "tcp:[2001:db8::1]:443", "udp:192.0.2.53:53", "udp:192.0.2.53:123",
+		"tcp:127.0.0.1:2", "tcp:[::1]:2", "tcp:127.0.0.2:5432", "udp:127.0.0.53:53"}
 	cmd := exec.Command(exe)
 	cmd.Env = []string{envNetChild + "=" + strings.Join(targets, ",")}
 	var out, errb bytes.Buffer
@@ -202,7 +212,7 @@ func TestNetworkRedirect(t *testing.T) {
 	l, err := Wrap(cmd, exe, nil, &Network{
 		Listen: []Listen{{Addr: "127.0.0.1:1"}, {Addr: "[::1]:1", Optional: true},
 			{Addr: "127.0.0.1:53", UDP: true}},
-		Redirect: &Redirect{Egress: 1, DNS: 53},
+		Redirect: &Redirect{Egress: 1, DNS: 53, IPv6: v6},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -238,8 +248,16 @@ func TestNetworkRedirect(t *testing.T) {
 	t.Logf("agent saw:\n%s", got)
 	want := map[string]string{
 		targets[0]: "ok egress",
+		targets[1]: "fail dial tcp [2001:db8::1]:443: connect: network is unreachable",
 		targets[2]: "ok dns",
 		targets[3]: "fail",
+		targets[4]: "fail dial tcp 127.0.0.1:2: connect: connection refused",
+		targets[5]: "fail dial tcp [::1]:2: connect: connection refused",
+		targets[6]: "fail dial tcp 127.0.0.2:5432: connect: connection refused",
+		targets[7]: "ok dns",
+	}
+	if v6 {
+		want[targets[1]] = "ok egress"
 	}
 	for target, prefix := range want {
 		if !strings.Contains(got, target+" "+prefix) {

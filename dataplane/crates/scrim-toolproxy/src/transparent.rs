@@ -483,13 +483,35 @@ impl ToolProxy {
             }
             return;
         }
-        if let Ok(Ok(upstream)) =
-            tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::TcpStream::connect(addr)).await
+        let mut upstream =
+            tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::TcpStream::connect(addr))
+                .await
+                .ok()
+                .and_then(Result::ok);
+        // An IPv6 address this host cannot reach: the program would have fallen back to the
+        // name's IPv4 addresses had its own connection failed, so scrim does it for it.
+        if upstream.is_none()
+            && let Some(name) = conn.raw.name.as_deref()
+            && addr.is_ipv6()
         {
+            let resolved = tokio::net::lookup_host((name, addr.port()))
+                .await
+                .map_or_else(|_| Vec::new(), Iterator::collect::<Vec<_>>);
+            for a in ipv4_fallback(addr, &resolved) {
+                if let Ok(Ok(s)) =
+                    tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::TcpStream::connect(a)).await
+                {
+                    tracing::debug!(destination = %dest, address = %a, "raw: reached over IPv4");
+                    upstream = Some(s);
+                    break;
+                }
+            }
+        }
+        if let Some(upstream) = upstream {
             let _ = upstream.set_nodelay(true);
             relay(io, upstream, &dest).await;
         } else {
-            tracing::debug!(destination = %dest, "raw: cannot connect");
+            tracing::warn!(destination = %dest, address = %addr, "raw: cannot connect");
         }
     }
 
@@ -546,6 +568,24 @@ where
             },
         }
     }
+}
+
+/// The IPv4 addresses among `resolved` (the name's addresses) to try when `dialled`, an IPv6
+/// address of that name, cannot be reached: of the same kind as `dialled` (private or public),
+/// since the decision was taken for that kind, and never this host's own.
+fn ipv4_fallback(dialled: SocketAddr, resolved: &[SocketAddr]) -> Vec<SocketAddr> {
+    let private = private_address(dialled.ip());
+    resolved
+        .iter()
+        .filter(|a| {
+            let ip = a.ip();
+            a.is_ipv4()
+                && !ip.is_loopback()
+                && !ip.is_unspecified()
+                && private_address(ip) == private
+        })
+        .map(|a| SocketAddr::new(a.ip(), dialled.port()))
+        .collect()
 }
 
 /// The destination a raw connection is audited under: its name or address and port.
@@ -811,6 +851,34 @@ mod tests {
         assert!(
             dropped.load(Ordering::SeqCst),
             "the decision future was dropped"
+        );
+    }
+
+    fn addrs(list: &[&str]) -> Vec<SocketAddr> {
+        list.iter().map(|a| a.parse().unwrap()).collect()
+    }
+
+    #[test]
+    fn ipv4_fallback_keeps_the_kind_and_never_this_host() {
+        let resolved = addrs(&[
+            "[2606:4700:90::1]:0",
+            "172.65.251.78:0",
+            "10.0.0.5:0",
+            "127.0.0.1:0",
+            "0.0.0.0:0",
+        ]);
+        assert_eq!(
+            ipv4_fallback("[2606:4700:90::1]:22".parse().unwrap(), &resolved),
+            addrs(&["172.65.251.78:22"])
+        );
+        assert_eq!(
+            ipv4_fallback("[fd00::5]:5432".parse().unwrap(), &resolved),
+            addrs(&["10.0.0.5:5432"])
+        );
+        let none: Vec<SocketAddr> = Vec::new();
+        assert_eq!(
+            ipv4_fallback("[2001:db8::1]:22".parse().unwrap(), &addrs(&["[::1]:0"])),
+            none
         );
     }
 }

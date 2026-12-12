@@ -71,15 +71,15 @@ guard reads. If the check cannot be made, the query SHALL be refused.
 ### Requirement: Connections scrim cannot read
 
 A redirected connection that is neither TLS scrim can intercept nor HTTP SHALL be relayed when its
-address is loopback or private (RFC 1918, `100.64.0.0/10`, link-local, `fc00::/7`), and decided as
-`egress.raw` toward any other address. A loopback port a program of the session listens on SHALL
-reach that program. After a client refused scrim's certificate for a host, later redirected TLS
-connections to it SHALL be treated as unreadable.
+address is private (RFC 1918, `100.64.0.0/10`, link-local, `fc00::/7`), and decided as
+`egress.raw` toward any other address, loopback included (change `session-network-loopback`).
+Connections to loopback are not redirected: they stay in the session. After a client refused
+scrim's certificate for a host, later redirected TLS connections to it SHALL be treated as
+unreadable.
 
-#### Scenario: Local database
+#### Scenario: Database on the LAN
 
-- **WHEN** a program in the session runs `psql` against `localhost:5432`, where a database published
-  by a container outside the session listens
+- **WHEN** a program in the session runs `psql` against `10.0.0.5:5432`
 - **THEN** the connection reaches it without an ask
 
 #### Scenario: ssh to a forge

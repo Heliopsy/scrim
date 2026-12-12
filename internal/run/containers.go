@@ -3,7 +3,6 @@
 package run
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,7 +10,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/heliopsy/scrim/internal/fsview"
 )
@@ -91,15 +89,14 @@ func (p *Prepared) writeContainersConfig(c *fsview.Containers) error {
 			return err
 		}
 	}
-	cache := env["XDG_CACHE_HOME"]
-	if cache == "" {
-		cache = filepath.Join(env["HOME"], ".cache")
+	cache, err := p.sessionCache()
+	if err != nil {
+		return err
 	}
-	graph := filepath.Join(cache, "scrim", "sessions", p.Session.ID, "containers")
+	graph := filepath.Join(cache, containersDir)
 	if err := os.MkdirAll(graph, 0o700); err != nil {
 		return err
 	}
-	p.containersRoot = graph
 	// The user's own image store is not shared: podman takes a write lock
 	// on an additional image store, which a store in use outside refuses.
 	storage := storageConf(filepath.Join(dir, "run"), graph)
@@ -150,25 +147,6 @@ func containersConf(tmp, bundle string) string {
 		"cgroup_manager = \"cgroupfs\"\n" +
 		"events_logger = \"file\"\n" +
 		"tmp_dir = " + strconv.Quote(tmp) + "\n"
-}
-
-// removeContainersRoot removes the session's container store. Its files
-// belong to subordinate IDs, so it is removed inside podman's user
-// namespace.
-func (p *Prepared) removeContainersRoot() {
-	if p.containersRoot == "" {
-		return
-	}
-	root := p.containersRoot
-	p.containersRoot = ""
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	if podman, err := exec.LookPath("podman"); err == nil {
-		_ = exec.CommandContext(ctx, podman, "unshare", "rm", "-rf", root).Run() //nolint:gosec // podman from PATH, the session's own directory
-	}
-	if err := os.RemoveAll(root); err != nil && p.opts.Log != nil {
-		p.opts.Log.Warn("removing the session's container store failed", "dir", root, "error", err)
-	}
 }
 
 // setPlanVar sets name in the session's environment, replacing an earlier

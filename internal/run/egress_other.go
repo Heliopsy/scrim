@@ -7,15 +7,13 @@ package run
 import (
 	"errors"
 	"net"
-
-	"github.com/heliopsy/scrim/internal/fsview"
 )
 
 // sessionNet exists on Linux only: run.network scrim needs network
 // namespaces.
 type sessionNet struct{}
 
-func (p *Prepared) newSessionNet(*fsview.Launch, func() int) (*sessionNet, error) {
+func (p *Prepared) newSessionNet() (*sessionNet, error) {
 	return nil, errors.New("the session network needs Linux")
 }
 

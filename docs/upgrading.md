@@ -1,5 +1,17 @@
 # Upgrading
 
+## Upgrading within 3.x: loopback in the scrim network
+
+In a session with the scrim network, loopback now belongs to the session. Servers the session
+starts are reached directly, on the address family they listen on, and a closed port refuses the
+connection (before, every loopback port looked open, and a server on `127.0.0.1` reset connections
+to `localhost` that tried `::1` first). A service on the host's loopback, such as a database a
+container publishes on `127.0.0.1:5432`, is no longer reachable from the session: use scrim's
+Unix-socket [database proxies](databases.md), or `run.network: open` for that session. Sessions in
+namespaces of their own get `TMPDIR` under `$XDG_CACHE_HOME/scrim/sessions/<id>/tmp`, removed when
+the session ends. IPv6 leaves the session only where the host has an IPv6 route to the internet.
+[run.md](run.md#the-scrim-network) has the details.
+
 ## Upgrading from 2.x to 3.0: real values in `scrim run` sessions
 
 Before the first 3.x session, end every `scrim run` session and `scrim proxy` still running 2.x

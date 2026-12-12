@@ -20,11 +20,17 @@ import (
 // that leaves loopback is rejected. Loopback is the only interface, so
 // default routes over it make every address routable, and the nftables
 // redirect rewrites each connection's destination to loopback; the
-// original one stays readable with SO_ORIGINAL_DST.
+// original one stays readable with SO_ORIGINAL_DST. Connections to
+// loopback itself are the namespace's own: a server the session starts is
+// reached as it is, and a closed port refuses the connection.
 
-// defaultRoutes adds IPv4 and IPv6 default routes over loopback. The IPv6
-// one is skipped when the namespace has no IPv6.
-func defaultRoutes() error {
+// defaultRoutes adds the IPv4 default route over loopback, and the IPv6 one
+// when v6 is set (the host can reach the internet over IPv6). Without it an
+// IPv6 connection fails at once with "network unreachable", the C library
+// sorts IPv4 addresses first, and clients that try one address family
+// after the other fall back to IPv4. The IPv6 route is skipped as well when
+// the namespace has no IPv6.
+func defaultRoutes(v6 bool) error {
 	lo, err := net.InterfaceByName("lo")
 	if err != nil {
 		return err
@@ -32,7 +38,9 @@ func defaultRoutes() error {
 	if err := addDefaultRoute(unix.AF_INET, lo.Index); err != nil {
 		return fmt.Errorf("IPv4: %w", err)
 	}
-	_ = addDefaultRoute(unix.AF_INET6, lo.Index)
+	if v6 {
+		_ = addDefaultRoute(unix.AF_INET6, lo.Index)
+	}
 	return nil
 }
 
@@ -161,34 +169,26 @@ func checkRedirect(c *nftables.Conn, want map[string]int) error {
 	return nil
 }
 
-// redirectRules are the NAT output rules, in order: connections the keeper
-// opens are left alone, so are connections to scrim's bridged loopback
-// ports; TCP and UDP to port 53 go to the DNS listeners, every other TCP
-// connection to the egress listener.
+// redirectRules are the NAT output rules, in order: TCP and UDP to port 53
+// go to the DNS listeners, whatever the address (the host's resolv.conf may
+// name a loopback stub such as 127.0.0.53); connections to loopback are
+// left alone, so scrim's bridged listeners and the session's own servers
+// are reached as they are; every other TCP connection goes to the egress
+// listener.
 func redirectRules(r *Redirect) [][]expr.Any {
 	accept := &expr.Verdict{Kind: expr.VerdictAccept}
-	out := [][]expr.Any{{
-		&expr.Meta{Key: expr.MetaKeyMARK, Register: 1},
-		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: binaryutil.NativeEndian.PutUint32(BypassMark)},
-		accept,
-	}}
-	for _, port := range r.Keep {
-		for _, lo := range []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.IPv6Loopback()} {
-			e := append(daddrIs(lo), l4proto(unix.IPPROTO_TCP)...)
-			e = append(e, dport(port)...)
-			out = append(out, append(e, accept))
-		}
-	}
 	redir := func(port uint16) []expr.Any {
 		return []expr.Any{
 			&expr.Immediate{Register: 1, Data: binaryutil.BigEndian.PutUint16(port)},
 			&expr.Redir{RegisterProtoMin: 1},
 		}
 	}
+	var out [][]expr.Any
 	for _, proto := range []byte{unix.IPPROTO_UDP, unix.IPPROTO_TCP} {
 		e := append(l4proto(proto), dport(53)...)
 		out = append(out, append(e, redir(r.DNS)...))
 	}
+	out = append(out, append(daddrLoopback4(), accept), append(daddrIs(netip.IPv6Loopback()), accept))
 	out = append(out, append(l4proto(unix.IPPROTO_TCP), redir(r.Egress)...))
 	return out
 }
@@ -198,17 +198,21 @@ func redirectRules(r *Redirect) [][]expr.Any {
 // rejected.
 func leaveRules() [][]expr.Any {
 	accept := &expr.Verdict{Kind: expr.VerdictAccept}
-	v4 := []expr.Any{
+	v4 := append(daddrLoopback4(), accept)
+	v6 := append(daddrIs(netip.IPv6Loopback()), accept)
+	reject := []expr.Any{&expr.Reject{Type: unix.NFT_REJECT_ICMPX_UNREACH, Code: unix.NFT_REJECT_ICMPX_ADMIN_PROHIBITED}}
+	return [][]expr.Any{v4, v6, reject}
+}
+
+// daddrLoopback4 matches IPv4 packets to 127.0.0.0/8.
+func daddrLoopback4() []expr.Any {
+	return []expr.Any{
 		&expr.Meta{Key: expr.MetaKeyNFPROTO, Register: 1},
 		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{unix.NFPROTO_IPV4}},
 		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: 16, Len: 4},
 		&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: 4, Mask: []byte{255, 0, 0, 0}, Xor: []byte{0, 0, 0, 0}},
 		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{127, 0, 0, 0}},
-		accept,
 	}
-	v6 := append(daddrIs(netip.IPv6Loopback()), accept)
-	reject := []expr.Any{&expr.Reject{Type: unix.NFT_REJECT_ICMPX_UNREACH, Code: unix.NFT_REJECT_ICMPX_ADMIN_PROHIBITED}}
-	return [][]expr.Any{v4, v6, reject}
 }
 
 // daddrIs matches packets of a's family to the address a.

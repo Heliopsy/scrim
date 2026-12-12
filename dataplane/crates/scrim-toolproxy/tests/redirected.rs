@@ -302,17 +302,34 @@ async fn plain_http_is_routed_by_host_and_scanned() {
 }
 
 #[tokio::test]
-async fn raw_to_a_private_address_is_relayed_without_a_decision() {
+async fn raw_to_this_hosts_loopback_is_decided() {
+    // A session's own loopback never leaves it: a redirected connection to loopback reaches the
+    // host's services, which a program in the session gets to only by a decision.
     let w = world(true, false).await;
-    // The client speaks first, in no protocol scrim reads.
-    let (addr, _) = echo_server(None).await;
+    let (addr, accepted) = echo_server(None).await;
+    let mut s = w.redirect(addr, None).await;
+    s.write_all(b"\x00\x01raw bytes").await.unwrap();
+    let mut out = Vec::new();
+    let n = tokio::time::timeout(Duration::from_secs(5), s.read_to_end(&mut out))
+        .await
+        .unwrap()
+        .unwrap_or(0);
+    assert_eq!(n, 0, "a denied connection is closed");
+    assert_eq!(*accepted.lock().unwrap(), 0, "nothing was relayed");
+    assert_eq!(
+        *w.redirected.asked.lock().unwrap(),
+        [format!("connection://127.0.0.1:{}", addr.port())]
+    );
+
+    // Allowed by a rule or an approval: relayed, the client speaking first ...
+    let w = world(true, true).await;
     let mut s = w.redirect(addr, None).await;
     s.write_all(b"\x00\x01raw bytes").await.unwrap();
     let mut buf = [0u8; 11];
     s.read_exact(&mut buf).await.unwrap();
     assert_eq!(&buf, b"\x00\x01raw bytes");
 
-    // The server speaks first: after a short silence the connection is relayed.
+    // ... or the server: after a short silence the connection is relayed.
     let (addr, _) = echo_server(Some(b"220 ready\r\n")).await;
     let mut s = w.redirect(addr, Some("db.lan")).await;
     let mut buf = [0u8; 11];
@@ -321,7 +338,6 @@ async fn raw_to_a_private_address_is_relayed_without_a_decision() {
         .unwrap()
         .unwrap();
     assert_eq!(&buf, b"220 ready\r\n");
-    assert!(w.redirected.asked.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
