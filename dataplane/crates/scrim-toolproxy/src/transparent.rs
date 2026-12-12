@@ -17,6 +17,7 @@
 //! refused when the listener blocks unrouted hosts.
 
 use std::convert::Infallible;
+use std::future::Future;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
@@ -447,16 +448,33 @@ impl ToolProxy {
     {
         let addr = conn.raw.address;
         let dest = raw_destination(&conn.raw);
-        if !private_address(addr.ip())
-            && let InjectionDecision::Deny(why) = conn.decider.decide_raw(&conn.raw, client).await
-        {
-            self.interception_refused(
-                &dest,
-                format!("a connection scrim cannot read was refused: {why}"),
-                false,
-            );
-            return;
-        }
+        let io = if private_address(addr.ip()) {
+            io
+        } else {
+            match decide_watching(io, conn.decider.decide_raw(&conn.raw, client)).await {
+                Waited::Decided(InjectionDecision::Allow, io) => io,
+                Waited::Decided(InjectionDecision::Deny(why), _) => {
+                    self.interception_refused(
+                        &dest,
+                        format!(
+                            "a connection scrim cannot read was refused: {}{}",
+                            why.reason,
+                            why.approval_suffix()
+                        ),
+                        false,
+                    );
+                    return;
+                }
+                Waited::ClientGone(how) => {
+                    self.interception_refused(
+                        &dest,
+                        format!("the client {how} while it waited for approval"),
+                        false,
+                    );
+                    return;
+                }
+            }
+        };
         let ip = addr.ip().to_string();
         if let Some((proxy, tls, timeout)) = self.shared.upstreams.proxy_for(&ip, addr.port()) {
             match scrim_upstream_proxy::connect(&proxy, &tls, &ip, addr.port(), timeout).await {
@@ -482,6 +500,51 @@ impl ToolProxy {
             (None, None) => Destination::new(Scheme::Https, "unknown", conn.port),
         };
         self.interception_refused(&destination, reason.to_owned(), false);
+    }
+}
+
+/// How much a raw connection's client may send while its decision is pending. Past it scrim
+/// stops reading and the rest waits in the client's stream.
+const MAX_RAW_BUFFER: usize = 64 << 10;
+
+/// How waiting for a raw connection's decision ended.
+enum Waited<IO> {
+    /// The decision came; the stream replays what the client sent meanwhile.
+    Decided(InjectionDecision, Prefixed<IO>),
+    /// The client closed the connection or it failed first; the decision was dropped.
+    ClientGone(&'static str),
+}
+
+/// Waits for `decision` while reading what the client sends into a buffer of at most
+/// [`MAX_RAW_BUFFER`] bytes, so a client that leaves is noticed: then the decision future is
+/// dropped, which withdraws its approval. Nothing read is lost: an allowed stream replays it.
+async fn decide_watching<IO, F>(io: Prefixed<IO>, decision: F) -> Waited<IO>
+where
+    IO: AsyncRead + Unpin,
+    F: Future<Output = InjectionDecision>,
+{
+    let Prefixed { prefix, mut inner } = io;
+    let mut seen = prefix.to_vec();
+    let mut chunk = vec![0u8; 16 << 10];
+    tokio::pin!(decision);
+    loop {
+        let room = MAX_RAW_BUFFER.saturating_sub(seen.len()).min(chunk.len());
+        if room == 0 {
+            let d = decision.await;
+            return Waited::Decided(d, Prefixed::new(Bytes::from(seen), inner));
+        }
+        tokio::select! {
+            biased;
+            d = &mut decision => {
+                return Waited::Decided(d, Prefixed::new(Bytes::from(seen), inner));
+            }
+            // `read` is cancel safe: when the decision wins, no byte was taken.
+            r = inner.read(&mut chunk[..room]) => match r {
+                Ok(0) => return Waited::ClientGone("closed the connection"),
+                Ok(n) => seen.extend_from_slice(&chunk[..n]),
+                Err(_) => return Waited::ClientGone("connection failed"),
+            },
+        }
     }
 }
 
@@ -650,5 +713,104 @@ impl<IO: AsyncWrite + Unpin> AsyncWrite for Prefixed<IO> {
 
     fn is_write_vectored(&self) -> bool {
         self.inner.is_write_vectored()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+
+    struct DropFlag(Arc<AtomicBool>);
+
+    impl Drop for DropFlag {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[tokio::test]
+    async fn bytes_sent_while_waiting_are_relayed_after_an_allow() {
+        let (mut client, server) = tokio::io::duplex(1 << 20);
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let io = Prefixed::new(Bytes::from_static(b"seen-"), server);
+        let waiting = tokio::spawn(decide_watching(io, async move {
+            let _ = rx.await;
+            InjectionDecision::Allow
+        }));
+        client.write_all(b"while-waiting-").await.unwrap();
+        // More than the buffer holds: the rest stays in the client's stream until the relay.
+        let big = vec![b'x'; MAX_RAW_BUFFER + 4096];
+        client.write_all(&big).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!waiting.is_finished(), "a full buffer keeps waiting");
+        tx.send(()).unwrap();
+        let Waited::Decided(InjectionDecision::Allow, mut io) = waiting.await.unwrap() else {
+            panic!("not allowed");
+        };
+        assert!(io.prefix.len() <= MAX_RAW_BUFFER);
+        client.write_all(b"-after").await.unwrap();
+        drop(client);
+        let mut got = Vec::new();
+        io.read_to_end(&mut got).await.unwrap();
+        let mut want = b"seen-while-waiting-".to_vec();
+        want.extend_from_slice(&big);
+        want.extend_from_slice(b"-after");
+        assert_eq!(got.len(), want.len());
+        assert!(got == want, "every byte arrives once, in order");
+    }
+
+    #[tokio::test]
+    async fn a_short_write_while_waiting_is_replayed() {
+        let (mut client, server) = tokio::io::duplex(1 << 16);
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let waiting = tokio::spawn(decide_watching(
+            Prefixed::new(Bytes::from_static(b"seen-"), server),
+            async move {
+                let _ = rx.await;
+                InjectionDecision::Allow
+            },
+        ));
+        client.write_all(b"while-waiting").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        tx.send(()).unwrap();
+        let Waited::Decided(InjectionDecision::Allow, mut io) = waiting.await.unwrap() else {
+            panic!("not allowed");
+        };
+        drop(client);
+        let mut got = Vec::new();
+        io.read_to_end(&mut got).await.unwrap();
+        assert_eq!(got, b"seen-while-waiting");
+    }
+
+    #[tokio::test]
+    async fn a_closed_client_stops_the_wait_and_drops_the_decision() {
+        let (mut client, server) = tokio::io::duplex(1 << 16);
+        let dropped = Arc::new(AtomicBool::new(false));
+        let flag = DropFlag(Arc::clone(&dropped));
+        let waiting = tokio::spawn(decide_watching(
+            Prefixed::new(Bytes::new(), server),
+            async move {
+                let _flag = flag;
+                std::future::pending::<()>().await;
+                InjectionDecision::Allow
+            },
+        ));
+        client.write_all(b"hello").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(!dropped.load(Ordering::SeqCst));
+        drop(client);
+        let got = tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(got, Waited::ClientGone(_)));
+        assert!(
+            dropped.load(Ordering::SeqCst),
+            "the decision future was dropped"
+        );
     }
 }

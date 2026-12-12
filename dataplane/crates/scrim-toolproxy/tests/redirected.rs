@@ -13,6 +13,7 @@
 mod common;
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -67,7 +68,20 @@ impl Egress for FakeEgress {
 struct FakeRedirected {
     proven: bool,
     allow: bool,
+    /// The decision never comes (a person who does not answer).
+    hang: bool,
+    /// Set when a pending decision future is dropped.
+    dropped: Arc<AtomicBool>,
     asked: Mutex<Vec<String>>,
+}
+
+/// Sets its flag when dropped, with the decision future that owns it.
+struct DropFlag(Arc<AtomicBool>);
+
+impl Drop for DropFlag {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
 }
 
 impl Redirected for FakeRedirected {
@@ -81,11 +95,20 @@ impl Redirected for FakeRedirected {
         _client: &'a ClientInfo,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = InjectionDecision> + Send + 'a>> {
         self.asked.lock().unwrap().push(conn.reference());
+        let flag = DropFlag(self.dropped.clone());
         Box::pin(async move {
+            let _flag = flag;
+            if self.hang {
+                std::future::pending::<()>().await;
+            }
             if self.allow {
                 InjectionDecision::Allow
             } else {
-                InjectionDecision::Deny("approval denied".into())
+                InjectionDecision::Deny(Denial {
+                    reason: "approval denied".into(),
+                    approval_id: Some("apr_raw1".into()),
+                    hint: None,
+                })
             }
         })
     }
@@ -98,6 +121,10 @@ struct World {
 }
 
 async fn world(proven: bool, allow: bool) -> World {
+    world_with(proven, allow, false).await
+}
+
+async fn world_with(proven: bool, allow: bool, hang: bool) -> World {
     let ca = UpstreamCa::new();
     let up = tls_upstream(&ca, HOSTS, echo_handler()).await;
     let mut opts = ProxyOptions::default();
@@ -109,6 +136,8 @@ async fn world(proven: bool, allow: bool) -> World {
     let redirected = Arc::new(FakeRedirected {
         proven,
         allow,
+        hang,
+        dropped: Arc::new(AtomicBool::new(false)),
         asked: Mutex::new(Vec::new()),
     });
     let mut snap = snapshot("credentials: []\n", &[]);
@@ -315,9 +344,9 @@ async fn raw_to_a_public_address_is_decided() {
     );
     let refused = w.refusals();
     assert!(
-        refused
-            .iter()
-            .any(|r| r.starts_with("git.example:22") && r.contains("cannot read")),
+        refused.iter().any(|r| r.starts_with("git.example:22")
+            && r.contains("cannot read")
+            && r.contains("approval denied (approval apr_raw1)")),
         "{refused:?}"
     );
 
@@ -331,6 +360,38 @@ async fn raw_to_a_public_address_is_decided() {
         ["connection://203.0.113.9:22"]
     );
     assert!(w.refusals().is_empty(), "{:?}", w.refusals());
+}
+
+#[tokio::test]
+async fn a_client_that_leaves_stops_the_wait_for_approval() {
+    let w = world_with(true, true, true).await;
+    let mut s = w
+        .redirect("203.0.113.9:22".parse().unwrap(), Some("git.example"))
+        .await;
+    s.write_all(b"SSH-2.0-OpenSSH_9.6\r\n").await.unwrap();
+    // The decision is asked, then the client gives up.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while w.redirected.asked.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!w.redirected.dropped.load(Ordering::SeqCst));
+    drop(s);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !w.redirected.dropped.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the pending decision is dropped when the client leaves");
+    let refused = w.refusals();
+    assert!(
+        refused.iter().any(|r| r.starts_with("git.example:22")
+            && r.contains("the client closed the connection while it waited for approval")),
+        "{refused:?}"
+    );
 }
 
 #[tokio::test]

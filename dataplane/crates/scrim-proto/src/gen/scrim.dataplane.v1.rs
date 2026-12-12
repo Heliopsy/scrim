@@ -6,6 +6,11 @@ pub struct HelloRequest {
     /// control_plane_version is the scrim build version, for logs.
     #[prost(string, tag = "2")]
     pub control_plane_version: ::prost::alloc::string::String,
+    /// ask_withdraw says the control plane understands AskRequest.withdraw. A
+    /// data plane sends withdrawals only when it is set, so an older control
+    /// plane never reads one as a new ask.
+    #[prost(bool, tag = "3")]
+    pub ask_withdraw: bool,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct HelloResponse {
@@ -480,7 +485,7 @@ pub struct Policy {
     pub table_format: u32,
     /// ask_timeout_millis bounds how long the data plane holds an operation
     /// that went to the control plane (AskRequest) before it denies it. 0 means
-    /// 120000, the default of `approvals.timeout`.
+    /// 90000, the default of `approvals.timeout`.
     #[prost(uint64, tag = "9")]
     pub ask_timeout_millis: u64,
 }
@@ -974,6 +979,14 @@ pub struct AskRequest {
     /// it before it evaluates the rules.
     #[prost(message, optional, tag = "7")]
     pub caller: ::core::option::Option<AskCaller>,
+    /// withdraw says the data plane no longer waits for the answer to ask `id`:
+    /// the client that sent the request went away, or the deadline passed.
+    /// Every other field but `protocol` and `id` is empty, and no answer is
+    /// expected. The control plane stops waiting on the ask's behalf; an
+    /// approval no other request waits on any more is abandoned. Sent only to a
+    /// control plane that set HelloRequest.ask_withdraw.
+    #[prost(bool, tag = "8")]
+    pub withdraw: bool,
 }
 /// AskCaller is the transport identity of a request the data plane asks
 /// about. The data plane holds no session tokens and verifies none; the
@@ -1053,6 +1066,15 @@ pub struct AskAnswer {
     pub grant_id: ::prost::alloc::string::String,
     #[prost(int64, tag = "6")]
     pub grant_expires_unix_nano: i64,
+    /// approval_id is the approval the ask waited on, if one was created; the
+    /// data plane shows it to the agent with a refusal, so that it can name the
+    /// approval to its user.
+    #[prost(string, tag = "7")]
+    pub approval_id: ::prost::alloc::string::String,
+    /// hint is one line for the agent on what to do next after a refusal (how
+    /// to get the request allowed). Never a value.
+    #[prost(string, tag = "8")]
+    pub hint: ::prost::alloc::string::String,
 }
 /// CertificateCheckRequest asks the control plane to check a client
 /// certificate chain the data plane accepted in a TLS handshake. Public.

@@ -74,26 +74,48 @@ func decideCommand(e *Env, approve bool) *cobra.Command {
 		reason string
 		asJSON bool
 		always bool
+		latest bool
 	)
 	verb, short := "deny", "Deny a pending approval"
 	if approve {
 		verb, short = "approve", "Approve a pending approval and create its grant"
 	}
 	c := &cobra.Command{
-		Use:   verb + " <approval-id>",
+		Use:   verb + " <approval-id> | --latest",
 		Short: short,
-		Args:  cobra.ExactArgs(1),
+		Args: func(_ *cobra.Command, args []string) error {
+			switch {
+			case latest && len(args) > 0:
+				return errors.New("give an approval id or --latest, not both")
+			case !latest && len(args) != 1:
+				return errors.New("give one approval id, or --latest")
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			o := &outWriter{w: e.Stdout}
 			cl, err := adminClient(cmd.Context(), e)
 			if err != nil {
 				return err
 			}
-			res, err := cl.DecideWith(cmd.Context(), args[0], approve, approval.DecideBody{Reason: reason, Always: always}, ttl)
+			var id string
+			if latest {
+				a, err := latestOwn(cmd.Context(), cl)
+				if err != nil {
+					return err
+				}
+				id = a.ID
+				if !asJSON {
+					o.f("%s: %s\n", a.ID, describe(a))
+				}
+			} else {
+				id = args[0]
+			}
+			res, err := cl.DecideWith(cmd.Context(), id, approve, approval.DecideBody{Reason: reason, Always: always}, ttl)
 			if err != nil {
 				switch {
 				case errors.Is(err, approval.ErrSettled):
-					return fmt.Errorf("approval %s was already decided: %w", args[0], err)
+					return fmt.Errorf("approval %s was already decided: %w", id, err)
 				case errors.Is(err, breakglass.ErrActive):
 					return fmt.Errorf("break-glass deny-all is active; nothing can be approved: %w", err)
 				}
@@ -121,7 +143,50 @@ func decideCommand(e *Env, approve bool) *cobra.Command {
 	}
 	c.Flags().StringVar(&reason, "reason", "", "reason recorded in the audit log")
 	c.Flags().BoolVar(&asJSON, "json", false, "print the result as JSON")
+	c.Flags().BoolVar(&latest, "latest", false, "decide the newest pending approval of your own scrim run sessions")
 	return c
+}
+
+// latestOwn returns the newest pending approval of the caller's own scrim run
+// sessions.
+func latestOwn(ctx context.Context, cl *approval.Client) (approval.ApprovalView, error) {
+	as, err := cl.OwnPending(ctx)
+	if err != nil {
+		return approval.ApprovalView{}, err
+	}
+	if len(as) == 0 {
+		return approval.ApprovalView{}, errors.New("no pending approval of your scrim run sessions")
+	}
+	newest := as[0]
+	for _, a := range as[1:] {
+		if !a.CreatedAt.Before(newest.CreatedAt) {
+			newest = a
+		}
+	}
+	return newest, nil
+}
+
+// describe says what an approval is for, in one line.
+func describe(a approval.ApprovalView) string {
+	var what string
+	switch a.Action {
+	case string(policy.ActionEgress):
+		what = fmt.Sprintf("a request to %s carries the value of %s", a.Host, a.Ref)
+	case string(policy.ActionEgressRaw):
+		what = "a connection scrim cannot read to " + strings.TrimPrefix(a.Ref, "connection://")
+	default:
+		what = a.Action
+		if a.Ref != "" {
+			what += " " + a.Ref
+		}
+		if d := destination(a); d != "" {
+			what += " toward " + d
+		}
+		if a.Tool != "" {
+			what += " " + a.Tool
+		}
+	}
+	return fmt.Sprintf("%s (agent %s, rule %s)", what, a.Agent, a.Rule)
 }
 
 // Approvals lists and shows approvals.
@@ -184,7 +249,7 @@ func (Commands) Approvals(e *Env) *cobra.Command {
 			return printJSON(e.Stdout, a)
 		},
 	}
-	c.AddCommand(list, show)
+	c.AddCommand(list, show, watchCommand(e))
 	return c
 }
 

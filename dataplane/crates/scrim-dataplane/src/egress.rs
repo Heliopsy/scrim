@@ -167,14 +167,9 @@ impl Egress for Watched {
                 req.unknown = req.unknown.with(Field::SecretLabels);
             }
             let grant_ref = self.grant_refs.get(&r.value.id).map_or("", String::as_str);
-            let v = d
-                .decide_egress(&req, &who, &r.destination.to_string(), grant_ref)
-                .await;
-            if v.allowed {
-                InjectionDecision::Allow
-            } else {
-                InjectionDecision::Deny(v.reason)
-            }
+            d.decide_egress(&req, &who, &r.destination.to_string(), grant_ref)
+                .await
+                .decision()
         })
     }
 }
@@ -222,15 +217,10 @@ impl Redirected for Redirect {
             req.dest.host = conn.host();
             who.apply(&mut req);
             let target = reference.trim_start_matches("connection://").to_owned();
-            let v = self
-                .decisions
+            self.decisions
                 .decide_egress(&req, &who, &target, &reference)
-                .await;
-            if v.allowed {
-                InjectionDecision::Allow
-            } else {
-                InjectionDecision::Deny(v.reason)
-            }
+                .await
+                .decision()
         })
     }
 }

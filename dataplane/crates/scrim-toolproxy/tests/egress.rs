@@ -84,7 +84,11 @@ impl Egress for FakeEgress {
             .push(req.destination.host.clone());
         Box::pin(async move {
             if req.destination.host == "paste.test" {
-                InjectionDecision::Deny("approval denied".into())
+                InjectionDecision::Deny(Denial {
+                    reason: "refused by alice".into(),
+                    approval_id: Some("apr_paste7".into()),
+                    hint: Some("do not send PGPASSWORD to paste.test; ask alice first".into()),
+                })
             } else {
                 InjectionDecision::Allow
             }
@@ -174,6 +178,17 @@ async fn a_watched_value_is_refused_in_every_location_toward_a_denied_host() {
         assert!(
             !got.text().contains(&v),
             "a refusal never carries the value"
+        );
+        let j: serde_json::Value = serde_json::from_str(&got.text()).unwrap();
+        assert_eq!(j["error"]["approval_id"], "apr_paste7", "{j}");
+        assert_eq!(
+            j["error"]["hint"],
+            "do not send PGPASSWORD to paste.test; ask alice first"
+        );
+        let message = j["error"]["message"].as_str().unwrap();
+        assert!(
+            message.contains("refused by alice (approval apr_paste7); nothing was sent"),
+            "{message}"
         );
     }
     assert!(w.up.seen().is_empty(), "nothing may reach the upstream");

@@ -260,8 +260,45 @@ pub struct InjectionRequest {
 pub enum InjectionDecision {
     /// Inject.
     Allow,
-    /// Refuse the request; the message names the rule and never contains a value.
-    Deny(String),
+    /// Refuse the request.
+    Deny(Denial),
+}
+
+/// Why a request was refused, for the agent. Never contains a secret value.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Denial {
+    /// Names the rule, or what the person or the approval said.
+    pub reason: String,
+    /// The approval the decision waited on, when there was one.
+    pub approval_id: Option<String>,
+    /// One line for the agent on what to do next, from the control plane.
+    pub hint: Option<String>,
+}
+
+impl Denial {
+    /// ` (approval <id>)` when the denial came from an approval, else empty: appended to a
+    /// refusal message after the reason.
+    pub fn approval_suffix(&self) -> String {
+        self.approval_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .map_or_else(String::new, |id| format!(" (approval {id})"))
+    }
+}
+
+impl From<String> for Denial {
+    fn from(reason: String) -> Self {
+        Self {
+            reason,
+            ..Self::default()
+        }
+    }
+}
+
+impl From<&str> for Denial {
+    fn from(reason: &str) -> Self {
+        reason.to_owned().into()
+    }
 }
 
 /// Decides per request whether a credential may be injected. Bound to a snapshot

@@ -48,6 +48,20 @@ Approvals also show as a desktop notification (`notify.desktop.enabled: auto`), 
 Deny buttons for sessions on the scrim network, which cannot reach the session bus to press them
 ([approvals.md](approvals.md#desktop)).
 
+Later 3.0 releases change three approval defaults; set them back in the configuration if you relied
+on the old ones ([approvals.md](approvals.md#settings)):
+
+| Setting | Before | Now | Why |
+| --- | --- | --- | --- |
+| `approvals.timeout` | `2m` | `90s` | below Claude Code's two-minute Bash tool timeout, so a late answer still reaches the command |
+| `ratelimit.approvals.burst` | `10` | `30` | allow-once egress asks again per connection; past the burst asks were refused unseen |
+| `ratelimit.approvals.rate` | `60` per hour | `300` per hour | the same |
+
+Identical egress requests waiting at the same time now share one approval and one notification, an
+approval whose requests all went away is abandoned, and settled approvals close their desktop
+notifications. `scrim approve --latest`, `scrim deny --latest` and `scrim approvals watch` answer
+approvals without copying ids.
+
 Under the scrim network every connection of the session is checked, whether or not the program
 uses `HTTPS_PROXY` ([run.md](run.md#the-scrim-network)). Where the host cannot give it (macOS,
 Linux without unprivileged user namespaces) `run.network: auto` is `open`: a program that ignores

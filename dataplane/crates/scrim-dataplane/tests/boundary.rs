@@ -3,7 +3,7 @@
 //! The boundary protocol from the client side, over a real socketpair (an in-memory duplex
 //! stream where there are no Unix sockets).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, missing_docs)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -78,6 +78,7 @@ async fn handshake_snapshot_status_and_shutdown() {
         .hello(v1::HelloRequest {
             protocol: v1::PROTOCOL,
             control_plane_version: "test".into(),
+            ..Default::default()
         })
         .await
         .unwrap()
@@ -205,6 +206,49 @@ async fn asks_round_trip_and_deny_on_disconnect() {
         )
         .await;
     assert!(!denied.allowed);
+}
+
+#[tokio::test]
+async fn hello_decides_whether_a_timed_out_ask_is_withdrawn() {
+    let (mut c, shared, _server) = connect().await;
+    let (_tx, rx) = tokio::sync::mpsc::channel(4);
+    let mut asks = c
+        .asks(tokio_stream::wrappers::ReceiverStream::new(rx))
+        .await
+        .unwrap()
+        .into_inner();
+    let engine = Engine::new(Arc::clone(&shared));
+    for advertised in [true, false, true] {
+        c.hello(v1::HelloRequest {
+            protocol: v1::PROTOCOL,
+            control_plane_version: "test".into(),
+            ask_withdraw: advertised,
+        })
+        .await
+        .unwrap();
+        let denied = engine
+            .ask(
+                v1::PolicyRequest::default(),
+                "gh",
+                "push",
+                Duration::from_millis(50),
+            )
+            .await;
+        assert!(!denied.allowed);
+        let asked = asks.message().await.unwrap().unwrap();
+        assert!(!asked.withdraw);
+        let next = tokio::time::timeout(Duration::from_millis(300), asks.message()).await;
+        match next {
+            Ok(Ok(Some(m))) if advertised => {
+                assert!(
+                    m.withdraw && m.id == asked.id && m.request.is_none(),
+                    "{m:?}"
+                );
+            }
+            Err(_) if !advertised => {}
+            other => panic!("advertised={advertised}: {other:?}"),
+        }
+    }
 }
 
 #[tokio::test]

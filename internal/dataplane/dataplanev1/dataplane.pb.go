@@ -709,8 +709,12 @@ type HelloRequest struct {
 	Protocol uint32                 `protobuf:"varint,1,opt,name=protocol,proto3" json:"protocol,omitempty"`
 	// control_plane_version is the scrim build version, for logs.
 	ControlPlaneVersion string `protobuf:"bytes,2,opt,name=control_plane_version,json=controlPlaneVersion,proto3" json:"control_plane_version,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// ask_withdraw says the control plane understands AskRequest.withdraw. A
+	// data plane sends withdrawals only when it is set, so an older control
+	// plane never reads one as a new ask.
+	AskWithdraw   bool `protobuf:"varint,3,opt,name=ask_withdraw,json=askWithdraw,proto3" json:"ask_withdraw,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *HelloRequest) Reset() {
@@ -755,6 +759,13 @@ func (x *HelloRequest) GetControlPlaneVersion() string {
 		return x.ControlPlaneVersion
 	}
 	return ""
+}
+
+func (x *HelloRequest) GetAskWithdraw() bool {
+	if x != nil {
+		return x.AskWithdraw
+	}
+	return false
 }
 
 type HelloResponse struct {
@@ -2151,7 +2162,7 @@ type Policy struct {
 	TableFormat uint32 `protobuf:"varint,8,opt,name=table_format,json=tableFormat,proto3" json:"table_format,omitempty"`
 	// ask_timeout_millis bounds how long the data plane holds an operation
 	// that went to the control plane (AskRequest) before it denies it. 0 means
-	// 120000, the default of `approvals.timeout`.
+	// 90000, the default of `approvals.timeout`.
 	AskTimeoutMillis uint64 `protobuf:"varint,9,opt,name=ask_timeout_millis,json=askTimeoutMillis,proto3" json:"ask_timeout_millis,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
@@ -4174,7 +4185,14 @@ type AskRequest struct {
 	// request. When it is set, the agent fields of `request` are empty: the
 	// data plane cannot map it to an identity, and the control plane resolves
 	// it before it evaluates the rules.
-	Caller        *AskCaller `protobuf:"bytes,7,opt,name=caller,proto3" json:"caller,omitempty"`
+	Caller *AskCaller `protobuf:"bytes,7,opt,name=caller,proto3" json:"caller,omitempty"`
+	// withdraw says the data plane no longer waits for the answer to ask `id`:
+	// the client that sent the request went away, or the deadline passed.
+	// Every other field but `protocol` and `id` is empty, and no answer is
+	// expected. The control plane stops waiting on the ask's behalf; an
+	// approval no other request waits on any more is abandoned. Sent only to a
+	// control plane that set HelloRequest.ask_withdraw.
+	Withdraw      bool `protobuf:"varint,8,opt,name=withdraw,proto3" json:"withdraw,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4256,6 +4274,13 @@ func (x *AskRequest) GetCaller() *AskCaller {
 		return x.Caller
 	}
 	return nil
+}
+
+func (x *AskRequest) GetWithdraw() bool {
+	if x != nil {
+		return x.Withdraw
+	}
+	return false
 }
 
 // AskCaller is the transport identity of a request the data plane asks
@@ -4410,8 +4435,15 @@ type AskAnswer struct {
 	// takes effect on the next request (design D7).
 	GrantId              string `protobuf:"bytes,5,opt,name=grant_id,json=grantId,proto3" json:"grant_id,omitempty"`
 	GrantExpiresUnixNano int64  `protobuf:"varint,6,opt,name=grant_expires_unix_nano,json=grantExpiresUnixNano,proto3" json:"grant_expires_unix_nano,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// approval_id is the approval the ask waited on, if one was created; the
+	// data plane shows it to the agent with a refusal, so that it can name the
+	// approval to its user.
+	ApprovalId string `protobuf:"bytes,7,opt,name=approval_id,json=approvalId,proto3" json:"approval_id,omitempty"`
+	// hint is one line for the agent on what to do next after a refusal (how
+	// to get the request allowed). Never a value.
+	Hint          string `protobuf:"bytes,8,opt,name=hint,proto3" json:"hint,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AskAnswer) Reset() {
@@ -4484,6 +4516,20 @@ func (x *AskAnswer) GetGrantExpiresUnixNano() int64 {
 		return x.GrantExpiresUnixNano
 	}
 	return 0
+}
+
+func (x *AskAnswer) GetApprovalId() string {
+	if x != nil {
+		return x.ApprovalId
+	}
+	return ""
+}
+
+func (x *AskAnswer) GetHint() string {
+	if x != nil {
+		return x.Hint
+	}
+	return ""
 }
 
 // CertificateCheckRequest asks the control plane to check a client
@@ -5644,10 +5690,11 @@ var File_scrim_dataplane_v1_dataplane_proto protoreflect.FileDescriptor
 
 const file_scrim_dataplane_v1_dataplane_proto_rawDesc = "" +
 	"\n" +
-	"\"scrim/dataplane/v1/dataplane.proto\x12\x12scrim.dataplane.v1\"^\n" +
+	"\"scrim/dataplane/v1/dataplane.proto\x12\x12scrim.dataplane.v1\"\x81\x01\n" +
 	"\fHelloRequest\x12\x1a\n" +
 	"\bprotocol\x18\x01 \x01(\rR\bprotocol\x122\n" +
-	"\x15control_plane_version\x18\x02 \x01(\tR\x13controlPlaneVersion\"\xe6\x01\n" +
+	"\x15control_plane_version\x18\x02 \x01(\tR\x13controlPlaneVersion\x12!\n" +
+	"\fask_withdraw\x18\x03 \x01(\bR\vaskWithdraw\"\xe6\x01\n" +
 	"\rHelloResponse\x12\x1a\n" +
 	"\bprotocol\x18\x01 \x01(\rR\bprotocol\x12,\n" +
 	"\x12data_plane_version\x18\x02 \x01(\tR\x10dataPlaneVersion\x12\x10\n" +
@@ -5936,7 +5983,7 @@ const file_scrim_dataplane_v1_dataplane_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a?\n" +
 	"\x11SecretLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x86\x02\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xa2\x02\n" +
 	"\n" +
 	"AskRequest\x12\x1a\n" +
 	"\bprotocol\x18\x01 \x01(\rR\bprotocol\x12\x0e\n" +
@@ -5945,7 +5992,8 @@ const file_scrim_dataplane_v1_dataplane_proto_rawDesc = "" +
 	"\x04rule\x18\x04 \x01(\tR\x04rule\x12\x16\n" +
 	"\x06reason\x18\x05 \x01(\tR\x06reason\x12,\n" +
 	"\x12deadline_unix_nano\x18\x06 \x01(\x03R\x10deadlineUnixNano\x125\n" +
-	"\x06caller\x18\a \x01(\v2\x1d.scrim.dataplane.v1.AskCallerR\x06caller\"\xa2\x02\n" +
+	"\x06caller\x18\a \x01(\v2\x1d.scrim.dataplane.v1.AskCallerR\x06caller\x12\x1a\n" +
+	"\bwithdraw\x18\b \x01(\bR\bwithdraw\"\xa2\x02\n" +
 	"\tAskCaller\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x1b\n" +
@@ -5955,14 +6003,17 @@ const file_scrim_dataplane_v1_dataplane_proto_rawDesc = "" +
 	"\bpeer_pid\x18\x05 \x01(\x05R\apeerPid\x12#\n" +
 	"\rsession_proof\x18\x06 \x01(\fR\fsessionProof\x12)\n" +
 	"\x10kubernetes_token\x18\a \x01(\fR\x0fkubernetesToken\x128\n" +
-	"\x18client_certificate_chain\x18\b \x03(\fR\x16clientCertificateChain\"\xd5\x01\n" +
+	"\x18client_certificate_chain\x18\b \x03(\fR\x16clientCertificateChain\"\x8a\x02\n" +
 	"\tAskAnswer\x12\x1a\n" +
 	"\bprotocol\x18\x01 \x01(\rR\bprotocol\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\x04R\x02id\x122\n" +
 	"\x06effect\x18\x03 \x01(\x0e2\x1a.scrim.dataplane.v1.EffectR\x06effect\x12\x16\n" +
 	"\x06reason\x18\x04 \x01(\tR\x06reason\x12\x19\n" +
 	"\bgrant_id\x18\x05 \x01(\tR\agrantId\x125\n" +
-	"\x17grant_expires_unix_nano\x18\x06 \x01(\x03R\x14grantExpiresUnixNano\"\xa5\x01\n" +
+	"\x17grant_expires_unix_nano\x18\x06 \x01(\x03R\x14grantExpiresUnixNano\x12\x1f\n" +
+	"\vapproval_id\x18\a \x01(\tR\n" +
+	"approvalId\x12\x12\n" +
+	"\x04hint\x18\b \x01(\tR\x04hint\"\xa5\x01\n" +
 	"\x17CertificateCheckRequest\x12\x1a\n" +
 	"\bprotocol\x18\x01 \x01(\rR\bprotocol\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\x04R\x02id\x12\x1a\n" +

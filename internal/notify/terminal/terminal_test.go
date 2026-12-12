@@ -27,3 +27,14 @@ func TestLine(t *testing.T) {
 		}
 	}
 }
+
+func TestNotice(t *testing.T) {
+	var b strings.Builder
+	n := &Notifier{W: &b}
+	if err := n.Notice(t.Context(), notify.Notice{Title: "scrim: refused", Body: "why"}); err != nil {
+		t.Fatal(err)
+	}
+	if b.String() != "scrim: refused: why\n" {
+		t.Fatalf("%q", b.String())
+	}
+}

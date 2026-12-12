@@ -315,3 +315,45 @@ func TestWipeClearsSentSecrets(t *testing.T) {
 		}
 	}
 }
+
+// TestSupervisorStopsWaitingOnAWithdrawnAsk: the supervisor tells the data
+// plane it understands withdrawals, and a withdrawn ask's context ends long
+// before its deadline, so the approval it waited on can be abandoned.
+func TestSupervisorStopsWaitingOnAWithdrawnAsk(t *testing.T) {
+	var calls atomic.Int32
+	ended := make(chan string, 4)
+	s := &Supervisor{
+		Binary:   fakeBinary(t),
+		Options:  fakeOpts("SCRIM_FAKE_WITHDRAW=1"),
+		Snapshot: snapshotSource(&calls),
+		OnAsk: func(ctx context.Context, r *pb.AskRequest) *pb.AskAnswer {
+			if r.GetWithdraw() {
+				ended <- "a withdrawal was answered as an ask"
+				return nil
+			}
+			if r.GetRule() != "withdraw-me" {
+				ended <- "unexpected ask " + r.GetRule()
+				return nil
+			}
+			select {
+			case <-ctx.Done():
+				ended <- "withdrawn"
+			case <-time.After(10 * time.Second):
+				ended <- "still waiting after 10s"
+			}
+			return nil
+		},
+		MinBackoff: 10 * time.Millisecond,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = s.Run(ctx) }()
+	select {
+	case got := <-ended:
+		if got != "withdrawn" {
+			t.Fatal(got)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("no ask arrived")
+	}
+}

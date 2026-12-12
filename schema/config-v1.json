@@ -104,8 +104,8 @@
           "x-scrim-weakening": false
         },
         "timeout": {
-          "default": "2m0s",
-          "description": "How long an approval waits for a decision before it is denied. A rule's approval.timeout overrides it.",
+          "default": "1m30s",
+          "description": "How long an approval waits for a decision before it is denied. A rule's approval.timeout overrides it. The default stays below the two minutes an agent's shell tool commonly waits for a command (Claude Code's BASH_DEFAULT_TIMEOUT_MS), so an answer given late still reaches the waiting command.",
           "pattern": "^[-+]?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$",
           "type": "string",
           "x-scrim-env": "SCRIM_APPROVALS_TIMEOUT",
@@ -2266,8 +2266,8 @@
           "additionalProperties": false,
           "properties": {
             "burst": {
-              "default": 10,
-              "description": "How many approval requests (tool calls and proxied requests held for a human) one agent may make at once before ratelimit.approvals.rate applies.",
+              "default": 30,
+              "description": "How many approval requests (tool calls and proxied requests held for a human; requests that join a pending identical approval do not count) one agent may make at once before ratelimit.approvals.rate applies.",
               "maximum": 9223372036854775807,
               "minimum": -9223372036854775808,
               "type": "integer",
@@ -2285,8 +2285,8 @@
               "x-scrim-weakening": false
             },
             "rate": {
-              "default": 60,
-              "description": "How many approval requests (tool calls and proxied requests held for a human) one agent may make per ratelimit.approvals.interval, after its burst; 0 turns the limit off.",
+              "default": 300,
+              "description": "How many approval requests (tool calls and proxied requests held for a human; requests that join a pending identical approval do not count) one agent may make per ratelimit.approvals.interval, after its burst; 0 turns the limit off.",
               "maximum": 9223372036854775807,
               "minimum": -9223372036854775808,
               "type": "integer",

@@ -44,6 +44,28 @@ type Notifier interface {
 	Notify(ctx context.Context, r Request) error
 }
 
+// Withdrawer is a notifier that can take back an approval request it
+// showed. The approval service calls Withdraw once the approval is settled
+// (by any channel), expires or is abandoned, so that nothing keeps offering
+// buttons for it. It must not block and must ignore approvals it never
+// showed.
+type Withdrawer interface {
+	Withdraw(approvalID string)
+}
+
+// Notice is a message to the human that asks for no decision, for example
+// that an agent's approval requests are being refused. It holds no value.
+type Notice struct {
+	Agent policy.Agent
+	Title string
+	Body  string
+}
+
+// Noticer is a notifier that can show a [Notice].
+type Noticer interface {
+	Notice(ctx context.Context, n Notice) error
+}
+
 // Multi delivers to every notifier and succeeds if at least one did, so one
 // broken channel does not strand an approval. All failures are returned
 // joined when none succeeded.
@@ -82,9 +104,11 @@ func (m Multi) Notify(ctx context.Context, r Request) error {
 type Recorder struct {
 	NotifierName string
 	// Fail, if set, is returned by Notify after recording.
-	Fail error
-	mu   sync.Mutex
-	sent []Request
+	Fail      error
+	mu        sync.Mutex
+	sent      []Request
+	withdrawn []string
+	notices   []Notice
 }
 
 // Name implements [Notifier].
@@ -101,6 +125,35 @@ func (r *Recorder) Notify(_ context.Context, req Request) error {
 	defer r.mu.Unlock()
 	r.sent = append(r.sent, req)
 	return r.Fail
+}
+
+// Withdraw implements [Withdrawer].
+func (r *Recorder) Withdraw(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.withdrawn = append(r.withdrawn, id)
+}
+
+// Withdrawn returns the approval IDs withdrawn, in order.
+func (r *Recorder) Withdrawn() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.withdrawn...)
+}
+
+// Notice implements [Noticer].
+func (r *Recorder) Notice(_ context.Context, n Notice) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.notices = append(r.notices, n)
+	return nil
+}
+
+// Notices returns the notices shown, in order.
+func (r *Recorder) Notices() []Notice {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]Notice(nil), r.notices...)
 }
 
 // Sent returns a copy of what was delivered.

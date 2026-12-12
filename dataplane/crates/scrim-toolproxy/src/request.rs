@@ -380,10 +380,13 @@ impl Engine {
                 return Err(Refusal::new(
                     ErrorCode::EgressDenied,
                     format!(
-                        "the request carries the value of `{}`, which may not go to {dest}: {why}; nothing was sent",
-                        req.value.reference
+                        "the request carries the value of `{}`, which may not go to {dest}: {}{}; nothing was sent",
+                        req.value.reference,
+                        why.reason,
+                        why.approval_suffix()
                     ),
-                ));
+                )
+                .with_approval(why.approval_id, why.hint));
             }
         }
         Ok(())
@@ -934,10 +937,13 @@ impl Engine {
                         Refusal::new(
                             ErrorCode::PolicyDenied,
                             format!(
-                                "injecting credential `{}` toward {dest} was denied: {why}",
-                                c.name
+                                "injecting credential `{}` toward {dest} was denied: {}{}",
+                                c.name,
+                                why.reason,
+                                why.approval_suffix()
                             ),
-                        ),
+                        )
+                        .with_approval(why.approval_id, why.hint),
                     ));
                 }
             }

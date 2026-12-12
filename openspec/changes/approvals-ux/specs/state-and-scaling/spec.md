@@ -1,0 +1,20 @@
+## MODIFIED Requirements
+
+### Requirement: Rate-limited operations
+
+Three classes SHALL be limited per agent, each with a rate, an interval and a burst
+(`ratelimit.<class>.*`, a rate of 0 turning it off): `agent-api` (every agent tool call), `approvals`
+(every approval created; a request that joins a pending identical approval creates none) and `asks`
+(every `secret_ask_human`). A request the backend cannot decide SHALL be refused. Backend keys SHALL
+be a hash of class and agent. Both backends SHALL pass one contract suite.
+
+#### Scenario: Agent API limit
+
+- **WHEN** an agent calls agent tools faster than `ratelimit.agent-api.*` allows
+- **THEN** the call past the burst is refused with `rate_limited` (HTTP 429 on the local API) and audited
+- **AND** other agents are not affected
+
+#### Scenario: Limiter unreachable
+
+- **WHEN** `ratelimit.backend` is `valkey` and Valkey does not answer
+- **THEN** limited requests are refused, not let through

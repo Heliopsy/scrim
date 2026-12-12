@@ -98,6 +98,9 @@ type Verdict struct {
 	GrantExpires  time.Time
 	ApprovalID    string
 	ApprovalState state.ApprovalStatus
+	// Hint is one line for the agent on what to do next after a refusal
+	// that involved an approval. Never a value.
+	Hint string
 }
 
 // Allowed reports whether the operation may proceed now.
@@ -358,26 +361,31 @@ func (g *Gate) ask(ctx context.Context, req policy.Request, d policy.Decision, o
 		return Verdict{Status: Denied, Rule: d.Rule, Reason: "approval needed but no approval flow is configured"}
 	}
 	r := g.rule(d.Rule)
-	a, err := g.Approvals.Create(ctx, approval.Request{
+	areq := approval.Request{
 		Policy: req, Decision: d, Timeout: r.Approval.Timeout.D(), Notifiers: r.Approval.Notifiers, RequestID: o.RequestID,
-	})
-	if err != nil {
-		var limited *ratelimit.LimitedError
-		if errors.As(err, &limited) {
-			return Verdict{Status: Denied, Rule: d.Rule, Reason: limited.Error()}
-		}
-		g.logErr("creating approval failed; denying", err)
-		return Verdict{Status: Denied, Rule: d.Rule, Reason: "approval could not be created"}
 	}
 	if !o.Wait {
+		a, err := g.Approvals.Create(ctx, areq)
+		if err != nil {
+			return g.createFailed(d, err)
+		}
 		return Verdict{Status: Pending, Rule: d.Rule, Reason: d.Reason, ApprovalID: a.ID, ApprovalState: a.Status}
 	}
-	settled, err := g.Approvals.Wait(ctx, a.ID)
+	// Identical egress requests waiting at the same time share one approval;
+	// the last to stop waiting abandons it if it is still pending.
+	h, err := g.Approvals.Hold(ctx, areq)
+	if err != nil {
+		return g.createFailed(d, err)
+	}
+	defer h.Release()
+	a := h.Approval
+	settled, err := h.Wait(ctx)
 	if err != nil {
 		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 			g.logErr("waiting for approval failed; denying", err)
 		}
-		return Verdict{Status: Denied, Rule: d.Rule, Reason: "approval wait ended without a decision", ApprovalID: a.ID, ApprovalState: settled.Status}
+		return Verdict{Status: Denied, Rule: d.Rule, Reason: "approval wait ended without a decision", ApprovalID: a.ID,
+			ApprovalState: settled.Status, Hint: hintRetry(a.ID)}
 	}
 	v := Verdict{Rule: d.Rule, ApprovalID: a.ID, ApprovalState: settled.Status}
 	switch {
@@ -389,11 +397,30 @@ func (g *Gate) ask(ctx context.Context, req policy.Request, d policy.Decision, o
 			}
 		}
 	case settled.Status == state.ApprovalExpired:
-		v.Status, v.Reason = Denied, "approval timed out"
+		v.Status, v.Reason, v.Hint = Denied, "approval timed out", hintRetry(a.ID)
 	default:
 		v.Status, v.Reason = Denied, fmt.Sprintf("approval %s", settled.Status)
+		v.Hint = fmt.Sprintf("approval %s was denied by %s; ask your user before trying again", a.ID, settled.DecidedBy)
 	}
 	return v
+}
+
+// createFailed is the verdict when no approval could be created.
+func (g *Gate) createFailed(d policy.Decision, err error) Verdict {
+	var limited *ratelimit.LimitedError
+	if errors.As(err, &limited) {
+		return Verdict{Status: Denied, Rule: d.Rule, Reason: limited.Error(),
+			Hint: "too many approval requests: scrim refuses new ones without asking until ratelimit.approvals allows more; " +
+				"ask your user to answer Always on the next approval for this destination or to raise ratelimit.approvals.burst"}
+	}
+	g.logErr("creating approval failed; denying", err)
+	return Verdict{Status: Denied, Rule: d.Rule, Reason: "approval could not be created"}
+}
+
+// hintRetry is the hint after an approval ended without an answer.
+func hintRetry(id string) string {
+	return fmt.Sprintf("approval %s got no answer in time; ask your user to answer the next one (the desktop notification, "+
+		"scrim approvals watch, or scrim approve --latest, with --always to allow it from now on), then retry", id)
 }
 
 func (g *Gate) record(ctx context.Context, req policy.Request, v Verdict, o Options) error {

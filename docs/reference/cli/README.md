@@ -23,6 +23,7 @@ scrim [flags] [command]
 | [`scrim approvals`](approvals.md#scrim-approvals) | List and inspect approvals |
 | [`scrim approvals list`](approvals.md#scrim-approvals-list) | List approvals (pending by default) |
 | [`scrim approvals show`](approvals.md#scrim-approvals-show) | Show one approval |
+| [`scrim approvals watch`](approvals.md#scrim-approvals-watch) | Show new pending approvals as they come and answer them here |
 | [`scrim approve`](approve.md#scrim-approve) | Approve a pending approval and create its grant |
 | [`scrim audit`](audit.md#scrim-audit) | Query the audit log of decisions, approvals, grants, store writes and injections |
 | [`scrim audit log`](audit.md#scrim-audit-log) | List audit entries, newest first |
@@ -109,8 +110,11 @@ Every command accepts these.
                                                             (usually through a TLS reverse proxy). Empty means
                                                             decision links are served on the admin listener only.
       --approvals-timeout string                            How long an approval waits for a decision before it is
-                                                            denied. A rule's approval.timeout overrides it.
-                                                            (default "2m0s")
+                                                            denied. A rule's approval.timeout overrides it. The
+                                                            default stays below the two minutes an agent's shell
+                                                            tool commonly waits for a command (Claude Code's
+                                                            BASH_DEFAULT_TIMEOUT_MS), so an answer given late
+                                                            still reaches the waiting command. (default "1m30s")
       --catalog-environment string                          Catalog environment that selects per-environment
                                                             references.
       --catalog-profile string                              Catalog profile (for example dev or prod) that selects

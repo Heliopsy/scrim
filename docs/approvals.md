@@ -7,12 +7,22 @@ arrives settles it. Nobody answering within the timeout is a denial.
 ```text
 pending ──approve──▶ approved, and a grant is created
    │ ────deny──────▶ denied
-   └────timeout────▶ expired (denied)
+   │ ────timeout───▶ expired (denied)
+   └────abandoned──▶ expired (denied): every request waiting on it went away
 ```
 
 An approval moves out of pending exactly once. A second button tap, a replayed link, or a decision
 from a second notifier is refused and changes nothing. Every transition, every notification and
 every refused link is written to the audit log in the same transaction as the change.
+
+Egress requests (`egress`, `egress.raw`) that ask the same question at the same time share one
+approval and one notification: same agent and session, action, secret or connection reference,
+destination and rule. Five parallel `git` connections to `github.com:22` wait on one approval, and
+allowing it once lets all five through. A request that joins a pending approval does not count
+against `ratelimit.approvals`. When every request waiting on an approval has gone away (the client
+closed the connection, or gave up), the approval is abandoned: it is marked expired by
+`scrim:abandoned`, with an `approval.abandoned` audit entry, and its notifications are closed.
+Approving it afterwards is refused as already decided, since nothing would be released.
 
 Notifications carry names and metadata: agent, action, secret reference, destination host, method
 and path (without its query string), tool, rule and reason. They never carry a secret value or a
@@ -22,7 +32,7 @@ request body.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `approvals.timeout` | `2m` | How long an approval waits before it is denied. A rule's `approval.timeout` overrides it. |
+| `approvals.timeout` | `90s` | How long an approval waits before it is denied. A rule's `approval.timeout` overrides it. |
 | `approvals.public-url` | empty | Base URL where approvers' devices reach the decision endpoint, e.g. `https://scrim.example.org`. Without it notifiers get no buttons and you decide with `scrim approve`. |
 | `approvals.signing-key` | empty | Reference (`env:NAME`, `file:/path`) to a key of at least 32 bytes that signs decision links. Set it whenever the state backend is not memory or there is more than one replica; without it each process uses a random key and its links die with it. |
 | `approvals.poll-interval` | `1s` | How often a held operation re-reads its approval, which bounds how long a decision recorded on another replica takes to release it. |
@@ -31,6 +41,17 @@ request body.
 | `policy.deny-all` | `false` | Break-glass from configuration. |
 | `policy.deny-all-refresh` | `1s` | How often each replica re-reads the break-glass state. |
 | `admin.url` | empty | Where `scrim approve` and friends reach the admin API: `unix:/path` or `http(s)://host:port`. Empty means `unix:$XDG_RUNTIME_DIR/scrim/admin.sock`, or `unix:$TMPDIR/scrim-<uid>/admin.sock` without `$XDG_RUNTIME_DIR` ([running.md](running.md#runtime-directory)). |
+
+The `approvals.timeout` default stays below the two minutes Claude Code's Bash tool waits for a
+command (`BASH_DEFAULT_TIMEOUT_MS`, 120000 by default). If you raise `approvals.timeout`, raise
+`BASH_DEFAULT_TIMEOUT_MS` above it as well, or an answer given late arrives after the agent killed
+the command, and its retry asks again.
+
+Approval requests are rate-limited per agent (`ratelimit.approvals.*`, by default a burst of 30 and
+300 per hour; see [state-and-observability.md](state-and-observability.md)). A request refused by
+the limit is denied without an approval. The first refusal is announced once, at most every 10
+minutes per agent, on the desktop and terminal notifiers, naming the limit; answering "Always" on
+an approval stops that destination from asking again.
 
 The full list is in [configuration.md](configuration.md). Each key is also an environment variable
 (`SCRIM_APPROVALS_TIMEOUT`) and, where marked in
@@ -211,6 +232,13 @@ commands instead. A button press settles the approval as the operator `desktop:<
 same path as `scrim approve` (`--always` for "Always"); a press is accepted only from the bus name
 that owns `org.freedesktop.Notifications`, never from another program on the bus.
 
+Notifications have normal urgency, and scrim closes them as soon as their approval is settled from
+anywhere (a button, `scrim approve`, a link, break-glass), expires or is abandoned, so no buttons
+are left on screen for an approval that is gone. A press that cannot settle the approval says why
+in a new notification: when "Always" can leave no grant, the approval stays pending and is shown
+again with the reason and "Allow once" and "Deny"; a press that comes after the approval expired or
+was decided elsewhere gets a short notice.
+
 ### Terminal
 
 With `notify.terminal.enabled` (default on) the control plane prints each approval to its log
@@ -231,6 +259,22 @@ scrim approvals show <id>
 scrim approve <id> --ttl 1h --reason "release window"
 scrim deny <id> --reason "not during the freeze"
 ```
+
+Without desktop buttons (over ssh, without a notification server, with `run.network: open`) you
+do not need to copy ids:
+
+```sh
+scrim approve --latest            # the newest pending approval of your own scrim run sessions
+scrim approve --latest --always
+scrim deny --latest
+scrim approvals watch             # shows each new approval and asks: y once, a always, n deny, s skip
+```
+
+"Your own sessions" are the `scrim run` sessions bound to the user the admin socket's caller runs
+as (every session for root, or for a caller with `admin.token` over TCP). `--latest` prints the
+approval it decided. Run `scrim approvals watch` in a terminal of its own, not the agent's; with
+`--no-prompt` (or when its input ends) it only prints each approval and its commands, and `--all`
+shows every pending approval.
 
 `--ttl` is capped at the rule's `grant.max_ttl` and `grants.max-ttl`; the output says when it was.
 The operator's name comes from the admin connection and is recorded as the approver.
@@ -285,9 +329,23 @@ session of the same agent identity (each `scrim run` is a new session) and survi
 the latest time every state backend stores); `scrim grants revoke <id>` ends it. When no grant can
 be left (a request without a known agent identity, for one), `--always` is refused with the reason
 and the approval stays pending, so you can still allow it once or deny it; it never falls back to
-allow once in silence. A press of "Always" on a desktop notification that is refused this way is
-logged by the daemon with the same reason. `--always` is refused for any other kind of approval.
+allow once in silence. A press of "Always" on a desktop notification that is refused this way shows
+the notification again with the reason and the "Allow once" and "Deny" buttons. `--always` is
+refused for any other kind of approval.
 Break-glass deny-all refuses every egress without asking.
+
+A refused request tells the agent which approval it waited on and what to do next. The 403
+`egress_denied` (and `policy_denied`) body carries them next to the message, so the agent can name
+the approval to you:
+
+```json
+{"error": {"type": "scrim_tool_proxy_error", "code": "egress_denied",
+  "message": "the request carries the value of `project://app/.env#PGPASSWORD`, which may not go to https://paste.example: approval timed out (approval 3f9c...); nothing was sent",
+  "approval_id": "3f9c...",
+  "hint": "approval 3f9c... got no answer in time; ask your user to answer the next one (the desktop notification, scrim approvals watch, or scrim approve --latest, with --always to allow it from now on), then retry"}}
+```
+
+A request refused by the approvals rate limit has a hint and no approval id.
 
 ### Connections scrim cannot read
 
@@ -484,7 +542,7 @@ process of a `scrim run` session is never an operator.
 
 | Method and path | Body | Result |
 | --- | --- | --- |
-| `GET /v1/approvals?status=&agent=&limit=` | | approvals |
+| `GET /v1/approvals?status=&agent=&limit=&own=` | | approvals; `own=true` keeps those of the caller's own `scrim run` sessions |
 | `GET /v1/approvals/{id}` | | approval |
 | `POST /v1/approvals/{id}/approve` | `{"ttl": "1h", "reason": "..."}` | approval, grant ID and ttl, `ttl_capped` |
 | `POST /v1/approvals/{id}/deny` | `{"reason": "..."}` | approval |
