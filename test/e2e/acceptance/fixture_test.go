@@ -7,14 +7,17 @@ package acceptance
 import (
 	"context"
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
-	"math/big"
+	mrand "math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"filippo.io/age"
@@ -45,18 +48,54 @@ var (
 	cities  = []string{"Springfield", "Shelbyville", "Ogdenville", "North Haverbrook", "Capital City"}
 )
 
-// pick returns a random element.
-func pick(xs []string) string {
-	n, _ := rand.Int(rand.Reader, big.NewInt(int64(len(xs))))
-	return xs[n.Int64()]
+// seedEnv names a fixture seed: the generated values (and so a failure that
+// depends on them) repeat with the seed a failed run logged.
+const seedEnv = "ACCEPTANCE_SEED"
+
+var (
+	rngMu sync.Mutex
+	rng   *mrand.Rand
+	seed  uint64
+)
+
+// fixtureSeed returns the seed of this run, from ACCEPTANCE_SEED or random,
+// and restarts the generator from it, so each test's values depend on the
+// seed only, not on the tests that ran before it.
+func fixtureSeed(t *testing.T) uint64 {
+	rngMu.Lock()
+	defer rngMu.Unlock()
+	if rng == nil {
+		if v := os.Getenv(seedEnv); v != "" {
+			n, err := strconv.ParseUint(v, 10, 64)
+			if err != nil {
+				t.Fatalf("%s=%q: %v", seedEnv, v, err)
+			}
+			seed = n
+		} else {
+			var b [8]byte
+			_, _ = rand.Read(b[:])
+			seed = binary.LittleEndian.Uint64(b[:])
+		}
+	}
+	rng = mrand.New(mrand.NewPCG(seed, seed))
+	return seed
 }
+
+// intn returns a random int in [0, n) from the run's seeded generator.
+func intn(n int) int {
+	rngMu.Lock()
+	defer rngMu.Unlock()
+	return rng.IntN(n)
+}
+
+// pick returns a random element.
+func pick(xs []string) string { return xs[intn(len(xs))] }
 
 // digits returns n random decimal digits.
 func digits(n int) string {
 	var b strings.Builder
 	for range n {
-		d, _ := rand.Int(rand.Reader, big.NewInt(10))
-		b.WriteByte(byte('0' + d.Int64()))
+		b.WriteByte(byte('0' + intn(10)))
 	}
 	return b.String()
 }
@@ -64,7 +103,9 @@ func digits(n int) string {
 // token returns n random hex characters.
 func token(n int) string {
 	b := make([]byte, (n+1)/2)
-	_, _ = rand.Read(b)
+	for i := range b {
+		b[i] = byte(intn(256))
+	}
 	return hex.EncodeToString(b)[:n]
 }
 

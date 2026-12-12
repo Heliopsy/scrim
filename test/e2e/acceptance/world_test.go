@@ -103,6 +103,7 @@ type world struct {
 func newWorld(t *testing.T) *world {
 	t.Helper()
 	bin := harness.Require(t)
+	t.Logf("fixture values: %s=%d repeats them", seedEnv, fixtureSeed(t))
 	// Unix socket paths are short: keep the directory out of t.TempDir().
 	dir, err := os.MkdirTemp("", "scrim-acc-")
 	if err != nil {

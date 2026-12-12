@@ -1571,7 +1571,8 @@ set
   `TestUpgrade`: the latest published release (downloaded, checked against its `checksums.txt`)
   runs the daemon, then the new binary validates its configuration, runs against it, and takes
   over its `state.db`. A scenario that fails because of a known open bug names the branch that
-  fixes it; `ACCEPTANCE_KNOWN_BUGS=1` skips those instead. `just acceptance-apparmor` runs the
+  fixes it; `ACCEPTANCE_KNOWN_BUGS=1` skips those instead. The values are generated from a seed
+  each test logs; `ACCEPTANCE_SEED=<seed>` repeats them. `just acceptance-apparmor` runs the
   git and ssh scenarios in the AppArmor VM above with the restriction on, before and after
   `scrim install --apparmor` (nightly and on the release pull request).
 
