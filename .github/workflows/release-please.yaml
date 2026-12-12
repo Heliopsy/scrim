@@ -91,6 +91,6 @@ jobs:
           BRANCH: ${{ fromJSON(steps.release.outputs.pr || '{}').headBranchName }}
         run: |
           set -euo pipefail
-          for wf in ci.yaml leak.yaml openspec.yaml deploy-examples.yaml; do
+          for wf in ci.yaml leak.yaml openspec.yaml deploy-examples.yaml acceptance.yaml; do
             gh workflow run "$wf" --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
           done

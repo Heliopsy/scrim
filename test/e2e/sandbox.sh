@@ -12,13 +12,17 @@
 # - the command runs as the calling user again (a nested user namespace maps
 #   the namespace's root back to the caller's uid and gid).
 #
-# Two optional additions, for the end-to-end matrix (test/e2e/matrix):
+# Optional additions, for the end-to-end matrix (test/e2e/matrix) and the
+# acceptance suite (test/e2e/acceptance):
 #
 # - SCRIM_SANDBOX_HOSTS names a file whose lines are appended to /etc/hosts;
 # - SCRIM_SANDBOX_NFT names an nftables rule file loaded into the network
 #   namespace before the command starts (while the namespace's root still
 #   holds CAP_NET_ADMIN there), for example a redirect to a transparent
-#   listener.
+#   listener;
+# - SCRIM_SANDBOX_ADDRS lists addresses (space separated, with prefix
+#   length) added to the namespace's loopback, for a test server on an
+#   address scrim treats as public.
 #
 # Nothing outside the namespaces changes. Needs unprivileged user namespaces
 # (util-linux unshare 2.38 or later); on Ubuntu 24.04 with AppArmor's
@@ -37,6 +41,9 @@ if [ "${1:-}" = "--inner" ]; then
   shift 3
   ip link set lo up
   sysctl -q -w net.ipv4.ip_unprivileged_port_start=0
+  for addr in ${SCRIM_SANDBOX_ADDRS:-}; do
+    ip addr add "$addr" dev lo
+  done
   if [ -n "${SCRIM_SANDBOX_NFT:-}" ]; then
     nft -f "$SCRIM_SANDBOX_NFT"
   fi
