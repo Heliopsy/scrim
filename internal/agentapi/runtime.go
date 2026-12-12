@@ -23,6 +23,7 @@ import (
 	"github.com/heliopsy/scrim/internal/identity"
 	"github.com/heliopsy/scrim/internal/identity/sessionstate"
 	"github.com/heliopsy/scrim/internal/localapi"
+	"github.com/heliopsy/scrim/internal/notify"
 	"github.com/heliopsy/scrim/internal/obs"
 	"github.com/heliopsy/scrim/internal/secret"
 	"github.com/heliopsy/scrim/internal/version"
@@ -46,6 +47,84 @@ func (t *TerminalNotifier) NotifyAsk(_ context.Context, n agenttools.Notice) err
 	return err
 }
 
+// askNotifiers delivers an entry link to the log stream and to every
+// notifier that shows links to the human. It succeeds when at least one
+// delivered, so one channel being down does not strand the ask.
+type askNotifiers struct {
+	terminal agenttools.Notifier
+	askers   []notify.Asker
+	log      *slog.Logger
+}
+
+// askNotifier combines terminal and askers; nil when both are empty.
+func askNotifier(terminal agenttools.Notifier, askers []notify.Asker, log *slog.Logger) agenttools.Notifier {
+	if len(askers) == 0 {
+		return terminal
+	}
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	return &askNotifiers{terminal: terminal, askers: askers, log: log}
+}
+
+// NotifyAsk implements agenttools.Notifier.
+func (m *askNotifiers) NotifyAsk(ctx context.Context, n agenttools.Notice) error {
+	a := notify.Ask{ID: n.AskID, Agent: n.Agent, Ref: n.Ref, Prompt: n.Prompt, URL: n.URL, ExpiresAt: n.ExpiresAt}
+	var (
+		wg   sync.WaitGroup
+		mu   sync.Mutex
+		errs []error
+	)
+	delivered := false
+	for _, x := range m.askers {
+		wg.Go(func() {
+			err := x.Ask(ctx, a)
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				// Errors never carry the link: notifiers build them from
+				// their own endpoint and status.
+				m.log.Warn("a notifier did not deliver an entry link", "ask", n.AskID, "notifier", notifierName(x), "err", err)
+				errs = append(errs, err)
+				return
+			}
+			delivered = true
+		})
+	}
+	wg.Wait()
+	if m.terminal != nil {
+		if err := m.terminal.NotifyAsk(ctx, n); err != nil {
+			errs = append(errs, err)
+		} else {
+			delivered = true
+		}
+	}
+	if delivered {
+		return nil
+	}
+	return errors.Join(errs...)
+}
+
+// sessionAsks lists a session's open asks with their entry links for
+// GET /v1/sessions/self/asks.
+func sessionAsks(svc *agenttools.Service) func(context.Context, string) ([]localapi.PendingAsk, error) {
+	return func(_ context.Context, id string) ([]localapi.PendingAsk, error) {
+		var out []localapi.PendingAsk
+		for _, a := range svc.SessionAsks(id) {
+			out = append(out, localapi.PendingAsk{ID: a.ID, Agent: a.Agent, Ref: a.Ref, Prompt: a.Prompt, URL: a.URL, ExpiresAt: a.ExpiresAt})
+		}
+		return out, nil
+	}
+}
+
+// notifierName is x's configured name, for logs.
+func notifierName(x notify.Asker) string {
+	if n, ok := x.(notify.Notifier); ok {
+		return n.Name()
+	}
+	return fmt.Sprintf("%T", x)
+}
+
 // Runtime is the running local API and entry page.
 type Runtime struct {
 	Socket   string
@@ -64,9 +143,13 @@ type Runtime struct {
 
 // Options tune New beyond configuration.
 type Options struct {
-	// Notifier receives entry links; nil prints them to Stderr.
+	// Notifier receives entry links; nil prints them to Stderr and sends
+	// them to Askers.
 	Notifier agenttools.Notifier
-	Stderr   io.Writer
+	// Askers are the notifiers that show entry links to the human outside
+	// any terminal (desktop, ntfy).
+	Askers []notify.Asker
+	Stderr io.Writer
 	// Placeholders, when set, fills placeholders into results.
 	Placeholders Placeholders
 	// OnMint, when set, receives a copy of every session token minted (see
@@ -110,7 +193,7 @@ func New(a *app.App, o Options) (*Runtime, error) {
 		if w == nil {
 			w = io.Discard
 		}
-		notifier = &TerminalNotifier{W: w}
+		notifier = askNotifier(&TerminalNotifier{W: w}, o.Askers, a.Log)
 	}
 	auditor := Audit{State: a.State}
 	if a.PolicyParts == nil || a.PolicyParts.Gate == nil {
@@ -183,7 +266,8 @@ func New(a *app.App, o Options) (*Runtime, error) {
 	}
 	resolver := &identity.Resolver{Peers: peers, Sessions: mgr, Kubernetes: kr, Certificates: cr}
 	api := &localapi.Server{Resolver: *resolver, Sessions: mgr, Tools: svc,
-		Auditor: auditor, Logger: a.Log, ServerVersion: version.Version, OwnPaths: ownPaths(a.Config)}
+		Auditor: auditor, Logger: a.Log, ServerVersion: version.Version, OwnPaths: ownPaths(a.Config),
+		SessionAsks: sessionAsks(svc)}
 	return &Runtime{Socket: path, EntryURL: links.Base(), Service: svc, Sessions: mgr, Resolver: resolver,
 		api: api, page: page, sock: sockLn, entry: entryLn}, nil
 }

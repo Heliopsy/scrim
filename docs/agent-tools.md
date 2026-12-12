@@ -275,10 +275,20 @@ one-time link to the local entry page, and waits up to `wait_seconds` (default 1
 answer. The agent gets `stored`, `declined`, `timed_out`, or `pending` with an `id` to poll with
 `approval_status`. It never gets the link.
 
-The link is printed by the daemon that serves the agent API, in its log: the terminal of
-`scrim proxy`, a service's journal, or `$XDG_STATE_HOME/scrim/run-daemon.log` for the daemon
-`scrim run` starts in the background (the state directory is hidden from sessions with a
-filesystem view). Configured notifiers, such as ntfy, do not carry it.
+The link reaches you through the daemon that serves the agent API, never through the agent's
+terminal:
+
+- the desktop notifier (`notify.desktop.enabled`) shows it with an Open button; clicking the
+  notification or the button opens it in your browser
+- the ntfy notifier (`notify.ntfy.*`) publishes it with the link as the message's click target and
+  an Open button; the link points at the loopback entry page, so it works only on the machine
+  that runs scrim, and anyone who reads the topic sees it until it is used or expires
+- the daemon's log has it: the terminal of `scrim proxy`, a service's journal, or
+  `$XDG_STATE_HOME/scrim/run-daemon.log` for the daemon `scrim run` starts in the background
+  (the state directory is hidden from sessions with a filesystem view)
+- `scrim run` lists, after the agent exits, every link of its session that is still open
+
+Webhook and plugin notifiers do not carry it.
 
 ```json
 {"name": "secret_ask_human", "arguments": {"ref": "bao://kv/agents/hcloud",

@@ -123,3 +123,35 @@ func approvalWhat(a localapi.PendingApproval) string {
 	}
 	return what
 }
+
+// askSummary is what scrim run prints after the agent exits about the
+// secret_ask_human requests still open: each value asked for with its
+// one-time entry link, or nothing when none is open. While the agent runs
+// the links go only to the daemon's notifiers (desktop, ntfy, its log).
+func askSummary(as []localapi.PendingAsk) []string {
+	if len(as) == 0 {
+		return nil
+	}
+	head := fmt.Sprintf("%d values the agent asked you for are still waiting:", len(as))
+	if len(as) == 1 {
+		head = "1 value the agent asked you for is still waiting:"
+	}
+	out := []string{head}
+	for _, a := range as {
+		out = append(out, fmt.Sprintf("  %s (%s): enter it at %s (one-time link, expires %s)",
+			a.Ref, a.Prompt, a.URL, a.ExpiresAt.Local().Format(time.Kitchen)))
+	}
+	return out
+}
+
+// openAsks returns the session's open entry links, or nothing when the
+// daemon cannot say (too old, or gone).
+func (p *Prepared) openAsks(ctx context.Context) []localapi.PendingAsk {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	as, err := p.client.SessionAsks(ctx)
+	if err != nil {
+		return nil
+	}
+	return as
+}

@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -47,6 +48,9 @@ type ask struct {
 	settled   time.Time
 	written   Written
 	done      chan struct{}
+	// link is the entry link while the ask is open, for the session's own
+	// scrim run (Service.SessionAsks); cleared when it settles.
+	link string
 }
 
 func (a *ask) output() AskOutput {
@@ -91,7 +95,7 @@ func (r *asks) expire() {
 
 // settle moves a to a final status and burns its token. Callers hold mu.
 func (r *asks) settle(a *ask, status string) {
-	a.status, a.settled = status, r.now()
+	a.status, a.settled, a.link = status, r.now(), ""
 	delete(r.byToken, a.tokenHash)
 	close(a.done)
 }
@@ -142,6 +146,46 @@ func (r *asks) status(principal, id string) (AskOutput, error) {
 		return AskOutput{}, Errorf(CodeNotFound, "no ask %s", id)
 	}
 	return a.output(), nil
+}
+
+// setLink records a's entry link while it is open.
+func (r *asks) setLink(a *ask, link string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if a.status == AskPending {
+		a.link = link
+	}
+}
+
+// OpenAsk is an open secret_ask_human request of a session, with its
+// one-time entry link.
+type OpenAsk struct {
+	ID        string
+	Agent     string
+	Ref       string
+	Prompt    string
+	URL       string
+	ExpiresAt time.Time
+}
+
+// SessionAsks returns the open asks of session id with their entry links,
+// soonest to expire first. The links are credentials: only the session's own scrim run
+// may be given them (localapi checks the caller is the session root), to
+// show its user after the agent exits.
+func (s *Service) SessionAsks(id string) []OpenAsk {
+	r := s.asks
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.expire()
+	var out []OpenAsk
+	for _, a := range r.byID {
+		if id == "" || a.who.SessionID != id || a.status != AskPending || a.claimed || a.link == "" {
+			continue
+		}
+		out = append(out, OpenAsk{ID: a.id, Agent: a.who.Agent, Ref: a.ref, Prompt: a.prompt, URL: a.link, ExpiresAt: a.expires.UTC()})
+	}
+	slices.SortFunc(out, func(x, y OpenAsk) int { return x.ExpiresAt.Compare(y.ExpiresAt) })
+	return out
 }
 
 // byTok returns the open ask for an entry token.
@@ -210,6 +254,7 @@ func (s *Service) askHuman(ctx context.Context, c *call, in AskInput) (AskOutput
 		s.d.Logger.Error("building the entry link failed", "ask", a.id, "error", err)
 		return AskOutput{}, Errorf(CodeUnavailable, "the entry page is unavailable")
 	}
+	s.asks.setLink(a, url)
 	n := Notice{AskID: a.id, Agent: c.id.Agent, Ref: a.ref, Prompt: a.prompt, URL: url, ExpiresAt: a.expires.UTC()}
 	if err := s.d.Notifier.NotifyAsk(ctx, n); err != nil {
 		s.asks.cancel(a)

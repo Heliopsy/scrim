@@ -57,6 +57,46 @@ func (c *Client) SessionApprovals(ctx context.Context) ([]PendingApproval, error
 	return out, c.do(ctx, http.MethodGet, "/sessions/self/approvals", nil, nil, "", &out)
 }
 
+// PendingAsk is one open secret_ask_human request of a session, with its
+// one-time entry link, for the summary `scrim run` prints after the agent
+// exits. The link is a credential for that one entry: only the session's
+// own scrim run gets it, never the agent.
+type PendingAsk struct {
+	ID        string    `json:"id"`
+	Agent     string    `json:"agent,omitempty"`
+	Ref       string    `json:"ref"`
+	Prompt    string    `json:"prompt"`
+	URL       string    `json:"url"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// sessionAsks serves GET /v1/sessions/self/asks: the open asks of the
+// caller's session with their entry links. Only the session's root process,
+// its scrim run, may ask; the agent and anything else it starts descend
+// from it and are refused.
+func (s *Server) sessionAsks(w http.ResponseWriter, r *http.Request, id identity.Identity) {
+	if id.Source != identity.SourceSession || !id.SessionRoot {
+		writeError(w, agenttools.Errorf(agenttools.CodeForbidden, "only the scrim run process that started the session lists its entry links"))
+		return
+	}
+	if s.SessionAsks == nil {
+		writeJSON(w, http.StatusOK, []PendingAsk{})
+		return
+	}
+	out, err := s.SessionAsks(r.Context(), id.SessionID)
+	if out == nil {
+		out = []PendingAsk{}
+	}
+	reply(w, out, err)
+}
+
+// SessionAsks lists the open asks of the caller's session with their entry
+// links.
+func (c *Client) SessionAsks(ctx context.Context) ([]PendingAsk, error) {
+	var out []PendingAsk
+	return out, c.do(ctx, http.MethodGet, "/sessions/self/asks", nil, nil, "", &out)
+}
+
 // EgressName is the answer to POST /v1/sessions/self/egress/name.
 type EgressName struct {
 	// Refused says the name carries a value the session watches on

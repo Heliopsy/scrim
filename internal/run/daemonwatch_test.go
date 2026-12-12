@@ -32,16 +32,16 @@ func TestWatchDaemonSaysWhenTheDaemonStops(t *testing.T) {
 		t.Fatalf("a ready daemon got a warning: %s", s)
 	}
 	down.Store(true)
-	waitFor(t, func() bool { return strings.Contains(out.String(), "does not answer") })
+	waitFor(t, func() bool { return strings.Contains(out.String(), "stopped answering") })
 	time.Sleep(50 * time.Millisecond)
-	if n := strings.Count(out.String(), "does not answer"); n != 1 {
+	if n := strings.Count(out.String(), "stopped answering"); n != 1 {
 		t.Fatalf("warned %d times:\n%s", n, out.String())
 	}
 	if !strings.Contains(out.String(), "no such file or directory") {
 		t.Fatalf("the warning does not say why: %s", out.String())
 	}
 	down.Store(false)
-	waitFor(t, func() bool { return strings.Contains(out.String(), "scrim answers again") })
+	waitFor(t, func() bool { return strings.Contains(out.String(), "answered again") })
 }
 
 func waitFor(t *testing.T, fn func() bool) {

@@ -47,11 +47,13 @@ restart, for one run by `scrim proxy` or a service.
 
 ### Requirement: Session reports a daemon that stops answering
 
-While the agent runs, `scrim run` SHALL check the daemon serving its session and SHALL say on the
-terminal, once, when it stops answering or stops being ready, and again when it is back.
+While the agent runs, `scrim run` SHALL check the daemon serving its session and SHALL record when
+it stops answering or stops being ready, and when it is back. It SHALL say so, with the time, among
+its lines held until the agent exits; it SHALL NOT write into the agent's terminal while it runs.
 
 #### Scenario: Daemon killed during a session
 
-- **WHEN** the daemon serving a `scrim run` session is killed
-- **THEN** `scrim run` prints a warning that the daemon does not answer and that the agent's model
-  and tool requests fail until it is back
+- **WHEN** the daemon serving a `scrim run` session is killed while the agent runs
+- **THEN** nothing is written into the agent's terminal while it runs
+- **AND** after the agent exits `scrim run` prints a warning saying when the daemon stopped
+  answering and that the agent's model and tool requests failed until it was back
