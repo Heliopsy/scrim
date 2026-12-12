@@ -27,7 +27,7 @@ import (
 // hosts scrim run inferred from the project.
 const (
 	projectValueStore = "scrim-project"
-	ProjectScheme     = "project"
+	ProjectScheme     = stores.ProjectScheme
 )
 
 // projectValues holds the values `scrim run` found in each session's

@@ -155,12 +155,12 @@ func probe() int {
 		}
 		_ = unix.Close(fd)
 		if len(os.Args) > 2 && os.Args[2] == probeRedirectArg {
-			if err := defaultRoutes(); err != nil {
-				_, _ = fmt.Fprintf(os.Stderr, "adding the session's routes failed: %v\n", err)
-				return 1
-			}
 			if err := installRedirect(&Redirect{Egress: 1, DNS: 53}); err != nil {
 				_, _ = fmt.Fprintf(os.Stderr, "installing the session's nftables redirect failed: %v\n", err)
+				return 1
+			}
+			if err := defaultRoutes(); err != nil {
+				_, _ = fmt.Fprintf(os.Stderr, "adding the session's routes failed: %v\n", err)
 				return 1
 			}
 		}
@@ -570,11 +570,12 @@ func network(n *Network) string {
 		return err.Error()
 	}
 	if n.Redirect != nil {
-		if err := defaultRoutes(); err != nil {
-			return fmt.Sprintf("routing the agent's network namespace through loopback failed: %v", err)
-		}
+		// The redirect first: routes without it leave connections hanging.
 		if err := installRedirect(n.Redirect); err != nil {
 			return fmt.Sprintf("installing the agent's network redirect failed: %v", err)
+		}
+		if err := defaultRoutes(); err != nil {
+			return fmt.Sprintf("routing the agent's network namespace through loopback failed: %v", err)
 		}
 	}
 	if len(n.Listen) > maxListeners {

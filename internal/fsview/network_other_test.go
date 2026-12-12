@@ -7,3 +7,7 @@ package fsview
 const envNetChild = "SCRIM_FSVIEW_TEST_NET"
 
 func netChild() int { return 2 }
+
+const envNFTChild = "SCRIM_FSVIEW_TEST_NFT"
+
+func nftChild() int { return 2 }

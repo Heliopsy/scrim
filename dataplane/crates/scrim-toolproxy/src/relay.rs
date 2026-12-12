@@ -198,16 +198,23 @@ impl ToolProxy {
         if !free && let InjectionDecision::Deny(denied) = decider.decide_raw(&raw, client).await {
             self.interception_refused(
                 dest,
-                format!("a connection scrim cannot read was refused: {denied}"),
+                format!(
+                    "a connection scrim cannot read was refused: {}{}",
+                    denied.reason,
+                    denied.approval_suffix()
+                ),
                 false,
             );
             return Err(Refusal::new(
                 ErrorCode::EgressDenied,
                 format!(
-                    "scrim cannot read {} ({why}), and relaying it unread was refused: {denied}",
-                    raw.reference()
+                    "scrim cannot read {} ({why}), and relaying it unread was refused: {}{}",
+                    raw.reference(),
+                    denied.reason,
+                    denied.approval_suffix()
                 ),
-            ));
+            )
+            .with_approval(denied.approval_id, denied.hint));
         }
         let io = upstreams
             .connect_tcp(&dest.host, dest.port, &addrs)

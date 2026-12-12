@@ -1047,8 +1047,21 @@ func copyValue(v secret.Value) secret.Value {
 // When the lookup fails the error is returned with the labels known without
 // the store (store.*, derived, WriteLabeler); the caller must then treat
 // secret.labels as unknown (policy.Request.SecretLabelsUnknown).
+//
+// A reference that names no configured store but one of scrim's own
+// schemes is not a lookup failure: a connection ([stores.ConnectionScheme])
+// has no labels, and a project value ([stores.ProjectScheme]) has the
+// labels its reference gives it, the same ones the data plane's snapshot
+// carries for it.
 func SecretLabels(ctx context.Context, set *stores.Set, rs []*Refresher, ref stores.Ref) (map[string]string, error) {
-	if a, err := set.Lookup(ref); err == nil {
+	if a, err := set.Lookup(ref); err != nil {
+		switch ref.Scheme {
+		case stores.ConnectionScheme:
+			return nil, nil
+		case stores.ProjectScheme:
+			return set.Labels(ref, nil), nil
+		}
+	} else {
 		for _, r := range rs {
 			if r.Store() != a.Name() {
 				continue

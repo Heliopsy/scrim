@@ -105,13 +105,19 @@ func routeMessage(family, ifindex int) []byte {
 	return b
 }
 
-// installRedirect installs the namespace's nftables table (see [Redirect]).
+// redirectTable is the name of the namespace's nftables table.
+const redirectTable = "scrim"
+
+// installRedirect installs the namespace's nftables table (see [Redirect])
+// and reads it back. It is installed before the default routes: without
+// the table, those routes send every connection to an address nothing in
+// the namespace holds, where it hangs instead of failing.
 func installRedirect(r *Redirect) error {
 	c, err := nftables.New()
 	if err != nil {
 		return err
 	}
-	t := c.AddTable(&nftables.Table{Family: nftables.TableFamilyINet, Name: "scrim"})
+	t := c.AddTable(&nftables.Table{Family: nftables.TableFamilyINet, Name: redirectTable})
 	nat := c.AddChain(&nftables.Chain{
 		Name: "redirect", Table: t, Type: nftables.ChainTypeNAT,
 		Hooknum: nftables.ChainHookOutput, Priority: nftables.ChainPriorityNATDest,
@@ -120,13 +126,39 @@ func installRedirect(r *Redirect) error {
 		Name: "leave", Table: t, Type: nftables.ChainTypeFilter,
 		Hooknum: nftables.ChainHookOutput, Priority: nftables.ChainPriorityFilter,
 	})
-	for _, e := range redirectRules(r) {
+	redirect, leave := redirectRules(r), leaveRules()
+	for _, e := range redirect {
 		c.AddRule(&nftables.Rule{Table: t, Chain: nat, Exprs: e})
 	}
-	for _, e := range leaveRules() {
+	for _, e := range leave {
 		c.AddRule(&nftables.Rule{Table: t, Chain: filter, Exprs: e})
 	}
-	return c.Flush()
+	if err := c.Flush(); err != nil {
+		return err
+	}
+	return checkRedirect(c, map[string]int{nat.Name: len(redirect), filter.Name: len(leave)})
+}
+
+// checkRedirect reads the namespace's table back and fails unless each
+// chain holds the number of rules want gives it. The kernel can drop a
+// whole batch without the netlink library reporting it: with an
+// expression's module missing (nft_reject_inet, nft_redir, nft_chain_nat)
+// and no way to load it, the batch is aborted after the module request,
+// and Flush still returns nil.
+func checkRedirect(c *nftables.Conn, want map[string]int) error {
+	t := &nftables.Table{Family: nftables.TableFamilyINet, Name: redirectTable}
+	for name, n := range want {
+		rules, err := c.GetRules(t, &nftables.Chain{Name: name, Table: t})
+		if err != nil || len(rules) != n {
+			got := fmt.Sprintf("%d of its %d rules", len(rules), n)
+			if err != nil {
+				got = err.Error()
+			}
+			return fmt.Errorf("the kernel did not keep the nftables table (chain %s: %s); a netfilter module it needs "+
+				"(nf_tables, nft_chain_nat, nft_redir, nft_reject_inet) is likely missing and could not be loaded", name, got)
+		}
+	}
+	return nil
 }
 
 // redirectRules are the NAT output rules, in order: connections the keeper

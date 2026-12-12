@@ -22,12 +22,21 @@ run` serves, DNS to a resolver it serves, and other UDP and ICMP SHALL be refuse
 
 If the namespace, its routes, its packet filter or a listener cannot be set up, `scrim run` SHALL
 refuse to start the agent under `run.network: scrim`, and under `auto` SHALL start it with `open`
-and say so in its protections lines.
+and say so in its protections lines. The packet filter SHALL be read back after it is installed
+and before the routes are added, so a table the kernel did not keep counts as not set up and never
+leaves the session with routes but no redirect.
 
 #### Scenario: Packet filter refused
 
 - **WHEN** the kernel refuses the nftables table and `run.network` is `scrim`
 - **THEN** `scrim run` exits 125 naming the cause
+
+#### Scenario: Packet filter dropped without an error
+
+- **WHEN** the kernel aborts the nftables batch because a module it needs cannot be loaded, and the
+  netlink library reports success, and `run.network` is `auto`
+- **THEN** the agent starts with `open`, the protections line names the missing table and the
+  modules it needs, and no connection from the session hangs
 
 ### Requirement: Redirected connections
 

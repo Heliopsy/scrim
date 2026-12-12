@@ -34,6 +34,16 @@ type Ref struct {
 	Selectors string
 }
 
+// Schemes of references that name no configured store. The data plane and
+// `scrim run` use them to say what a decision is about: an `egress.raw`
+// connection is connection://<host>:<port>, a value found in a session's
+// project files project://<file>#<key>. A configured store of the same name
+// takes precedence.
+const (
+	ConnectionScheme = "connection"
+	ProjectScheme    = "project"
+)
+
 var schemePattern = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
 
 // ParseRef parses a reference. Errors wrap [ErrInvalidRef] and quote only

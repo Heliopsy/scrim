@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/nftables"
 )
 
 // envNetChild makes the test binary the agent of TestNetworkNamespace: it
@@ -253,5 +255,60 @@ func TestProbeScrimNetwork(t *testing.T) {
 	exe, _ := os.Executable()
 	if a := ProbeScrimNetwork(context.Background(), exe); !a.Namespace {
 		t.Fatalf("scrim network probe: %s", a.Reason)
+	}
+}
+
+// envNFTChild makes the test binary the child of TestRedirectReadBack, in a
+// network namespace of its own with CAP_NET_ADMIN there.
+const envNFTChild = "SCRIM_FSVIEW_TEST_NFT"
+
+// nftChild prints one line per check of the redirect's read-back.
+func nftChild() int {
+	c, err := nftables.New()
+	if err != nil {
+		fmt.Printf("conn fail %v\n", err)
+		return 0
+	}
+	report := func(what string, err error) {
+		if err != nil {
+			fmt.Printf("%s fail %v\n", what, err)
+			return
+		}
+		fmt.Printf("%s ok\n", what)
+	}
+	// What a batch the kernel dropped leaves: no table at all.
+	report("dropped", checkRedirect(c, map[string]int{"redirect": 1}))
+	report("install", installRedirect(&Redirect{Egress: 1, DNS: 53}))
+	n := len(redirectRules(&Redirect{Egress: 1, DNS: 53}))
+	report("short", checkRedirect(c, map[string]int{"redirect": n + 1}))
+	return 0
+}
+
+// TestRedirectReadBack: installing the redirect reads the table back, and
+// a table the kernel did not keep, or kept in part, is an error. The
+// netlink library reports success for a batch the kernel aborted when an
+// expression's module could not be loaded (the AppArmor VM's kernel without
+// nft_reject_inet): the session then had routes and no redirect, and every
+// connection out of it hung.
+func TestRedirectReadBack(t *testing.T) {
+	requireNetns(t)
+	exe, _ := os.Executable()
+	cmd := exec.Command(exe)
+	cmd.Env = []string{envNFTChild + "=1"}
+	cmd.SysProcAttr = sysProcAttr(true)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("child: %v\n%s", err, out)
+	}
+	got := string(out)
+	t.Logf("child:\n%s", got)
+	for _, want := range []string{
+		"dropped fail the kernel did not keep the nftables table (chain redirect:",
+		"install ok",
+		"short fail the kernel did not keep the nftables table (chain redirect: ",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("want %q", want)
+		}
 	}
 }
