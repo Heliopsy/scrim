@@ -3196,7 +3196,7 @@ Start even when a store's redact target matches no secret on the first load. Off
 
 #### `redaction.binary`
 
-Images, PDFs and other binary parts of provider requests. scan decodes each part and scans it and the text it carries (image metadata, PDF text, SVG) with the redactor and the guard, and refuses the request when it finds a secret value or cannot decode the part within its bounds; block refuses every request with a binary part; pass forwards them unscanned and audits it. Parts referenced by URL follow redaction.remote-attachments.
+Images, PDFs and other binary parts of provider requests. scan decodes each part and scans it and the text it carries (image metadata, PDF text, SVG) with the redactor and the guard for values of min-value-length or more and detector matches; a part with one, or that cannot be decoded within its bounds, gives way to a text block (a PDF to its redacted text, anything else to a note saying scrim held it back), or refuses the request where the API has no text block in its place; block refuses every request with a binary part; pass forwards them unscanned and audits it. Parts referenced by URL follow redaction.remote-attachments.
 
 | | |
 |---|---|

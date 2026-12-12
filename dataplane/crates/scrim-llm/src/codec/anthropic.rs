@@ -15,8 +15,9 @@ use std::collections::BTreeMap;
 
 use super::plan_cache::Elements;
 use super::{
-    DeltaOut, Edits, Plan, PlanError, StreamBlock, StreamCodec, StreamLimits, feed_delta,
-    flush_block, keep_allowlisted, restore_json_source, restore_string, synth_from_template,
+    DeltaOut, Edits, Plan, PlanError, StreamBlock, StreamCodec, StreamLimits, TextBlock,
+    feed_delta, flush_block, keep_allowlisted, restore_json_source, restore_string,
+    synth_from_template,
 };
 use crate::engine::RestoreSite;
 use crate::json::{self, Doc, Kind, Value};
@@ -95,10 +96,11 @@ fn plan_block(plan: &mut Plan, b: Value<'_, '_>, depth: usize) -> Result<(), Pla
     let ty = b.get_str("type")?;
     match ty.as_deref() {
         Some("thinking") => {
-            for f in ["thinking", "signature"] {
-                if let Some(v) = b.get(f)? {
-                    plan.keep(v);
-                }
+            if let Some(v) = b.get("thinking")? {
+                plan.keep_thinking(v);
+            }
+            if let Some(v) = b.get("signature")? {
+                plan.keep(v);
             }
         }
         Some("redacted_thinking") => {
@@ -108,7 +110,7 @@ fn plan_block(plan: &mut Plan, b: Value<'_, '_>, depth: usize) -> Result<(), Pla
         }
         Some("image" | "document") => {
             if let Some(src) = b.get("source")? {
-                plan_source(plan, src, depth)?;
+                plan_source(plan, b, src, depth)?;
             }
         }
         Some("container_upload") => {
@@ -126,12 +128,17 @@ fn plan_block(plan: &mut Plan, b: Value<'_, '_>, depth: usize) -> Result<(), Pla
     Ok(())
 }
 
-fn plan_source(plan: &mut Plan, src: Value<'_, '_>, depth: usize) -> Result<(), PlanError> {
+fn plan_source(
+    plan: &mut Plan,
+    block: Value<'_, '_>,
+    src: Value<'_, '_>,
+    depth: usize,
+) -> Result<(), PlanError> {
     match src.get_str("type")?.as_deref() {
         Some("base64") => {
             if let Some(data) = src.get("data")? {
                 let mt = src.get_str("media_type")?.unwrap_or_default();
-                plan.binary(data, &mt);
+                plan.binary_in(data, &mt, Some((block, TextBlock::Typed)));
             }
         }
         Some("content") => {

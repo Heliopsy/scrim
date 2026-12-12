@@ -127,10 +127,15 @@ proptest! {
         let s = snapshot_with(&refs, ValueClass::Display, &no_detectors());
         let mut ws = Workspace::new();
         let out = s.protect(&hay, &mut ws);
-        // Either refused, or no value remains verbatim outside the placeholders.
+        // Either refused, or no value remains verbatim outside the placeholders: a long value
+        // nowhere, a short one not as a whole word.
         if let Ok(p) = out {
             for v in &values {
-                prop_assert!(!exposed(&refs, p.bytes, v));
+                if v.len() >= 8 {
+                    prop_assert!(!exposed(&refs, p.bytes, v));
+                } else {
+                    prop_assert!(!exposed_word(&refs, p.bytes, v));
+                }
             }
         }
     }

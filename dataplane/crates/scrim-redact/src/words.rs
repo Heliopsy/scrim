@@ -1,15 +1,17 @@
-//! Values shorter than the floor (`redaction.short_floor`, 4 bytes), matched as whole words.
+//! Short values (shorter than `redaction.min_length`, 8 bytes), matched as whole words.
 //!
-//! A one- to three-byte value occurs inside ordinary words all the time (`abc` in `fabric`), so
-//! it is matched only where it stands alone: a form whose first byte is an ASCII letter or digit
-//! needs a byte before it that is not one (or the start of the input, or the end of a JSON escape
-//! such as `\n` or `\u00e9`, or of a percent escape `%20`), and a form whose last byte is one
-//! needs a byte after it that is not one (or the end of the input). Bytes outside ASCII count as
-//! boundaries. Matching takes any ASCII case, like the other values'.
+//! A short value occurs inside ordinary words, numbers and identifiers all the time (`abc` in
+//! `fabric`, `main` in `domain`, `3000` in `130005`), so it is matched only where it stands
+//! alone: a form whose first byte is an ASCII letter or digit needs a byte before it that is not
+//! one (or the start of the input, or the end of a JSON escape such as `\n` or `\u00e9`, or of a
+//! percent escape `%20`), and a form whose last byte is one needs a byte after it that is not one
+//! (or the end of the input). Bytes outside ASCII count as boundaries. Matching takes any ASCII
+//! case, like the other values'.
 //!
 //! The forms are the value's own bytes, its JSON-escaped forms and its percent-encoded forms; its
-//! hex and base64 forms (two to six characters) are not matched. The guard does not look for
-//! these values: they are the redactor's alone.
+//! hex and base64 forms (two to twelve characters of the same alphabets as ordinary words) are
+//! not matched. The guard looks for the values of at least `redaction.short_floor` bytes as whole
+//! words too, by its own boundary test; shorter ones are the redactor's alone.
 //!
 //! The words are matched in the gaps between the other values' matches, before the detectors,
 //! and the boundary bytes are read from the whole input, so a word next to a replaced value is
@@ -81,6 +83,13 @@ fn open_before(hay: &[u8], i: usize) -> bool {
             && hay[i - 5] == b'u'
             && hay[i - 4..i].iter().all(|&c| hex(c)))
         || (i >= 3 && hay[i - 3] == b'%' && hex(hay[i - 2]) && hex(hay[i - 1]))
+}
+
+/// Whether `hay[s..e]` stands as a whole word: where its first byte is an ASCII letter or digit,
+/// a word can start at `s`, and where its last byte is one, a word can end at `e`.
+#[inline]
+pub(crate) fn whole_word(hay: &[u8], s: usize, e: usize) -> bool {
+    (!word_byte(hay[s]) || open_before(hay, s)) && (!word_byte(hay[e - 1]) || open_after(hay, e))
 }
 
 /// Whether a word can end at `j` of `hay`.

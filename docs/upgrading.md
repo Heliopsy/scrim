@@ -23,6 +23,21 @@ namespaces of their own get `TMPDIR` under `$XDG_CACHE_HOME/scrim/sessions/<id>/
 the session ends. IPv6 leaves the session only where the host has an IPv6 route to the internet.
 [run.md](run.md#the-scrim-network) has the details.
 
+## Attachments, thinking, protocol tokens and short values (3.x)
+
+Nothing needs configuring. What changes in requests scrim forwards:
+
+| Change | Before | Now |
+| --- | --- | --- |
+| Attachment holding a secret, under `redaction.binary: scan` | `422 secret_in_binary`, on every turn after it | a PDF is sent as its text with the secret replaced; another attachment is replaced by a note saying scrim held it back |
+| Attachment scrim cannot decode | `422 unscannable_content` | replaced by a note (still refused on realtime audio and Gemini Live) |
+| Thinking of an earlier turn holding a value | the guard edited it and the provider rejected the signature | the thinking block is dropped |
+| Registered value equal to a role, id, model, number or `user-agent` word | replaced, and the provider rejected the request | left as sent; still replaced in text, tool input and tool output |
+| Values of 4 to 7 bytes | replaced inside longer words (`main` in `domain`) | replaced only as whole words |
+
+A value of 4 to 7 bytes that only ever appears inside a longer word is no longer replaced there. If
+such a value matters, register it with its surrounding text, or as a value of 8 bytes or more.
+
 ## Upgrading from 2.x to 3.0: real values in `scrim run` sessions
 
 Before the first 3.x session, end every `scrim run` session and `scrim proxy` still running 2.x

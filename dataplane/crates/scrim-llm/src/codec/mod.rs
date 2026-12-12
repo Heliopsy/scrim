@@ -75,11 +75,24 @@ pub(crate) enum PlanError {
     Shape(&'static str),
 }
 
+/// Thinking spans [`Plan::push_thinking`] makes room for at once.
+const THINKING_ROOM: usize = 256;
+
 /// What must leave unchanged.
 #[derive(Debug, Default)]
 pub(crate) struct Plan {
     /// Sorted, non-overlapping byte spans forwarded without redaction.
     pub verbatim: Vec<(usize, usize)>,
+    /// The verbatim spans that are the model's reasoning text sent back (Anthropic `thinking`,
+    /// Gemini thought parts), sorted. They are signed or opaque to the provider, so they are
+    /// never edited; the guard checks them for long values on their own
+    /// ([`crate::outgoing`]).
+    pub thinking: Vec<(usize, usize)>,
+    /// The API's protocol rules ([`crate::scope`]): which tokens are protocol, not content.
+    pub scope: Option<&'static crate::scope::Rules>,
+    /// Spans of the root members that hold definitions under [`Plan::scope`] (tool schemas);
+    /// `(0, 0)` where there is none. No API has more than two.
+    pub schemas: [(usize, usize); 2],
     /// Media types of binary parts (also listed in `verbatim`).
     pub binary: Vec<String>,
     /// The binary parts themselves, in the order of `binary`.
@@ -97,6 +110,35 @@ pub(crate) struct BinaryPart {
     pub span: (usize, usize),
     /// Whether the value is a JSON string.
     pub string: bool,
+    /// The content block that holds the part, when the API lets a text block take its place:
+    /// the block's span (a whole JSON object) and the shape of a text block there.
+    pub block: Option<((usize, usize), TextBlock)>,
+}
+
+/// The shape of a text content block, per API.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TextBlock {
+    /// `{"type":"text","text":...}`: Anthropic Messages, `OpenAI` Chat Completions.
+    Typed,
+    /// `{"type":"input_text","text":...}`: `OpenAI` Responses.
+    InputText,
+    /// `{"text":...}`: Gemini parts, Bedrock Converse content blocks.
+    Plain,
+}
+
+impl TextBlock {
+    /// The JSON object of a text block holding `text`.
+    pub(crate) fn render(self, text: &str) -> Vec<u8> {
+        let mut out = Vec::with_capacity(text.len() + 32);
+        out.extend_from_slice(match self {
+            Self::Typed => b"{\"type\":\"text\",\"text\":".as_slice(),
+            Self::InputText => b"{\"type\":\"input_text\",\"text\":".as_slice(),
+            Self::Plain => b"{\"text\":".as_slice(),
+        });
+        out.extend_from_slice(&json::quote(text));
+        out.push(b'}');
+        out
+    }
 }
 
 impl Plan {
@@ -112,7 +154,34 @@ impl Plan {
         }
     }
 
+    /// Keeps `v`, the model's reasoning text, verbatim and lists it in [`Plan::thinking`].
+    pub(crate) fn keep_thinking(&mut self, v: Value<'_, '_>) {
+        let n = self.verbatim.len();
+        self.keep(v);
+        if self.verbatim.len() > n && v.kind() == Kind::String {
+            self.push_thinking(self.verbatim[n]);
+        }
+    }
+
+    /// Lists a thinking span, room for a whole conversation's made at once.
+    pub(crate) fn push_thinking(&mut self, span: (usize, usize)) {
+        if self.thinking.capacity() == 0 {
+            self.thinking.reserve(THINKING_ROOM);
+        }
+        self.thinking.push(span);
+    }
+
     pub(crate) fn binary(&mut self, data: Value<'_, '_>, media_type: &str) {
+        self.binary_in(data, media_type, None);
+    }
+
+    /// [`Plan::binary`] for a part held by `block`, a content block a text block may replace.
+    pub(crate) fn binary_in(
+        &mut self,
+        data: Value<'_, '_>,
+        media_type: &str,
+        block: Option<(Value<'_, '_>, TextBlock)>,
+    ) {
         self.keep(data);
         self.binary.push(sanitize_media_type(media_type));
         let string = data.kind() == Kind::String;
@@ -123,6 +192,9 @@ impl Plan {
                 data.span()
             },
             string,
+            block: block
+                .filter(|(b, _)| b.kind() == Kind::Object)
+                .map(|(b, shape)| (b.span(), shape)),
         });
     }
 
@@ -140,6 +212,8 @@ impl Plan {
             }
         }
         self.verbatim = merged;
+        self.thinking.sort_unstable();
+        self.thinking.dedup();
         self
     }
 }
@@ -180,15 +254,35 @@ pub(crate) fn members_except(v: Value<'_, '_>, drop: &[&str]) -> Vec<(String, (u
 
 /// Plans a request body for `api`.
 pub(crate) fn plan(api: Api, body: &[u8]) -> Result<Plan, PlanError> {
-    let plan = match api {
-        Api::Generic => return Ok(Plan::default()),
-        Api::AnthropicMessages => anthropic::plan(&Doc::parse(body)?, &mut Elements::none())?,
-        Api::OpenAiChat => openai_chat::plan(&Doc::parse(body)?)?,
-        Api::OpenAiResponses => openai_responses::plan(&Doc::parse(body)?)?,
-        Api::Gemini => gemini::plan(&Doc::parse(body)?)?,
-        Api::BedrockConverse => converse::plan(&Doc::parse(body)?)?,
+    if api == Api::Generic {
+        return Ok(Plan::default());
+    }
+    let doc = Doc::parse(body)?;
+    let mut plan = match api {
+        Api::Generic => Plan::default(),
+        Api::AnthropicMessages => anthropic::plan(&doc, &mut Elements::none())?,
+        Api::OpenAiChat => openai_chat::plan(&doc)?,
+        Api::OpenAiResponses => openai_responses::plan(&doc)?,
+        Api::Gemini => gemini::plan(&doc)?,
+        Api::BedrockConverse => converse::plan(&doc)?,
     };
+    set_scope(&mut plan, api, &doc)?;
     Ok(plan.finish())
+}
+
+/// Sets [`Plan::scope`] and [`Plan::schemas`] for `api` from the parsed body.
+fn set_scope(plan: &mut Plan, api: Api, doc: &Doc<'_>) -> Result<(), PlanError> {
+    plan.scope = crate::scope::rules(api);
+    if let Some(rules) = plan.scope
+        && doc.root().kind() == Kind::Object
+    {
+        for (slot, name) in plan.schemas.iter_mut().zip(rules.schemas) {
+            if let Some(v) = doc.root().get(name)? {
+                *slot = v.span();
+            }
+        }
+    }
+    Ok(())
 }
 
 /// [`plan`] with the plan cache (see [`plan_cache`]): elements of the conversation planned
@@ -233,7 +327,8 @@ pub(crate) fn plan_counted(
             },
         )?
     };
-    let plan = planner(&doc, &mut els)?.finish();
+    let mut plan = planner(&doc, &mut els)?.finish();
+    set_scope(&mut plan, api, &doc)?;
     els.remember(body);
     Ok((plan, skipped))
 }
@@ -559,9 +654,7 @@ mod tests {
     fn plan_merges_overlaps() {
         let p = Plan {
             verbatim: vec![(10, 20), (0, 5), (15, 30), (30, 31)],
-            binary: vec![],
-            parts: vec![],
-            remote: vec![],
+            ..Plan::default()
         }
         .finish();
         assert_eq!(p.verbatim, vec![(0, 5), (10, 31)]);

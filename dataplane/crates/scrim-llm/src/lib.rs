@@ -66,11 +66,13 @@ pub mod proxy;
 pub mod remote;
 mod restore;
 pub mod route;
+mod scope;
 pub mod server;
 mod sse;
 pub mod stream;
 pub mod token;
 pub mod upstream;
+pub mod verdicts;
 pub mod websocket;
 
 #[cfg(feature = "test-util")]

@@ -29,13 +29,15 @@ use crate::words::{WordMatch, Words};
 /// Redaction settings. Canonical configuration keys are given per field.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
-    /// `redaction.min_length` (default 8): values shorter than this are short values, matched
-    /// only verbatim and in whole encodings, never as base64 fragments, and listed by status.
+    /// `redaction.min_length` (default 8): values shorter than this are short values. A short
+    /// value occurs inside ordinary words, numbers and identifiers all the time (`main` in
+    /// `domain`, `3000` in `130005`), so it is matched only as a whole word (see `words.rs`), in
+    /// its textual forms (raw, JSON-escaped, percent-encoded), never as hex, base64 or a
+    /// fragment, and the guard looks for it only as a whole word too. Listed by status.
     pub min_len: usize,
-    /// `redaction.short_floor` (default 4, at least 4): values shorter than this would wreck
-    /// traffic matched inside other words; they are matched as whole words only (see
-    /// `words.rs`), and the guard does not look for them. Every value is matched in any ASCII
-    /// case, in every form but base64.
+    /// `redaction.short_floor` (default 4, at least 4, at most `min_len`): short values shorter
+    /// than this are the redactor's alone; the guard does not look for them. Every value is
+    /// matched in any ASCII case, in every form but base64.
     pub short_floor: usize,
     /// `redaction.engine` (default `auto`).
     pub engine: EngineChoice,
@@ -114,9 +116,9 @@ pub struct BuildReport {
     pub values: usize,
     /// Entries dropped because another entry with a lower id holds the same value.
     pub duplicates: usize,
-    /// Values below [`Config::min_len`] (matched only whole), whole-word values included.
+    /// Values below [`Config::min_len`] (short values).
     pub short: usize,
-    /// Values below [`Config::short_floor`], matched only as whole words.
+    /// Values matched only as whole words: the short values.
     pub words: usize,
     /// Entries rejected because their value is empty. These hold nothing to protect.
     pub rejected: Vec<EntryId>,
@@ -217,6 +219,8 @@ pub(crate) struct CompiledEntry {
     pub bracket: Option<Box<[u8]>>,
     /// Below the floor: matched as a whole word in the gaps (`words`).
     pub word: bool,
+    /// Below the minimum length: a match counts only where it stands as a whole word.
+    pub short: bool,
 }
 
 /// Replaces known values and detector matches with placeholders. Immutable, `Send + Sync`.
@@ -226,6 +230,10 @@ pub struct Redactor {
     engine: Box<dyn Engine>,
     /// Values below the floor, matched as whole words between the other matches.
     words: Option<Words>,
+    /// Some entry is short: its matches are checked for word boundaries.
+    short_any: bool,
+    /// The longest short value's form and the byte after it, which decides the word.
+    short_hold: usize,
     kind: EngineKind,
     detectors: Detectors,
     keyring: Arc<Keyring>,
@@ -1243,6 +1251,14 @@ impl Redactor {
             else {
                 continue;
             };
+            if self.short_any
+                && self.entries[info.owner as usize].short
+                && !crate::words::whole_word(input, m.start, m.end)
+            {
+                // A short value inside a longer word, number or identifier (`main` in
+                // `domain`): left in the gap.
+                continue;
+            }
             let m = Match { start, end, ..m };
             self.gap_or_piece(input, pos, m.start, out, &mut st, on_hit, &mut pieces);
             let e = &self.entries[info.owner as usize];
@@ -1404,6 +1420,15 @@ impl Redactor {
         Ok(())
     }
 
+    /// Whether the entry with `id` holds a short value (below `redaction.min_length`), matched
+    /// only as a whole word. Callers that look for values where words do not apply (inside
+    /// binary data, in model output sent back) leave short values out.
+    pub fn is_short(&self, id: EntryId) -> bool {
+        self.entries
+            .binary_search_by_key(&id, |e| e.meta.id)
+            .is_ok_and(|i| self.entries[i].short)
+    }
+
     /// Longest input span one replacement can cover: the longest compiled pattern, or the
     /// longest a fallback detector matches, or the longest whole-word form and the byte after
     /// it. A streaming caller holds back this many bytes minus one, and searches what it holds
@@ -1415,7 +1440,9 @@ impl Redactor {
             .unwrap_or(0);
         // A whole word is decided by the byte after it too: hold that back with it.
         let words = self.words.as_ref().map_or(0, |w| w.max_len() + 1);
-        pats.max(words).max(self.detectors.max_match_len())
+        pats.max(words)
+            .max(self.short_hold)
+            .max(self.detectors.max_match_len())
     }
 
     /// The case of entry `owner`'s value that `text`, a match of form `variant`, holds:
@@ -1852,6 +1879,7 @@ impl Snapshot {
         let mut word_count = 0;
         let mut shaped_items: Vec<(Vec<u8>, u32)> = Vec::new();
         let mut shape_fallback = Vec::new();
+        let mut short_hold = 0;
         for (i, e) in kept.iter().enumerate() {
             let mut ph = Vec::with_capacity(MAX_PLACEHOLDER_LEN);
             let shaped = (e.shape && e.meta.class == ValueClass::Credential)
@@ -1885,10 +1913,11 @@ impl Snapshot {
                 placeholder: ph.into(),
                 bracket,
                 word,
+                short: e.value.len() < config.min_len,
             });
             let is_short = e.value.len() < config.min_len;
             short += usize::from(is_short);
-            word_count += usize::from(word);
+            word_count += usize::from(is_short);
             for (variant, bytes) in variants(e.value.expose(), is_short, config.json_depth) {
                 let bytes = Zeroizing::new(bytes);
                 if word {
@@ -1898,6 +1927,14 @@ impl Snapshot {
                         word_forms.push((bytes, i as u32, variant));
                     }
                     continue;
+                }
+                // A short value counts only as a whole word in its textual forms: its hex and
+                // base64 forms are a few characters of the alphabets of ordinary words.
+                if is_short && !(variant.is_textual() || variant.is_url()) {
+                    continue;
+                }
+                if is_short {
+                    short_hold = short_hold.max(bytes.len() + 1);
                 }
                 let base64 = matches!(
                     variant,
@@ -1968,12 +2005,13 @@ impl Snapshot {
         }
         let resolver = Arc::new(Resolver::new(map, res_entries, Shaped::new(shaped_items)?));
 
-        // Whole-word values are the redactor's alone: the guard would find them inside words.
+        // Values below the floor are the redactor's alone; the guard matches the other short
+        // values as whole words, as the redactor does.
         let guard_inputs: Vec<GuardInput<'_>> = resolver
             .entries()
             .iter()
             .zip(&compiled)
-            .filter(|(_, c)| !c.word)
+            .filter(|(e, _)| e.value.len() >= config.short_floor)
             .map(|(e, c)| GuardInput {
                 value: e.value.expose(),
                 entry: e.meta.id,
@@ -2043,6 +2081,8 @@ impl Snapshot {
             .map(|r| (r, detector_slug(r)))
             .collect();
         let redactor = Redactor {
+            short_any: compiled.iter().any(|c| c.short && !c.word),
+            short_hold,
             entries: compiled,
             engine,
             words,

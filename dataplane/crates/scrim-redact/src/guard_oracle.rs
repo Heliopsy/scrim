@@ -42,6 +42,8 @@ pub(crate) struct OracleGuard {
     short_bits: Vec<u64>,
     short_keys: HashMap<u32, (u32, u32)>,
     short_cands: Vec<u32>,
+    /// Per value owner, whether it is a short value (matched only as a whole word).
+    short_owner: Vec<bool>,
     placeholders: Vec<Box<[u8]>>,
     entry_ids: Vec<EntryId>,
     max_repairs: usize,
@@ -366,7 +368,12 @@ impl OracleGuard {
                 starts.insert(a, b);
             }
         }
+        let mut short_owner = vec![false; inputs.len()];
+        for v in &short {
+            short_owner[v.owner as usize] = true;
+        }
         Self {
+            short_owner,
             byte_width,
             starts,
             long,
@@ -506,10 +513,10 @@ impl OracleGuard {
         if out.len() > from {
             let mut k = from;
             while k < out.len() {
-                if self
-                    .resolver
-                    .covering(bytes, out[k].start, out[k].end)
-                    .is_some()
+                let h = &out[k];
+                if self.resolver.covering(bytes, h.start, h.end).is_some()
+                    || (self.short_owner[h.owner as usize]
+                        && self.glued_to_placeholder(bytes, h.start, h.end))
                 {
                     out.swap_remove(k);
                 } else {
@@ -517,6 +524,26 @@ impl OracleGuard {
                 }
             }
         }
+    }
+
+    /// Whether the short value at `bytes[s..e]` runs into a genuine placeholder: a letter or
+    /// digit at its start right after one, or at its end right before one. The placeholder
+    /// replaced a value whose bytes decided whether the short value stood alone in the request
+    /// (the redactor judges it by them), so next to the placeholder it is no whole word.
+    fn glued_to_placeholder(&self, bytes: &[u8], s: usize, e: usize) -> bool {
+        let word = |c: u8| c.is_ascii_alphanumeric();
+        (s > 0
+            && word(bytes[s])
+            && self
+                .resolver
+                .covering(bytes, s - 1, s)
+                .is_some_and(|(_, z)| z == s))
+            || (e < bytes.len()
+                && word(bytes[e - 1])
+                && self
+                    .resolver
+                    .covering(bytes, e, e + 1)
+                    .is_some_and(|(a, _)| a == e))
     }
 
     fn collect_views(&self, bytes: &[u8], s: &mut OracleScratch, out: &mut Vec<RawHit>) {
@@ -829,7 +856,10 @@ impl OracleGuard {
         for &vi in &self.backslash_values {
             let gv = self.value(vi);
             for at in memchr::memmem::find_iter(raw, &gv.value[..]) {
-                out.push((at, at + gv.value.len(), gv.owner));
+                let end = at + gv.value.len();
+                if !self.short_owner[gv.owner as usize] || whole_word(raw, at, end) {
+                    out.push((at, end, gv.owner));
+                }
             }
         }
         for u in &json1.units {
@@ -875,7 +905,7 @@ impl OracleGuard {
             for &si in &self.short_cands[lo as usize..hi as usize] {
                 let gv = &self.short[si as usize];
                 let l = gv.value.len();
-                if p + l <= v.len() && v[p..p + l] == gv.value[..] {
+                if p + l <= v.len() && v[p..p + l] == gv.value[..] && whole_word(v, p, p + l) {
                     out.push((p, p + l, gv.owner));
                 }
             }
@@ -951,6 +981,11 @@ impl OracleGuard {
                 h.0 += a;
                 h.1 += a;
             }
+            let tail: Vec<_> = out
+                .drain(from..)
+                .filter(|&(s, e, o)| !self.short_owner[o as usize] || whole_word(&view.bytes, s, e))
+                .collect();
+            out.extend(tail);
         });
     }
 
@@ -1019,7 +1054,7 @@ impl OracleGuard {
         for &si in &self.short_cands[lo as usize..hi as usize] {
             let gv = &self.short[si as usize];
             let l = gv.value.len();
-            if p + l <= v.len() && v[p..p + l] == gv.value[..] {
+            if p + l <= v.len() && v[p..p + l] == gv.value[..] && whole_word(v, p, p + l) {
                 out.push((p, p + l, gv.owner));
             }
         }
@@ -1422,4 +1457,11 @@ fn url_decode(src: &[u8], v: &mut View) {
         }
     }
     v.bytes.extend_from_slice(&src[copied..]);
+}
+
+/// Whether `v[s..e]` is a whole word where its ends are letters or digits (the oracle's own copy
+/// of the guard's rule).
+fn whole_word(v: &[u8], s: usize, e: usize) -> bool {
+    let w = |c: u8| c.is_ascii_alphanumeric();
+    (!w(v[s]) || s == 0 || !w(v[s - 1])) && (!w(v[e - 1]) || e == v.len() || !w(v[e]))
 }

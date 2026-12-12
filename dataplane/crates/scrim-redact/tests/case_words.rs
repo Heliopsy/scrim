@@ -101,18 +101,48 @@ fn case_variants_in_a_large_set() {
     }
 }
 
-/// Values of four to seven bytes: any case, inside longer words too, as their exact bytes were.
+/// Values of four to seven bytes: any case, only as whole words.
 #[test]
-fn short_values_match_any_case_inside_words() {
+fn short_values_match_any_case_as_whole_words() {
     for kind in KINDS {
         let s = snapshot_with(&[b"test"], ValueClass::Display, &engine(kind));
         let p = String::from_utf8(ph(&s, b"test")).unwrap();
-        let out = String::from_utf8(redact(&s, b"Testing TEST contest")).unwrap();
+        let out = String::from_utf8(redact(&s, b"Testing TEST contest test")).unwrap();
         assert_eq!(
             out,
-            format!("{}ing {} con{p}", cased(&p, "1"), cased(&p, "u")),
+            format!("Testing {} contest {p}", cased(&p, "u")),
             "{kind:?}"
         );
+    }
+}
+
+/// The values a developer registers that read like ordinary words (`main`, `3000`, `admin`,
+/// `dev`, `user`): replaced where they stand alone, never inside a longer word, number or
+/// identifier, by the redactor and the guard alike. A path component stands alone (`/dev/`).
+#[test]
+fn short_values_are_left_inside_longer_words() {
+    let values: [&[u8]; 5] = [b"main", b"3000", b"admin", b"dev", b"user"];
+    for kind in KINDS {
+        let s = snapshot_with(&values, ValueClass::Display, &engine(kind));
+        let inside =
+            r#"{"role":"x","text":"domain 130005 Administrator devops users toolu_01mainX"}"#;
+        assert_eq!(redact(&s, inside.as_bytes()), inside.as_bytes(), "{kind:?}");
+        let mut ws = Workspace::new();
+        let p = s.protect(inside.as_bytes(), &mut ws).unwrap();
+        assert_eq!(p.guard, GuardOutcome::Clean, "{kind:?}");
+        assert_eq!(p.bytes, inside.as_bytes(), "{kind:?}");
+
+        let alone = r#"{"text":"branch main, port 3000, admin and /dev/null: user\nmain"}"#;
+        let out = String::from_utf8(redact(&s, alone.as_bytes())).unwrap();
+        for v in values {
+            let v = std::str::from_utf8(v).unwrap();
+            let p = String::from_utf8(ph(&s, v.as_bytes())).unwrap();
+            assert!(out.contains(&p), "{kind:?}: {v} not replaced in {out}");
+        }
+        let mut ws = Workspace::new();
+        let p = s.protect(alone.as_bytes(), &mut ws).unwrap();
+        assert_eq!(p.guard, GuardOutcome::Clean, "{kind:?}");
+        assert_eq!(p.bytes, out.as_bytes(), "{kind:?}");
     }
 }
 
@@ -209,9 +239,10 @@ fn tiny_values_and_symbols() {
     }
 }
 
-/// Only an empty value is rejected; the floor setting moves the whole-word limit.
+/// Only an empty value is rejected; values below the minimum length are words, and the floor
+/// keeps the guard off the shortest of them.
 #[test]
-fn floor_moves_the_word_limit() {
+fn floor_moves_the_guard_limit() {
     let s = Snapshot::build(
         entries(&[b"", b"abcde", b"pass"], ValueClass::Display),
         keyring(),

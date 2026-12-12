@@ -24,6 +24,7 @@
 
 use std::collections::BTreeMap;
 
+use super::TextBlock;
 use super::{
     DeltaOut, Edits, Plan, PlanError, StreamBlock, StreamCodec, StreamLimits, feed_delta,
     flush_block, keep_allowlisted, members_except, restore_json_source, restore_string,
@@ -181,7 +182,7 @@ pub(crate) fn plan_content(plan: &mut Plan, content: Value<'_, '_>) -> Result<()
         }
         let thought = part.get("thought")?.is_some_and(|t| t.raw() == b"true");
         if thought && let Some(t) = part.get("text")? {
-            plan.keep(t);
+            plan.keep_thinking(t);
         }
         if let Some(inline) = member(part, "inlineData", "inline_data")?
             && let Some(data) = inline.get("data")?
@@ -189,7 +190,7 @@ pub(crate) fn plan_content(plan: &mut Plan, content: Value<'_, '_>) -> Result<()
             let mt = member(inline, "mimeType", "mime_type")?
                 .and_then(|m| m.as_str())
                 .unwrap_or_default();
-            plan.binary(data, &mt);
+            plan.binary_in(data, &mt, Some((part, TextBlock::Plain)));
         }
         // Refuse a part naming one field both ways even where nothing is kept, so scrim and
         // the provider never read different function calls or responses.
