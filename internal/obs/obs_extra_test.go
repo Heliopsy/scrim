@@ -80,6 +80,7 @@ func TestDisabledInstrumentsRecordNothing(t *testing.T) {
 		}
 		in.Redaction("p", "r", "a", 1)
 		in.GuardRefusal("p", "a")
+		in.GuardDegraded("p", "a")
 		in.StoreHealth("s", true, time.Now(), 1, false)
 		in.StoreRefresh("s", time.Second, true)
 		in.AuditDropped("x", 1)
@@ -159,6 +160,7 @@ func TestInstruments(t *testing.T) {
 	m := NewMetrics()
 	in := NewInstruments(m, nil)
 	in.GuardRefusal("anthropic", "claude-laptop")
+	in.GuardDegraded("anthropic", "claude-laptop")
 	in.StoreHealth("bao", false, time.Unix(1700000000, 0), 12, true)
 	in.StoreRefresh("bao", 250*time.Millisecond, true)
 	in.AuditDropped("kafka", 3)
@@ -171,6 +173,7 @@ func TestInstruments(t *testing.T) {
 	body := scrape(t, m)
 	for _, want := range []string{
 		`scrim_guard_refusals_total{agent="claude-laptop",provider="anthropic"} 1`,
+		`scrim_guard_degraded_total{agent="claude-laptop",provider="anthropic"} 1`,
 		`scrim_store_up{store="bao"} 0`,
 		`scrim_store_degraded{store="bao"} 1`,
 		`scrim_store_values_loaded{store="bao"} 12`,

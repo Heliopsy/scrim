@@ -29,6 +29,7 @@ type Instruments struct {
 	redactions     *prometheus.CounterVec
 	guardRepairs   *prometheus.CounterVec
 	guardRefusals  *prometheus.CounterVec
+	guardDegraded  *prometheus.CounterVec
 	fallbackHits   *prometheus.CounterVec
 	storeUp        *prometheus.GaugeVec
 	storeRefreshed *prometheus.GaugeVec
@@ -69,6 +70,7 @@ func NewInstruments(m *Metrics, sc Scrubber) *Instruments {
 		redactions:     m.Counter("redaction", "replacements_total", "Known values replaced by placeholders.", "provider", "rule", "agent"),
 		guardRepairs:   m.Counter("guard", "repairs_total", "Outbound requests the guard repaired.", "provider", "rule", "agent"),
 		guardRefusals:  m.Counter("guard", "refusals_total", "Outbound requests the guard refused.", "provider", "agent"),
+		guardDegraded:  m.Counter("guard", "degraded_total", "Outbound requests the guard sent past redaction.guard.max-repairs or with values withheld.", "provider", "agent"),
 		fallbackHits:   m.Counter("detector", "fallback_hits_total", "Fallback detector matches.", "provider", "rule", "agent"),
 		storeUp:        m.Gauge("store", "up", "1 when the store is loaded, not locked and refreshed successfully within its refresh.staleness; set on each refresh attempt.", "store"),
 		storeRefreshed: m.Gauge("store", "last_refresh_timestamp_seconds", "Unix time of the store's last successful refresh.", "store"),
@@ -129,6 +131,14 @@ func (in *Instruments) GuardRefusal(provider, agent string) {
 		return
 	}
 	in.guardRefusals.WithLabelValues(in.labels(provider, agent)...).Inc()
+}
+
+// GuardDegraded counts a request the guard sent degraded.
+func (in *Instruments) GuardDegraded(provider, agent string) {
+	if !in.On() {
+		return
+	}
+	in.guardDegraded.WithLabelValues(in.labels(provider, agent)...).Inc()
 }
 
 // FallbackHit counts a fallback detector match.
