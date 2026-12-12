@@ -378,7 +378,7 @@ impl<'c> Elements<'c> {
                 let span = (start + (s & !THINKING) as usize, start + e as usize);
                 plan.verbatim.push(span);
                 if s & THINKING != 0 {
-                    plan.thinking.push(span);
+                    plan.push_thinking(span);
                 }
             }
             if self.cache.is_some() {

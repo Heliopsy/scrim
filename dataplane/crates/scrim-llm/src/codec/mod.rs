@@ -75,6 +75,9 @@ pub(crate) enum PlanError {
     Shape(&'static str),
 }
 
+/// Thinking spans [`Plan::push_thinking`] makes room for at once.
+const THINKING_ROOM: usize = 256;
+
 /// What must leave unchanged.
 #[derive(Debug, Default)]
 pub(crate) struct Plan {
@@ -87,6 +90,9 @@ pub(crate) struct Plan {
     pub thinking: Vec<(usize, usize)>,
     /// The API's protocol rules ([`crate::scope`]): which tokens are protocol, not content.
     pub scope: Option<&'static crate::scope::Rules>,
+    /// Spans of the root members that hold definitions under [`Plan::scope`] (tool schemas);
+    /// `(0, 0)` where there is none. No API has more than two.
+    pub schemas: [(usize, usize); 2],
     /// Media types of binary parts (also listed in `verbatim`).
     pub binary: Vec<String>,
     /// The binary parts themselves, in the order of `binary`.
@@ -153,8 +159,16 @@ impl Plan {
         let n = self.verbatim.len();
         self.keep(v);
         if self.verbatim.len() > n && v.kind() == Kind::String {
-            self.thinking.push(self.verbatim[n]);
+            self.push_thinking(self.verbatim[n]);
         }
+    }
+
+    /// Lists a thinking span, room for a whole conversation's made at once.
+    pub(crate) fn push_thinking(&mut self, span: (usize, usize)) {
+        if self.thinking.capacity() == 0 {
+            self.thinking.reserve(THINKING_ROOM);
+        }
+        self.thinking.push(span);
     }
 
     pub(crate) fn binary(&mut self, data: Value<'_, '_>, media_type: &str) {
@@ -240,16 +254,35 @@ pub(crate) fn members_except(v: Value<'_, '_>, drop: &[&str]) -> Vec<(String, (u
 
 /// Plans a request body for `api`.
 pub(crate) fn plan(api: Api, body: &[u8]) -> Result<Plan, PlanError> {
+    if api == Api::Generic {
+        return Ok(Plan::default());
+    }
+    let doc = Doc::parse(body)?;
     let mut plan = match api {
-        Api::Generic => return Ok(Plan::default()),
-        Api::AnthropicMessages => anthropic::plan(&Doc::parse(body)?, &mut Elements::none())?,
-        Api::OpenAiChat => openai_chat::plan(&Doc::parse(body)?)?,
-        Api::OpenAiResponses => openai_responses::plan(&Doc::parse(body)?)?,
-        Api::Gemini => gemini::plan(&Doc::parse(body)?)?,
-        Api::BedrockConverse => converse::plan(&Doc::parse(body)?)?,
+        Api::Generic => Plan::default(),
+        Api::AnthropicMessages => anthropic::plan(&doc, &mut Elements::none())?,
+        Api::OpenAiChat => openai_chat::plan(&doc)?,
+        Api::OpenAiResponses => openai_responses::plan(&doc)?,
+        Api::Gemini => gemini::plan(&doc)?,
+        Api::BedrockConverse => converse::plan(&doc)?,
     };
-    plan.scope = crate::scope::rules(api);
+    set_scope(&mut plan, api, &doc)?;
     Ok(plan.finish())
+}
+
+/// Sets [`Plan::scope`] and [`Plan::schemas`] for `api` from the parsed body.
+fn set_scope(plan: &mut Plan, api: Api, doc: &Doc<'_>) -> Result<(), PlanError> {
+    plan.scope = crate::scope::rules(api);
+    if let Some(rules) = plan.scope
+        && doc.root().kind() == Kind::Object
+    {
+        for (slot, name) in plan.schemas.iter_mut().zip(rules.schemas) {
+            if let Some(v) = doc.root().get(name)? {
+                *slot = v.span();
+            }
+        }
+    }
+    Ok(())
 }
 
 /// [`plan`] with the plan cache (see [`plan_cache`]): elements of the conversation planned
@@ -295,7 +328,7 @@ pub(crate) fn plan_counted(
         )?
     };
     let mut plan = planner(&doc, &mut els)?.finish();
-    plan.scope = crate::scope::rules(api);
+    set_scope(&mut plan, api, &doc)?;
     els.remember(body);
     Ok((plan, skipped))
 }
