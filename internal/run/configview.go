@@ -23,7 +23,9 @@ const configViewDir = "fsview/config"
 // mirror keeps the file out of the session home. It returns how many files
 // it showed.
 func showReadOnlyOwn(v *fsview.Plan, dir string) (int, error) {
-	if v == nil || v.Mode != fsview.ModeNamespace {
+	// Without a session directory (a dry run) there is nowhere to put
+	// the copies; never write them relative to the working directory.
+	if v == nil || v.Mode != fsview.ModeNamespace || !filepath.IsAbs(dir) {
 		return 0, nil
 	}
 	n := 0
