@@ -608,11 +608,21 @@ func (s *Server) mint(w http.ResponseWriter, r *http.Request, id identity.Identi
 		writeError(w, agenttools.Errorf(agenttools.CodeInternal, "encoding the session failed"))
 		return
 	}
+	// Both documents are small; bound them so the buffer size below cannot
+	// overflow.
+	const maxDoc = 1 << 20
+	if len(info) > maxDoc || len(channels) > maxDoc {
+		writeError(w, agenttools.Errorf(agenttools.CodeInternal, "encoding the session failed"))
+		return
+	}
 	// The token is written by hand: secret.Value refuses to marshal its bytes.
 	// Its alphabet needs no JSON escaping.
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	_ = m.Token.Expose(func(tok []byte) error {
+		if len(tok) > maxDoc {
+			return errors.New("session token too long")
+		}
 		buf := make([]byte, 0, len(tok)+len(info)+len(channels)+64)
 		buf = append(buf, `{"token":"`...)
 		buf = append(buf, tok...)
