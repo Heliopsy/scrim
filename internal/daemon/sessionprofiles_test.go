@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/heliopsy/scrim/internal/config"
 	"github.com/heliopsy/scrim/internal/policy"
 	"github.com/heliopsy/scrim/internal/stores"
 )
@@ -100,6 +101,18 @@ func TestLoosensPolicy(t *testing.T) {
 	}
 	if got := loosensPolicy(policy.Config{Default: "ask"}, policy.Config{Default: "deny"}); got != "" {
 		t.Errorf("a stricter repository policy: %q", got)
+	}
+}
+
+func TestFileWarningsKeepTheSessionsFiles(t *testing.T) {
+	ws := []config.Warning{
+		{Key: "policy.default", Source: config.Source{Kind: config.SourceFile, Name: "/repo/.scrim.yaml:3"}, Message: "ignored: enforced"},
+		{Key: "log.level", Source: config.Source{Kind: config.SourceFile, Name: "/home/u/.config/scrim/config.yaml:2"}, Message: "unknown"},
+		{Key: "stores.x", Source: config.Source{Kind: config.SourceFile, Name: "/repo/.scrim.yaml.bak:1"}, Message: "other file"},
+	}
+	got := fileWarnings(ws, []string{"/repo/.scrim.yaml"})
+	if len(got) != 1 || !strings.Contains(got[0], "policy.default") || !strings.Contains(got[0], "ignored: enforced") {
+		t.Fatalf("got %q", got)
 	}
 }
 

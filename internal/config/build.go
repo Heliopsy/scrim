@@ -152,18 +152,24 @@ func Build(opts Options) (*Config, error) {
 	var errs []error
 	var disc Discovery
 	var err error
+	nBase := -1 // where the project files start in disc.Paths
 	if opts.BaseOnly || len(opts.ProjectPaths) > 0 {
-		disc, err = discoverLayered(opts.ProjectPaths, env, opts.SystemDir)
+		var base []string
+		if !opts.BaseOnly {
+			base = opts.ConfigPaths
+		}
+		disc, nBase, err = discoverLayered(base, opts.ProjectPaths, env, opts.SystemDir)
 	} else {
 		disc, err = Discover(opts.ConfigPaths, env, opts.SystemDir)
 	}
 	if err != nil {
 		errs = append(errs, err)
 	}
-	files, err := LoadFiles(r, disc.Paths)
+	files, err := loadLayers(r, disc.Paths, nBase, opts.SystemDir)
 	if err != nil {
 		errs = append(errs, err)
 	}
+	lockWarnings := files.applyLocks()
 	envLayer := EnvLayer(environ)
 	var flagLayer Layer = LayerFunc(func(*Registry) ([]Raw, error) { return nil, nil })
 	if opts.Flags != nil {
@@ -189,7 +195,7 @@ func Build(opts Options) (*Config, error) {
 			strict = v.(bool)
 		}
 	}
-	var warnings []Warning
+	warnings := lockWarnings
 	for _, u := range files.Unknown {
 		if strict {
 			errs = append(errs, u)
