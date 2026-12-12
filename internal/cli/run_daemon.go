@@ -7,43 +7,72 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
+
+	"github.com/spf13/pflag"
 
 	"github.com/heliopsy/scrim/internal/agentapi"
 	"github.com/heliopsy/scrim/internal/approval"
 	"github.com/heliopsy/scrim/internal/config"
 	"github.com/heliopsy/scrim/internal/daemon"
 	agentrun "github.com/heliopsy/scrim/internal/run"
+	"github.com/heliopsy/scrim/internal/runtimedir"
 )
 
 // runDaemonFor adapts internal/daemon to scrim run's Daemon contract.
 func runDaemonFor(e *Env) agentrun.Daemon { return runDaemonAdapter{e: e} }
 
-type runDaemonAdapter struct{ e *Env }
+type runDaemonAdapter struct {
+	e *Env
+	// inProcess starts a missing daemon in this process, for the run only
+	// (--print-env, which mints no session). Otherwise a missing daemon is
+	// started in the background and shared by every later run.
+	inProcess bool
+}
 
-// Ensure reuses the daemon behind admin.url or starts one in this process.
-// A daemon started here logs to $XDG_STATE_HOME/scrim/run-daemon.log, so
-// its lines do not mix with the agent's terminal; operator notices (entry
-// page links) still go to standard error.
+// scrimExecutable is the program the background daemon runs. Tests replace
+// it with a built scrim binary.
+var scrimExecutable = os.Executable
+
+// Ensure reuses the daemon behind admin.url or starts one. A daemon started
+// for scrim run runs in the background, detached from the terminal, logs to
+// $XDG_STATE_HOME/scrim/run-daemon.log and serves every scrim run session
+// of the user: the run that started it can exit while others continue. It
+// exits run.daemon-idle-timeout after the last session ended.
 func (a runDaemonAdapter) Ensure(ctx context.Context) (agentrun.Instance, error) {
 	cfg, err := a.e.Config()
 	if err != nil {
 		return nil, err
 	}
-	// The log file is opened on the first line, so a run that reuses a
-	// running daemon (a user or system service) leaves no file behind.
-	logw := &lazyLog{}
+	logPath := ""
 	if dir, err := cfg.StateDir(); err == nil {
-		logw.path = filepath.Join(dir, "run-daemon.log")
+		logPath = filepath.Join(dir, "run-daemon.log")
 	}
-	closeLog := logw.close
-	dir, _ := os.Getwd()
-	opts, err := runDaemonOptions(a.e.ConfigOptions(), dir)
+	dir, err := os.Getwd()
 	if err != nil {
-		closeLog()
 		return nil, err
 	}
-	l, err := daemon.Acquire(ctx, daemon.Options{Config: opts, LogOutput: logw, Notices: a.e.Stderr})
+	opts, err := runDaemonOptions(a.e.ConfigOptions(), dir)
+	if err != nil {
+		return nil, err
+	}
+	o := daemon.Options{Config: opts, Notices: a.e.Stderr}
+	// The log file is opened on the first line, so a run that reuses a
+	// running daemon (a user or system service) leaves no file behind.
+	logw := &lazyLog{path: logPath}
+	closeLog := logw.close
+	if a.inProcess {
+		o.LogOutput = logw
+	} else {
+		sp, err := a.spawnOptions(opts, dir, logPath)
+		if err != nil {
+			return nil, fmt.Errorf("scrim daemon: %w", err)
+		}
+		o.Spawn = sp
+	}
+	l, err := daemon.Acquire(ctx, o)
 	if err != nil {
 		closeLog()
 		return nil, fmt.Errorf("scrim daemon: %w", err)
@@ -84,6 +113,63 @@ func runDaemonOptions(o config.Options, dir string) (config.Options, error) {
 		return o, nil
 	}
 	return base, nil
+}
+
+// spawnOptions is how scrim run started in dir starts the background
+// daemon: `scrim proxy --detach` with this invocation's environment and
+// setting flags, reading the configuration opts names (runDaemonOptions).
+// That is the user/global configuration: --config and SCRIM_CONFIG are not
+// passed on, and `scrim proxy` does not look for a repository's files, so a
+// repository's configuration reaches the daemon only per session, at mint.
+// Only when the run's files point at another daemon (opts.BaseOnly unset)
+// are they passed on whole, made absolute.
+func (a runDaemonAdapter) spawnOptions(opts config.Options, dir, logPath string) (*daemon.SpawnOptions, error) {
+	exe, err := scrimExecutable()
+	if err != nil {
+		return nil, fmt.Errorf("finding the scrim executable: %w", err)
+	}
+	dcfg, err := config.Build(opts)
+	if err != nil {
+		return nil, err
+	}
+	args := []string{exe}
+	// VisitAll and Changed, not Visit: cobra parses the persistent flags
+	// in the subcommand's flag set, which shares the flags but not the
+	// root set's record of which were set.
+	a.e.root.PersistentFlags().VisitAll(func(f *pflag.Flag) {
+		if !f.Changed {
+			return
+		}
+		v := f.Value.String()
+		if f.Name == "config" {
+			if opts.BaseOnly {
+				return
+			}
+			if abs, err := filepath.Abs(v); err == nil {
+				v = abs
+			}
+		}
+		args = append(args, "--"+f.Name+"="+v)
+	})
+	args = append(args, "proxy", "--detach", "--exit-when-idle="+daemon.RunIdleTimeout.Get(dcfg).String())
+	env := slices.Clone(a.e.Environ)
+	if opts.BaseOnly {
+		env = config.WithoutConfigEnv(env)
+	}
+	for i, kv := range env {
+		// It outlives the run: resolve SCRIM_CONFIG against this directory.
+		if v, ok := strings.CutPrefix(kv, config.EnvConfig+"="); ok && v != "" {
+			parts := filepath.SplitList(v)
+			for j, p := range parts {
+				if abs, err := filepath.Abs(p); err == nil && p != "" {
+					parts[j] = abs
+				}
+			}
+			env[i] = config.EnvConfig + "=" + strings.Join(parts, string(os.PathListSeparator))
+		}
+	}
+	return &daemon.SpawnOptions{Command: args, Env: env, Dir: dir, LogPath: logPath,
+		LockPath: filepath.Join(runtimedir.Dir(), "run-daemon.lock")}, nil
 }
 
 // lazyLog appends to path, creating it (and its directory, 0700) on the

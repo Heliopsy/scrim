@@ -6,9 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -26,6 +28,8 @@ const metricsDefault = "\x00default"
 // Proxy serves the LLM proxy and the tool proxy: the scrim daemon.
 func (Commands) Proxy(e *Env) *cobra.Command {
 	var capture, metrics string
+	var detach bool
+	var exitWhenIdle time.Duration
 	cmd := &cobra.Command{
 		Use:   "proxy",
 		Short: "Run the scrim daemon: LLM proxy, tool proxy, agent API and admin API",
@@ -53,6 +57,9 @@ func (Commands) Proxy(e *Env) *cobra.Command {
 			return cobra.NoArgs(nil, args)
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if detach {
+				return detachProxy(cmd, e)
+			}
 			if capture == captureDefault {
 				cfg, err := e.Config()
 				if err != nil {
@@ -88,7 +95,7 @@ func (Commands) Proxy(e *Env) *cobra.Command {
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
-			err := daemon.Run(ctx, daemon.Options{Config: e.ConfigOptions(), LogOutput: e.Stderr})
+			err := daemon.Run(ctx, daemon.Options{Config: e.ConfigOptions(), LogOutput: e.Stderr, ExitWhenIdle: exitWhenIdle})
 			if err != nil && !errors.Is(err, context.Canceled) {
 				return fmt.Errorf("proxy: %w", err)
 			}
@@ -99,5 +106,40 @@ func (Commands) Proxy(e *Env) *cobra.Command {
 	cmd.Flags().Lookup("capture").NoOptDefVal = captureDefault
 	cmd.Flags().StringVar(&metrics, "metrics", "", "serve Prometheus metrics (metrics.enabled); --metrics=ADDR also sets metrics.listen")
 	cmd.Flags().Lookup("metrics").NoOptDefVal = metricsDefault
+	// Internal: how scrim run starts the daemon it shares between sessions.
+	cmd.Flags().BoolVar(&detach, "detach", false, "start the daemon as a detached background process, print its process ID and return")
+	cmd.Flags().DurationVar(&exitWhenIdle, "exit-when-idle", 0, "exit once no scrim run session has been open for this long")
+	_ = cmd.Flags().MarkHidden("detach")
+	_ = cmd.Flags().MarkHidden("exit-when-idle")
 	return cmd
+}
+
+// detachProxy is `scrim proxy --detach`: it starts the same command without
+// --detach as a detached process, its output going where this process's
+// standard error goes, prints the new process's ID and returns. Exiting
+// right away leaves the daemon without a parent, so it is not counted as a
+// descendant of the scrim run that asked for it.
+func detachProxy(cmd *cobra.Command, e *Env) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("proxy --detach: %w", err)
+	}
+	args := make([]string, 0, len(os.Args))
+	for _, a := range os.Args[1:] {
+		if a == "--detach" || a == "--detach=true" {
+			continue
+		}
+		args = append(args, a)
+	}
+	out, ok := e.Stderr.(*os.File)
+	if !ok {
+		out = os.Stderr
+	}
+	dir, _ := os.Getwd()
+	pid, err := daemon.StartDetached(exe, args, e.Environ, dir, out)
+	if err != nil {
+		return fmt.Errorf("proxy --detach: %w", err)
+	}
+	_, _ = fmt.Fprintln(cmd.OutOrStdout(), pid)
+	return nil
 }

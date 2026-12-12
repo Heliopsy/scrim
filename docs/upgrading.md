@@ -33,7 +33,7 @@ configuration.
 
 | Change | 3.0 | Now | Who notices |
 | --- | --- | --- | --- |
-| The daemon `scrim run` starts in its own process | read the configuration of the run that started it (`SCRIM_CONFIG` included), and served every later session with it | reads the user/global configuration only; each session's repository files reach it at mint | a later session from another repository gets its own stores, rules and hidden files instead of the first one's |
+| The daemon `scrim run` starts | read the configuration of the run that started it (`SCRIM_CONFIG` included), and served every later session with it | reads the user/global configuration only; each session's repository files reach it at mint | a later session from another repository gets its own stores, rules and hidden files instead of the first one's |
 | `SCRIM_CONFIG` and `--config` for `scrim run` | replaced the user configuration | name the session's repository files, layered over the user configuration | a setting the user configuration sets and the repository files do not now applies to the session |
 | `.scrim.yaml`, `.scrim.local.yaml` | not read | read from the repository `scrim run` starts in when neither `SCRIM_CONFIG` nor `--config` is set | a repository that has them |
 | Daemon-wide settings in a repository's files (listeners, state, CA, notifiers, redaction settings) | applied when that run started the daemon | kept at the user configuration's value, with a warning naming each one at session start | move them to `~/.config/scrim/config.yaml` |
@@ -62,6 +62,15 @@ Nothing needs configuring. What changes in requests scrim forwards:
 
 A value of 4 to 7 bytes that only ever appears inside a longer word is no longer replaced there. If
 such a value matters, register it with its surrounding text, or as a value of 8 bytes or more.
+
+## Upgrading within 3.x: when the new version takes over
+
+The daemon `scrim run` starts when none runs serves every session of the user, and keeps the version
+it started with until the last of them has ended. A newer `scrim run` started meanwhile uses it and
+says so before the agent starts: the daemon's version, this scrim's, and that the new one takes over
+once every session using that daemon has ended. It then exits after `run.daemon-idle-timeout` (30
+seconds), and the next `scrim run` starts the new version. A daemon run by `scrim proxy` or a
+service does not exit on its own: restart it to use the new version.
 
 ## Upgrading from 2.x to 3.0: real values in `scrim run` sessions
 

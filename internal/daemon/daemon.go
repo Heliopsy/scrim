@@ -94,6 +94,14 @@ type Options struct {
 	// DataPlaneEnv is appended to the data plane's environment. For tests
 	// that run a fake data plane.
 	DataPlaneEnv []string
+	// ExitWhenIdle, when positive, makes Run return once no `scrim run`
+	// session has been open for this long: the daemon `scrim run` starts
+	// in the background serves every session of the user and exits after
+	// the last one, so the next run starts the installed version.
+	ExitWhenIdle time.Duration
+	// Spawn, when set, makes Ensure and Acquire start a missing daemon as
+	// a detached process instead of in this process (see [SpawnOptions]).
+	Spawn *SpawnOptions
 }
 
 // Addrs are where the daemon serves. Empty fields are disabled.
@@ -176,6 +184,9 @@ type Info struct {
 	// repository with its own config files (docs/run.md, "Configuration
 	// per repository"). Files and names, never values.
 	Profiles []ProfileInfo `json:"profiles,omitempty"`
+	// ExitWhenIdle is true for a daemon `scrim run` started in the
+	// background: it exits once its last session has ended.
+	ExitWhenIdle bool `json:"exit_when_idle,omitempty"`
 }
 
 // DataPlaneInfo summarises the data plane's status. Counts and references,
@@ -270,6 +281,10 @@ type Daemon struct {
 	err     error
 	stopped sync.Once
 	cleanup []func()
+	// exitWhenIdle is Options.ExitWhenIdle.
+	exitWhenIdle time.Duration
+	// contact is when `scrim run` last asked for the endpoints.
+	contact lastContact
 }
 
 // Run starts the daemon and serves until ctx ends, then shuts down
@@ -282,6 +297,8 @@ func Run(ctx context.Context, o Options) error {
 	select {
 	case <-ctx.Done():
 	case <-d.Done():
+	case <-d.idle(ctx, o.ExitWhenIdle, idleTick(o.ExitWhenIdle)):
+		d.log.Info("no scrim run session is open: exiting", "after", o.ExitWhenIdle.String())
 	}
 	shut, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
@@ -313,7 +330,8 @@ func Start(ctx context.Context, o Options) (_ *Daemon, err error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &Daemon{app: a, log: obs.WithComponent(a.Log, "daemon"), started: time.Now().UTC(), done: make(chan struct{})}
+	d := &Daemon{app: a, log: obs.WithComponent(a.Log, "daemon"), started: time.Now().UTC(), done: make(chan struct{}),
+		exitWhenIdle: o.ExitWhenIdle}
 	defer func() {
 		if err != nil {
 			d.runCleanup()
@@ -1197,6 +1215,7 @@ func (d *Daemon) Info() Info {
 	if d.profiles != nil {
 		in.Profiles = d.profiles.info()
 	}
+	in.ExitWhenIdle = d.exitWhenIdle > 0
 	for k, v := range rep.Checks {
 		if v != "ok" {
 			if in.Problems == nil {
@@ -1223,6 +1242,7 @@ func upstreamProxyName(cfg *config.Config) string {
 // this daemon and cannot reach the admin API (agents of other users when
 // scrim runs as a system service). Public material only.
 func (d *Daemon) agentEndpoints() localapi.Endpoints {
+	d.contact.touch(time.Now())
 	in := d.Info()
 	ep := localapi.Endpoints{Ready: in.Ready, Problems: in.Problems, BaseURL: in.Addrs.BaseURL,
 		ForwardProxy: in.Addrs.ForwardProxy, Bypass: in.Bypass, UpstreamProxy: in.UpstreamProxy, Credentials: in.Credentials}
