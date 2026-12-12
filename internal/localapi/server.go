@@ -119,6 +119,9 @@ type Server struct {
 type OwnPath struct {
 	Path   string `json:"path"`
 	Origin string `json:"origin"`
+	// ReadOnly: sessions may read the file but not change it
+	// (config.OwnPath.ReadOnly).
+	ReadOnly bool `json:"read_only,omitempty"`
 }
 
 // OwnPathsOutput is the answer of GET /v1/own-paths.

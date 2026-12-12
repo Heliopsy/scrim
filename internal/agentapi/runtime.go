@@ -196,7 +196,7 @@ func ownPaths(m *config.Manager) func() []localapi.OwnPath {
 		own := m.Current().OwnPaths()
 		out := make([]localapi.OwnPath, 0, len(own))
 		for _, p := range own {
-			out = append(out, localapi.OwnPath{Path: p.Path, Origin: p.Origin})
+			out = append(out, localapi.OwnPath{Path: p.Path, Origin: p.Origin, ReadOnly: p.ReadOnly})
 		}
 		return out
 	}

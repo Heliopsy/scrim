@@ -559,6 +559,9 @@ func (p *Prepared) buildView(ctx context.Context, ep Endpoints, dir, scrimPath s
 	if _, err := showSystemSSHConfig(v, filepath.Join(p.Dir, filepath.FromSlash(sshConfigDir))); err != nil {
 		return refused("copying the system ssh configuration for the session failed: %v", err)
 	}
+	if _, err := showReadOnlyOwn(v, filepath.Join(p.Dir, filepath.FromSlash(configViewDir))); err != nil {
+		return refused("copying scrim's config files for the session failed: %v", err)
+	}
 	if o.dry() {
 		return nil
 	}
@@ -586,7 +589,7 @@ func ownPaths(ctx context.Context, socket string) ([]fsview.OwnPath, string, err
 	}
 	out := make([]fsview.OwnPath, 0, len(got))
 	for _, g := range got {
-		out = append(out, fsview.OwnPath{Path: g.Path, Origin: g.Origin})
+		out = append(out, fsview.OwnPath{Path: g.Path, Origin: g.Origin, ReadOnly: g.ReadOnly})
 	}
 	return out, "", nil
 }
