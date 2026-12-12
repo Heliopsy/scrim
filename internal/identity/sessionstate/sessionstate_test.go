@@ -316,3 +316,53 @@ func countAudit(t *testing.T, st state.Store, action string) int {
 	}
 	return n
 }
+
+// A renewal moves the stored expiry, is audited with the new expiry (no
+// token, no hash), and survives a restart; a revoked session is not renewed.
+func TestRenewal(t *testing.T) {
+	each(t, func(t *testing.T, st state.Store) {
+		ctx := t.Context()
+		now := t0
+		m := identity.NewManager(sessionstate.New(st), identity.ManagerOptions{Procs: procs, Now: func() time.Time { return now }})
+		minted, err := m.Mint(ctx, minter(), identity.MintRequest{Name: "agent", TTL: time.Hour})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var tok []byte
+		_ = minted.Token.Expose(func(b []byte) error { tok = bytes.Clone(b); return nil })
+		root := identity.Peer{UID: 1000, PID: 100}
+		now = t0.Add(50 * time.Minute)
+		s, err := m.Renew(ctx, root, tok, time.Hour)
+		if err != nil || !s.ExpiresAt.Equal(now.Add(time.Hour)) {
+			t.Fatalf("Renew = %+v, %v", s, err)
+		}
+		if got, _ := m.Get(ctx, minted.Session.ID); !got.ExpiresAt.Equal(now.Add(time.Hour)) {
+			t.Fatalf("stored expiry = %v", got.ExpiresAt)
+		}
+		now = t0.Add(100 * time.Minute) // past the minted expiry
+		if _, err := m.Verify(ctx, identity.Peer{UID: 1000, PID: 101}, tok); err != nil {
+			t.Fatalf("agent after the minted expiry: %v", err)
+		}
+		_ = st.View(ctx, func(tx state.Tx) error {
+			es, _ := tx.QueryAudit(ctx, state.AuditQuery{})
+			if len(es) != 2 || es[1].Action != sessionstate.ActionRenewed || es[1].Subject != minted.Session.ID ||
+				es[1].Attrs["expires_at"] != t0.Add(110*time.Minute).Format(time.RFC3339) || !es[1].Time.Equal(t0.Add(50*time.Minute)) {
+				t.Errorf("audit = %+v", es)
+			}
+			if dump := fmt.Sprintf("%#v", es); strings.Contains(dump, string(tok)) ||
+				strings.Contains(dump, hex.EncodeToString(minted.Session.Hash)) {
+				t.Error("the renewal entry holds the token or its hash")
+			}
+			return nil
+		})
+		if err := m.Revoke(ctx, minted.Session.ID, identity.RevokeEnded); err != nil {
+			t.Fatal(err)
+		}
+		if err := sessionstate.New(st).ExtendSession(ctx, minted.Session.ID, now, now.Add(time.Hour)); !errors.Is(err, identity.ErrSessionRevoked) {
+			t.Fatalf("extending a revoked session: %v", err)
+		}
+		if err := sessionstate.New(st).ExtendSession(ctx, "missing", now, now.Add(time.Hour)); !errors.Is(err, identity.ErrSessionNotFound) {
+			t.Fatalf("extending a missing session: %v", err)
+		}
+	})
+}

@@ -2878,7 +2878,7 @@
       "properties": {
         "max-ttl": {
           "default": "168h0m0s",
-          "description": "Longest lifetime a session token can be minted with.",
+          "description": "Longest a session lasts from its mint, renewals included. A session that reaches it expires even while its agent runs.",
           "pattern": "^[-+]?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$",
           "type": "string",
           "x-scrim-env": "SCRIM_SESSION_MAX_TTL",
@@ -2887,7 +2887,7 @@
         },
         "ttl": {
           "default": "12h0m0s",
-          "description": "Default lifetime of a session token minted by scrim run. The token is revoked earlier when scrim run exits.",
+          "description": "How long a scrim run session stays valid without renewal. scrim run renews it while its agent runs, up to session.max-ttl from the mint, and revokes it when it exits.",
           "pattern": "^[-+]?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$",
           "type": "string",
           "x-scrim-env": "SCRIM_SESSION_TTL",

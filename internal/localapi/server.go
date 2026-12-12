@@ -375,6 +375,7 @@ func (s *Server) Handler() http.Handler {
 	authed("POST "+v+"/sessions", s.mint)
 	authed("GET "+v+"/own-paths", s.ownPaths)
 	authed("DELETE "+v+"/sessions/self", s.revokeSelf)
+	open("POST "+v+"/sessions/self/renew", s.renewSelf)
 	authed("DELETE "+v+"/sessions/{id}", s.revoke)
 	authed("PUT "+v+"/sessions/self/values", s.sessionValues)
 	authed("GET "+v+"/sessions/self/approvals", s.sessionApprovals)

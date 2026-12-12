@@ -87,7 +87,11 @@ A token is:
   `kern.proc.pid` on macOS) and compares PID and start time, so a later process that reuses the PID
   does not count. Where the process tree cannot be read, the token is refused.
 - **scoped**: it carries the minter's agent scopes or a subset, never `sessions:mint`
-- **expiring**: `session.ttl` (default 12h), at most `session.max-ttl` (default 7 days)
+- **expiring**: `session.ttl` (default 12h) after it was minted or last renewed, and never later
+  than `session.max-ttl` (default 7 days) after it was minted. `scrim run` renews its session while
+  the agent runs (see [Renewal](#renewal)), so a session lasts as long as its agent, up to
+  `session.max-ttl`; `session.ttl` is how long a token outlives a `scrim run` that stopped renewing
+  it
 
 The tree binding is what keeps agents apart on one machine. A second agent of the same user can
 read the first agent's environment from `/proc`, but a token presented from outside the tree it was
@@ -123,10 +127,26 @@ refused; the audit entry (action `tool.auth`) records why:
 | `expired` | past its expiry |
 | `wrong user` | presented by another Unix user |
 | `outside the session's process tree` | presented by a process that did not descend from `scrim run` |
+| `not the session's root process` | a renewal from a process of the session other than its `scrim run` |
+
+### Renewal
+
+Once half of its session's lifetime is left, `scrim run` renews the session
+(`POST /v1/sessions/self/renew` with its token): the session then expires `session.ttl` (or the
+`--ttl` it was started with) from now, never more than `session.max-ttl` after it was minted.
+Only the `scrim run` process itself renews, checked by PID and start time, never the agent or
+another process of the session. It checks the time at least once a minute, so after a laptop wakes
+from suspend with the session expired, `scrim run`, still alive, renews it within a minute; until
+then calls from the session are refused as `expired`. A revoked session is never renewed. Each
+renewal is audited (`session_renew`, and `session.renewed` in the state backend's log) with the new
+expiry. A daemon older than `scrim run` has no renewal route: `scrim run` logs that once and the
+session ends at its expiry, as before.
 
 ### Ending a session
 
 - `scrim run` ends its own session when the agent exits (`DELETE /v1/sessions/self`).
+- A session `scrim run` no longer renews expires `session.ttl` after its last renewal; one that
+  reaches `session.max-ttl` expires even while its agent runs.
 - If `scrim run` is killed first, the control plane notices within 15 seconds that the session's
   root process is gone and revokes the token (`root exited`).
 - A process of the same user with `sessions:mint` can revoke any session of that user

@@ -7,7 +7,7 @@
 //
 // Only the hash of a token's secret part is stored, never the token. Every
 // mutation goes through [state.Apply] with an audit entry and an event:
-// session.created and session.revoked. The entries carry metadata only
+// session.created, session.renewed and session.revoked. The entries carry metadata only
 // (session ID, agent, user, name, reason), never the hash.
 package sessionstate
 
@@ -30,6 +30,7 @@ import (
 const (
 	ActionCreated = "session.created"
 	ActionRevoked = "session.revoked"
+	ActionRenewed = "session.renewed"
 )
 
 // Store is an identity.SessionStore over a state.Store.
@@ -99,6 +100,32 @@ func (s *Store) RevokeSession(ctx context.Context, id string, at time.Time, reas
 		return nil
 	case errors.Is(err, state.ErrNotFound):
 		return identity.ErrSessionNotFound
+	}
+	return err
+}
+
+// ExtendSession implements identity.SessionStore. Each renewal is audited
+// with the new expiry.
+func (s *Store) ExtendSession(ctx context.Context, id string, at, expiresAt time.Time) error {
+	err := state.Apply(ctx, s.st, func(tx state.Tx) (state.Change, error) {
+		row, err := tx.GetSession(ctx, id)
+		if err != nil {
+			return state.Change{}, err
+		}
+		if err := tx.ExtendSession(ctx, id, expiresAt); err != nil {
+			return state.Change{}, err
+		}
+		sess := identity.Session{ID: row.ID, Agent: row.Agent.ID, Name: row.Name, UID: row.UID}
+		e := entry(ActionRenewed, sess, at)
+		e.Actor = row.Agent.ID
+		e.Attrs["expires_at"] = expiresAt.UTC().Format(time.RFC3339)
+		return state.Change{Audit: e, Events: []state.Event{{Kind: ActionRenewed, Subject: row.ID, Time: at}}}, nil
+	})
+	switch {
+	case errors.Is(err, state.ErrNotFound):
+		return identity.ErrSessionNotFound
+	case errors.Is(err, state.ErrConflict):
+		return identity.ErrSessionRevoked
 	}
 	return err
 }

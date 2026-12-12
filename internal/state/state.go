@@ -244,6 +244,10 @@ type Tx interface {
 	ListSessions(ctx context.Context, f SessionFilter) ([]Session, error)
 	// EndSession ends one session; ErrConflict if it already ended.
 	EndSession(ctx context.Context, id string, at time.Time, reason string) error
+	// ExtendSession moves an open session's expiry to expiresAt (`scrim
+	// run` renewing its session); ErrNotFound for an unknown ID, ErrConflict
+	// if it ended.
+	ExtendSession(ctx context.Context, id string, expiresAt time.Time) error
 	// EndAgentSessions ends every open session of an agent and returns
 	// their IDs, oldest first.
 	EndAgentSessions(ctx context.Context, agentID string, at time.Time, reason string) ([]string, error)

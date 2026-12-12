@@ -63,7 +63,7 @@ var (
 	SessionTTL = config.Register(config.Spec[time.Duration]{
 		Key:             "session.ttl",
 		Default:         12 * time.Hour,
-		Description:     "Default lifetime of a session token minted by scrim run. The token is revoked earlier when scrim run exits.",
+		Description:     "How long a scrim run session stays valid without renewal. scrim run renews it while its agent runs, up to session.max-ttl from the mint, and revokes it when it exits.",
 		Validate:        positive,
 		RestartRequired: true,
 	})
@@ -72,7 +72,7 @@ var (
 	SessionMaxTTL = config.Register(config.Spec[time.Duration]{
 		Key:             "session.max-ttl",
 		Default:         7 * 24 * time.Hour,
-		Description:     "Longest lifetime a session token can be minted with.",
+		Description:     "Longest a session lasts from its mint, renewals included. A session that reaches it expires even while its agent runs.",
 		Validate:        positive,
 		RestartRequired: true,
 	})
