@@ -322,7 +322,7 @@ func TestCheckConfigFiles(t *testing.T) {
 		{"outside the root", []string{outside}, repo, "not inside"},
 		{"a link out of the root", []string{link}, repo, "outside"},
 		{"root is a file", []string{file}, file, "not a directory"},
-		{"missing", []string{filepath.Join(repo, "gone.yaml")}, repo, "no such file"},
+		{"missing", []string{filepath.Join(repo, "gone.yaml")}, repo, "gone.yaml"}, // the OS words "not found" differently
 	} {
 		if slices.Contains(c.files, "") {
 			continue
