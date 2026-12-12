@@ -69,7 +69,7 @@ func showSessionNSSDB(ctx context.Context, v *fsview.Plan, dir, home, caFile str
 		}
 	}
 	v.Entries = append(v.Entries, fsview.Entry{
-		Home:   filepath.Join(".pki", "nssdb"),
+		Home:   ".pki/nssdb", // slash-separated, as fsview.Entry.Home is everywhere
 		Target: target,
 		Source: src,
 		Dir:    true,

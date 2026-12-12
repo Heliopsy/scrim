@@ -4,6 +4,7 @@ package run
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -150,6 +151,15 @@ func TestSessionNSSDBWithoutCertutilOrView(t *testing.T) {
 	}
 }
 
+// jsonString is s as a JSON string literal (a Windows path has backslashes).
+func jsonString(t *testing.T, s string) string {
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
 func TestBrowserMCPServers(t *testing.T) {
 	project := t.TempDir()
 	home := t.TempDir()
@@ -164,7 +174,7 @@ func TestBrowserMCPServers(t *testing.T) {
 	write(filepath.Join(home, ".claude.json"), `{"mcpServers":{
 		"chrome-devtools":{"command":"npx","args":["chrome-devtools-mcp@latest"]},
 		"brokered-browser":{"command":"npx","args":["@playwright/mcp"]}},
-		"projects":{"`+project+`":{"mcpServers":{"pptr":{"command":"puppeteer-mcp"}}},
+		"projects":{`+jsonString(t, project)+`:{"mcpServers":{"pptr":{"command":"puppeteer-mcp"}}},
 		"/elsewhere":{"mcpServers":{"other-browser":{"command":"x"}}}}}`)
 	got := browserMCPServers(project, home, []string{"brokered-browser"})
 	if want := []string{"chrome-devtools", "pptr", "web"}; !slices.Equal(got, want) {

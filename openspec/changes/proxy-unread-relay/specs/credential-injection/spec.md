@@ -9,10 +9,9 @@
 
 The tool proxy SHALL NOT read an upgraded stream (for example WebSocket). A protocol upgrade from a
 client that proves a `scrim run` session SHALL be decided as `egress.raw` toward
-`connection://host:port` (an address that is private and not loopback needs no decision), and when
-allowed SHALL be sent upstream without the client's proxy credentials and relayed byte for byte
-after the server's `101`. A denied upgrade SHALL be refused with `egress_denied` and nothing sent
-upstream. An upgrade from any other client SHALL be refused with `upgrade_unsupported`.
+`connection://host:port`; when allowed it SHALL be sent upstream without the client's proxy
+credentials and relayed byte for byte after the server's `101`. An upgrade from any other client
+SHALL be refused with `upgrade_unsupported`.
 
 #### Scenario: WebSocket handshake
 
@@ -26,7 +25,12 @@ upstream. An upgrade from any other client SHALL be refused with `upgrade_unsupp
 - **THEN** the handshake reaches the server without `Proxy-Authorization` and the upgraded stream
   passes both ways untouched
 
+#### Scenario: Upgrade to a private address
+
+- **WHEN** a session upgrades a connection to an address that is private and not loopback
+- **THEN** no `egress.raw` decision is asked and the upgrade is relayed
+
 #### Scenario: Denied upgrade
 
 - **WHEN** the `egress.raw` decision for an upgrade is denied
-- **THEN** the client receives 403 `egress_denied` and the server receives nothing
+- **THEN** the client receives 403 `egress_denied` and nothing is sent upstream
