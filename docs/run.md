@@ -1550,6 +1550,31 @@ set
 
   Each needs unprivileged user namespaces; on Ubuntu 24.04 with AppArmor's restriction on, run
   `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` first.
+- `just acceptance` (`test/e2e/acceptance`, workflow `acceptance.yaml`) runs scrim the way its
+  owner does, in the same sandbox: no `scrim proxy` fixture and no memory state, but the daemon
+  `scrim run` starts, on SQLite in `$XDG_STATE_HOME`, with a runtime directory of its own; a user
+  configuration plus a project `.scrim.yaml`, committed as a symbolic link to a tracked file,
+  with `run.project-files: ["all-keys:.env"]` and a sops store over a committed encrypted file;
+  about 300 `.env` values of real shapes (multi-word names in both orders, emails, URLs, IBANs).
+  A withheld provider request fails it like a leak. `TestGitWorkflow`: `git status --porcelain`
+  stays empty in the session, `git stash`, `git pull --autostash`, `git checkout -b`, commit and
+  push to a bare remote work, and the pushed tree is unchanged. `TestSSHGit`: `ssh -G` with the
+  system configuration, git over ssh to a host on a public address through scrim's ssh-agent; the
+  first connection asks, `scrim approve --always` answers, and a session on a new daemon connects
+  without asking. `TestLongConversation` and `TestConversationPDF`: a real `claude -p`, about 30
+  turns of pdftotext-style tables that repeat the names next to other people's, a screenshot and
+  a PDF read, with zero leaks and every request answered. `TestTerminalFakeTUI` and
+  `TestTerminalClaudeCode`: a full-screen program and an interactive Claude Code under a
+  terminal; an egress approval raised while they run must not write into their terminal.
+  `TestConcurrentSessions`: the second of two sessions keeps working after the first exits.
+  `TestDaemonRestart`: a session survives a `scrim proxy` restart and no stale approval is listed.
+  `TestUpgrade`: the latest published release (downloaded, checked against its `checksums.txt`)
+  runs the daemon, then the new binary validates its configuration, runs against it, and takes
+  over its `state.db`. A scenario that fails because of a known open bug names the branch that
+  fixes it; `ACCEPTANCE_KNOWN_BUGS=1` skips those instead. The values are generated from a seed
+  each test logs; `ACCEPTANCE_SEED=<seed>` repeats them. `just acceptance-apparmor` runs the
+  git and ssh scenarios in the AppArmor VM above with the restriction on, before and after
+  `scrim install --apparmor` (nightly and on the release pull request).
 
 ## Which scrim serves the run
 

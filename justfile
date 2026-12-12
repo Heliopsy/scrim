@@ -237,6 +237,20 @@ e2e-chain *args:
 e2e-session *args:
     test/e2e/run.sh session {{args}}
 
+# The real-use acceptance suite (test/e2e/acceptance): scrim run the way its owner uses it, with
+# SQLite state, a project whose committed .scrim.yaml treats every .env key as a secret, git and
+# ssh with the system configuration, a long real Claude Code conversation, a terminal, concurrent
+# sessions, a daemon restart and an upgrade from the latest release (downloaded, checksum checked).
+# A withheld request fails it like a leak. ACCEPTANCE_KNOWN_BUGS=1 skips the scenarios that fail
+# because of a known open bug. Extra arguments go to the test binary.
+acceptance *args:
+    test/e2e/acceptance/run.sh {{args}}
+
+# The acceptance suite's git and ssh scenarios under Ubuntu's AppArmor restriction of user
+# namespaces, in the qemu VM of apparmor-vm-test (test/e2e/acceptance/apparmor-vm.sh).
+acceptance-apparmor:
+    test/e2e/acceptance/apparmor-vm.sh
+
 # Every shell block marked ```sh test in the user docs, run as written in the sandbox
 # (test/e2e/docs); shell blocks without the mark must say why with a docs-test: skip comment.
 docs-test *args:

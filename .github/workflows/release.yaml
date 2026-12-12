@@ -631,6 +631,57 @@ jobs:
           podman ps -aq --filter name=scrim-matrix- | xargs -r podman rm -f -v
           podman volume prune -f
 
+  # The real-use acceptance suite (test/e2e/acceptance) against the
+  # linux-amd64 release binaries: scrim run as its owner uses it, a withheld
+  # request failing it like a leak, and an upgrade from the latest published
+  # release. A failure stops the release before anything is signed.
+  acceptance:
+    name: Real-use acceptance
+    needs: [plan, build]
+    if: inputs.chart-only != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      # renovate: datasource=npm depName=@anthropic-ai/claude-code
+      CLAUDE_CODE_VERSION: 2.1.330
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
+      # The test binary is built from this commit; scrim and the data plane
+      # are the release binaries.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version: 26
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: bin
+          path: dist/bin
+      - name: Install Claude Code and tmux, allow unprivileged user namespaces
+        run: |
+          set -euo pipefail
+          npm install --no-fund --no-audit --prefix "$RUNNER_TEMP/agents" "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+          echo "$RUNNER_TEMP/agents/node_modules/.bin" >> "$GITHUB_PATH"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          command -v tmux >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends tmux; }
+      - name: Acceptance suite against the release binaries
+        run: |
+          chmod +x dist/bin/linux-amd64/*
+          SCRIM_E2E_SCRIM="$PWD/dist/bin/linux-amd64/scrim" \
+            SCRIM_DATAPLANE_PATH="$PWD/dist/bin/linux-amd64/scrim-dataplane" \
+            test/e2e/acceptance/run.sh
+        env:
+          SCRIM_E2E_REQUIRE_TOOLS: "1"
+          GITHUB_TOKEN: ${{ github.token }}
+
   results-bench:
     name: Results (latency report and benchmarks)
     needs: plan
@@ -855,7 +906,7 @@ jobs:
 
   sign:
     name: Sign and attest files
-    needs: [plan, package, reproduce, results]
+    needs: [plan, package, reproduce, results, acceptance]
     if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     permissions:

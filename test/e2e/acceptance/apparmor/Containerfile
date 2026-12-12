@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Root file system of the acceptance suite's AppArmor VM
+# (test/e2e/acceptance/apparmor-vm.sh): Ubuntu 24.04 with systemd and
+# AppArmor, whose apparmor package sets
+# kernel.apparmor_restrict_unprivileged_userns=1, plus git and OpenSSH for
+# the git and ssh scenarios. /etc/ssh/ssh_config.d gets a root-owned
+# include, as systemd's 20-systemd-ssh-proxy.conf is on newer releases: a
+# session's user namespace shows it owned by nobody, which OpenSSH refuses
+# unless scrim handles it. Exported to a disk image, never run as a
+# container. Not shipped; built and removed by the test.
+FROM docker.io/library/ubuntu:24.04
+
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      systemd systemd-sysv dbus apparmor ca-certificates procps iproute2 \
+      git openssh-client openssh-server curl \
+ && apt-get clean && rm -rf /var/lib/apt/lists/* \
+ && systemctl enable apparmor.service \
+ && (systemctl disable ssh.service ssh.socket || true) \
+ && systemctl mask apt-daily.timer apt-daily-upgrade.timer dpkg-db-backup.timer e2scrub_all.timer fstrim.timer \
+      motd-news.timer systemd-tmpfiles-clean.timer getty@tty1.service serial-getty@ttyS0.service \
+ && printf 'Host *\n    ServerAliveInterval 60\n' > /etc/ssh/ssh_config.d/50-acceptance.conf \
+ && useradd --create-home --uid 1001 --shell /bin/bash bob
