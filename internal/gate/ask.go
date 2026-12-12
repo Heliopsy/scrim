@@ -73,7 +73,7 @@ func (g *Gate) Answer(ctx context.Context, a *pb.AskRequest) *pb.AskAnswer {
 		}
 	}
 	v := g.Check(ctx, req, o)
-	ans.Reason = v.Reason
+	ans.Reason, ans.ApprovalId, ans.Hint = v.Reason, v.ApprovalID, v.Hint
 	if v.Allowed() {
 		ans.Effect = pb.Effect_EFFECT_ALLOW
 		ans.GrantId = v.GrantID

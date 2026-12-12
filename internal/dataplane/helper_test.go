@@ -48,7 +48,7 @@ func fakeDataPlane() int {
 		protocol = uint32(n)
 	}
 	srv := grpc.NewServer()
-	pb.RegisterDataPlaneServer(srv, &fake{protocol: protocol})
+	pb.RegisterDataPlaneServer(srv, &fake{protocol: protocol, withdraw: os.Getenv("SCRIM_FAKE_WITHDRAW") == "1"})
 	closed := make(chan struct{})
 	l := &oneConn{c: &notifyConn{Conn: c, closed: closed}, done: make(chan struct{})}
 	go func() { _ = srv.Serve(l) }()
@@ -59,11 +59,18 @@ func fakeDataPlane() int {
 type fake struct {
 	pb.UnimplementedDataPlaneServer
 	protocol uint32
+	// withdraw makes Asks send one ask and withdraw it, when the control
+	// plane said it understands withdrawals.
+	withdraw bool
 	mu       sync.Mutex
 	applied  uint64
+	canWD    bool
 }
 
-func (f *fake) Hello(context.Context, *pb.HelloRequest) (*pb.HelloResponse, error) {
+func (f *fake) Hello(_ context.Context, r *pb.HelloRequest) (*pb.HelloResponse, error) {
+	f.mu.Lock()
+	f.canWD = r.GetAskWithdraw()
+	f.mu.Unlock()
 	return &pb.HelloResponse{Protocol: f.protocol, DataPlaneVersion: "fake", Pid: uint32(os.Getpid())}, nil
 }
 
@@ -86,6 +93,26 @@ func (f *fake) Events(_ *pb.EventsRequest, s grpc.ServerStreamingServer[pb.Event
 }
 
 func (f *fake) Asks(s grpc.BidiStreamingServer[pb.AskAnswer, pb.AskRequest]) error {
+	f.mu.Lock()
+	canWD := f.canWD
+	f.mu.Unlock()
+	if f.withdraw {
+		if !canWD {
+			_ = s.Send(&pb.AskRequest{Protocol: Protocol, Id: 30, Rule: "no-withdraw-support"})
+			<-s.Context().Done()
+			return nil
+		}
+		dl := time.Now().Add(time.Minute).UnixNano()
+		if err := s.Send(&pb.AskRequest{Protocol: Protocol, Id: 20, Rule: "withdraw-me", DeadlineUnixNano: dl}); err != nil {
+			return err
+		}
+		time.Sleep(50 * time.Millisecond)
+		if err := s.Send(&pb.AskRequest{Protocol: Protocol, Id: 20, Withdraw: true}); err != nil {
+			return err
+		}
+		<-s.Context().Done()
+		return nil
+	}
 	if err := s.Send(&pb.AskRequest{Protocol: Protocol, Id: 7, Request: &pb.PolicyRequest{Host: "api.github.com"}}); err != nil {
 		return err
 	}

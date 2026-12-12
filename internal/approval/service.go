@@ -49,6 +49,7 @@ const (
 	ActionApproved  = "approval.approved"
 	ActionDenied    = "approval.denied"
 	ActionExpired   = "approval.expired"
+	ActionAbandoned = "approval.abandoned"
 	ActionNotified  = "approval.notified"
 	ActionNotifyErr = "approval.notify_failed"
 	EventCreated    = "approval.created"
@@ -58,11 +59,13 @@ const (
 // Settings owned by this package.
 var (
 	Timeout = config.Register(config.Spec[time.Duration]{
-		Key:         "approvals.timeout",
-		Default:     2 * time.Minute,
-		Description: "How long an approval waits for a decision before it is denied. A rule's approval.timeout overrides it.",
-		Flag:        true,
-		Validate:    between(time.Second, 24*time.Hour),
+		Key:     "approvals.timeout",
+		Default: 90 * time.Second,
+		Description: "How long an approval waits for a decision before it is denied. A rule's approval.timeout overrides it. " +
+			"The default stays below the two minutes an agent's shell tool commonly waits for a command (Claude Code's " +
+			"BASH_DEFAULT_TIMEOUT_MS), so an answer given late still reaches the waiting command.",
+		Flag:     true,
+		Validate: between(time.Second, 24*time.Hour),
 	})
 	PublicURL = config.Register(config.Spec[string]{
 		Key:         "approvals.public-url",
@@ -151,6 +154,13 @@ type Service struct {
 
 	mu      sync.Mutex
 	waiters map[string][]chan struct{}
+	// holds are the pending approvals identical egress requests share,
+	// by [holdKey]; holdMu serialises creating them.
+	holds  map[string]*holdEntry
+	holdMu sync.Mutex
+	// limitNoticed is when each agent was last told its approval requests
+	// are refused by the rate limit.
+	limitNoticed map[string]time.Time
 
 	requested *prometheus.CounterVec
 	settled   *prometheus.CounterVec
@@ -181,7 +191,7 @@ func New(o Options) (*Service, error) {
 		}
 	}
 	o.PublicURL = strings.TrimRight(o.PublicURL, "/")
-	s := &Service{o: o, waiters: map[string][]chan struct{}{}}
+	s := &Service{o: o, waiters: map[string][]chan struct{}{}, holds: map[string]*holdEntry{}, limitNoticed: map[string]time.Time{}}
 	if o.Metrics != nil {
 		s.requested = o.Metrics.Counter("approvals", "requested_total", "Approvals requested.", "rule")
 		s.settled = o.Metrics.Counter("approvals", "settled_total", "Approvals settled, by outcome (approved, denied, expired).", "rule", "outcome", "via")
@@ -213,6 +223,10 @@ func (s *Service) Create(ctx context.Context, r Request) (*state.Approval, error
 		return nil, err
 	}
 	if err := s.o.Limits.Check(ctx, ratelimit.ClassApprovals, r.Policy.Agent.ID); err != nil {
+		var limited *ratelimit.LimitedError
+		if errors.As(err, &limited) {
+			s.limited(r, limited)
+		}
 		return nil, fmt.Errorf("approval: %w", err)
 	}
 	timeout := r.Timeout
@@ -490,7 +504,7 @@ func (s *Service) Decide(ctx context.Context, id string, d Decision) (Outcome, e
 		return Outcome{}, fmt.Errorf("approval: decide: %w", err)
 	}
 	s.observe(&out.Approval, d.Via)
-	s.wake(id)
+	s.settledHere(id)
 	return out, nil
 }
 
@@ -607,7 +621,7 @@ func (s *Service) expire(ctx context.Context, id string) error {
 		return fmt.Errorf("approval: expire: %w", err)
 	}
 	s.observe(a, "timeout")
-	s.wake(id)
+	s.settledHere(id)
 	return nil
 }
 
@@ -768,8 +782,12 @@ func (s *Service) unsubscribe(id string, ch chan struct{}) {
 // Wake makes every operation on this replica waiting on approval id read it
 // again now. The events backend calls it for approval.decided events, so a
 // decision recorded on another replica releases the waiter without waiting
-// for approvals.poll-interval. It never blocks.
-func (s *Service) Wake(id string) { s.wake(id) }
+// for approvals.poll-interval, and withdraws this replica's notifications
+// of it. It never blocks.
+func (s *Service) Wake(id string) {
+	s.wake(id)
+	s.withdraw(id)
+}
 
 func (s *Service) wake(id string) {
 	s.mu.Lock()

@@ -6,9 +6,11 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
+	"github.com/heliopsy/scrim/internal/approval"
 	"github.com/heliopsy/scrim/internal/notify"
 	"github.com/heliopsy/scrim/internal/policy"
 	"github.com/heliopsy/scrim/internal/stores"
@@ -68,11 +71,14 @@ type server struct {
 	actions bool
 	mu      sync.Mutex
 	got     []call
+	closed  []uint32
 }
 
 type call struct {
 	summary, body string
 	actions       []string
+	urgency       byte
+	timeout       int32
 }
 
 func (s *server) GetCapabilities() ([]string, *dbus.Error) {
@@ -82,11 +88,28 @@ func (s *server) GetCapabilities() ([]string, *dbus.Error) {
 	return []string{"body"}, nil
 }
 
-func (s *server) Notify(_ string, _ uint32, _, summary, body string, actions []string, _ map[string]dbus.Variant, _ int32) (uint32, *dbus.Error) {
+func (s *server) Notify(_ string, _ uint32, _, summary, body string, actions []string, hints map[string]dbus.Variant, timeout int32) (uint32, *dbus.Error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.got = append(s.got, call{summary, body, actions})
+	var urgency byte
+	if v, ok := hints["urgency"]; ok {
+		urgency, _ = v.Value().(byte)
+	}
+	s.got = append(s.got, call{summary, body, actions, urgency, timeout})
 	return uint32(len(s.got)), nil
+}
+
+func (s *server) CloseNotification(id uint32) *dbus.Error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = append(s.closed, id)
+	return nil
+}
+
+func (s *server) closedIDs() []uint32 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]uint32(nil), s.closed...)
 }
 
 func (s *server) calls() []call {
@@ -114,10 +137,17 @@ type settled struct {
 
 func newNotifier(t *testing.T, addr string) (*Notifier, chan settled) {
 	t.Helper()
+	return newNotifierErr(t, addr, func(settled) error { return nil })
+}
+
+// newNotifierErr is newNotifier whose settle function returns fail's error.
+func newNotifierErr(t *testing.T, addr string, fail func(settled) error) (*Notifier, chan settled) {
+	t.Helper()
 	ch := make(chan settled, 4)
 	n, err := New(Options{Conn: connect(t, addr), Settle: func(_ context.Context, id string, approve, always bool) error {
-		ch <- settled{id, approve, always}
-		return nil
+		s := settled{id, approve, always}
+		ch <- s
+		return fail(s)
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -233,5 +263,143 @@ func TestBodyEscapesMarkup(t *testing.T) {
 	r.Reason = "<b>x</b> & y"
 	if b := Body(r, true); !strings.Contains(b, "&lt;b&gt;x&lt;/b&gt; &amp; y") {
 		t.Errorf("body: %q", b)
+	}
+}
+
+func waitCalls(t *testing.T, srv *server, n int) []call {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		c := srv.calls()
+		if len(c) >= n {
+			return c
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d notifications shown, want %d: %+v", len(c), n, c)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func press(t *testing.T, srv *server, id uint32, key string) {
+	t.Helper()
+	if err := srv.conn.Emit(busPath, busIface+".ActionInvoked", id, key); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestNotificationsAreNormalUrgency: approvals are not critical
+// notifications, which desktops keep on screen forever.
+func TestNotificationsAreNormalUrgency(t *testing.T) {
+	addr := privateBus(t)
+	srv := startServer(t, addr, true)
+	n, _ := newNotifier(t, addr)
+	if err := n.Notify(t.Context(), egressRequest("u1", "closed-session")); err != nil {
+		t.Fatal(err)
+	}
+	if c := srv.calls(); len(c) != 1 || c[0].urgency != 1 {
+		t.Fatalf("calls: %+v", c)
+	}
+}
+
+// TestWithdrawClosesTheNotification covers "A settled approval's
+// notification is closed": with or without buttons, and its buttons do
+// nothing afterwards.
+func TestWithdrawClosesTheNotification(t *testing.T) {
+	addr := privateBus(t)
+	srv := startServer(t, addr, true)
+	n, settledCh := newNotifier(t, addr)
+	for _, r := range []notify.Request{egressRequest("w1", "closed-session"), egressRequest("w2", "open-session")} {
+		if err := n.Notify(t.Context(), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n.Withdraw("unknown")
+	n.Withdraw("w1")
+	n.Withdraw("w2")
+	n.Withdraw("w1")
+	deadline := time.Now().Add(5 * time.Second)
+	for len(srv.closedIDs()) < 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond)
+	got := srv.closedIDs()
+	slices.Sort(got)
+	if len(got) != 2 || got[0] != 1 || got[1] != 2 {
+		t.Fatalf("closed %v, want [1 2]", got)
+	}
+	press(t, srv, 1, keyApprove)
+	select {
+	case s := <-settledCh:
+		t.Fatalf("a withdrawn notification settled %+v", s)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// TestRefusedAlwaysOffersTheOtherButtons covers "A failed button press is
+// shown": Always that cannot leave a grant shows the reason again with
+// Allow once and Deny, which still settle the approval.
+func TestRefusedAlwaysOffersTheOtherButtons(t *testing.T) {
+	addr := privateBus(t)
+	srv := startServer(t, addr, true)
+	n, settledCh := newNotifierErr(t, addr, func(s settled) error {
+		if s.always {
+			return fmt.Errorf("%w: no reference; allow it once or deny it", approval.ErrAlwaysNoGrant)
+		}
+		return nil
+	})
+	if err := n.Notify(t.Context(), egressRequest("f1", "closed-session")); err != nil {
+		t.Fatal(err)
+	}
+	press(t, srv, 1, keyAlways)
+	<-settledCh
+	c := waitCalls(t, srv, 2)
+	if strings.Join(c[1].actions, ",") != "approve,Allow once,deny,Deny" || !strings.Contains(c[1].body, "Always") {
+		t.Fatalf("re-shown: %+v", c[1])
+	}
+	press(t, srv, 2, keyApprove)
+	select {
+	case s := <-settledCh:
+		if s != (settled{"f1", true, false}) {
+			t.Fatalf("settled %+v", s)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the re-shown button settled nothing")
+	}
+}
+
+// TestLatePressSaysWhy: a press on an approval that expired or was already
+// decided shows a short notice saying so, without buttons.
+func TestLatePressSaysWhy(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{{approval.ErrExpired, "expired"}, {approval.ErrSettled, "already"}} {
+		addr := privateBus(t)
+		srv := startServer(t, addr, true)
+		n, settledCh := newNotifierErr(t, addr, func(settled) error { return tc.err })
+		if err := n.Notify(t.Context(), egressRequest("l1", "closed-session")); err != nil {
+			t.Fatal(err)
+		}
+		press(t, srv, 1, keyApprove)
+		<-settledCh
+		c := waitCalls(t, srv, 2)
+		if len(c[1].actions) != 0 || !strings.Contains(c[1].summary+c[1].body, tc.want) || !strings.Contains(c[1].summary+c[1].body, "l1") {
+			t.Fatalf("%v: notice %+v", tc.err, c[1])
+		}
+	}
+}
+
+// TestNoticeIsShown: a notice is a notification without buttons.
+func TestNoticeIsShown(t *testing.T) {
+	addr := privateBus(t)
+	srv := startServer(t, addr, true)
+	n, _ := newNotifier(t, addr)
+	if err := n.Notice(t.Context(), notify.Notice{Title: "scrim: refused <x>", Body: "body & more"}); err != nil {
+		t.Fatal(err)
+	}
+	c := srv.calls()
+	if len(c) != 1 || len(c[0].actions) != 0 || c[0].body != "body &amp; more" {
+		t.Fatalf("calls: %+v", c)
 	}
 }

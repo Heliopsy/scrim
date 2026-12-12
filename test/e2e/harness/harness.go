@@ -270,6 +270,9 @@ type Options struct {
 	Rules string
 	// Extra is appended to the configuration file.
 	Extra string
+	// Env is added to the daemon's environment, where it overrides the
+	// configuration file (SCRIM_STATE_BACKEND=sqlite, for one).
+	Env []string
 }
 
 // Daemon is a running `scrim proxy`.
@@ -354,7 +357,7 @@ dataplane:
 	}
 
 	d.cmd = exec.Command(b.Scrim, "--config", d.Config, "proxy") //nolint:gosec // the binary under test
-	d.cmd.Env = d.Env()
+	d.cmd.Env = d.Env(o.Env...)
 	d.cmd.Stdout, d.cmd.Stderr = d.Log, d.Log
 	d.cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM}
 	if err := d.cmd.Start(); err != nil {

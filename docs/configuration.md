@@ -419,7 +419,7 @@ is out of date.
 | [`approvals.poll-interval`](#approvalspoll-interval) | duration | `1s` | hot |
 | [`approvals.public-url`](#approvalspublic-url) | string | `""` | hot |
 | [`approvals.signing-key`](#approvalssigning-key) | secret-ref | empty | hot |
-| [`approvals.timeout`](#approvalstimeout) | duration | `2m0s` | hot |
+| [`approvals.timeout`](#approvalstimeout) | duration | `1m30s` | hot |
 | [`audit.kafka.batch-size`](#auditkafkabatch-size) | int | `500` | restart required |
 | [`audit.kafka.brokers`](#auditkafkabrokers) | list | `[]` | restart required |
 | [`audit.kafka.password`](#auditkafkapassword) | secret-ref | empty | restart required |
@@ -591,9 +591,9 @@ is out of date.
 | [`ratelimit.agent-api.burst`](#ratelimitagent-apiburst) | int | `120` | hot |
 | [`ratelimit.agent-api.interval`](#ratelimitagent-apiinterval) | duration | `1m0s` | hot |
 | [`ratelimit.agent-api.rate`](#ratelimitagent-apirate) | int | `600` | hot |
-| [`ratelimit.approvals.burst`](#ratelimitapprovalsburst) | int | `10` | hot |
+| [`ratelimit.approvals.burst`](#ratelimitapprovalsburst) | int | `30` | hot |
 | [`ratelimit.approvals.interval`](#ratelimitapprovalsinterval) | duration | `1h0m0s` | hot |
-| [`ratelimit.approvals.rate`](#ratelimitapprovalsrate) | int | `60` | hot |
+| [`ratelimit.approvals.rate`](#ratelimitapprovalsrate) | int | `300` | hot |
 | [`ratelimit.asks.burst`](#ratelimitasksburst) | int | `5` | hot |
 | [`ratelimit.asks.interval`](#ratelimitasksinterval) | duration | `1h0m0s` | hot |
 | [`ratelimit.asks.rate`](#ratelimitasksrate) | int | `30` | hot |
@@ -927,12 +927,12 @@ Reference to the key (at least 32 bytes) that signs decision links, shared by ev
 
 #### `approvals.timeout`
 
-How long an approval waits for a decision before it is denied. A rule's approval.timeout overrides it.
+How long an approval waits for a decision before it is denied. A rule's approval.timeout overrides it. The default stays below the two minutes an agent's shell tool commonly waits for a command (Claude Code's BASH_DEFAULT_TIMEOUT_MS), so an answer given late still reaches the waiting command.
 
 | | |
 |---|---|
 | Type | duration (`90s`, `5m`, `1h30m`) |
-| Default | `2m0s` |
+| Default | `1m30s` |
 | Environment | `SCRIM_APPROVALS_TIMEOUT` |
 | Flag | `--approvals-timeout` |
 | Reload | hot |
@@ -3083,12 +3083,12 @@ How many agent API calls (local API and MCP tools) one agent may make per rateli
 
 #### `ratelimit.approvals.burst`
 
-How many approval requests (tool calls and proxied requests held for a human) one agent may make at once before ratelimit.approvals.rate applies.
+How many approval requests (tool calls and proxied requests held for a human; requests that join a pending identical approval do not count) one agent may make at once before ratelimit.approvals.rate applies.
 
 | | |
 |---|---|
 | Type | int |
-| Default | `10` |
+| Default | `30` |
 | Environment | `SCRIM_RATELIMIT_APPROVALS_BURST` |
 | Flag | none |
 | Reload | hot |
@@ -3107,12 +3107,12 @@ The interval ratelimit.approvals.rate counts over.
 
 #### `ratelimit.approvals.rate`
 
-How many approval requests (tool calls and proxied requests held for a human) one agent may make per ratelimit.approvals.interval, after its burst; 0 turns the limit off.
+How many approval requests (tool calls and proxied requests held for a human; requests that join a pending identical approval do not count) one agent may make per ratelimit.approvals.interval, after its burst; 0 turns the limit off.
 
 | | |
 |---|---|
 | Type | int |
-| Default | `60` |
+| Default | `300` |
 | Environment | `SCRIM_RATELIMIT_APPROVALS_RATE` |
 | Flag | none |
 | Reload | hot |

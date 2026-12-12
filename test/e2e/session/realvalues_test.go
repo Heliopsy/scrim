@@ -149,7 +149,8 @@ func TestRealValuesInTheSession(t *testing.T) {
 	if a.Action != "egress" || a.Host != harness.OtherHost || !strings.Contains(a.Ref, "DB_PASSWORD") {
 		t.Errorf("approval %+v", a)
 	}
-	if read("other") != "403" || !strings.Contains(read("other.body"), "egress_denied") {
+	if read("other") != "403" || !strings.Contains(read("other.body"), "egress_denied") ||
+		!strings.Contains(read("other.body"), `"approval_id":"`+a.ID+`"`) {
 		t.Errorf("the denied request: status %s: %s", read("other"), read("other.body"))
 	}
 	if hits != 0 {

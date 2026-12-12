@@ -13,6 +13,7 @@ import (
 
 	"github.com/heliopsy/scrim/internal/breakglass"
 	"github.com/heliopsy/scrim/internal/grant"
+	"github.com/heliopsy/scrim/internal/localapi"
 	"github.com/heliopsy/scrim/internal/policy"
 	"github.com/heliopsy/scrim/internal/state"
 )
@@ -34,6 +35,7 @@ type ApprovalView struct { //nolint:revive // the name is part of the API packag
 	ID        string    `json:"id"`
 	Status    string    `json:"status"`
 	Agent     string    `json:"agent"`
+	Session   string    `json:"session,omitempty"`
 	Action    string    `json:"action,omitempty"`
 	Ref       string    `json:"ref,omitempty"`
 	Name      string    `json:"name,omitempty"`
@@ -62,7 +64,7 @@ type ApprovalView struct { //nolint:revive // the name is part of the API packag
 // ViewOf converts an approval for the API.
 func ViewOf(a *state.Approval) ApprovalView {
 	v := ApprovalView{
-		ID: a.ID, Status: string(a.Status), Agent: a.Request.Agent.ID, Action: string(a.Request.Action),
+		ID: a.ID, Status: string(a.Status), Agent: a.Request.Agent.ID, Session: a.Request.Agent.Session, Action: string(a.Request.Action),
 		Name: a.Request.Name, Provider: a.Request.Provider, Host: a.Request.Host, Method: a.Request.Method,
 		Path: a.Request.Path, Tool: a.Request.Tool, Command: a.Request.Command, Rule: a.Rule, Reason: a.Reason,
 		CreatedAt: a.CreatedAt, ExpiresAt: a.ExpiresAt, DecidedAt: a.DecidedAt, DecidedBy: a.DecidedBy,
@@ -345,11 +347,48 @@ func (h *admin) list(w http.ResponseWriter, r *http.Request, _ string) {
 		writeErr(w, err)
 		return
 	}
+	if q.Get("own") == "true" {
+		as = h.own(r, as)
+	}
 	out := make([]ApprovalView, 0, len(as))
 	for i := range as {
 		out = append(out, ViewOf(&as[i]))
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// own keeps the approvals of the caller's own scrim run sessions: sessions
+// bound to the user the admin socket's peer runs as. A peer running as root,
+// or a caller without peer credentials (the token on a TCP listener), owns
+// every session.
+func (h *admin) own(r *http.Request, as []state.Approval) []state.Approval {
+	p, peer := localapi.PeerFrom(r.Context())
+	uids := map[string]uint32{}
+	out := as[:0]
+	for _, a := range as {
+		sid := a.Request.Agent.Session
+		if sid == "" {
+			continue
+		}
+		if peer && p.UID != 0 {
+			uid, ok := uids[sid]
+			if !ok {
+				uid = ^uint32(0)
+				_ = h.s.o.State.View(r.Context(), func(tx state.Tx) error {
+					if sess, err := tx.GetSession(r.Context(), sid); err == nil {
+						uid = sess.UID
+					}
+					return nil
+				})
+				uids[sid] = uid
+			}
+			if uid != p.UID {
+				continue
+			}
+		}
+		out = append(out, a)
+	}
+	return out
 }
 
 func (h *admin) get(w http.ResponseWriter, r *http.Request, _ string) {

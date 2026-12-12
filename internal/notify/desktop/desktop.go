@@ -12,6 +12,12 @@
 // other approval gets the text and the `scrim approve` commands only.
 // Button presses are accepted only from the bus name that owns
 // org.freedesktop.Notifications, never from another client of the bus.
+//
+// Notifications have normal urgency and are closed once their approval is
+// settled by any channel, expires or is abandoned ([Notifier.Withdraw]), so
+// no stale buttons stay on screen. A press that cannot settle the approval
+// shows why: Always that can leave no grant is offered again as Allow once
+// and Deny, and a press that came too late says so.
 package desktop
 
 import (
@@ -27,6 +33,8 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
+	"github.com/heliopsy/scrim/internal/approval"
+	"github.com/heliopsy/scrim/internal/breakglass"
 	"github.com/heliopsy/scrim/internal/config"
 	"github.com/heliopsy/scrim/internal/notify"
 )
@@ -91,12 +99,30 @@ type Notifier struct {
 	actions bool
 	signals chan *dbus.Signal
 
-	mu      sync.Mutex
-	closed  Closed
-	pending map[uint32]string // notification id -> approval id
-	done    chan struct{}
-	stop    sync.Once
+	mu     sync.Mutex
+	closed Closed
+	// pending are the notifications with buttons, by notification id.
+	pending map[uint32]shown
+	// shownFor are every notification shown for an approval, so that they
+	// can be closed when it no longer needs a decision.
+	shownFor map[string][]uint32
+	done     chan struct{}
+	stop     sync.Once
 }
+
+// shown is a notification with buttons: the approval it decides and what it
+// showed, to show it again when a press fails.
+type shown struct {
+	approvalID string
+	req        notify.Request
+}
+
+// Urgency of every notification: normal. Critical notifications stay on
+// screen until dismissed on GNOME and KDE.
+const urgencyNormal = byte(1)
+
+// noticeTimeout is how long a notice without buttons stays up.
+const noticeTimeout = int32(10_000)
 
 // ErrNoServer is returned by [New] when no notification server owns its
 // name on the bus.
@@ -122,7 +148,8 @@ func New(o Options) (*Notifier, error) {
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
-	n := &Notifier{conn: o.Conn, settle: o.Settle, log: o.Log, pending: map[uint32]string{}, done: make(chan struct{})}
+	n := &Notifier{conn: o.Conn, settle: o.Settle, log: o.Log, pending: map[uint32]shown{}, shownFor: map[string][]uint32{},
+		done: make(chan struct{})}
 	if n.conn == nil {
 		c, err := dbus.ConnectSessionBus()
 		if err != nil {
@@ -193,30 +220,80 @@ func (n *Notifier) Notify(ctx context.Context, r notify.Request) error {
 		}
 		actions = append(actions, keyDeny, "Deny")
 	}
+	return n.show(ctx, r, "scrim approval: "+notify.Title(r), Body(r, buttons), actions)
+}
+
+// show shows one notification for approval r with actions, until r
+// expires. With actions, a press settles r.
+func (n *Notifier) show(ctx context.Context, r notify.Request, summary, body string, actions []string) error {
 	timeout := int32(-1)
 	if !r.ExpiresAt.IsZero() {
 		ms := time.Until(r.ExpiresAt).Milliseconds()
 		timeout = int32(max(1, min(ms, int64(1<<31-1))))
 	}
-	hints := map[string]dbus.Variant{
-		"urgency":       dbus.MakeVariant(byte(2)),
-		"desktop-entry": dbus.MakeVariant(appName),
-	}
-	var id uint32
 	// Hold the lock across the call so a button pressed at once finds the
 	// mapping.
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	err := n.conn.Object(busName, busPath).CallWithContext(ctx, busIface+".Notify", 0,
-		appName, uint32(0), "dialog-password", "scrim approval: "+notify.Title(r), Body(r, buttons),
-		actions, hints, timeout).Store(&id)
+	id, err := n.call(ctx, summary, body, actions, timeout)
 	if err != nil {
-		return fmt.Errorf("desktop notification: %w", err)
+		return err
 	}
-	if buttons {
-		n.pending[id] = r.ApprovalID
+	if len(actions) > 0 {
+		n.pending[id] = shown{approvalID: r.ApprovalID, req: r}
+	}
+	if r.ApprovalID != "" {
+		n.shownFor[r.ApprovalID] = append(n.shownFor[r.ApprovalID], id)
 	}
 	return nil
+}
+
+func (n *Notifier) call(ctx context.Context, summary, body string, actions []string, timeout int32) (uint32, error) {
+	hints := map[string]dbus.Variant{
+		"urgency":       dbus.MakeVariant(urgencyNormal),
+		"desktop-entry": dbus.MakeVariant(appName),
+	}
+	if actions == nil {
+		actions = []string{}
+	}
+	var id uint32
+	err := n.conn.Object(busName, busPath).CallWithContext(ctx, busIface+".Notify", 0,
+		appName, uint32(0), "dialog-password", summary, body, actions, hints, timeout).Store(&id)
+	if err != nil {
+		return 0, fmt.Errorf("desktop notification: %w", err)
+	}
+	return id, nil
+}
+
+// Notice implements notify.Noticer: a notification without buttons.
+func (n *Notifier) Notice(ctx context.Context, no notify.Notice) error {
+	_, err := n.call(ctx, escape(no.Title), escape(no.Body), nil, -1)
+	return err
+}
+
+// Withdraw implements notify.Withdrawer: it closes every notification shown
+// for approvalID. It does not block; the bus calls run in the background.
+func (n *Notifier) Withdraw(approvalID string) {
+	n.mu.Lock()
+	ids := n.shownFor[approvalID]
+	delete(n.shownFor, approvalID)
+	for _, id := range ids {
+		delete(n.pending, id)
+	}
+	n.mu.Unlock()
+	if len(ids) == 0 {
+		return
+	}
+	go func() {
+		for _, id := range ids {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			call := n.conn.Object(busName, busPath).CallWithContext(ctx, busIface+".CloseNotification", 0, id)
+			cancel()
+			if call.Err != nil {
+				n.log.Debug("closing a desktop notification failed", "approval", approvalID, "err", call.Err)
+			}
+		}
+	}()
 }
 
 // Body is the notification text: the approval's fields and, without
@@ -267,7 +344,7 @@ func (n *Notifier) handle(sig *dbus.Signal) {
 		return
 	}
 	n.mu.Lock()
-	approvalID, found := n.pending[id]
+	sh, found := n.pending[id]
 	delete(n.pending, id)
 	n.mu.Unlock()
 	if !found {
@@ -293,9 +370,41 @@ func (n *Notifier) handle(sig *dbus.Signal) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := n.settle(ctx, approvalID, approve, always); err != nil {
-		n.log.Warn("settling an approval from a desktop notification failed", "approval", approvalID, "err", err)
+	if err := n.settle(ctx, sh.approvalID, approve, always); err != nil {
+		n.log.Warn("settling an approval from a desktop notification failed", "approval", sh.approvalID, "err", err)
+		n.failed(ctx, sh, err)
 	}
+}
+
+// failed shows why a press did not settle the approval. Always that can
+// leave no grant leaves the approval pending: it is shown again with the
+// buttons that still work. Anything else gets a short notice.
+func (n *Notifier) failed(ctx context.Context, sh shown, err error) {
+	r := sh.req
+	var show error
+	switch {
+	case errors.Is(err, approval.ErrAlwaysNoGrant):
+		body := escape("Always cannot leave a lasting grant for this request ("+err.Error()+"). Allow it once or deny it.\n\n") +
+			Body(r, true)
+		show = n.show(ctx, r, "scrim approval: "+notify.Title(r), body, []string{keyApprove, "Allow once", keyDeny, "Deny"})
+	case errors.Is(err, approval.ErrExpired):
+		show = n.info(ctx, r, "approval "+r.ApprovalID+" expired before your answer arrived; the request was refused")
+	case errors.Is(err, approval.ErrSettled):
+		show = n.info(ctx, r, "approval "+r.ApprovalID+" was already decided, or every request waiting on it went away")
+	case errors.Is(err, breakglass.ErrActive):
+		show = n.info(ctx, r, "approval "+r.ApprovalID+" cannot be allowed: break-glass deny-all is active")
+	default:
+		show = n.info(ctx, r, "approval "+r.ApprovalID+" was not settled: "+err.Error())
+	}
+	if show != nil {
+		n.log.Warn("showing why a desktop button press failed", "approval", r.ApprovalID, "err", show)
+	}
+}
+
+// info shows a short notice about approval r, without buttons.
+func (n *Notifier) info(ctx context.Context, r notify.Request, text string) error {
+	_, err := n.call(ctx, escape("scrim: "+notify.Title(r)), escape(text), nil, noticeTimeout)
+	return err
 }
 
 // fromServer reports whether sender is the unique name that owns the

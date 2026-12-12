@@ -162,7 +162,7 @@ class has a rate per interval and a burst; a rate of 0 turns it off:
 | Class | Counts | Default |
 | --- | --- | --- |
 | `ratelimit.agent-api.*` | every agent tool call (local API and MCP) | 600 per minute, burst 120 |
-| `ratelimit.approvals.*` | every approval created for an agent, by `secret_request` or a proxied request policy holds | 60 per hour, burst 10 |
+| `ratelimit.approvals.*` | every approval created for an agent, by `secret_request` or a proxied request policy holds (a request that joins a pending identical approval creates none) | 300 per hour, burst 30 |
 | `ratelimit.asks.*` | every `secret_ask_human` | 30 per hour, burst 5 |
 
 A refused call answers `rate_limited` (HTTP 429 on the local API) with the time to retry and is

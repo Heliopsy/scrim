@@ -187,6 +187,14 @@ func (c *Client) ListApprovals(ctx context.Context, status, agent string) ([]App
 	return out, err
 }
 
+// OwnPending lists the pending approvals of the caller's own scrim run
+// sessions, oldest first.
+func (c *Client) OwnPending(ctx context.Context) ([]ApprovalView, error) {
+	var out []ApprovalView
+	err := c.do(ctx, http.MethodGet, "/v1/approvals?status=pending&own=true", nil, &out)
+	return out, err
+}
+
 // GetApproval returns one approval.
 func (c *Client) GetApproval(ctx context.Context, id string) (ApprovalView, error) {
 	var out ApprovalView

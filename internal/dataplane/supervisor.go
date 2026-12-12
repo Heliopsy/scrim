@@ -162,7 +162,7 @@ func (s *Supervisor) session(ctx context.Context) error {
 	}()
 
 	startCtx, startCancel := context.WithTimeout(sctx, s.startTimeout())
-	hello, err := p.Client.Hello(startCtx, &pb.HelloRequest{Protocol: Protocol, ControlPlaneVersion: version.Version})
+	hello, err := p.Client.Hello(startCtx, &pb.HelloRequest{Protocol: Protocol, ControlPlaneVersion: version.Version, AskWithdraw: true})
 	if err == nil && hello.GetProtocol() != Protocol {
 		err = fmt.Errorf("%w: data plane speaks %d, control plane %d", ErrProtocolMismatch, hello.GetProtocol(), Protocol)
 	}
@@ -363,20 +363,41 @@ func (s *Supervisor) answerAsks(ctx context.Context, stream pb.DataPlane_AsksCli
 	var send sync.Mutex
 	var wg sync.WaitGroup
 	defer wg.Wait()
+	// inflight cancels the asks still being answered, by id, when the data
+	// plane withdraws one (AskRequest.withdraw): the request that waited
+	// went away, so nothing should keep waiting on its behalf.
+	var mu sync.Mutex
+	inflight := map[uint64]context.CancelFunc{}
 	for {
 		req, err := stream.Recv()
 		if err != nil {
 			return
 		}
+		if req.GetWithdraw() {
+			mu.Lock()
+			if cancel, ok := inflight[req.GetId()]; ok {
+				cancel()
+				delete(inflight, req.GetId())
+			}
+			mu.Unlock()
+			continue
+		}
+		actx, cancel := context.WithCancel(ctx)
+		if dl := req.GetDeadlineUnixNano(); dl > 0 {
+			actx, cancel = context.WithDeadline(ctx, time.Unix(0, dl))
+		}
+		mu.Lock()
+		inflight[req.GetId()] = cancel
+		mu.Unlock()
 		wg.Go(func() {
+			defer func() {
+				mu.Lock()
+				delete(inflight, req.GetId())
+				mu.Unlock()
+				cancel()
+			}()
 			ans := &pb.AskAnswer{Effect: pb.Effect_EFFECT_DENY, Reason: "no approval handler"}
 			if s.OnAsk != nil {
-				actx := ctx
-				if dl := req.GetDeadlineUnixNano(); dl > 0 {
-					var cancel context.CancelFunc
-					actx, cancel = context.WithDeadline(ctx, time.Unix(0, dl))
-					defer cancel()
-				}
 				if a := s.OnAsk(actx, req); a != nil {
 					ans = a
 				}

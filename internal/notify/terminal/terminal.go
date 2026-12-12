@@ -46,3 +46,11 @@ func (n *Notifier) Notify(_ context.Context, r notify.Request) error {
 		r.ApprovalID, notify.Title(r), r.Rule, left, r.ApprovalID, always, r.ApprovalID)
 	return err
 }
+
+// Notice implements notify.Noticer: one line.
+func (n *Notifier) Notice(_ context.Context, no notify.Notice) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	_, err := fmt.Fprintf(n.W, "%s: %s\n", no.Title, no.Body)
+	return err
+}
