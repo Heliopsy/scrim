@@ -40,11 +40,13 @@ const (
 
 // Status bytes on the helper's status pipe: ready is written just before
 // the agent is executed (the pipe then closes on exec), failed precedes an
-// error message.
+// error message, skipped precedes the target of an entry that no longer
+// existed when it was to be mounted, ended by a NUL byte.
 const (
-	statusReady  = 'R'
-	statusFailed = 'E'
-	probeOK      = "scrim-fsview-ok"
+	statusReady   = 'R'
+	statusFailed  = 'E'
+	statusSkipped = 'S'
+	probeOK       = "scrim-fsview-ok"
 )
 
 // Inherited descriptors in the helper. fdNet, present with a network
@@ -197,8 +199,15 @@ func helper() int {
 		return fail("making the session's mount tree private failed: %v", err)
 	}
 	for _, m := range s.Mounts {
-		if err := bindMount(m); err != nil {
+		skipped, err := cover(m)
+		if err != nil {
 			return fail("%v", err)
+		}
+		if skipped {
+			rec := append(append([]byte{statusSkipped}, m.Target...), 0)
+			if _, err := statusOut.Write(rec); err != nil {
+				return 125
+			}
 		}
 	}
 	if s.KeepDir != "" {
@@ -243,6 +252,29 @@ func helper() int {
 	err = unix.Exec(s.Path, s.Args, os.Environ())
 	// The ready byte is already written; a second message follows it.
 	return fail("starting %s failed: %v", s.Args[0], err)
+}
+
+// cover mounts m like bindMount, except that a target which no longer
+// exists is skipped (skipped true, err nil): it was removed after the view
+// was planned, as build and temporary directories are, and there is nothing
+// left to hide. Any other failure is an error, and so is a missing source
+// over a target that still exists. A target created again later is a
+// covered path that changed, which the keeper covers.
+func cover(m mount) (skipped bool, err error) {
+	err = bindMount(m)
+	if err == nil || !vanished(err) {
+		return false, err
+	}
+	if _, serr := os.Stat(m.Target); serr != nil && vanished(serr) {
+		return true, nil
+	}
+	return false, err
+}
+
+// vanished reports whether err says a path, or a directory on it, does not
+// exist.
+func vanished(err error) bool {
+	return errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR)
 }
 
 // bindMount mounts m.Source over m.Target, read-only when m asks.
@@ -321,10 +353,12 @@ type keepRequest struct {
 	HostPorts *HostPorts `json:"host_ports,omitempty"`
 }
 
-// keepReply says which mounts of request ID failed.
+// keepReply says which mounts of request ID failed, and which targets were
+// skipped because they no longer exist.
 type keepReply struct {
-	ID     uint64   `json:"id"`
-	Errors []string `json:"errors,omitempty"`
+	ID      uint64   `json:"id"`
+	Errors  []string `json:"errors,omitempty"`
+	Skipped []string `json:"skipped,omitempty"`
 }
 
 // startKeeper starts the keeper in the helper's namespaces, detached: the
@@ -423,8 +457,12 @@ func serveKeeper(fd int, dir string) {
 			}
 		}
 		for _, m := range req.Mounts {
-			if err := ensure(m, dir); err != nil {
+			skipped, err := ensure(m, dir)
+			switch {
+			case err != nil:
 				reply.Errors = append(reply.Errors, err.Error())
+			case skipped:
+				reply.Skipped = append(reply.Skipped, m.Target)
 			}
 		}
 		out, _ := json.Marshal(reply)
@@ -435,21 +473,22 @@ func serveKeeper(fd int, dir string) {
 }
 
 // ensure mounts m again unless its target already shows its source. A
-// target that does not exist has nothing to cover.
-func ensure(m mount, dir string) error {
+// target that does not exist, or disappears while it is mounted, has
+// nothing to cover; skipped reports it.
+func ensure(m mount, dir string) (skipped bool, err error) {
 	src := filepath.Clean(m.Source)
 	if !filepath.IsAbs(src) || !strings.HasPrefix(src, filepath.Clean(dir)+string(filepath.Separator)) {
-		return fmt.Errorf("%s: source outside the view's directory", m.Target)
+		return false, fmt.Errorf("%s: source outside the view's directory", m.Target)
 	}
 	var ss, ts unix.Stat_t
 	if err := unix.Stat(src, &ss); err != nil {
-		return fmt.Errorf("%s: %w", m.Target, err)
+		return false, fmt.Errorf("%s: %w", m.Target, err)
 	}
 	if err := unix.Stat(m.Target, &ts); err != nil {
-		return nil //nolint:nilerr // gone: nothing to cover
+		return vanished(err), nil // gone: nothing to cover
 	}
 	if ss.Dev == ts.Dev && ss.Ino == ts.Ino {
-		return nil
+		return false, nil
 	}
 	if (ss.Mode&unix.S_IFMT == unix.S_IFDIR) != (ts.Mode&unix.S_IFMT == unix.S_IFDIR) {
 		// A directory where a file was, or the other way round: cover it
@@ -458,9 +497,9 @@ func ensure(m mount, dir string) error {
 		if ts.Mode&unix.S_IFMT == unix.S_IFDIR {
 			hidden = filepath.Join(filepath.Clean(dir), hiddenDir)
 		}
-		return bindMount(mount{Source: hidden, Target: m.Target, ReadOnly: true})
+		return cover(mount{Source: hidden, Target: m.Target, ReadOnly: true})
 	}
-	return bindMount(m)
+	return cover(m)
 }
 
 // enter makes d the working directory, after checking it is the directory
@@ -779,7 +818,7 @@ func sysProcAttrFor(withNet, subordinate bool) *syscall.SysProcAttr {
 
 // Launch is a command wrapped by [Wrap].
 type Launch struct {
-	mu           sync.Mutex // the keeper's channel
+	mu           sync.Mutex // the keeper's channel and skipped
 	keepID       uint64     // the last request sent to the keeper
 	cmd          *exec.Cmd
 	data         []byte      // the spec, written by Started when maps come first
@@ -790,6 +829,7 @@ type Launch struct {
 	plan         *Plan
 	child        []*os.File
 	listeners    []Listener
+	skipped      []string // targets not mounted because they were gone
 }
 
 // Wrap turns cmd (Path the resolved agent, Args its command line) into a
@@ -934,6 +974,16 @@ func (l *Launch) Started() error {
 	if err != nil {
 		return fmt.Errorf("reading the filesystem view helper's status: %w", err)
 	}
+	for len(b) > 0 && b[0] == statusSkipped {
+		end := bytes.IndexByte(b, 0)
+		if end < 0 {
+			return errors.New("the filesystem view helper sent a malformed status")
+		}
+		l.mu.Lock()
+		l.skipped = append(l.skipped, string(b[1:end]))
+		l.mu.Unlock()
+		b = b[end+1:]
+	}
 	switch {
 	case len(b) == 0:
 		return errors.New("the filesystem view helper did not run (the executable does not call fsview.Main)")
@@ -1026,10 +1076,21 @@ func (l *Launch) Ensure(entries []Entry) error {
 	if err != nil {
 		return err
 	}
+	l.skipped = append(l.skipped, reply.Skipped...)
 	if len(reply.Errors) > 0 {
 		return errors.New(strings.Join(reply.Errors, "; "))
 	}
 	return nil
+}
+
+// Skipped returns the covered targets not mounted, at the start or by
+// Ensure, because they no longer existed, and forgets them.
+func (l *Launch) Skipped() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := l.skipped
+	l.skipped = nil
+	return out
 }
 
 // SetHostPorts replaces the loopback ports of the host that the session

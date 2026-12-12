@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -248,5 +249,42 @@ func TestFSViewHelperMustRun(t *testing.T) {
 		Probe: func(context.Context, string) fsview.Availability { return fsview.Availability{Namespace: true} }})
 	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "did not run") {
 		t.Fatalf("want a refusal, got %v\n%s", err, stderr)
+	}
+}
+
+// TestFSViewEntryVanishesBeforeMount: a dotenv file the home walk planned
+// to hide is removed with its directory before the view is mounted, as
+// build and temporary directories come and go. The session starts, and the
+// covered files that still exist stay hidden.
+func TestFSViewEntryVanishesBeforeMount(t *testing.T) {
+	requireUserns(t)
+	home := plantHome(t, t.TempDir())
+	keep, gone := filepath.Join(home.dir, "keep", ".env"), filepath.Join(home.dir, "gone", ".env")
+	for _, p := range []string{keep, gone} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("TOKEN="+home.decoy+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	planned := false
+	beforeViewWrap = func(p *fsview.Plan) {
+		planned = p != nil && slices.ContainsFunc(p.Entries, func(e fsview.Entry) bool { return e.Target == gone })
+		if err := os.RemoveAll(filepath.Dir(gone)); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() { beforeViewWrap = nil })
+	r, stderr, err := runView(t, home, FSViewOptions{Mode: fsview.ModeNamespace, PasswdHome: home.dir}, envViewOwn+"="+keep)
+	if err != nil {
+		t.Fatalf("run: %v\n%s", err, stderr)
+	}
+	if !planned {
+		t.Fatal("the view did not plan to hide the file that vanished")
+	}
+	checkNamespaceView(t, r, home)
+	if got, ok := r.Own[keep]; !ok || !strings.HasPrefix(got, "ERR:") {
+		t.Errorf("%s readable in the session: %q", keep, got)
 	}
 }

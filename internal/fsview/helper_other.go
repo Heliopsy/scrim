@@ -65,6 +65,9 @@ func (*Launch) Started() error { return nil }
 // Ensure is never reached.
 func (*Launch) Ensure([]Entry) error { return errors.New("the namespace filesystem view needs Linux") }
 
+// Skipped is never reached.
+func (*Launch) Skipped() []string { return nil }
+
 // Close does nothing.
 func (*Launch) Close() {}
 

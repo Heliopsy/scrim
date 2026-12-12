@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -248,6 +249,7 @@ type viewWatch struct {
 	project string
 	say     func(format string, a ...any)
 	stop    func()
+	log     *slog.Logger
 
 	mu      sync.Mutex
 	entries map[string]fsview.Entry
@@ -341,7 +343,9 @@ func (w *viewWatch) ensure(changed []string) {
 		w.mu.Unlock()
 		w.say("WARNING: a covered file changed outside the session and the filesystem view could not cover it again (%v); stopping the agent", err)
 		w.stop()
+		return
 	}
+	logVanished(w.log, w.launch.Skipped())
 }
 
 // newProjectFiles reports whether a project file the scan would read
