@@ -1,5 +1,15 @@
 # Upgrading
 
+## The guard no longer refuses past its repair limit
+
+Up to 3.0.2 the guard refused a request (422 `guard_refused`, `too_many_repairs`) when it needed
+more than 64 repairs. An agent such as Claude Code resends the whole conversation every turn, so
+once a conversation crossed the limit every later turn failed. Now the guard repairs every place,
+sends the request and reports it as degraded: an audit entry `dataplane.guard_degraded`, a notice
+and a line in `scrim status` ([troubleshooting.md](troubleshooting.md#degraded-requests)). The
+limit is `redaction.guard.max-repairs`. To keep the old behaviour, set
+`redaction.guard.on-limit: refuse`.
+
 ## Upgrading within 3.x: loopback in the scrim network
 
 In a session with the scrim network, loopback now belongs to the session. Servers the session
