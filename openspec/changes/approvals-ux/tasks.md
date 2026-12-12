@@ -36,4 +36,4 @@
 - [x] 6.1 Tests over SQLite: five parallel connections, one approval, one notification, all released; abandon; rate limit notice; answer carries the approval id and hint
 - [x] 6.2 Desktop tests on a private bus: urgency, close on withdraw, failed press, notice
 - [x] 6.3 docs/approvals.md, docs/state-and-observability.md, docs/upgrading.md, generated configuration and CLI reference
-- [ ] 6.4 End to end with an isolated daemon
+- [x] 6.4 End to end with an isolated daemon over SQLite: five parallel requests, one approval, all released; requests giving up abandon it; rate limit refusal announced and hinted; the 403 names the approval

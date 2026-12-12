@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/heliopsy/scrim/internal/approval"
 	"github.com/heliopsy/scrim/internal/leak"
+	fp "github.com/heliopsy/scrim/internal/testing/fakeprovider"
 	"github.com/heliopsy/scrim/test/e2e/harness"
 )
 
@@ -50,7 +52,10 @@ func approvalsDaemon(t *testing.T, env ...string) (*harness.Daemon, *approval.Cl
 		mu.Unlock()
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
-	d := harness.Start(t, bin, harness.Options{UpstreamCA: pki.CAPEM,
+	provider := httptest.NewServer(fp.New(fp.Options{}))
+	t.Cleanup(provider.Close)
+	d := harness.Start(t, bin, harness.Options{Upstream: provider.URL, UpstreamCA: pki.CAPEM,
+		Secrets: map[string]string{"unused": leak.Generate(leak.KindAPIKey).Value()},
 		Env: append([]string{"SCRIM_STATE_BACKEND=sqlite", "SCRIM_STATE_SQLITE_PATH=" + filepath.Join(t.TempDir(), "state.db"),
 			"SCRIM_NOTIFY_TERMINAL_ENABLED=true"}, env...)})
 	work := filepath.Join(d.Dir, "project")
