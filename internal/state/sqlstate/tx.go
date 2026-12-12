@@ -791,13 +791,24 @@ func notFoundOr(err error) error {
 	return state.ErrNotFound
 }
 
-// ts encodes t as UTC Unix nanoseconds, nil for the zero time.
+// ts encodes t as UTC Unix nanoseconds, nil for the zero time. A time
+// outside what an int64 of nanoseconds holds (after [state.NoExpiry], or
+// before 1678) is clamped to the nearest end: UnixNano would wrap it, and a
+// grant that never expires would be stored as expired in 1816.
 func ts(t time.Time) any {
-	if t.IsZero() {
+	switch {
+	case t.IsZero():
 		return nil
+	case t.After(state.NoExpiry):
+		return int64(math.MaxInt64)
+	case t.Before(minTS):
+		return int64(math.MinInt64)
 	}
 	return t.UnixNano()
 }
+
+// minTS is the earliest time ts stores exactly.
+var minTS = time.Unix(0, math.MinInt64).UTC()
 
 func fromTS(n sql.NullInt64) time.Time {
 	if !n.Valid {

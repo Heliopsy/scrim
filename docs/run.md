@@ -405,8 +405,9 @@ scrim run: approval 6f1c...: a request to paste.example carries the value of pro
 "Allow once" releases the held request. "Always" also allows that value toward that host from now
 on, for every session of the same agent identity, without editing configuration: it is a grant on
 the value's fingerprint (an HMAC with the placeholder key, never the value) that does not expire;
-`scrim grants list` shows it and `scrim grants revoke` ends it. A refused or unanswered request
-gets `403 egress_denied` and nothing is sent. A request body too large to hold for a decision (over
+`scrim grants list` shows it with the expiry `never` and `scrim grants revoke` ends it. The same
+holds for a connection scrim cannot read (`connection://<host>:<port>`). A refused or unanswered
+request gets `403 egress_denied` and nothing is sent. A request body too large to hold for a decision (over
 32 MiB) that carries such a value is cut off instead.
 
 Under the [scrim network](#the-scrim-network) (the default on Linux) this covers every connection

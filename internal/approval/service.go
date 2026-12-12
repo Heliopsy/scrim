@@ -111,6 +111,11 @@ var (
 	// ErrAlwaysUnsupported: "always" was asked for an approval that is not
 	// an egress.
 	ErrAlwaysUnsupported = errors.New(`approval: "always" applies to egress approvals only`)
+	// ErrAlwaysNoGrant: "always" was asked but no lasting grant can be left
+	// for this request. The approval stays pending, so the approver can
+	// still allow it once or deny it; it is never settled as allow-once in
+	// silence.
+	ErrAlwaysNoGrant = errors.New(`approval: "always" cannot leave a grant for this request`)
 )
 
 // GrantPolicy returns the grant limits and settings for the rule that asked.
@@ -423,13 +428,24 @@ func (s *Service) Decide(ctx context.Context, id string, d Decision) (Outcome, e
 			g, err := grant.Build(a.Request, policy.ScopeHost, 0, 0, a.Rule, a.ID, now)
 			if err != nil {
 				if errors.Is(err, grant.ErrNoIdentity) || errors.Is(err, grant.ErrNoRef) {
-					break
+					return state.Change{}, fmt.Errorf("%w: %w; allow it once or deny it", ErrAlwaysNoGrant, err)
 				}
 				return state.Change{}, err
 			}
 			g.ExpiresAt = grant.NoExpiry
 			if err := storeGrant(ctx, tx, &g, d.By); err != nil {
 				return state.Change{}, err
+			}
+			// Read it back: a grant the backend cannot keep usable (an
+			// expiry it stores wrongly) is refused here, not discovered at
+			// the next connection.
+			stored, err := tx.GetGrant(ctx, g.ID)
+			if err != nil {
+				return state.Change{}, err
+			}
+			if !grant.Covers(stored, a.Request, now) {
+				return state.Change{}, fmt.Errorf("%w: the state backend stored grant %s expiring %s, which does not cover the request",
+					ErrAlwaysNoGrant, g.ID, stored.ExpiresAt.UTC().Format(time.RFC3339))
 			}
 			out.Grant = &g
 			attrs["grant"] = g.ID

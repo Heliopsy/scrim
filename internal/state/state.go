@@ -17,6 +17,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"sync"
 	"time"
@@ -89,6 +90,13 @@ type Grant struct {
 	RevokedAt  time.Time
 	RevokedBy  string
 }
+
+// NoExpiry is the expiry of something that does not expire: the latest
+// instant every backend stores exactly (the SQL backends keep times as Unix
+// nanoseconds in a 64-bit integer, which ends in April 2262). Those backends
+// store any later time as NoExpiry, so a far-future expiry never wraps into
+// the past.
+var NoExpiry = time.Unix(0, math.MaxInt64).UTC()
 
 // Usable reports whether the grant can be used at t.
 func (g Grant) Usable(t time.Time) bool {

@@ -17,6 +17,7 @@ import (
 	"github.com/heliopsy/scrim/internal/approval"
 	"github.com/heliopsy/scrim/internal/breakglass"
 	"github.com/heliopsy/scrim/internal/daemon"
+	"github.com/heliopsy/scrim/internal/grant"
 	"github.com/heliopsy/scrim/internal/policy"
 )
 
@@ -255,8 +256,11 @@ func (Commands) Grants(e *Env) *cobra.Command {
 					uses += "/" + fmt.Sprint(g.MaxUses)
 				}
 				scope := strings.Join(append(append([]string{}, g.Hosts...), g.Tools...), ",")
-				t.f("%s\t%s\t%s\t%s\t%s\t%s\t%v\n", g.ID, g.Agent, g.Ref, dash(scope), uses,
-					g.ExpiresAt.Local().Format(time.DateTime), g.Active)
+				expires := "never"
+				if g.ExpiresAt.Before(grant.NoExpiry) {
+					expires = g.ExpiresAt.Local().Format(time.DateTime)
+				}
+				t.f("%s\t%s\t%s\t%s\t%s\t%s\t%v\n", g.ID, g.Agent, g.Ref, dash(scope), uses, expires, g.Active)
 			}
 			return errors.Join(t.err, tw.Flush())
 		},
