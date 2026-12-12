@@ -158,6 +158,9 @@ log "B. the git workflow in the namespace view"
 asbob env "$SCRIM_CONFIG_ARG" "$bin" run -- sh /home/bob/work/git-session.sh profile || fail "the git workflow failed with the profile"
 has ACCEPTANCE-OK
 has "namespace view"
+# The ssh scenarios below need the session network: a fallback to the open
+# network fails here with its reason, not later as an ssh that did not ask.
+has "network scrim"
 [ -z "$(DIR=/home/bob/work/billing asbob git status --porcelain)" ] || fail "git status is not clean after the session"
 
 log "B. ssh: a git host on a public address, the system configuration with a root-owned include"
