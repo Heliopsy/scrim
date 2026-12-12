@@ -155,9 +155,10 @@ func TestRealValuesInTheSession(t *testing.T) {
 	if hits != 0 {
 		t.Errorf("%s received %d requests", harness.OtherHost, hits)
 	}
-	// 5. scrim run printed the prompt, and nothing printed the value.
-	if !strings.Contains(r.Stderr, "scrim approve --always "+a.ID) {
-		t.Errorf("scrim run printed no prompt for %s:\n%s", a.ID, r.Stderr)
+	// 5. scrim run listed the approval after the agent exited (it prints
+	// nothing while the agent runs), and nothing printed the value.
+	if !strings.Contains(r.Stderr, "approval was asked while the agent ran") || !strings.Contains(r.Stderr, a.ID) {
+		t.Errorf("scrim run did not list approval %s after the agent exited:\n%s", a.ID, r.Stderr)
 	}
 	if strings.Contains(r.Output(), password.Value()) || strings.Contains(d.Log.String(), password.Value()) {
 		t.Error("the value is in scrim's output or log")
