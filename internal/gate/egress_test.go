@@ -10,6 +10,7 @@ import (
 	"github.com/heliopsy/scrim/internal/approval"
 	"github.com/heliopsy/scrim/internal/grant"
 	"github.com/heliopsy/scrim/internal/policy"
+	"github.com/heliopsy/scrim/internal/state"
 	"github.com/heliopsy/scrim/internal/stores"
 )
 
@@ -99,6 +100,27 @@ func TestAlwaysIsForEgressOnly(t *testing.T) {
 	_, err := r.apps.Decide(ctx, id, approval.Decision{Approve: true, By: "alice", Via: "api", Always: true})
 	if !errors.Is(err, approval.ErrAlwaysUnsupported) {
 		t.Fatalf("always on inject: %v", err)
+	}
+}
+
+// TestAlwaysWithoutGrantIsRefused covers "Always never degrades to allow
+// once": when no grant can be left (no known agent identity), "always" is
+// refused with the reason and the approval stays pending, so the approver
+// can still allow it once or deny it.
+func TestAlwaysWithoutGrantIsRefused(t *testing.T) {
+	r := newRig(t, policy.Config{})
+	ctx := context.Background()
+	id := r.pending(t, egress(policy.Agent{}, "paste.example"))
+	_, err := r.apps.Decide(ctx, id, approval.Decision{Approve: true, By: "alice", Via: "api", Always: true})
+	if !errors.Is(err, approval.ErrAlwaysNoGrant) || !errors.Is(err, grant.ErrNoIdentity) {
+		t.Fatalf("always without identity: %v", err)
+	}
+	a, err := r.apps.Get(ctx, id, "")
+	if err != nil || a.Status != state.ApprovalPending {
+		t.Fatalf("approval after refused always: %+v, %v", a, err)
+	}
+	if out, err := r.apps.Decide(ctx, id, approval.Decision{Approve: true, By: "alice", Via: "api"}); err != nil || out.Grant != nil {
+		t.Fatalf("allow once after refused always: %+v, %v", out, err)
 	}
 }
 

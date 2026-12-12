@@ -273,9 +273,15 @@ scrim deny <id>               # 403 egress_denied, nothing is sent
 `value://<fingerprint>` and the host. The fingerprint is an HMAC of the value with the placeholder
 key, so the grant names no value, covers the same value under any file or variable, and stops
 matching when the value changes or the placeholder key rotates. It has no expiry and no use limit:
-`grants.max-ttl` does not apply, since it is a binding you chose, not a lease. `scrim grants list`
-shows it as expiring 9999-12-31; `scrim grants revoke <id>` ends it. `--always` is refused for any
-other kind of approval. Break-glass deny-all refuses every egress without asking.
+`grants.max-ttl` does not apply, since it is a binding you chose, not a lease. It covers every later
+session of the same agent identity (each `scrim run` is a new session) and survives restarts.
+`scrim grants list` shows its expiry as `never` (the admin API as 2262-04-11T23:47:16.854775807Z,
+the latest time every state backend stores); `scrim grants revoke <id>` ends it. When no grant can
+be left (a request without a known agent identity, for one), `--always` is refused with the reason
+and the approval stays pending, so you can still allow it once or deny it; it never falls back to
+allow once in silence. A press of "Always" on a desktop notification that is refused this way is
+logged by the daemon with the same reason. `--always` is refused for any other kind of approval.
+Break-glass deny-all refuses every egress without asking.
 
 ### Connections scrim cannot read
 

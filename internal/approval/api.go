@@ -156,7 +156,7 @@ func writeErr(w http.ResponseWriter, err error) {
 		status, code = http.StatusForbidden, "deny_all"
 	case errors.Is(err, breakglass.ErrConfigured):
 		status, code = http.StatusConflict, "deny_all_configured"
-	case errors.Is(err, errBadRequest), errors.Is(err, ErrAlwaysUnsupported):
+	case errors.Is(err, errBadRequest), errors.Is(err, ErrAlwaysUnsupported), errors.Is(err, ErrAlwaysNoGrant):
 		status, code = http.StatusBadRequest, "bad_request"
 	case errors.Is(err, errUnauthenticated):
 		status, code = http.StatusUnauthorized, "unauthenticated"

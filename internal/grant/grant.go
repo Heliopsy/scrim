@@ -108,8 +108,9 @@ func (l Limits) TTL(requested time.Duration) (ttl time.Duration, capped bool) {
 }
 
 // NoExpiry is the expiry of a grant an "always" approval leaves: it does not
-// expire, and grants.max-ttl does not apply to it.
-var NoExpiry = time.Date(9999, time.December, 31, 0, 0, 0, 0, time.UTC)
+// expire, and grants.max-ttl does not apply to it. It is [state.NoExpiry],
+// the latest expiry every state backend keeps exactly.
+var NoExpiry = state.NoExpiry
 
 // Ref is the reference grants for req are kept under: its GrantRef when
 // set, its Ref otherwise.

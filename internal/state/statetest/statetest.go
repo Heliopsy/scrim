@@ -12,6 +12,7 @@ package statetest
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -34,6 +35,7 @@ func Run(t *testing.T, f Factory) {
 	}{
 		{"ApprovalLifecycle", approvalLifecycle},
 		{"GrantUseAndRevoke", grantUseAndRevoke},
+		{"GrantWithoutExpiry", grantWithoutExpiry},
 		{"Sessions", sessions},
 		{"SessionsByAgent", sessionsByAgent},
 		{"RedactionTokens", redactionTokens},
@@ -174,6 +176,38 @@ func grantUseAndRevoke(t *testing.T, s state.Store) {
 	err = s.Update(ctx, func(tx state.Tx) error { return tx.RevokeGrant(ctx, other.ID, "operator", t0) })
 	if !errors.Is(err, state.ErrConflict) {
 		t.Fatalf("revoking twice: %v", err)
+	}
+}
+
+// grantWithoutExpiry: a grant that does not expire (an "always" approval)
+// stays usable once stored, whether its expiry is [state.NoExpiry] or a
+// later time no int64 of nanoseconds holds. Storing year 9999 as Unix
+// nanoseconds wrapped it to 1816, so the grant was expired from the start.
+func grantWithoutExpiry(t *testing.T, s state.Store) {
+	ctx := t.Context()
+	ref := stores.MustParseRef("connection://git.example.org:2222")
+	now := time.Now().UTC()
+	for _, exp := range []time.Time{state.NoExpiry, time.Date(9999, time.December, 31, 0, 0, 0, 0, time.UTC)} {
+		g := &state.Grant{Agent: agent("a1"), Ref: ref, Scope: state.Scope{Hosts: []string{"git.example.org"}}, CreatedAt: now, ExpiresAt: exp}
+		update(t, s, func(tx state.Tx) error { return tx.CreateGrant(ctx, g) })
+		_ = s.View(ctx, func(tx state.Tx) error {
+			got, err := tx.GetGrant(ctx, g.ID)
+			if err != nil {
+				t.Fatalf("GetGrant: %v", err)
+			}
+			if got.ExpiresAt.Before(state.NoExpiry) || !got.Usable(now.Add(100*365*24*time.Hour)) {
+				t.Errorf("grant stored with expiry %v comes back expiring %v", exp, got.ExpiresAt)
+			}
+			list, err := tx.ListGrants(ctx, state.GrantFilter{AgentID: "a1", Ref: ref, UsableAt: now})
+			if err != nil || !slices.ContainsFunc(list, func(l state.Grant) bool { return l.ID == g.ID }) {
+				t.Errorf("grant expiring %v not listed as usable: %+v, %v", exp, list, err)
+			}
+			return nil
+		})
+		update(t, s, func(tx state.Tx) error {
+			_, err := tx.UseGrant(ctx, g.ID, now)
+			return err
+		})
 	}
 }
 

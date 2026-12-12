@@ -14,6 +14,7 @@ import (
 	"github.com/heliopsy/scrim/internal/policy"
 	"github.com/heliopsy/scrim/internal/state"
 	"github.com/heliopsy/scrim/internal/state/sqlite"
+	"github.com/heliopsy/scrim/internal/stores"
 )
 
 // durableGate opens the SQLite file at path and builds a gate over it, the
@@ -89,5 +90,51 @@ func TestRestartWithSQLite(t *testing.T) {
 	}
 	if v := g.Check(ctx, req, Options{}); v.Allowed() {
 		t.Fatalf("allowed under deny-all after restart: %+v", v)
+	}
+}
+
+// TestEgressRawAlwaysWithSQLite covers "Always answers apply to later
+// sessions": an "always" answer to a connection scrim cannot read leaves a
+// grant the SQLite backend keeps usable, which covers the same user's later
+// `scrim run` sessions toward the same host and port, across a restart, until
+// it is revoked. Its expiry used to wrap to 1816 in SQLite, so the grant was
+// expired the moment it was stored and every new connection asked again.
+func TestEgressRawAlwaysWithSQLite(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state.db")
+	ref := stores.MustParseRef("connection://git.example.org:2222")
+	raw := func(session string) policy.Request {
+		a := policy.Agent{ID: "usr015", Kind: policy.IdentitySession, Session: session}
+		return policy.Request{Agent: a, Action: policy.ActionEgressRaw, Ref: ref, GrantRef: ref, Host: "git.example.org"}
+	}
+	g, apps, _, st := durableGate(t, path)
+	v := g.Check(ctx, raw("s1"), Options{})
+	if v.Status != Pending {
+		t.Fatalf("first connection: %+v", v)
+	}
+	out, err := apps.Decide(ctx, v.ApprovalID, approval.Decision{Approve: true, Always: true, By: "desktop:usr015", Via: "desktop"})
+	if err != nil || out.Grant == nil {
+		t.Fatalf("always: %+v, %v", out, err)
+	}
+	if v := g.Check(ctx, raw("s1"), Options{}); !v.Allowed() || v.GrantID != out.Grant.ID {
+		t.Fatalf("same session: %+v", v)
+	}
+	_ = st.Close()
+
+	g, _, bg, st := durableGate(t, path)
+	defer func() { _ = st.Close() }()
+	if v := g.Check(ctx, raw("s2"), Options{}); !v.Allowed() || v.GrantID != out.Grant.ID {
+		t.Fatalf("later session after a restart: %+v", v)
+	}
+	grants := grant.NewService(st, bg)
+	active, err := grants.List(ctx, "", true)
+	if err != nil || len(active) != 1 || active[0].ID != out.Grant.ID || active[0].ExpiresAt.Before(grant.NoExpiry) {
+		t.Fatalf("active grants: %+v, %v", active, err)
+	}
+	if err := grants.Revoke(ctx, out.Grant.ID, "operator", "test"); err != nil {
+		t.Fatal(err)
+	}
+	if v := g.Check(ctx, raw("s3"), Options{}); v.Status != Pending {
+		t.Fatalf("after revoke: %+v", v)
 	}
 }
