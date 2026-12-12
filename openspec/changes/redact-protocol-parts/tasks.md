@@ -16,6 +16,7 @@
   segment on any mismatch
 - [x] 3.3 Guard masks verbatim spans; repairs mapped back
 - [x] 3.4 `head.rs`: protocol headers; header names checked for long values only
+- [x] 3.5 Fast path at base cost: segments redacted unmasked and the guard run on the plain result; the masked path only when a replacement may sit in a protocol token or the guard finds something
 
 ## 4. Thinking
 
@@ -30,6 +31,7 @@
 
 ## 6. Tests and docs
 
+- [x] 6.0 Leak matrix: PDF and image placements expect a guard outcome (redacted or repaired), not withheld
 - [x] 6.1 Unit tests per case; property test that ids, roles and numbers survive as valid JSON
 - [x] 6.2 Integration test with the production engine and a Claude Code request through the proxy
 - [x] 6.3 Live run through `scrim proxy` with a fake provider
