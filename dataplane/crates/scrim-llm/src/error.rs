@@ -207,7 +207,8 @@ impl Refusal {
             m.push_str("; next step: ");
             m.push_str(match why {
                 GuardRefusal::TooManyRepairs { .. } => {
-                    "start a new conversation, or remove the text that repeats this value; \
+                    "start a new conversation, or remove the text that repeats this value \
+                     (redaction.guard.on-limit repair sends such requests repaired); \
                      see docs/troubleshooting.md in the scrim repository"
                 }
                 GuardRefusal::StillPresent => {

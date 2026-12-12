@@ -219,7 +219,8 @@ async fn too_many_repairs_names_reason_and_refs() {
             format!(
                 "scrim: redaction failed, the request still contained a secret value: too many \
                  places needed repair (5, limit 4); references: {REF}; next step: start a new \
-                 conversation, or remove the text that repeats this value; see \
+                 conversation, or remove the text that repeats this value \
+                 (redaction.guard.on-limit repair sends such requests repaired); see \
                  docs/troubleshooting.md in the scrim repository"
             ),
             "{path}"

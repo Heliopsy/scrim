@@ -120,10 +120,7 @@ fn a_growing_conversation_is_never_withheld() {
         assert!(!leaks(&out, name.as_bytes()), "turn {turn} leaked");
         let (counted, total) = gs.repairs();
         assert_eq!(total, 500 * (turn + 1), "turn {turn}: every place repaired");
-        assert!(
-            counted <= 500,
-            "turn {turn}: only this turn's places count, got {counted}"
-        );
+        assert_eq!(counted, 500, "turn {turn}: only this turn's places count");
         // A resend of the same body: the same bytes.
         let again = match s.guard().check(&body, &mut GuardScratch::new()) {
             Verdict::Repaired { bytes, .. } => bytes.to_vec(),
@@ -131,8 +128,10 @@ fn a_growing_conversation_is_never_withheld() {
         };
         assert_eq!(again, out, "turn {turn}: resend differs");
         if let Some(p) = &prev {
-            // Everything before the last message (`{"content":"go on",...}`) is history.
-            let last = memchr::memmem::rfind(p, br#"{"content":"go on""#).unwrap();
+            // Everything before the last message (the object holding "go on") is history.
+            // serde_json may keep or sort key order, depending on features: find the object.
+            let go = memchr::memmem::rfind(p, br#""go on""#).unwrap();
+            let last = memchr::memrchr(b'{', &p[..go]).unwrap();
             let hist = &p[..last];
             assert!(out.starts_with(hist), "turn {turn}: history bytes changed");
         }
@@ -162,4 +161,40 @@ fn the_same_input_and_snapshot_give_the_same_bytes() {
         }
     };
     assert_eq!(a, b);
+}
+
+/// The message that needed the repairs is usually the last one when it first leaves (a tool
+/// result), and the next turn appends to it. Its places count once, not again in the next turn.
+#[test]
+fn the_next_turn_does_not_count_the_last_message_again() {
+    let name = "Jane Q Public";
+    let s = snap(name.as_bytes(), no_detectors());
+    let page: String = (0..100)
+        .map(|i| format!("Page {i}   Applicant:   {name}\n"))
+        .collect();
+    let tool = serde_json::json!({"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "toolu_1", "content": page}
+    ]});
+    let first = serde_json::to_vec(&serde_json::json!({"model": "m", "messages": [tool]})).unwrap();
+    let next = serde_json::to_vec(&serde_json::json!({"model": "m", "messages": [
+        tool,
+        {"role": "assistant", "content": "Read it."},
+        {"role": "user", "content": "go on"}
+    ]}))
+    .unwrap();
+    let mut gs = GuardScratch::new();
+    assert!(matches!(
+        s.guard().check(&first, &mut gs),
+        Verdict::Repaired { .. }
+    ));
+    assert_eq!(gs.repairs(), (100, 100));
+    assert!(matches!(
+        s.guard().check(&next, &mut gs),
+        Verdict::Repaired { .. }
+    ));
+    assert_eq!(
+        gs.repairs(),
+        (0, 100),
+        "the first turn's places were counted already"
+    );
 }

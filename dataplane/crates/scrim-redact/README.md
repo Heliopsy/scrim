@@ -214,8 +214,12 @@ round's escapes (`\u005c\u0075\u0030\u0030\u0030\u0030` is `\u0000`, though no v
 or `0`). Bodies of at least `parallel_min_bytes` (512 KiB) are split into up to `parallel_threads`
 (4) regions checked on scoped threads, with region ends where no base64 run can cross; the verdict is the same as on one
 thread. Findings are mapped back to the outgoing bytes and replaced with the value's placeholder;
-the repaired body is checked again. A value still present, or more findings than
-`guard_max_repairs`, withholds the request. The guard as it was before these optimisations is kept
+the repaired body is checked again and repaired again, up to four rounds. A value still present
+after the last round is reported with its byte range (`GuardScratch::incomplete`): the LLM proxy
+withholds the JSON string that holds it, every other caller withholds the request. More findings
+than `guard_max_repairs`, counting only segments no earlier body repaired (`GuardScratch::repairs`),
+are a warning under `OnLimit::Repair` (the default) and withhold the request under
+`OnLimit::Refuse`. The guard as it was before these optimisations is kept
 as a test oracle (`guard_oracle.rs`, feature `oracle`), except that it unescapes every JSON round up
 to the depth while escapes remain: property tests and the `guard` fuzz target check that both reach
 the same verdict, repaired bytes and findings.

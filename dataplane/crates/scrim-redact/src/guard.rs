@@ -1136,6 +1136,25 @@ impl Guard {
                 .filter(|(_, k)| !**k)
                 .map(|(key, _)| *key),
         );
+        // The body's last segment ends where the body does. The next turn appends a message
+        // after it, and a cut then ends this segment at the close of its last message instead:
+        // remember those shapes too, so the next turn does not count these places again.
+        if let (Some(&last), Some(false)) = (segs.last(), known.last())
+            && last == cuts.len()
+        {
+            let a = cuts.last().copied().unwrap_or(0);
+            for m in memchr::memmem::find_iter(&bytes[a..], b"}]").map(|m| a + m) {
+                if m > a
+                    && matches!(bytes[m - 1], b'"' | b']' | b'}')
+                    && guard_cache::line_is_plain(bytes, m)
+                {
+                    let mut h = blake3::Hasher::new_keyed(&self.seg_key);
+                    h.update(&bytes[a..=m]);
+                    h.update(b",");
+                    s.pending_segs.push(*h.finalize().as_bytes());
+                }
+            }
+        }
         s.seg_cuts = cuts;
         s.seg_hit = seg_of;
         s.seg_sub = keys;

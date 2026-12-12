@@ -12,13 +12,16 @@ say what to change in the message itself; the one that needs explaining is `guar
 
 Every request passes the redactor, then an independent guard that checks the exact outgoing bytes
 (see [leak-assurance.md](leak-assurance.md)). When the guard still finds a known value, it replaces
-it. When it cannot, it withholds the request, and the agent sees a message like this one:
+it. When it cannot, and the value sits where nothing can be withheld, or under
+`redaction.guard.on-limit: refuse`, it withholds the request, and the agent sees a message like
+this one:
 
 ```text
 API Error: 422 scrim: redaction failed, the request still contained a secret value: too many
 places needed repair (70, limit 64); references:
 project://eltpostgres/docker-compose.yml#POSTGRES_PASSWORD; next step: start a new conversation,
-or remove the text that repeats this value; see docs/troubleshooting.md in the scrim repository
+or remove the text that repeats this value (redaction.guard.on-limit repair sends such requests
+repaired); see docs/troubleshooting.md in the scrim repository
 ```
 
 The message names the reason, the references of the values involved (up to three, the rest are
@@ -27,7 +30,7 @@ counted) and a next step. It never contains a value. The reason is one of two:
 | Reason | What happened | What to do |
 | --- | --- | --- |
 | `too many places needed repair (N, limit 64)` | Only with `redaction.guard.on-limit: refuse`. The guard found the value, or several values, in more places in one request than `redaction.guard.max-repairs` (64 by default). The redactor should have replaced them first; usually the same value is repeated through the conversation in a form the redactor did not match. | Start a new conversation, or remove the text that repeats the value (a file the agent read several times, a long log). Then report the reference and the reason, without the value, so the redactor can be fixed. |
-| `a value was still present after repair` | A known value was still there after the guard's repair, or it sits where nothing can be repaired, such as a header name or a value split across two headers. | Remove the text that holds the value from the conversation, or the header from the client's configuration. Report the reference and the reason. |
+| `a value was still present after repair` | A known value was still there after every round of the guard's repair, and it sits where nothing can be withheld, such as a header name, a value split across two headers, or across the quotes of a JSON key. Inside a JSON string it would have been withheld instead ([degraded requests](#degraded-requests)). | Remove the text that holds the value from the conversation, or the header from the client's configuration. Report the reference and the reason. |
 
 Past `redaction.guard.max-repairs` places of one request (64 by default, at most 4096; only places
 in parts of the body that no earlier request of the conversation repaired count) the guard reports
