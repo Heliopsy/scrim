@@ -1747,8 +1747,11 @@ given it skips the system service and asks only the daemon behind `admin.url` (b
 user's admin socket). When one runs, the agent uses it and it keeps running after the
 agent exits; a system service that does not answer or is not ready is an error.
 
-When none runs, `scrim run` starts one in the background (`scrim proxy` with the run's config flags
-and environment), detached from the terminal, waits until its data plane is ready and logs it to
+When none runs, `scrim run` starts one in the background (`scrim proxy` on the user/global
+configuration, with the run's setting flags and environment but not `--config` or `SCRIM_CONFIG`;
+the repository's files reach each session at mint, see
+[Configuration per repository](#configuration-per-repository)), detached from the terminal, waits
+until its data plane is ready and logs it to
 `$XDG_STATE_HOME/scrim/run-daemon.log`. Every later `scrim run` of the user shares it, and it keeps
 running while any of their sessions is open: the run that started it returns to the shell when its
 agent exits, and the other sessions carry on. Once the last session has ended it exits after

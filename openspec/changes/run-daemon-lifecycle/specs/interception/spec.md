@@ -5,7 +5,15 @@
 When no scrim daemon answers, `scrim run` SHALL start one as a process of its own, detached from the
 terminal and from every session's process tree. That daemon SHALL keep running while any `scrim run`
 session of the user is open and SHALL exit `run.daemon-idle-timeout` after the last one ended.
-Concurrent runs SHALL start at most one daemon between them.
+Concurrent runs SHALL start at most one daemon between them. The daemon SHALL read the user/global
+configuration only.
+
+#### Scenario: Run in a repository with its own configuration
+
+- **WHEN** no daemon runs and `scrim run` starts in a repository with a `.scrim.yaml`
+- **THEN** the daemon it starts gets neither `--config` nor `SCRIM_CONFIG` and reads the user's
+  configuration
+- **AND** the session gets the repository's configuration at mint
 
 #### Scenario: First run exits while a second session works
 

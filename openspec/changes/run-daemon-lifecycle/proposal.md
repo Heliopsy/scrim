@@ -16,7 +16,8 @@ session whose daemon stopped answering showed only failed requests (the egress l
 ## What Changes
 
 - `scrim run` with no daemon running starts one as a detached background process
-  (`scrim proxy --detach --exit-when-idle=...` with the run's config flags and environment): its own
+  (`scrim proxy --detach --exit-when-idle=...` on the user/global configuration, with the run's
+  setting flags and environment but not `--config` or `SCRIM_CONFIG`, as #307 requires): its own
   session, no controlling terminal, not a descendant of any run, logging to
   `$XDG_STATE_HOME/scrim/run-daemon.log`. A file lock in the runtime directory makes concurrent runs
   start one daemon between them. `--print-env` mints no session and still starts a daemon in its own
