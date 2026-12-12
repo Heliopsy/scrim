@@ -2708,6 +2708,15 @@
           "x-scrim-restart-required": false,
           "x-scrim-weakening": false
         },
+        "daemon-idle-timeout": {
+          "default": "30s",
+          "description": "How long the daemon scrim run starts in the background (when no scrim daemon runs) keeps running after the last scrim run session ended. It then exits, so the next scrim run starts the installed version.",
+          "pattern": "^[-+]?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$",
+          "type": "string",
+          "x-scrim-env": "SCRIM_RUN_DAEMON_IDLE_TIMEOUT",
+          "x-scrim-restart-required": false,
+          "x-scrim-weakening": false
+        },
         "environment-placeholders": {
           "default": false,
           "description": "The stricter mode for the environment: give the agent a placeholder in place of each inherited environment variable whose name says it holds a secret (GITHUB_TOKEN, HCLOUD_TOKEN, ...), injected toward the hosts it is bound to. Off (the default), the variables keep their values. Either way, with the value rules of run.scan-project, their values are registered for redaction and watched on egress like project values; variables scrim run sets or removes itself, SCRIM_* and the provider key variables an agent sends its own key in are left alone. scrim run refuses to start the agent when the values cannot be registered. Read when scrim run starts. See docs/run.md.",

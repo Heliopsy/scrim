@@ -1,5 +1,14 @@
 # Upgrading
 
+## Upgrading within 3.x: when the new version takes over
+
+The daemon `scrim run` starts when none runs serves every session of the user, and keeps the version
+it started with until the last of them has ended. A newer `scrim run` started meanwhile uses it and
+says so before the agent starts: the daemon's version, this scrim's, and that the new one takes over
+once every session using that daemon has ended. It then exits after `run.daemon-idle-timeout` (30
+seconds), and the next `scrim run` starts the new version. A daemon run by `scrim proxy` or a
+service does not exit on its own: restart it to use the new version.
+
 ## Upgrading from 2.x to 3.0: real values in `scrim run` sessions
 
 Before the first 3.x session, end every `scrim run` session and `scrim proxy` still running 2.x

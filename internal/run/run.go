@@ -837,6 +837,7 @@ func (p *Prepared) Start(ctx context.Context) error {
 	var asked approvalLog
 	if watchApprovals {
 		wg.Go(func() { p.watchApprovals(wctx, time.Second, &asked) })
+		wg.Go(func() { p.watchDaemon(wctx, daemonWatchEvery) })
 	}
 	if keeper == nil {
 		watch(nil)

@@ -86,9 +86,27 @@ func Acquire(ctx context.Context, o Options) (*Lease, error) {
 	if err != nil {
 		return nil, err
 	}
+	if d == nil && info.ExitWhenIdle {
+		// A daemon that exits when idle may have decided to between
+		// Connect and now. Asking its agent API keeps it up for the
+		// session about to be minted; if it is already gone, start
+		// another.
+		probe := &Lease{info: info}
+		if perr := probe.Ready(ctx); perr != nil {
+			probe.closeClients()
+			if info, d, err = Ensure(ctx, o); err != nil {
+				return nil, err
+			}
+		} else {
+			probe.closeClients()
+		}
+	}
 	if d == nil {
 		if err := checkVersion(info); err != nil {
 			return nil, err
+		}
+		if n := versionNotice(info); n != "" && o.Notices != nil {
+			_, _ = fmt.Fprintln(o.Notices, n)
 		}
 	}
 	l := &Lease{cfg: cfg, info: info, own: d}
@@ -222,22 +240,45 @@ func (l *Lease) Ready(ctx context.Context) error {
 	return nil
 }
 
-// Release ends the run's use: a daemon started for the run stops, a shared
-// one keeps running.
+// Release ends the run's use: a daemon started in this process for the run
+// stops, one that runs on its own (a service, `scrim proxy`, or the daemon
+// [SpawnOptions] started in the background) keeps running. `scrim run`
+// always uses the latter, so its exit never ends another run's session.
 func (l *Lease) Release(ctx context.Context) error {
-	if l.sys != nil {
-		l.sys.Close()
-	}
-	if l.api != nil {
-		l.api.Close()
-		l.api = nil
-	}
+	l.closeClients()
 	if l.own == nil {
 		return nil
 	}
 	d := l.own
 	l.own = nil
 	return d.Shutdown(ctx)
+}
+
+func (l *Lease) closeClients() {
+	if l.sys != nil {
+		l.sys.Close()
+		l.sys = nil
+	}
+	if l.api != nil {
+		l.api.Close()
+		l.api = nil
+	}
+}
+
+// versionNotice is the line `scrim run` prints before the agent starts when
+// the daemon it uses runs another version than this client, or "" when
+// they match. A patch or minor upgrade does not take effect while the old
+// daemon serves sessions; the line says when it will.
+func versionNotice(info Info) string {
+	if info.Version == "" || info.Version == version.Version {
+		return ""
+	}
+	if info.ExitWhenIdle {
+		return fmt.Sprintf("scrim run: the scrim daemon (pid %d) runs version %s and this scrim is %s: "+
+			"%s takes over once every scrim run session using that daemon has ended", info.PID, info.Version, version.Version, version.Version)
+	}
+	return fmt.Sprintf("scrim run: the running scrim daemon (pid %d) is version %s and this scrim is %s: "+
+		"restart it (scrim proxy, or the service that runs it) to use %s", info.PID, info.Version, version.Version, version.Version)
 }
 
 // Shared reports whether the lease reuses a daemon that runs on its own.

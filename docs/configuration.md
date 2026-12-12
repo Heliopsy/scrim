@@ -626,6 +626,7 @@ is out of date.
 | [`restore.display-mode`](#restoredisplay-mode) | string | `values` | hot |
 | [`run.allow-unredacted-start`](#runallow-unredacted-start) | bool | `false` | hot |
 | [`run.chain`](#runchain) | string | `""` | hot |
+| [`run.daemon-idle-timeout`](#rundaemon-idle-timeout) | duration | `30s` | hot |
 | [`run.environment-placeholders`](#runenvironment-placeholders) | bool | `false` | hot |
 | [`run.fs-view`](#runfs-view) | string | `auto` | hot |
 | [`run.fs-view-allow-readable-own-files`](#runfs-view-allow-readable-own-files) | bool | `false` | hot |
@@ -3519,6 +3520,18 @@ The chained upstream (for example caveman) of the session's provider requests: e
 | Type | string |
 | Default | `""` |
 | Environment | `SCRIM_RUN_CHAIN` |
+| Flag | none |
+| Reload | hot |
+
+#### `run.daemon-idle-timeout`
+
+How long the daemon scrim run starts in the background (when no scrim daemon runs) keeps running after the last scrim run session ended. It then exits, so the next scrim run starts the installed version.
+
+| | |
+|---|---|
+| Type | duration (`90s`, `5m`, `1h30m`) |
+| Default | `30s` |
+| Environment | `SCRIM_RUN_DAEMON_IDLE_TIMEOUT` |
 | Flag | none |
 | Reload | hot |
 

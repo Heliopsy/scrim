@@ -275,9 +275,10 @@ one-time link to the local entry page, and waits up to `wait_seconds` (default 1
 answer. The agent gets `stored`, `declined`, `timed_out`, or `pending` with an `id` to poll with
 `approval_status`. It never gets the link.
 
-The link is printed by the daemon that serves the agent API: on the terminal of `scrim run` when
-it started the daemon for the session, otherwise in the log of `scrim proxy` (for a service, its
-journal). Configured notifiers, such as ntfy, do not carry it.
+The link is printed by the daemon that serves the agent API, in its log: the terminal of
+`scrim proxy`, a service's journal, or `$XDG_STATE_HOME/scrim/run-daemon.log` for the daemon
+`scrim run` starts in the background (the state directory is hidden from sessions with a
+filesystem view). Configured notifiers, such as ntfy, do not carry it.
 
 ```json
 {"name": "secret_ask_human", "arguments": {"ref": "bao://kv/agents/hcloud",

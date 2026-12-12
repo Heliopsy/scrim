@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -152,6 +153,9 @@ func (h *quickstartHome) env(provider, agentDir string) []string {
 		// scrim's ssh-agent reads the keys in the home directory of the
 		// user's passwd entry, not $HOME: keep the test off them.
 		"SCRIM_RUN_SSH_AGENT=false",
+		// The daemon scrim run starts in the background exits soon after
+		// the session (runQuickstart waits for it).
+		"SCRIM_RUN_DAEMON_IDLE_TIMEOUT=1s",
 	}
 	if v := os.Getenv("SCRIM_E2E_RUN_NETWORK"); v != "" {
 		env = append(env, "SCRIM_RUN_NETWORK="+v)
@@ -547,8 +551,25 @@ func runQuickstart(t *testing.T, h *quickstartHome, provider, agentDir string) h
 	if err != nil {
 		r.Code = cmd.ProcessState.ExitCode()
 	}
-	// The run's daemon logs to its state directory.
+	// The run's daemon logs to its state directory. It runs in the
+	// background and exits a second after the session: wait for that, and
+	// stop it if it does not, before the test's directory goes.
 	t.Cleanup(func() {
+		info := filepath.Join(h.dir, "run", "scrim", "daemon.json")
+		for i := 0; i < 100; i++ {
+			if _, err := os.Stat(info); err != nil {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		var d struct {
+			PID int `json:"pid"`
+		}
+		if b, err := os.ReadFile(info); err == nil && json.Unmarshal(b, &d) == nil && d.PID > 0 {
+			t.Errorf("the background daemon (pid %d) did not exit after the session", d.PID)
+			_ = syscall.Kill(d.PID, syscall.SIGTERM)
+			time.Sleep(time.Second)
+		}
 		if log, err := os.ReadFile(filepath.Join(h.home, ".local/state/scrim/run-daemon.log")); err == nil && t.Failed() {
 			t.Logf("run daemon log:\n%s", log)
 		}

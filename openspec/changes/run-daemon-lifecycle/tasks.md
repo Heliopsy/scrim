@@ -1,0 +1,18 @@
+## 1. Background daemon
+
+- [x] 1.1 `scrim run` starts a missing daemon as a detached process (`scrim proxy --detach`) with the run's config flags and environment, logging to run-daemon.log
+- [x] 1.2 The daemon is reparented away from the run (an intermediate process exits at once), so no session claims it
+- [x] 1.3 A lock in the runtime directory: concurrent runs start one daemon
+- [x] 1.4 The daemon exits `run.daemon-idle-timeout` after the last session; a run asking for its endpoints keeps it up while it mints
+- [x] 1.5 `--print-env` keeps the in-process daemon for the dry run
+
+## 2. Notices
+
+- [x] 2.1 Daemon info reports `exit_when_idle`; a run on a daemon of another version prints one line before the agent starts
+- [x] 2.2 A session says when its daemon stops answering and when it is back
+
+## 3. Verification and docs
+
+- [x] 3.1 Unit tests: two runs on one spawned daemon, the first ends, the second keeps it; the daemon exits after the last; concurrent runs start one daemon
+- [x] 3.2 End to end: two `scrim run` sessions, the first exits and its run returns, the second's next model and tool requests go through (fails on 3.x main)
+- [x] 3.3 docs/run.md, docs/troubleshooting.md, docs/upgrading.md, settings reference

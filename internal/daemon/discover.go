@@ -163,8 +163,9 @@ func adminGet(ctx context.Context, cfg *config.Config, path string) ([]byte, err
 	return body, nil
 }
 
-// Ensure returns a running daemon's info, starting one in this process when
-// none answers. d is nil when an existing daemon is reused; otherwise the
+// Ensure returns a running daemon's info, starting one when none answers:
+// as a detached process with o.Spawn, otherwise in this process. d is nil
+// when the daemon runs on its own (found running or spawned); otherwise the
 // caller owns d and shuts it down. Ensure waits until the daemon is ready
 // or ctx ends.
 func Ensure(ctx context.Context, o Options) (Info, *Daemon, error) {
@@ -178,6 +179,10 @@ func Ensure(ctx context.Context, o Options) (Info, *Daemon, error) {
 	}
 	if !errors.Is(err, ErrNotRunning) {
 		return Info{}, nil, err
+	}
+	if o.Spawn != nil {
+		in, err := spawn(ctx, cfg, o.Spawn)
+		return in, nil, err
 	}
 	d, err := Start(ctx, o)
 	if err != nil {
