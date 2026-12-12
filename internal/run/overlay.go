@@ -26,7 +26,8 @@ var ProjectOverlay = config.Register(config.Spec[bool]{
 	Description: "The stricter mode: show the agent each project file holding secret values (the files " +
 		"run.scan-project reads) as a read-only copy in which every value is replaced by its placeholder, so programs " +
 		"in the session never read the real value; they send the placeholder, and scrim's forward proxy injects the " +
-		"value toward the hosts it is bound to. Needs the namespace filesystem view (Linux). Off (the default), programs " +
+		"value toward the hosts it is bound to. A file git tracks unchanged against HEAD is left as it is: the repository " +
+		"holds the same content, and a copy would break git. Needs the namespace filesystem view (Linux). Off (the default), programs " +
 		"read the real files: the values are redacted from provider traffic and watched on egress, and a request " +
 		"carrying one toward a host its binding does not name is asked about. Read when scrim run starts. See docs/run.md.",
 	Flag: true,
@@ -73,6 +74,14 @@ type overlaySet struct {
 	dir, project string
 	files        map[string]*overlayCopy
 	order        []string
+	// roots are the working trees of the project's git repository, and
+	// shown the files the overlay leaves alone because git tracked them
+	// unchanged against HEAD when they first held values: the repository
+	// holds their content, and a read-only copy would break git (status,
+	// add and commit would see the placeholders, stash and checkout could
+	// not write the file). They stay shown as they are for the session.
+	roots []string
+	shown map[string]bool
 }
 
 type overlayCopy struct {
@@ -81,14 +90,17 @@ type overlayCopy struct {
 }
 
 func newOverlaySet(sessionDir, project string) *overlaySet {
-	return &overlaySet{dir: filepath.Join(sessionDir, filepath.FromSlash(overlayDir)), project: project, files: map[string]*overlayCopy{}}
+	return &overlaySet{dir: filepath.Join(sessionDir, filepath.FromSlash(overlayDir)), project: project, files: map[string]*overlayCopy{},
+		roots: fsview.ProjectRoots(project), shown: map[string]bool{}}
 }
 
 // update writes the copy of every scanned file that holds values or was
-// overlaid before, and returns the files overlaid for the first time.
-func (o *overlaySet) update(res *projectscan.Result, reg []localapi.RegisteredValue) ([]string, error) {
+// overlaid before, and returns the files overlaid for the first time and
+// those left shown as they are for the first time (tracked by git,
+// unchanged).
+func (o *overlaySet) update(res *projectscan.Result, reg []localapi.RegisteredValue) (added, shown []string, err error) {
 	if err := os.MkdirAll(o.dir, 0o700); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	place := placer(res, reg)
 	unparsed := map[string]bool{}
@@ -101,7 +113,7 @@ func (o *overlaySet) update(res *projectscan.Result, reg []localapi.RegisteredVa
 			files = append(files, rel)
 		}
 	}
-	var added []string
+	shown = o.leaveTracked(&files)
 	var errs []error
 	for _, rel := range files {
 		out, err := res.Render(rel, place)
@@ -128,7 +140,31 @@ func (o *overlaySet) update(res *projectscan.Result, reg []localapi.RegisteredVa
 			added = append(added, rel)
 		}
 	}
-	return added, errors.Join(errs...)
+	return added, shown, errors.Join(errs...)
+}
+
+// leaveTracked takes out of files those shown as they are: files not
+// overlaid yet that git tracks unchanged now are added to them. It returns
+// the ones added.
+func (o *overlaySet) leaveTracked(files *[]string) []string {
+	var cands []string
+	for _, rel := range *files {
+		if o.files[rel] == nil && !o.shown[rel] {
+			cands = append(cands, fileIn(o.project, rel))
+		}
+	}
+	var added []string
+	if len(cands) > 0 {
+		tracked := fsview.TrackedUnchanged(o.roots, cands)
+		for _, rel := range *files {
+			if o.files[rel] == nil && !o.shown[rel] && tracked[fileIn(o.project, rel)] {
+				o.shown[rel] = true
+				added = append(added, rel)
+			}
+		}
+	}
+	*files = slices.DeleteFunc(*files, func(rel string) bool { return o.shown[rel] })
+	return added
 }
 
 // writeInPlace replaces a file's content without replacing the file: the

@@ -126,10 +126,15 @@ func absoluteEntries(patterns []string, workDir string, homes, files []string) (
 			des, err := os.ReadDir(d)
 			if err == nil {
 				for _, de := range des {
-					if !de.Type().IsRegular() {
+					abs := filepath.Join(d, de.Name())
+					if de.Type()&os.ModeSymlink != 0 {
+						// A link is hidden by the file it leads to.
+						if st, err := os.Stat(abs); err != nil || !st.Mode().IsRegular() {
+							continue
+						}
+					} else if !de.Type().IsRegular() {
 						continue
 					}
-					abs := filepath.Join(d, de.Name())
 					if projectscan.DotenvName(de.Name()) || matchesAny(pos, abs, homes) {
 						add(abs, AncestorOrigin)
 					}

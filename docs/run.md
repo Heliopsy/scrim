@@ -318,10 +318,12 @@ Before the agent starts, `scrim run` walks the working directory (four levels de
 `node_modules`, `vendor`, `.terraform`, build output and virtualenvs) for the files secrets are
 usually written into: `.env` and `.env.*` (not `.env.example`, `.sample`, `.template`), `*.env`,
 `*.tfvars` and `*.tfvars.json`, `application*.properties|yml`, `appsettings*.json`, compose files,
-`secrets.*`, `credentials.*`, `.npmrc`, `.pypirc`, `.netrc` and YAML, JSON, TOML or INI files under a
-`config/` or `conf/` directory, plus the files `run.project-files` names. In them it takes the value
-of every key whose name says it holds a secret (`TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `DSN`, `AUTH`,
-...) and the password of every URL with credentials, skipping empty values, references
+`secrets.*`, `credentials.*`, `.npmrc`, `.pypirc`, `.netrc`, direnv's `.envrc` and YAML, JSON, TOML or
+INI files under a `config/` or `conf/` directory, plus the files `run.project-files` names. A project
+file that is a symbolic link is read when it leads to a file inside the working directory (its values
+are named after the link); one leading outside it is not read, and the view hides what it leads to.
+In them it takes the value of every key whose name says it holds a secret (`TOKEN`, `KEY`, `SECRET`,
+`PASSWORD`, `DSN`, `AUTH`, ...) and the password of every URL with credentials, skipping empty values, references
 (`{{scrim:...}}`, `SCRIM_*`, `${...}`, `$VAR`), placeholders, booleans, one repeated character, paths
 and sample words. sops ciphertext is not a secret either: a value of the exact form
 `ENC[<cipher>,data:...,iv:...,tag:...,type:...]` is skipped, as is the metadata sops writes (the
@@ -357,7 +359,19 @@ never shown as a copy that could still hold part of a value: in a dotenv file, a
 parsers read differently (text after its closing quote, `\'` inside single quotes); in any file, a
 secret key whose value is a YAML block (`password: |`) or an unclosed quote. On one line, such a
 value (`PASSWORD="ab"cd`) is replaced whole, to the end of the line. `scrim run` names each such file before
-the agent starts. A direnv `.envrc` with commands such as `use nix` is hidden for that reason.
+the agent starts.
+
+A direnv `.envrc` is shell: its `export KEY=VALUE` and `KEY=VALUE` lines are read as above, and any
+other line is a command (`use nix`, `PATH_add bin`, `source_env`), in which every `NAME=VALUE` word
+(`DEPLOY_TOKEN=x make deploy`) is read too. Only a quote that does not close on its line makes an
+`.envrc` unparsed. The session reads the real `.envrc`, so direnv and git keep working.
+
+A file git tracks unchanged against `HEAD` in the working directory's repository (or one of its
+worktrees) is never hidden or overlaid, even when a hide pattern matches it or the scan cannot parse
+it: the repository, which the session reads, holds the same content, and hiding or replacing the
+file breaks git (`status` shows it changed, `add -A` stages what the session sees, `stash` and
+`checkout` cannot write it). `scrim run` lists such files; the values the scan reads in them are
+redacted, others are not, as they are not in `git show` either.
 
 The values are sent to scrim over the local agent API (`PUT /v1/sessions/self/values`, the body is
 the values, their names and the hosts `scrim run` inferred for them; the daemon takes it only from
@@ -722,8 +736,13 @@ run:
 
 A `**` segment matches any number of directories. Such a pattern matches regular files only (a
 Python virtual environment named `.env` is not hidden) and is matched against one walk of the home
-directory when the session starts. The walk does not follow symbolic links, skips the directories
-the project scan skips (`.git`, `node_modules`, `vendor`, build output, virtualenvs, `.cache`) and
+directory when the session starts. A symbolic link that matches is hidden by the file it leads to;
+directory links are not followed. The working directory's git repository and its worktrees are
+walked first, with bounds of their own, skipping only `.git`, `node_modules`, compiler caches
+(`target`, `.gradle`, `.terraform`) and virtualenvs, so their build output, vendored trees and
+`.worktrees` are covered whatever the size of the rest of home. The rest of home skips the
+directories the project scan skips (`.git`, `node_modules`, `vendor`, build output, virtualenvs,
+`.cache`; not `.worktrees`, whose git worktrees are projects) and
 tool, browser and package trees under home (`~/.local/share/containers`, `~/.npm`, `~/.rustup`,
 `~/.asdf`, `~/go/pkg`, `~/.mozilla`, `~/.config/Code`, ...; the list is `walkSkipHome` in
 `internal/fsview/walk.go`), and stops at 8 directory levels, 200,000 entries, 2,000 matching files
