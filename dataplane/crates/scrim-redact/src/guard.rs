@@ -935,6 +935,24 @@ impl Guard {
         self.check_whole(bytes, scratch)
     }
 
+    /// Whether [`Guard::check`] would find `bytes` clean, without repairing anything or counting
+    /// or remembering repairs: a caller that will check a different form of the body when this
+    /// one is not clean must not have its places counted as repaired before.
+    pub fn is_clean(&self, bytes: &[u8], scratch: &mut GuardScratch) -> bool {
+        if let Some(cache) = &self.cache
+            && bytes.len() >= guard_cache::MIN_BYTES
+            && self.clean_by_segments(cache, bytes, scratch)
+        {
+            return true;
+        }
+        let mut hits = std::mem::take(&mut scratch.hits);
+        hits.clear();
+        self.collect(bytes, scratch, &mut hits);
+        let clean = hits.is_empty();
+        scratch.hits = hits;
+        clean
+    }
+
     /// [`Guard::check`] without the verdict cache: every byte is checked.
     pub fn check_whole<'s>(&self, bytes: &[u8], scratch: &'s mut GuardScratch) -> Verdict<'s> {
         let mut hits = std::mem::take(&mut scratch.hits);

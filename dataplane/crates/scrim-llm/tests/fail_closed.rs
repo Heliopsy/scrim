@@ -142,6 +142,62 @@ async fn guard_error_and_guard_refusal() {
     }
 }
 
+/// Past the guard's limit with `on-limit: repair`, the first request is sent repaired and
+/// reported degraded with every new place counted, and the same body sent again counts none.
+/// The places are counted once, by the check of the body with its protocol tokens hidden.
+#[test]
+fn repairs_past_the_limit_are_counted_once() {
+    const REF: &str = "project://eltpostgres/docker-compose.yml#POSTGRES_PASSWORD";
+    let value = scrim_llm::testing::random_value("pg_");
+    let keyring = Arc::new(rc::Keyring::new(
+        rc::PlaceholderKey::new(1, &[7u8; 32]).unwrap(),
+    ));
+    let core = rc::Snapshot::build(
+        vec![rc::Entry::new(
+            0,
+            rc::RefSlug::new("pg").unwrap(),
+            rc::ValueClass::Credential,
+            rc::SecretValue::from_slice(value.as_bytes()),
+        )],
+        keyring,
+        &rc::Config {
+            guard_max_repairs: 4,
+            guard_on_limit: rc::OnLimit::Repair,
+            ..rc::Config::default()
+        },
+    )
+    .unwrap();
+    let core = CoreEngine::new(Arc::new(core), [(rc::EntryId(0), SecretRef::new(REF))]);
+    let mut fx = fixture();
+    fx.redactor_misses = vec!["s0".into(), "s1".into(), "s2".into()];
+    let mut snap = fx.snapshot();
+    snap.guard = core.redaction().guard;
+    let variants = [
+        value.clone(),
+        value.to_uppercase(),
+        value.to_lowercase(),
+        value.to_uppercase(),
+        value.clone(),
+    ];
+    let pad = "ordinary words of a conversation. ".repeat(200);
+    let text = format!("{pad}{}{pad}", variants.join(" and "));
+    let req = serde_json::json!({"model": "m", "messages": [{"role": "user", "content": text}]})
+        .to_string();
+    let first = scrim_llm::outgoing::prepare(&snap, Api::AnthropicMessages, req.as_bytes())
+        .expect("sent repaired");
+    let d = first.degraded.expect("reported degraded");
+    assert_eq!((d.repairs, d.limit, d.withheld), (5, 4, 0));
+    assert!(
+        !String::from_utf8_lossy(&first.body)
+            .to_lowercase()
+            .contains(&value.to_lowercase())
+    );
+    let again = scrim_llm::outgoing::prepare(&snap, Api::AnthropicMessages, req.as_bytes())
+        .expect("sent repaired");
+    assert_eq!(again.degraded, None);
+    assert_eq!(again.body, first.body);
+}
+
 /// The production guard (scrim-redact) behind a redactor that misses a value written in many
 /// cases: the guard needs more repairs than its limit, and `redaction.guard.on-limit` is
 /// `refuse`. The 422 says so in plain words, with the count, the limit, the reference and a next

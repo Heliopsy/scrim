@@ -174,13 +174,7 @@ pub(crate) fn prepare_refs(
     if let Some((out, fast)) = redact_fast(snap, body, &plan)? {
         let redaction = since(started);
         let guard_started = clock();
-        let clean = matches!(
-            snap.guard
-                .check(&out)
-                .map_err(|e| Refusal::new(RefusalReason::GuardFailed, e.message().to_string()))?,
-            GuardVerdict::Clean
-        );
-        if clean {
+        if fast_clean(snap, &out)? {
             if report.replacements == 0 && report.refs.is_empty() && report.detectors.is_empty() {
                 report = fast;
             } else {
@@ -191,6 +185,7 @@ pub(crate) fn prepare_refs(
                 report,
                 guard_repaired: text_repaired,
                 unscanned,
+                degraded: None,
                 stages: Stages {
                     redaction,
                     guard: since(guard_started),
@@ -373,6 +368,15 @@ fn json_strings(body: &[u8]) -> Option<Vec<(usize, usize)>> {
 
 /// A byte range `start..end`.
 type Span = (usize, usize);
+
+/// Whether the guard finds the result of [`redact_fast`] clean. Not `check`: when it is not,
+/// the body is redacted and checked with its protocol tokens hidden, and only that check may
+/// count and remember repairs.
+fn fast_clean(snap: &Snapshot, out: &[u8]) -> Result<bool, Refusal> {
+    snap.guard
+        .is_clean(out)
+        .map_err(|e| Refusal::new(RefusalReason::GuardFailed, e.message().to_string()))
+}
 
 /// Redacts `body` under `plan` as one pass per segment between verbatim spans, without hiding
 /// protocol tokens, when every replacement is certainly in content ([`in_content`]). `None` when
@@ -679,7 +683,10 @@ fn guard_masked(
                 &mut back,
                 &mut spare,
             ) {
-                Ok(GuardVerdict::Degraded(crate::engine::Degraded { bytes: back, ..d }))
+                Ok(GuardVerdict::Degraded(crate::engine::Degraded {
+                    bytes: back,
+                    ..d
+                }))
             } else {
                 tracing::debug!("guard repair reached into masked bytes; checked whole");
                 snap.guard.check(out).map_err(failed)
@@ -1112,17 +1119,20 @@ fn pdf_text(
         .map_err(|e| Refusal::new(RefusalReason::RedactorFailed, e.message().to_string()))?;
     let mut plain = plain;
     zeroize::Zeroize::zeroize(&mut plain);
+    // The text goes out as one string of a block: a value left after repair is no place to
+    // withhold, so `strict`.
     let cleared = match snap
         .guard
         .check(&redacted)
         .map_err(|e| Refusal::new(RefusalReason::GuardFailed, e.message().to_string()))?
+        .strict()
     {
         GuardVerdict::Clean => redacted,
         GuardVerdict::Repaired { bytes, .. } => {
             zeroize::Zeroize::zeroize(&mut redacted);
             bytes
         }
-        GuardVerdict::Refused { .. } => {
+        GuardVerdict::Refused { .. } | GuardVerdict::Degraded(_) => {
             zeroize::Zeroize::zeroize(&mut redacted);
             return Ok(None);
         }

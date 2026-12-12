@@ -16,7 +16,7 @@
   segment on any mismatch
 - [x] 3.3 Guard masks verbatim spans; repairs mapped back
 - [x] 3.4 `head.rs`: protocol headers; header names checked for long values only
-- [x] 3.5 Fast path at base cost: segments redacted unmasked and the guard run on the plain result; the masked path only when a replacement may sit in a protocol token or the guard finds something
+- [x] 3.5 Fast path at base cost: segments redacted unmasked and the guard run on the plain result; the masked path only when a replacement may sit in a protocol token or the guard finds something; its guard pass is a probe (`Guard::is_clean`) that counts and remembers no repairs, so only the masked check counts toward `redaction.guard.max-repairs`
 
 ## 4. Thinking
 
