@@ -191,6 +191,8 @@ pub struct Guard {
     short_bits: Vec<u64>,
     short_keys: HashMap<u32, (u32, u32)>,
     short_cands: Vec<u32>,
+    /// Per value owner, whether it is a short value (matched only as a whole word).
+    short_owner: Vec<bool>,
     placeholders: Vec<Box<[u8]>>,
     entry_ids: Vec<EntryId>,
     max_repairs: usize,
@@ -737,6 +739,10 @@ impl Guard {
                 starts.insert(a, b);
             }
         }
+        let mut short_owner = vec![false; inputs.len()];
+        for v in &short {
+            short_owner[v.owner as usize] = true;
+        }
         // A value with `,{` could cross a segment cut (see guard_cache).
         let cache = (cache_entries > 0
             && !long
@@ -771,6 +777,7 @@ impl Guard {
             short_bits,
             short_keys,
             short_cands,
+            short_owner,
             placeholders,
             entry_ids,
             max_repairs,
@@ -1788,7 +1795,9 @@ impl Guard {
                         continue;
                     }
                     let gv = self.value(c.value);
-                    if raw[st..st + l] == gv.value[..] {
+                    if raw[st..st + l] == gv.value[..]
+                        && (!self.short_owner[gv.owner as usize] || stands_alone(raw, st, st + l))
+                    {
                         // By value, not owner: a value and its derived forms share an owner but
                         // are searched separately.
                         bs_out.push((st, st + l, c.value));
@@ -1837,7 +1846,7 @@ impl Guard {
             for &si in &self.short_cands[lo as usize..hi as usize] {
                 let gv = &self.short[si as usize];
                 let l = gv.value.len();
-                if p + l <= v.len() && v[p..p + l] == gv.value[..] {
+                if p + l <= v.len() && v[p..p + l] == gv.value[..] && stands_alone(v, p, p + l) {
                     out.push((p, p + l, gv.owner));
                 }
             }
@@ -1913,6 +1922,16 @@ impl Guard {
                 h.0 += a;
                 h.1 += a;
             }
+            // A window's ends are no word boundary: judge short values by the whole view.
+            let mut kept = from;
+            for i in from..out.len() {
+                let h = out[i];
+                if !self.short_owner[h.2 as usize] || stands_alone(&view.bytes, h.0, h.1) {
+                    out[kept] = h;
+                    kept += 1;
+                }
+            }
+            out.truncate(kept);
         });
     }
 
@@ -2024,11 +2043,23 @@ impl Guard {
         for &si in &self.short_cands[lo as usize..hi as usize] {
             let gv = &self.short[si as usize];
             let l = gv.value.len();
-            if p + l <= v.len() && v[p..p + l] == gv.value[..] {
+            if p + l <= v.len() && v[p..p + l] == gv.value[..] && stands_alone(v, p, p + l) {
                 out.push((p, p + l, gv.owner));
             }
         }
     }
+}
+
+/// Whether the short value occurring at `v[s..e]` stands as a whole word: a first byte that is an
+/// ASCII letter or digit has no letter or digit before it, a last one none after it. Short
+/// values occur inside ordinary words, numbers and identifiers all the time (`main` in
+/// `domain`), so only whole words count.
+#[inline]
+pub(crate) fn stands_alone(v: &[u8], s: usize, e: usize) -> bool {
+    let word = |c: u8| c.is_ascii_alphanumeric();
+    let before = !word(v[s]) || s == 0 || !word(v[s - 1]);
+    let after = !word(v[e - 1]) || e >= v.len() || !word(v[e]);
+    before && after
 }
 
 // Non-short-circuit operators on purpose: branch-free, so the class tests vectorise.

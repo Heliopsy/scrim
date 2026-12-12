@@ -144,6 +144,24 @@ pub trait Redactor: Send + Sync {
     fn plan_cache(&self) -> Option<&crate::codec::PlanCache> {
         None
     }
+
+    /// The verdicts on binary parts and thinking blocks reached under this redactor's snapshot
+    /// (see [`crate::verdicts::Verdicts`]), if it keeps them. Like the plan cache it goes with
+    /// the snapshot.
+    fn verdicts(&self) -> Option<&crate::verdicts::Verdicts> {
+        None
+    }
+
+    /// What [`Redactor::redact`] would replace in `input`, leaving out short values (below
+    /// `redaction.min_length`): they are matched as whole words of text, which binary data
+    /// and the model's own output sent back are not. Detector matches count. Nothing of `input`
+    /// is returned.
+    fn find_long(&self, input: &[u8]) -> Result<RedactReport, EngineError> {
+        let mut out = Vec::with_capacity(input.len());
+        let r = self.redact(input, &mut out);
+        zeroize::Zeroize::zeroize(&mut out);
+        r
+    }
 }
 
 /// The guard's verdict over the exact outgoing bytes.
@@ -259,6 +277,16 @@ impl GuardRefusal {
 pub trait Guard: Send + Sync {
     /// Scans `outgoing`.
     fn check(&self, outgoing: &[u8]) -> Result<GuardVerdict, EngineError>;
+
+    /// The references of the values the guard finds in `bytes`, leaving out short values (see
+    /// [`Redactor::find_long`]). When the guard could not complete a repair, every value it
+    /// names counts.
+    fn find_long(&self, bytes: &[u8]) -> Result<Vec<SecretRef>, EngineError> {
+        Ok(match self.check(bytes)? {
+            GuardVerdict::Clean => Vec::new(),
+            GuardVerdict::Repaired { refs, .. } | GuardVerdict::Refused { refs, .. } => refs,
+        })
+    }
 }
 
 /// Where a placeholder sits in a piece of text.

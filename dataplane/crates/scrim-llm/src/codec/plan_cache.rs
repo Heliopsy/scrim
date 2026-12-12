@@ -40,6 +40,9 @@ const PROBE: usize = 256;
 /// Elements with more verbatim spans than this are not remembered.
 const MAX_SPANS: usize = 64;
 
+/// Set on the start offset of a span that is also a thinking span ([`Plan::thinking`]).
+const THINKING: u32 = 1 << 31;
+
 /// Runs the tables have room for from the start: about 8 MiB of conversation.
 const INITIAL: usize = 256;
 
@@ -371,27 +374,36 @@ impl<'c> Elements<'c> {
                 return Err(PlanError::Shape("plan cache lost an element"));
             };
             let (_, from, to) = self.b.skipped[at];
-            plan.verbatim.extend(
-                self.b.spans[from..to]
-                    .iter()
-                    .map(|&(s, e)| (start + s as usize, start + e as usize)),
-            );
+            for &(s, e) in &self.b.spans[from..to] {
+                let span = (start + (s & !THINKING) as usize, start + e as usize);
+                plan.verbatim.push(span);
+                if s & THINKING != 0 {
+                    plan.thinking.push(span);
+                }
+            }
             if self.cache.is_some() {
                 self.b.seen.push((role, Seen::Skipped));
             }
             return Ok(());
         }
         let (nv, nb, nr) = (plan.verbatim.len(), plan.binary.len(), plan.remote.len());
+        let nt = plan.thinking.len();
         planner(plan)?;
         if self.cache.is_some() {
             let from = self.b.spans.len();
+            let thinking = &plan.thinking[nt..];
             self.b
                 .spans
                 .extend(plan.verbatim[nv..].iter().filter_map(|&(s, e)| {
-                    Some((
-                        u32::try_from(s - start).ok()?,
-                        u32::try_from(e - start).ok()?,
-                    ))
+                    let rel = u32::try_from(s - start)
+                        .ok()
+                        .filter(|r| r & THINKING == 0)?;
+                    let flag = if thinking.contains(&(s, e)) {
+                        THINKING
+                    } else {
+                        0
+                    };
+                    Some((rel | flag, u32::try_from(e - start).ok()?))
                 }));
             self.b.seen.push((
                 role,

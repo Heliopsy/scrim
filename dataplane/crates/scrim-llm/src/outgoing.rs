@@ -2,16 +2,22 @@
 
 //! Turns an agent's request body into the bytes that may leave: plan, redact, guard.
 //!
-//! The body is split at the codec's verbatim spans. The redactor runs over every other segment
-//! on its raw bytes; verbatim spans are copied unchanged. The guard then checks the complete
-//! outgoing bytes, verbatim spans included, so a known value inside an allowlisted field or a
-//! thinking block is still repaired or refused. Any error refuses the request.
+//! The body is split at the codec's verbatim spans. Binary parts are scanned first under the
+//! `scan` policy; a part holding a value gives way to a text block (a PDF's redacted text, or a
+//! note). The model's thinking sent back is checked for long values; a block with one is dropped
+//! from an older turn. The redactor then runs over every other segment on its raw bytes, with
+//! the protocol tokens of the API ([`crate::scope`]: keys, roles, ids, numbers) hidden from it,
+//! so they leave unchanged; verbatim spans are copied unchanged. The guard checks the complete
+//! outgoing bytes with the same tokens and the verbatim spans (configuration, signed or opaque
+//! data, scanned binary parts, thinking checked on its own) hidden. Any error refuses the
+//! request.
 //!
 //! A guard repair past the guard's limit is sent and reported ([`Outgoing::degraded`]). A value
 //! still present after every repair round is withheld with the JSON string that holds it: the
 //! whole string becomes `[scrim: withheld <reference>]`, and the guard checks the result again.
 //! Only a value outside any JSON string refuses the request.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -22,6 +28,7 @@ use crate::codec::{self, Api};
 use crate::engine::{BinaryPolicy, GuardRefusal, GuardVerdict, RedactReport, SecretRef, Snapshot};
 use crate::error::Refusal;
 use crate::remote;
+use crate::verdicts::{self, Verdict};
 
 /// A request body that passed redaction and the guard.
 #[derive(Debug)]
@@ -129,7 +136,7 @@ pub(crate) fn prepare_refs(
     }
     let mut report = RedactReport::default();
     let mut text_repaired = Vec::new();
-    let spliced;
+    let mut owned;
     let mut body = body;
     let unscanned = match snap.binary {
         _ if plan.binary.is_empty() => Vec::new(),
@@ -143,48 +150,37 @@ pub(crate) fn prepare_refs(
             ));
         }
         BinaryPolicy::Scan => {
-            let mut text = scan_parts(snap, body, &plan, &binary::Limits::default())?;
-            if !text.edits.is_empty() {
-                // Text documents were redacted and encoded again: plan the new body.
-                text.edits.sort_unstable_by_key(|e| e.0);
-                spliced = crate::json::splice(body, &text.edits);
-                body = &spliced;
+            let mut parts = scan_parts(snap, body, &plan, &binary::Limits::default())?;
+            if !parts.edits.is_empty() {
+                // Text documents were redacted and encoded again, or parts gave way to text
+                // blocks: plan the new body.
+                parts.edits.sort_unstable_by_key(|e| e.0);
+                owned = crate::json::splice(body, &parts.edits);
+                body = &owned;
                 plan = planner(body).map_err(malformed)?;
             }
-            report = text.report;
-            text_repaired = text.guard_repaired;
+            report = parts.report;
+            text_repaired = parts.guard_repaired;
             Vec::new()
         }
         BinaryPolicy::Pass => plan.binary.clone(),
     };
     let mut unscanned = unscanned;
     unscanned.extend(checked.unscanned);
-    let mut out = Vec::with_capacity(body.len() + body.len() / 16 + 64);
-    let mut pos = 0;
-    let redact =
-        |seg: &[u8], out: &mut Vec<u8>, report: &mut RedactReport| -> Result<(), Refusal> {
-            if seg.is_empty() {
-                return Ok(());
-            }
-            let r = snap.redactor.redact(seg, out).map_err(|e| {
-                Refusal::new(RefusalReason::RedactorFailed, e.message().to_string())
-            })?;
-            report.merge(r);
-            Ok(())
-        };
-    for &(s, e) in &plan.verbatim {
-        redact(&body[pos..s], &mut out, &mut report)?;
-        out.extend_from_slice(&body[s..e]);
-        pos = e;
+
+    // Thinking sent back with a long value in it: dropped from older turns.
+    let dropped = check_thinking(snap, body, &plan)?;
+    if !dropped.edits.is_empty() {
+        owned = crate::json::splice(body, &dropped.edits);
+        body = &owned;
+        plan = planner(body).map_err(malformed)?;
     }
-    redact(&body[pos..], &mut out, &mut report)?;
+
+    let (out, masks) = redact_body(snap, body, &plan, &mut report)?;
     let redaction = since(started);
 
     let guard_started = clock();
-    let verdict = snap
-        .guard
-        .check(&out)
-        .map_err(|e| Refusal::new(RefusalReason::GuardFailed, e.message().to_string()))?;
+    let verdict = guard_masked(snap, &out, &masks)?;
     let guard = since(guard_started);
     let mut degraded = None;
     let (out, mut guard_repaired) = match verdict {
@@ -199,7 +195,7 @@ pub(crate) fn prepare_refs(
             (bytes, refs)
         }
     };
-    for r in text_repaired {
+    for r in text_repaired.into_iter().chain(dropped.refs) {
         if !guard_repaired.contains(&r) {
             guard_repaired.push(r);
         }
@@ -344,12 +340,429 @@ fn json_strings(body: &[u8]) -> Option<Vec<(usize, usize)>> {
     Some(out)
 }
 
-/// The `scan` binary policy: decodes every binary part of `plan` and runs the redactor and the
-/// guard over each view of it (the decoded bytes, the text extracted from its metadata or
-/// document streams). A secret value found in a view refuses the request with
-/// `secret_in_binary`, naming the part and the references, because a part cannot be redacted in
-/// place without corrupting it. A part that cannot be decoded within `limits` refuses it with
-/// `unscannable_content`. Nothing is ever forwarded unscanned under this policy.
+/// A byte range `start..end`.
+type Span = (usize, usize);
+
+/// Redacts `body` under `plan`: every segment between verbatim spans through the redactor, with
+/// the protocol tokens of the API ([`crate::scope`]) hidden from it, and the verbatim spans
+/// copied. Returns the bytes and the spans of them the guard does not read: the protocol tokens
+/// and the verbatim spans.
+fn redact_body(
+    snap: &Snapshot,
+    body: &[u8],
+    plan: &codec::Plan,
+    report: &mut RedactReport,
+) -> Result<(Vec<u8>, Vec<Span>), Refusal> {
+    // A body that holds a NUL byte (no valid JSON does) gets no exemptions: the masks are NUL
+    // runs.
+    let mut exempt = Vec::new();
+    if let Some(rules) = plan.scope
+        && memchr::memchr(0, body).is_none()
+        && !crate::scope::exempt(body, rules, &mut exempt)
+    {
+        exempt.clear();
+    }
+    let mut out = Vec::with_capacity(body.len() + body.len() / 16 + 64);
+    let mut masks: Vec<(usize, usize)> = Vec::new();
+    let mut pos = 0;
+    let mut ex = 0;
+    for &(s, e) in plan.verbatim.iter().chain([&(body.len(), body.len())]) {
+        redact_segment(
+            snap,
+            body,
+            (pos, s),
+            &exempt,
+            &mut ex,
+            &mut out,
+            report,
+            &mut masks,
+        )?;
+        let at = out.len();
+        out.extend_from_slice(&body[s..e]);
+        masks.push((at, out.len()));
+        pos = e;
+    }
+    Ok((out, masks))
+}
+
+/// Redacts `body[span]`, a segment between verbatim spans, into `out`. The exempt tokens in it
+/// (`exempt`, from index `*next` on) are hidden from the redactor as NUL runs of their length
+/// and copied back unchanged after it, their places in `out` added to `masks`. No value holds a
+/// NUL byte, so no replacement reaches into one; should the runs not come back as they went in,
+/// the segment is redacted whole instead, as without exemptions.
+#[allow(clippy::too_many_arguments)]
+fn redact_segment(
+    snap: &Snapshot,
+    body: &[u8],
+    (a, b): (usize, usize),
+    exempt: &[(usize, usize)],
+    next: &mut usize,
+    out: &mut Vec<u8>,
+    report: &mut RedactReport,
+    masks: &mut Vec<(usize, usize)>,
+) -> Result<(), Refusal> {
+    let failed = |e: crate::engine::EngineError| {
+        Refusal::new(RefusalReason::RedactorFailed, e.message().to_string())
+    };
+    // Exempt tokens wholly inside this segment; any reaching into a verbatim span is part of
+    // that span (masked from the guard with it).
+    while exempt.get(*next).is_some_and(|x| x.0 < a) {
+        *next += 1;
+    }
+    let first = *next;
+    while exempt.get(*next).is_some_and(|x| x.1 <= b) {
+        *next += 1;
+    }
+    let mine = &exempt[first..*next];
+    if a >= b {
+        return Ok(());
+    }
+    let seg = &body[a..b];
+    if mine.is_empty() {
+        let r = snap.redactor.redact(seg, out).map_err(failed)?;
+        report.merge(r);
+        return Ok(());
+    }
+    let mut hidden = seg.to_vec();
+    for &(s, e) in mine {
+        hidden[s - a..e - a].fill(0);
+    }
+    let mut redacted = Vec::with_capacity(seg.len() + seg.len() / 16 + 64);
+    let r = snap.redactor.redact(&hidden, &mut redacted);
+    zeroize::Zeroize::zeroize(&mut hidden);
+    let r = r.map_err(failed)?;
+    let (base, nmasks) = (out.len(), masks.len());
+    if unmask(
+        &redacted,
+        |i| &body[mine[i].0..mine[i].1],
+        mine.len(),
+        out,
+        masks,
+    ) {
+        report.merge(r);
+    } else {
+        tracing::debug!("exempt tokens did not survive redaction; segment redacted whole");
+        out.truncate(base);
+        masks.truncate(nmasks);
+        let r = snap.redactor.redact(seg, out).map_err(failed)?;
+        report.merge(r);
+    }
+    zeroize::Zeroize::zeroize(&mut redacted);
+    Ok(())
+}
+
+/// Copies `masked` into `out`, putting back `n` NUL runs, in order, as `original(i)`; their
+/// places in `out` go to `masks`. `false` when the runs in `masked` are not exactly `n` runs of
+/// the original lengths.
+fn unmask<'o>(
+    masked: &[u8],
+    original: impl Fn(usize) -> &'o [u8],
+    n: usize,
+    out: &mut Vec<u8>,
+    masks: &mut Vec<(usize, usize)>,
+) -> bool {
+    let mut at = 0;
+    for i in 0..n {
+        let orig = original(i);
+        let Some(off) = memchr::memchr(0, &masked[at..]) else {
+            return false;
+        };
+        let run = at + off;
+        let end = run + orig.len();
+        if end > masked.len()
+            || masked[run..end].iter().any(|&c| c != 0)
+            || masked.get(end) == Some(&0)
+        {
+            return false;
+        }
+        out.extend_from_slice(&masked[at..run]);
+        let m = out.len();
+        out.extend_from_slice(orig);
+        masks.push((m, out.len()));
+        at = end;
+    }
+    if memchr::memchr(0, &masked[at..]).is_some() {
+        return false;
+    }
+    out.extend_from_slice(&masked[at..]);
+    true
+}
+
+/// Runs the guard over `out` with `masks` (exempt tokens, verbatim spans) read as NUL: they are
+/// protocol, opaque, signed or scanned on their own. A repair is mapped back by putting the
+/// masked bytes back; should that not line up, the guard checks `out` whole instead, as without
+/// masks.
+fn guard_masked(
+    snap: &Snapshot,
+    out: &[u8],
+    masks: &[(usize, usize)],
+) -> Result<GuardVerdict, Refusal> {
+    let failed = |e: crate::engine::EngineError| {
+        Refusal::new(RefusalReason::GuardFailed, e.message().to_string())
+    };
+    if masks.is_empty() || memchr::memchr(0, out).is_some() {
+        return snap.guard.check(out).map_err(failed);
+    }
+    // Neighbouring masks are one NUL run.
+    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(masks.len());
+    for &(s, e) in masks {
+        match merged.last_mut() {
+            Some(last) if s <= last.1 => last.1 = last.1.max(e),
+            _ if e > s => merged.push((s, e)),
+            _ => {}
+        }
+    }
+    let mut hidden = out.to_vec();
+    for &(s, e) in &merged {
+        hidden[s..e].fill(0);
+    }
+    let verdict = snap.guard.check(&hidden);
+    zeroize::Zeroize::zeroize(&mut hidden);
+    match verdict.map_err(failed)? {
+        GuardVerdict::Repaired { bytes, refs } => {
+            let mut back = Vec::with_capacity(bytes.len());
+            let mut spare = Vec::new();
+            if unmask(
+                &bytes,
+                |i| &out[merged[i].0..merged[i].1],
+                merged.len(),
+                &mut back,
+                &mut spare,
+            ) {
+                Ok(GuardVerdict::Repaired { bytes: back, refs })
+            } else {
+                tracing::debug!("guard repair reached into masked bytes; checked whole");
+                snap.guard.check(out).map_err(failed)
+            }
+        }
+        // The masks are runs of their own length, so the leftover ranges stay where they are.
+        GuardVerdict::Degraded(d) => {
+            let mut back = Vec::with_capacity(d.bytes.len());
+            let mut spare = Vec::new();
+            if unmask(
+                &d.bytes,
+                |i| &out[merged[i].0..merged[i].1],
+                merged.len(),
+                &mut back,
+                &mut spare,
+            ) {
+                Ok(GuardVerdict::Degraded(crate::engine::Degraded { bytes: back, ..d }))
+            } else {
+                tracing::debug!("guard repair reached into masked bytes; checked whole");
+                snap.guard.check(out).map_err(failed)
+            }
+        }
+        v => Ok(v),
+    }
+}
+
+/// Thinking blocks dropped from a body: the edits and the references found in them.
+#[derive(Default)]
+struct Dropped {
+    edits: Vec<(usize, usize, Vec<u8>)>,
+    refs: Vec<SecretRef>,
+}
+
+/// Checks the model's reasoning text the request sends back ([`codec::Plan::thinking`]) for long
+/// values. It is signed or opaque to the provider, so it is never edited: a block with a long
+/// value is dropped from an older assistant turn (the provider ignores the thinking of earlier
+/// turns), and refuses the request when it is in the current turn (the assistant messages since
+/// the user last wrote something other than tool results), whose thinking the provider needs
+/// back byte for byte; once the user writes again, that turn is an older one. Short values are
+/// not looked for: they are matched as words of text the provider wrote itself. Verdicts are kept
+/// per snapshot ([`crate::verdicts`]).
+fn check_thinking(snap: &Snapshot, body: &[u8], plan: &codec::Plan) -> Result<Dropped, Refusal> {
+    let mut hits: Vec<((usize, usize), Vec<SecretRef>)> = Vec::new();
+    let cache = snap.redactor.verdicts();
+    for &(s, e) in &plan.thinking {
+        let text = &body[s..e];
+        let key = verdicts::key(text);
+        if matches!(
+            cache.and_then(|c| c.get(verdicts::Kind::Thinking, &key)),
+            Some(Verdict::Clean)
+        ) {
+            continue;
+        }
+        let found = snap
+            .guard
+            .find_long(text)
+            .map_err(|e| Refusal::new(RefusalReason::GuardFailed, e.message().to_string()))?;
+        if let Some(c) = cache {
+            let v = if found.is_empty() {
+                Verdict::Clean
+            } else {
+                Verdict::Found
+            };
+            c.put(verdicts::Kind::Thinking, key, v);
+        }
+        if !found.is_empty() {
+            hits.push(((s, e), found));
+        }
+    }
+    if hits.is_empty() {
+        return Ok(Dropped::default());
+    }
+    let doc = crate::json::Doc::parse(body)
+        .map_err(|e| Refusal::new(RefusalReason::MalformedBody, e.to_string()))?;
+    let turns = Turns::read(doc.root())
+        .ok_or_else(|| Refusal::new(RefusalReason::MalformedBody, "thinking outside a message"))?;
+    let mut dropped = Dropped::default();
+    // Per content array: (span, children kept, whether any was dropped).
+    // Per content array that loses a block: the blocks it keeps.
+    let mut arrays: std::collections::BTreeMap<(usize, usize), Vec<(usize, usize)>> =
+        std::collections::BTreeMap::new();
+    for ((s, e), refs) in hits {
+        let Some((msg, content)) = turns.find(s, e) else {
+            return Err(Refusal::new(
+                RefusalReason::MalformedBody,
+                "thinking outside a message",
+            ));
+        };
+        if msg.current {
+            return Err(Refusal {
+                reason: RefusalReason::GuardRefused,
+                detail: "a protected value is in the model's thinking in the current assistant \
+                         turn, which scrim cannot edit (it is signed); send a new message to go on \
+                         without it: the thinking of older turns is dropped"
+                    .to_owned(),
+                refs,
+                guard: None,
+            });
+        }
+        for r in refs {
+            if !dropped.refs.contains(&r) {
+                dropped.refs.push(r);
+            }
+        }
+        arrays
+            .entry(content.span)
+            .or_insert_with(|| content.children.clone())
+            .retain(|&(cs, ce)| !(cs <= s && e <= ce));
+    }
+    for (span, kept) in arrays {
+        let mut text = vec![b'['];
+        if kept.is_empty() {
+            // A message needs content: a note where the thinking was.
+            text.extend_from_slice(&turns.note.render(THINKING_NOTE));
+        }
+        for (i, &(cs, ce)) in kept.iter().enumerate() {
+            if i > 0 {
+                text.push(b',');
+            }
+            text.extend_from_slice(&body[cs..ce]);
+        }
+        text.push(b']');
+        dropped.edits.push((span.0, span.1, text));
+    }
+    dropped.edits.sort_unstable_by_key(|e| e.0);
+    Ok(dropped)
+}
+
+/// Stands for the thinking scrim dropped when nothing else was left in the message.
+const THINKING_NOTE: &str = "[scrim dropped this turn's thinking: it held a protected value]";
+
+/// The messages of a body as far as [`check_thinking`] needs them.
+struct Turns {
+    messages: Vec<Turn>,
+    /// The shape of a text block in a message.
+    note: codec::TextBlock,
+}
+
+struct Turn {
+    /// Whether this is an assistant message of the current turn.
+    current: bool,
+    content: Content,
+}
+
+struct Content {
+    span: (usize, usize),
+    children: Vec<(usize, usize)>,
+}
+
+impl Turns {
+    /// Anthropic `messages[].content[]` (role `assistant`) or Gemini `contents[].parts[]` (role
+    /// `model`); a user message holding anything but tool results ends the turn before it.
+    fn read(root: crate::json::Value<'_, '_>) -> Option<Self> {
+        use crate::json::Kind;
+        let (list, content_key, assistant, note, tool_result): (
+            _,
+            &str,
+            &str,
+            codec::TextBlock,
+            fn(&crate::json::Value<'_, '_>) -> bool,
+        ) = if let Ok(Some(m)) = root.get("messages") {
+            (m, "content", "assistant", codec::TextBlock::Typed, |b| {
+                b.get_str("type").ok().flatten().as_deref() == Some("tool_result")
+            })
+        } else if let Ok(Some(c)) = root.get("contents") {
+            (c, "parts", "model", codec::TextBlock::Plain, |p| {
+                matches!(p.get("functionResponse"), Ok(Some(_)))
+                    || matches!(p.get("function_response"), Ok(Some(_)))
+            })
+        } else {
+            return None;
+        };
+        if list.kind() != Kind::Array {
+            return None;
+        }
+        let mut messages = Vec::new();
+        let mut last_user = None;
+        for (i, m) in list.children().enumerate() {
+            let role = m.get_str("role").ok().flatten();
+            let content = m.get(content_key).ok().flatten();
+            let is_assistant = role.as_deref() == Some(assistant);
+            if !is_assistant {
+                let only_results = content.is_some_and(|c| {
+                    c.kind() == Kind::Array && c.children().all(|b| tool_result(&b))
+                });
+                if !only_results {
+                    last_user = Some(i);
+                }
+            }
+            let content = match content {
+                Some(c) if c.kind() == Kind::Array => Content {
+                    span: c.span(),
+                    children: c.children().map(|b| b.span()).collect(),
+                },
+                _ => Content {
+                    span: m.span(),
+                    children: Vec::new(),
+                },
+            };
+            messages.push((is_assistant, content));
+        }
+        Some(Self {
+            messages: messages
+                .into_iter()
+                .enumerate()
+                .map(|(i, (is_assistant, content))| Turn {
+                    current: is_assistant && last_user.is_none_or(|u| i > u),
+                    content,
+                })
+                .collect(),
+            note,
+        })
+    }
+
+    /// The message and content array holding the span `s..e` in one of its blocks.
+    fn find(&self, s: usize, e: usize) -> Option<(&Turn, &Content)> {
+        self.messages.iter().find_map(|t| {
+            let c = &t.content;
+            (c.span.0 <= s && e <= c.span.1 && c.children.iter().any(|&(a, b)| a <= s && e <= b))
+                .then_some((t, c))
+        })
+    }
+}
+
+/// The `scan` binary policy: decodes every binary part of `plan` and checks each view of it (the
+/// decoded bytes, the text extracted from its metadata or document streams) with the redactor
+/// and the guard for long values and detector matches. A part cannot be redacted in place without
+/// corrupting it, so a part with a match gives way to a text block where the API has one: a PDF
+/// to its extracted text, redacted; anything else to a note that scrim held it back and why (no
+/// value in it). So does a part scrim cannot decode within `limits`. Short values are not looked
+/// for in binary data: they are words of text. A part with no block a text block may replace
+/// refuses the request as before (`secret_in_binary`, `unscannable_content`). Nothing is forwarded
+/// unscanned under this policy. Verdicts are kept per snapshot by the hash of the part.
 fn scan_parts(
     snap: &Snapshot,
     body: &[u8],
@@ -358,30 +771,241 @@ fn scan_parts(
 ) -> Result<TextParts, Refusal> {
     let mut text_parts = TextParts::default();
     let mut scratch = Vec::new();
+    let cache = snap.redactor.verdicts();
     for (i, (part, media_type)) in plan.parts.iter().zip(&plan.binary).enumerate() {
         let name = format!("binary part {} ({media_type})", i + 1);
-        let undecodable = |e: binary::Undecodable| {
-            Refusal::new(RefusalReason::UnscannableContent, format!("{name}: {e}"))
+        let raw = &body[part.span.0..part.span.1];
+        let key = part_key(raw, media_type, part.block.map(|b| b.1));
+        match cache.and_then(|c| c.get(verdicts::Kind::Binary, &key)) {
+            Some(Verdict::Clean) => continue,
+            Some(Verdict::Replace(r)) if part.block.is_some() => {
+                let (span, _) = part.block.unwrap_or_else(|| unreachable!());
+                text_parts.edits.push((span.0, span.1, r.to_vec()));
+                continue;
+            }
+            _ => {}
+        }
+        let verdict = scan_part(
+            snap,
+            body,
+            part,
+            media_type,
+            &name,
+            limits,
+            &mut scratch,
+            &mut text_parts,
+        )?;
+        let verdict = match verdict {
+            PartVerdict::Clean => Verdict::Clean,
+            PartVerdict::Edited => continue,
+            PartVerdict::Withheld(refusal, note) => {
+                let Some((span, shape)) = part.block else {
+                    return Err(refusal);
+                };
+                text_parts.report.merge(RedactReport {
+                    replacements: 0,
+                    refs: refusal.refs,
+                    detectors: Vec::new(),
+                });
+                let block: Arc<[u8]> = Arc::from(shape.render(&note));
+                text_parts.edits.push((span.0, span.1, block.to_vec()));
+                Verdict::Replace(block)
+            }
         };
-        if !part.string {
-            return Err(undecodable(binary::Undecodable::Corrupt(
-                "data is not a string",
-            )));
+        if let Some(c) = cache {
+            c.put(verdicts::Kind::Binary, key, verdict);
         }
-        let text = crate::json::unescape(&body[part.span.0..part.span.1]);
-        let decoded = binary::decode(&text, limits).map_err(undecodable)?;
-        if is_text_document(media_type, &decoded) {
-            redact_text_part(snap, part.span, &text, &decoded, &mut text_parts)?;
-            continue;
-        }
-        drop(text);
-        scan_decoded(snap, &name, &decoded, limits, &mut scratch)?;
     }
     Ok(text_parts)
 }
 
+/// The verdict key of a part: its bytes as sent, its media type and the text block shape.
+fn part_key(raw: &[u8], media_type: &str, shape: Option<codec::TextBlock>) -> [u8; 32] {
+    let mut h = blake3::Hasher::new();
+    h.update(raw);
+    h.update(&[0]);
+    h.update(media_type.as_bytes());
+    h.update(&[match shape {
+        None => 0,
+        Some(codec::TextBlock::Typed) => 1,
+        Some(codec::TextBlock::InputText) => 2,
+        Some(codec::TextBlock::Plain) => 3,
+    }]);
+    *h.finalize().as_bytes()
+}
+
+/// What scanning one part decided.
+enum PartVerdict {
+    /// Nothing found: the part leaves as it is.
+    Clean,
+    /// A text document, redacted in place ([`TextParts::edits`]).
+    Edited,
+    /// The part cannot leave: the refusal when no text block may take its place, else the text
+    /// for that block.
+    Withheld(Refusal, String),
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scan_part(
+    snap: &Snapshot,
+    body: &[u8],
+    part: &codec::BinaryPart,
+    media_type: &str,
+    name: &str,
+    limits: &binary::Limits,
+    scratch: &mut Vec<u8>,
+    text_parts: &mut TextParts,
+) -> Result<PartVerdict, Refusal> {
+    let what = describe(media_type);
+    let unscannable = |e: binary::Undecodable| {
+        PartVerdict::Withheld(
+            Refusal::new(RefusalReason::UnscannableContent, format!("{name}: {e}")),
+            format!(
+                "[scrim held back {what} ({media_type}) here: it could not be scanned ({e}). It was not sent.]"
+            ),
+        )
+    };
+    if !part.string {
+        return Ok(unscannable(binary::Undecodable::Corrupt(
+            "data is not a string",
+        )));
+    }
+    let text = crate::json::unescape(&body[part.span.0..part.span.1]);
+    let decoded = match binary::decode(&text, limits) {
+        Ok(d) => d,
+        Err(e) => return Ok(unscannable(e)),
+    };
+    if is_text_document(media_type, &decoded) {
+        redact_text_part(snap, part.span, &text, &decoded, text_parts)?;
+        return Ok(PartVerdict::Edited);
+    }
+    drop(text);
+    match scan_decoded(snap, name, &decoded, limits, scratch) {
+        Ok(()) => Ok(PartVerdict::Clean),
+        Err(refusal) if refusal.reason == RefusalReason::UnscannableContent => {
+            let why = refusal
+                .detail
+                .split_once(": ")
+                .map_or("", |x| x.1)
+                .to_owned();
+            Ok(PartVerdict::Withheld(
+                refusal,
+                format!(
+                    "[scrim held back {what} ({media_type}) here: it could not be scanned ({why}). It was not sent.]"
+                ),
+            ))
+        }
+        Err(refusal) if refusal.reason == RefusalReason::SecretInBinary => {
+            if binary::is_pdf(&decoded)
+                && let Some(text) = pdf_text(snap, &decoded, limits)?
+            {
+                return Ok(PartVerdict::Withheld(refusal, text));
+            }
+            let source = refusal
+                .detail
+                .split_once(", in its ")
+                .map_or("content", |x| x.1.split(';').next().unwrap_or("content"));
+            let source = if source == "raw" { "bytes" } else { source }.to_owned();
+            Ok(PartVerdict::Withheld(
+                refusal,
+                format!(
+                    "[scrim held back {what} ({media_type}) here: it contains a protected value (in its {source}). It was not sent.]"
+                ),
+            ))
+        }
+        Err(other) => Err(other),
+    }
+}
+
+/// How a note names a part of `media_type`.
+fn describe(media_type: &str) -> &'static str {
+    match media_type.split('/').next() {
+        _ if media_type == "application/pdf" => "a PDF document",
+        Some("image") => "an image",
+        Some("audio") => "an audio clip",
+        Some("video") => "a video",
+        _ => "a file",
+    }
+}
+
+/// Text sent in place of a PDF at most.
+const MAX_PDF_TEXT: usize = 2 << 20;
+
+/// The text of a PDF that held a value, redacted and checked by the guard, with a line saying
+/// what scrim did; `None` when the text cannot be extracted within `limits` or the guard cannot
+/// clear it (the PDF is then held back with a note).
+fn pdf_text(
+    snap: &Snapshot,
+    decoded: &[u8],
+    limits: &binary::Limits,
+) -> Result<Option<String>, Refusal> {
+    let mut text: Vec<u8> = Vec::new();
+    let mut strings: Vec<u8> = Vec::new();
+    let scanned = binary::scan_views(decoded, limits, &mut |view| {
+        let into = match view.source {
+            "pdf text" => &mut text,
+            "pdf strings" => &mut strings,
+            _ => return true,
+        };
+        if !into.is_empty() {
+            into.push(b'\n');
+        }
+        into.extend_from_slice(view.bytes);
+        true
+    });
+    if scanned.is_err() {
+        return Ok(None);
+    }
+    if text.is_empty() {
+        text = std::mem::take(&mut strings);
+    }
+    zeroize::Zeroize::zeroize(&mut strings);
+    let mut truncated = false;
+    if text.len() > MAX_PDF_TEXT {
+        let mut cut = MAX_PDF_TEXT;
+        while cut > 0 && (text[cut] & 0xC0) == 0x80 {
+            cut -= 1;
+        }
+        text.truncate(cut);
+        truncated = true;
+    }
+    let plain = String::from_utf8_lossy(&text).into_owned();
+    zeroize::Zeroize::zeroize(&mut text);
+    let mut redacted = Vec::with_capacity(plain.len() + plain.len() / 16 + 64);
+    snap.redactor
+        .redact(plain.as_bytes(), &mut redacted)
+        .map_err(|e| Refusal::new(RefusalReason::RedactorFailed, e.message().to_string()))?;
+    let mut plain = plain;
+    zeroize::Zeroize::zeroize(&mut plain);
+    let cleared = match snap
+        .guard
+        .check(&redacted)
+        .map_err(|e| Refusal::new(RefusalReason::GuardFailed, e.message().to_string()))?
+    {
+        GuardVerdict::Clean => redacted,
+        GuardVerdict::Repaired { bytes, .. } => {
+            zeroize::Zeroize::zeroize(&mut redacted);
+            bytes
+        }
+        GuardVerdict::Refused { .. } => {
+            zeroize::Zeroize::zeroize(&mut redacted);
+            return Ok(None);
+        }
+    };
+    let mut note = String::from(
+        "[scrim sent the text of a PDF document here instead of the document: it contained a \
+         protected value, replaced below]\n\n",
+    );
+    note.push_str(&String::from_utf8_lossy(&cleared));
+    if truncated {
+        note.push_str("\n\n[scrim: the text was cut short]");
+    }
+    Ok(Some(note))
+}
+
 /// Runs the redactor and the guard over every view of one decoded binary part, see
-/// [`scan_parts`]. `name` says which part it is in a refusal.
+/// [`scan_parts`], for long values and detector matches. `name` says which part it is in a
+/// refusal.
 fn scan_decoded(
     snap: &Snapshot,
     name: &str,
@@ -397,7 +1021,7 @@ fn scan_decoded(
     let mut batch = Batch::default();
     let mut check = |batch: &mut Batch, bytes: Option<(&'static str, &[u8])>| {
         let r = match bytes {
-            Some((source, b)) => check_view(snap, b, scratch).map(|h| {
+            Some((source, b)) => check_binary_view(snap, b, scratch).map(|h| {
                 h.map(|(refs, detectors)| Hit {
                     source,
                     refs,
@@ -434,7 +1058,6 @@ fn scan_decoded(
     if !stopped {
         check(&mut batch, None);
     }
-    scanned.map_err(undecodable)?;
     if let Some(f) = failure {
         return Err(f);
     }
@@ -456,6 +1079,7 @@ fn scan_decoded(
             guard: None,
         });
     }
+    scanned.map_err(undecodable)?;
     Ok(())
 }
 
@@ -524,7 +1148,7 @@ impl Batch {
         if self.views.is_empty() {
             return Ok(None);
         }
-        let hit = check_view(snap, &self.buf, scratch)?.map(|(refs, detectors)| {
+        let hit = check_binary_view(snap, &self.buf, scratch)?.map(|(refs, detectors)| {
             let mut hit = Hit {
                 source: "extracted text",
                 refs,
@@ -532,7 +1156,7 @@ impl Batch {
             };
             for &(start, end, source) in &self.views {
                 if let Ok(Some((refs, detectors))) =
-                    check_view(snap, self.buf.get(start..end).unwrap_or_default(), scratch)
+                    check_binary_view(snap, self.buf.get(start..end).unwrap_or_default(), scratch)
                 {
                     hit = Hit {
                         source,
@@ -579,10 +1203,32 @@ pub(crate) fn check_view(
     }
 }
 
+/// [`check_view`] for a view of binary data: short values are left out (they are matched as
+/// whole words of text, and binary data is not text), long values and detector matches count.
+fn check_binary_view(
+    snap: &Snapshot,
+    bytes: &[u8],
+    _scratch: &mut Vec<u8>,
+) -> Result<Option<Found>, Refusal> {
+    let r = snap
+        .redactor
+        .find_long(bytes)
+        .map_err(|e| Refusal::new(RefusalReason::RedactorFailed, e.message().to_string()))?;
+    if r.replacements > 0 {
+        return Ok(Some((r.refs, r.detectors)));
+    }
+    let refs = snap
+        .guard
+        .find_long(bytes)
+        .map_err(|e| Refusal::new(RefusalReason::GuardFailed, e.message().to_string()))?;
+    Ok((!refs.is_empty()).then(|| (refs, Vec::new())))
+}
+
 /// What redacting the text documents of a request did.
 #[derive(Default)]
 struct TextParts {
-    /// `(start, end, new JSON string content)` for each part that changed.
+    /// `(start, end, new bytes)` for each part that changed: the new JSON string content of a
+    /// text document, or a text block in place of a part's whole content block.
     edits: Vec<(usize, usize, Vec<u8>)>,
     report: RedactReport,
     guard_repaired: Vec<SecretRef>,
@@ -852,7 +1498,7 @@ mod tests {
     }
 
     #[test]
-    fn guard_catches_redactor_miss_and_value_in_verbatim_span() {
+    fn guard_catches_redactor_miss() {
         let mut fx = Fixture::new(&[("a", "alpha-secret-value-01")]);
         fx.redactor_misses = vec!["a".into()];
         let body = anthropic_body(&fx);
@@ -860,23 +1506,95 @@ mod tests {
         assert_eq!(fx.leaks(&o.body), [] as [std::string::String; 0]);
         assert_eq!(o.guard_repaired, vec![SecretRef::new("a")]);
 
-        let fx = Fixture::new(&[("a", "alpha-secret-value-01")]);
-        let v = fx.value("a");
-        let body = format!(r#"{{"model":"{v}","messages":[]}}"#);
-        let o = prepare(&fx.snapshot(), Api::AnthropicMessages, body.as_bytes()).unwrap();
-        assert_eq!(o.report.replacements, 0, "allowlisted span is not redacted");
-        assert_eq!(
-            o.guard_repaired,
-            vec![SecretRef::new("a")],
-            "but the guard still checks it"
-        );
-        assert_eq!(fx.leaks(&o.body), [] as [std::string::String; 0]);
-
-        let mut fx = fx;
+        let mut fx = Fixture::new(&[("a", "alpha-secret-value-01")]);
         fx.guard_mode = GuardMode::Refuse;
+        fx.redactor_misses = vec!["a".into()];
         let e = prepare(&fx.snapshot(), Api::AnthropicMessages, body.as_bytes()).unwrap_err();
         assert_eq!(e.reason, RefusalReason::GuardRefused);
         assert_eq!(e.refs, vec![SecretRef::new("a")]);
+    }
+
+    #[test]
+    fn protocol_tokens_are_neither_redacted_nor_guarded() {
+        // Values a developer registers that are also protocol tokens.
+        let fx = Fixture::new(&[
+            ("u", "user"),
+            ("m", "claude-x"),
+            ("i", "toolu_01"),
+            ("n", "3000"),
+        ]);
+        let body = r#"{"model":"claude-x","max_tokens":3000,"messages":[
+            {"role":"user","content":[{"type":"text","text":"hi user"}]},
+            {"role":"assistant","content":[{"type":"tool_use","id":"toolu_01","name":"Bash","input":{"command":"echo user 3000"}}]},
+            {"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_01","content":"user"}]}]}"#;
+        let o = prepare(&fx.snapshot(), Api::AnthropicMessages, body.as_bytes()).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&o.body).unwrap();
+        assert_eq!(v["model"], "claude-x");
+        assert_eq!(v["max_tokens"], 3000);
+        assert_eq!(v["messages"][0]["role"], "user");
+        assert_eq!(v["messages"][1]["content"][0]["id"], "toolu_01");
+        assert_eq!(v["messages"][2]["content"][0]["tool_use_id"], "toolu_01");
+        // Content is redacted.
+        let text = v["messages"][0]["content"][0]["text"].as_str().unwrap();
+        assert_eq!(text, format!("hi {}", fx.placeholder("u")));
+        let cmd = v["messages"][1]["content"][0]["input"]["command"]
+            .as_str()
+            .unwrap();
+        assert!(!cmd.contains("user") && !cmd.contains("3000"), "{cmd}");
+        assert_eq!(
+            v["messages"][2]["content"][0]["content"],
+            fx.placeholder("u").as_str()
+        );
+        assert!(o.guard_repaired.is_empty(), "{:?}", o.guard_repaired);
+    }
+
+    fn thinking_body(fx: &Fixture, older: bool) -> String {
+        let v = fx.value("a");
+        let turn = format!(
+            r#"{{"role":"assistant","content":[{{"type":"thinking","thinking":"I see {v} here","signature":"c2lnbmF0dXJl"}},{{"type":"tool_use","id":"toolu_1","name":"Read","input":{{"p":"x"}}}}]}},{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}}]}}"#
+        );
+        let later = if older {
+            r#",{"role":"assistant","content":[{"type":"text","text":"done"}]},{"role":"user","content":"next question"}"#
+        } else {
+            ""
+        };
+        format!(
+            r#"{{"model":"claude-x","messages":[{{"role":"user","content":"start"}},{turn}{later}]}}"#
+        )
+    }
+
+    #[test]
+    fn thinking_with_a_value_is_dropped_from_older_turns() {
+        let fx = Fixture::new(&[("a", "alpha-secret-value-01")]);
+        let body = thinking_body(&fx, true);
+        let o = prepare(&fx.snapshot(), Api::AnthropicMessages, body.as_bytes()).unwrap();
+        assert_eq!(fx.leaks(&o.body), [] as [String; 0]);
+        let v: serde_json::Value = serde_json::from_slice(&o.body).unwrap();
+        let content = v["messages"][1]["content"].as_array().unwrap();
+        assert_eq!(content.len(), 1, "{content:?}");
+        assert_eq!(content[0]["type"], "tool_use");
+        assert_eq!(o.guard_repaired, vec![SecretRef::new("a")]);
+        // The same bytes on the next turn.
+        let again = prepare(&fx.snapshot(), Api::AnthropicMessages, body.as_bytes()).unwrap();
+        assert_eq!(again.body, o.body);
+    }
+
+    #[test]
+    fn thinking_with_a_value_in_the_current_turn_refuses_and_is_never_edited() {
+        let fx = Fixture::new(&[("a", "alpha-secret-value-01")]);
+        let body = thinking_body(&fx, false);
+        let e = prepare(&fx.snapshot(), Api::AnthropicMessages, body.as_bytes()).unwrap_err();
+        assert_eq!(e.reason, RefusalReason::GuardRefused);
+        assert_eq!(e.refs, vec![SecretRef::new("a")]);
+        assert!(e.detail.contains("current assistant turn"), "{}", e.detail);
+        assert!(!format!("{e:?}").contains(&fx.value("a")));
+        // A thinking block without a value is sent byte for byte, signature included.
+        let fx = Fixture::new(&[("a", "alpha-secret-value-01"), ("s", "c2lnbmF0")]);
+        let body = thinking_body(&Fixture::new(&[("a", "harmless-thinking-01")]), false);
+        let o = prepare(&fx.snapshot(), Api::AnthropicMessages, body.as_bytes()).unwrap();
+        assert!(std::str::from_utf8(&o.body).unwrap().contains(
+            r#""thinking":"I see harmless-thinking-01 here","signature":"c2lnbmF0dXJl""#
+        ));
     }
 
     #[test]
@@ -977,23 +1695,34 @@ mod tests {
         assert!(o.unscanned.is_empty(), "scanned parts are not unscanned");
     }
 
+    /// The text block sent in place of the first image block of `out`, an Anthropic body.
+    fn held_back(out: &[u8]) -> String {
+        let v: serde_json::Value = serde_json::from_slice(out).unwrap();
+        let block = &v["messages"][0]["content"][1];
+        assert_eq!(block["type"], "text", "{block}");
+        block["text"].as_str().unwrap().to_owned()
+    }
+
     #[test]
-    fn scan_refuses_a_secret_in_image_metadata_naming_part_and_reference() {
+    fn scan_holds_back_an_image_with_a_secret_in_its_metadata() {
         let mut fx = Fixture::new(&[("a", "alpha-secret-value-01")]);
         let body = image_body(&png_with_text(format!("key={}", fx.value("a")).as_bytes()));
         for misses in [vec![], vec!["a".to_string()]] {
             // The redactor finds it, or it misses and the guard does.
             fx.redactor_misses = misses;
-            let e = prepare(&fx.snapshot(), Api::AnthropicMessages, body.as_bytes()).unwrap_err();
-            assert_eq!(e.reason, RefusalReason::SecretInBinary);
-            assert_eq!(e.refs, vec![SecretRef::new("a")]);
-            assert!(
-                e.detail.starts_with("binary part 1 (image/png)"),
-                "{}",
-                e.detail
+            let o = prepare(&fx.snapshot(), Api::AnthropicMessages, body.as_bytes()).unwrap();
+            assert_eq!(fx.leaks(&o.body), [] as [String; 0]);
+            let note = held_back(&o.body);
+            assert_eq!(
+                note,
+                "[scrim held back an image (image/png) here: it contains a protected value (in \
+                 its bytes). It was not sent.]"
             );
-            let msg = format!("{e:?}");
-            assert!(!msg.contains(&fx.value("a")), "{msg}");
+            assert_eq!(o.report.refs, vec![SecretRef::new("a")]);
+            assert!(
+                !o.body.windows(4).any(|w| w == b"iVBO"),
+                "the image is gone"
+            );
         }
         // The pass policy forwards it unscanned, as before.
         fx.binary = BinaryPolicy::Pass;
@@ -1023,48 +1752,68 @@ mod tests {
             &ztxt(format!("{padding}{}{padding}", fx.value("a")).as_bytes()),
         );
         png_chunk(&mut p, *b"IEND", &[]);
-        let e = prepare(
+        let o = prepare(
             &fx.snapshot(),
             Api::AnthropicMessages,
             image_body(&p).as_bytes(),
         )
-        .unwrap_err();
-        assert_eq!(e.reason, RefusalReason::SecretInBinary);
-        assert_eq!(e.refs, vec![SecretRef::new("a")]);
-        assert_eq!(
-            e.detail,
-            "binary part 1 (image/png), in its png compressed text"
+        .unwrap();
+        assert!(
+            held_back(&o.body).contains("(in its png compressed text)"),
+            "{}",
+            held_back(&o.body)
         );
     }
 
     #[test]
-    fn scan_refuses_a_detector_hit_in_a_binary_part() {
+    fn scan_holds_back_a_part_with_a_detector_hit() {
         let mut fx = Fixture::new(&[]);
         fx.detector = Some("zq-detector-shaped-token".into());
         let body = image_body(&png_with_text(b"zq-detector-shaped-token"));
-        let e = prepare(&fx.snapshot(), Api::AnthropicMessages, body.as_bytes()).unwrap_err();
-        assert_eq!(e.reason, RefusalReason::SecretInBinary);
-        assert!(e.detail.contains("detectors:"), "{}", e.detail);
+        let o = prepare(&fx.snapshot(), Api::AnthropicMessages, body.as_bytes()).unwrap();
+        assert!(held_back(&o.body).contains("protected value"));
     }
 
     #[test]
-    fn scan_refuses_what_it_cannot_decode() {
+    fn scan_holds_back_what_it_cannot_decode() {
         let fx = Fixture::new(&[]);
-        for data in ["%%% not base64 %%%", "iVBORw0KGgo="] {
+        for (data, why) in [
+            ("\"%%% not base64 %%%\"", "not valid base64"),
+            ("\"iVBORw0KGgo=\"", "malformed: png"),
+            (r#"{"x":1}"#, "malformed: data is not a string"),
+        ] {
             let body = format!(
-                r#"{{"messages":[{{"role":"user","content":[{{"type":"image","source":{{"type":"base64","media_type":"image/png","data":"{data}"}}}}]}}]}}"#
+                r#"{{"messages":[{{"role":"user","content":[{{"type":"text","text":"look"}},{{"type":"image","source":{{"type":"base64","media_type":"image/png","data":{data}}}}}]}}]}}"#
             );
-            let e = prepare(&fx.snapshot(), Api::AnthropicMessages, body.as_bytes()).unwrap_err();
-            assert_eq!(e.reason, RefusalReason::UnscannableContent, "{data}");
+            let o = prepare(&fx.snapshot(), Api::AnthropicMessages, body.as_bytes()).unwrap();
+            let note = held_back(&o.body);
             assert!(
-                e.detail.starts_with("binary part 1 (image/png): "),
-                "{}",
-                e.detail
+                note.starts_with(
+                    "[scrim held back an image (image/png) here: it could not be scanned ("
+                ) && note.contains(why),
+                "{note}"
             );
         }
-        let body = r#"{"messages":[{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":{"x":1}}}]}]}"#;
-        let e = prepare(&fx.snapshot(), Api::AnthropicMessages, body.as_bytes()).unwrap_err();
+    }
+
+    #[test]
+    fn a_part_no_text_block_can_replace_still_refuses() {
+        let fx = Fixture::new(&[]);
+        let plan = |b: &[u8]| {
+            let mut p = codec::plan(Api::AnthropicMessages, b)?;
+            for part in &mut p.parts {
+                part.block = None;
+            }
+            Ok(p)
+        };
+        let body = r#"{"messages":[{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"%%%"}}]}]}"#;
+        let e = prepare_planned(&fx.snapshot(), body.as_bytes(), false, plan).unwrap_err();
         assert_eq!(e.reason, RefusalReason::UnscannableContent);
+        assert!(
+            e.detail.starts_with("binary part 1 (image/png): "),
+            "{}",
+            e.detail
+        );
     }
 
     #[test]
@@ -1088,12 +1837,22 @@ mod tests {
         assert_eq!(fx.leaks(&o.body), [] as [String; 0]);
         assert_eq!(o.report.replacements, 1);
         assert_eq!(o.report.refs, vec![SecretRef::new("a")]);
-        // A part declared as text whose bytes are not text is scanned as binary.
+        // A part declared as text whose bytes are not text is scanned as binary, and held back.
         let body = format!(
             r#"{{"model":"gpt-x","messages":[{{"role":"user","content":[{{"type":"file","file":{{"filename":"a.txt","file_data":"data:text/plain;base64,{}"}}}}]}}]}}"#,
             B64.encode(png_with_text(fx.value("a").as_bytes()))
         );
-        let e = prepare(&fx.snapshot(), Api::OpenAiChat, body.as_bytes()).unwrap_err();
-        assert_eq!(e.reason, RefusalReason::SecretInBinary);
+        let o = prepare(&fx.snapshot(), Api::OpenAiChat, body.as_bytes()).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&o.body).unwrap();
+        let part = &v["messages"][0]["content"][0];
+        assert_eq!(part["type"], "text");
+        assert!(
+            part["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("[scrim held back a file (text/plain)"),
+            "{part}"
+        );
+        assert_eq!(fx.leaks(&o.body), [] as [String; 0]);
     }
 }
