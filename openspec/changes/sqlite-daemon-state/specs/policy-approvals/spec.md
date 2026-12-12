@@ -1,20 +1,12 @@
-## MODIFIED Requirements
+## ADDED Requirements
 
-### Requirement: Durability of approvals and grants
+### Requirement: Pending approvals end with a single-process daemon
 
-The system SHALL persist pending approvals and grants in the configured state backend so they survive
-a restart. With the memory backend, a restart SHALL drop them, denying held operations rather than
-approving them. With a single-process state backend (`sqlite`, `memory`), a starting daemon SHALL
-expire every approval still pending from before it started, since the operation waiting on it ended
-with the previous process; the expiry SHALL be audited like a deadline expiry, and a later answer to
-such an approval SHALL be refused as already decided. With a shared state backend (`postgres`)
-pending approvals SHALL survive a restart and stay answerable until their deadline, because another
-replica may hold the request.
-
-#### Scenario: Restart with SQLite
-
-- **WHEN** scrim restarts while a grant is active and the state backend is SQLite
-- **THEN** the grant is still honoured until its expiry
+With a single-process state backend (`sqlite`, `memory`), a starting daemon SHALL expire every
+approval still pending from before it started, since the operation waiting on it ended with the
+previous process. The expiry SHALL be audited like a deadline expiry, and a later answer to such an
+approval SHALL be refused as already decided. With a shared state backend (`postgres`) pending
+approvals SHALL stay answerable until their deadline, because another replica may hold the request.
 
 #### Scenario: Pending approvals do not outlive a single-process restart
 
@@ -29,8 +21,3 @@ replica may hold the request.
 - **WHEN** a scrim replica restarts on the PostgreSQL backend while an approval is pending
 - **THEN** the approval is still pending after the restart and can be approved or denied until its
   deadline
-
-#### Scenario: Restart with memory state
-
-- **WHEN** scrim restarts with the memory backend
-- **THEN** previous grants are gone and pending operations end as denied

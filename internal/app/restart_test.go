@@ -3,8 +3,8 @@
 package app_test
 
 import (
-	"bytes"
 	"context"
+	"io"
 	"testing"
 	"time"
 
@@ -35,7 +35,7 @@ func TestDaemonStartExpiresLeftoverApprovalsOnSQLite(t *testing.T) {
 		return ap
 	}
 
-	first, err := app.New(t.Context(), opts, &bytes.Buffer{})
+	first, err := app.New(t.Context(), opts, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestDaemonStartExpiresLeftoverApprovalsOnSQLite(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	second, err := app.New(t.Context(), opts, &bytes.Buffer{})
+	second, err := app.New(t.Context(), opts, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
