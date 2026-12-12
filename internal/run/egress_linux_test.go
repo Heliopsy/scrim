@@ -5,6 +5,7 @@
 package run
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -86,5 +87,32 @@ func TestSessionListeners(t *testing.T) {
 	}
 	if !reflect.DeepEqual(keys, want) {
 		t.Errorf("got %v, want %v", keys, want)
+	}
+}
+
+// TestHostLoopbackPorts: listening sockets on loopback or every address
+// count, per family; connected sockets and other addresses do not.
+func TestHostLoopbackPorts(t *testing.T) {
+	dir := t.TempDir()
+	head := "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+	tcp := head +
+		"   0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 1\n" + // 127.0.0.1:8080
+		"   1: 00000000:1538 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 2\n" + // 0.0.0.0:5432
+		"   2: 3500007F:0035 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 3\n" + // 127.0.0.53:53
+		"   3: 0101A8C0:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 4\n" + // 192.168.1.1:22
+		"   4: 0100007F:2328 0100007F:9C40 01 00000000:00000000 00:00000000 00000000  1000        0 5\n" // established
+	tcp6 := head +
+		"   0: 00000000000000000000000001000000:0BB8 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 6\n" + // [::1]:3000
+		"   1: 00000000000000000000000000000000:1F40 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 7\n" + // [::]:8000
+		"   2: 0000000000000000FFFF00000100007F:1F41 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 8\n" // [::ffff:127.0.0.1]:8001
+	if err := os.WriteFile(filepath.Join(dir, "tcp"), []byte(tcp), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tcp6"), []byte(tcp6), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := hostLoopbackPorts(dir)
+	if fmt.Sprint(got.V4) != "[53 5432 8000 8001 8080]" || fmt.Sprint(got.V6) != "[3000 8000]" {
+		t.Errorf("host ports: v4 %v v6 %v", got.V4, got.V6)
 	}
 }

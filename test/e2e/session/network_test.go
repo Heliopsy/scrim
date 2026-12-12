@@ -50,15 +50,17 @@ try:
     save("raw-public", "eof" if s.recv(100) == b"" else "data")
 except Exception as e:
     save("raw-public", "error " + type(e).__name__)
-# The host's loopback is not the session's: its service is not reached.
+# A service on the host's loopback: asked about, denied, closed.
 try:
     s = socket.create_connection(("127.0.0.1", banner_port), timeout=20)
-    s.settimeout(20)
-    save("raw-loopback", "reached " + s.recv(100).decode(errors="replace"))
+    s.settimeout(60)
+    data = s.recv(100)
+    save("raw-loopback", "eof" if data == b"" else "reached " + data.decode(errors="replace"))
 except Exception as e:
     save("raw-loopback", "error " + type(e).__name__)
 # Servers the session starts itself on loopback, IPv4 and IPv6: reached
-# inside the session; one that never answers holds up nothing else.
+# inside the session, even on a port the host listens on too; one that
+# never answers holds up nothing else.
 hung = socket.socket(); hung.bind(("127.0.0.1", 18764)); hung.listen()
 held = socket.create_connection(("127.0.0.1", 18764), timeout=5)
 def server(family, host, port, text):
@@ -108,8 +110,8 @@ PY
 // HTTPS_PROXY: systemd-run --user fails, a program that ignores the proxy
 // is still scanned and asked about, a raw connection to a public address
 // that carries nothing is asked about as egress.raw and closed when denied,
-// the host's loopback service is not reached while the servers the session
-// starts on its own loopback are, a closed loopback port refuses the
+// so is a service on the host's loopback, while the servers the session
+// starts on its own loopback are reached, a closed loopback port refuses the
 // connection, and a DNS name carrying the value is refused.
 func TestSessionNetwork(t *testing.T) {
 	bin := harness.Require(t)
@@ -130,17 +132,13 @@ func TestSessionNetwork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = banner.Close() })
-	go func() {
-		for {
-			c, err := banner.Accept()
-			if err != nil {
-				return
-			}
-			_, _ = c.Write([]byte("host-banner"))
-			_ = c.Close()
-		}
-	}()
+	serveBanner(t, banner, "host-banner")
+	// The host listens on the port of the session's own server too.
+	shadow, err := net.Listen("tcp", "127.0.0.1:18765")
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveBanner(t, shadow, "host-shadow")
 
 	d := harness.Start(t, bin, harness.Options{Upstream: "http://" + harness.FreePort(t), UpstreamCA: pki.CAPEM,
 		Secrets: map[string]string{"unused": leak.Generate(leak.KindAPIKey).Value()}})
@@ -211,13 +209,15 @@ func TestSessionNetwork(t *testing.T) {
 	if hits != 0 {
 		t.Errorf("%s received %d requests", harness.OtherHost, hits)
 	}
-	var egress, raw bool
+	var egress, raw, hostLoopback bool
 	for _, a := range got {
 		switch {
 		case a.Action == "egress" && a.Host == harness.OtherHost:
 			egress = true
 		case a.Action == "egress.raw" && a.Ref == "connection://203.0.113.10:5432":
 			raw = true
+		case a.Action == "egress.raw" && a.Ref == "connection://localhost:"+port:
+			hostLoopback = true
 		default:
 			t.Errorf("unexpected approval %+v", a)
 		}
@@ -232,10 +232,14 @@ func TestSessionNetwork(t *testing.T) {
 	if read("raw-public") != "eof" {
 		t.Errorf("the denied raw connection: %s", read("raw-public"))
 	}
-	// 4. Loopback is the session's own: the host's service is not reached,
-	// the session's servers are, and a closed port refuses at once.
-	if read("raw-loopback") != "error ConnectionRefusedError" {
-		t.Errorf("raw connection to the host's loopback: %q", read("raw-loopback"))
+	// 4. Loopback is the session's own: the host's service is asked about
+	// (and denied here), the session's servers are reached, also on a port
+	// the host listens on, and a closed port refuses at once.
+	if !hostLoopback {
+		t.Errorf("no egress.raw approval for connection://localhost:%s: %+v", port, got)
+	}
+	if read("raw-loopback") != "eof" {
+		t.Errorf("the denied connection to the host's loopback: %q", read("raw-loopback"))
 	}
 	if read("local-server") != "inside" {
 		t.Errorf("the session's own server: %q", read("local-server"))
@@ -252,5 +256,132 @@ func TestSessionNetwork(t *testing.T) {
 	}
 	if strings.Contains(r.Output(), password.Value()) || strings.Contains(d.Log.String(), password.Value()) {
 		t.Error("the value is in scrim's output or log")
+	}
+}
+
+// serveBanner writes text to every connection to ln.
+func serveBanner(t *testing.T, ln net.Listener, text string) {
+	t.Helper()
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = c.Write([]byte(text))
+			_ = c.Close()
+		}
+	}()
+}
+
+// hostLoopbackScript connects to the host's loopback service on $1 and
+// writes what it read to $2.
+const hostLoopbackScript = `python3 - "$1" "$2" <<'PY'
+import socket, sys
+port, out = int(sys.argv[1]), sys.argv[2]
+try:
+    s = socket.create_connection(("127.0.0.1", port), timeout=20)
+    s.settimeout(60)
+    data = s.recv(100)
+    open(out, "w").write("eof" if data == b"" else data.decode(errors="replace"))
+except Exception as e:
+    open(out, "w").write("error " + type(e).__name__)
+PY
+`
+
+// TestSessionHostLoopbackAlways: a session connecting to a service on the
+// host's loopback raises an egress.raw approval for connection://localhost:
+// <port>; approved with "always", the connection goes through, and a later
+// session reaches the same port without asking (state in SQLite, as a local
+// install keeps it). A host port nothing listens on refuses the connection.
+func TestSessionHostLoopbackAlways(t *testing.T) {
+	bin := harness.Require(t)
+	harness.LookPath(t, "python3")
+	banner, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveBanner(t, banner, "host-banner")
+	_, port, _ := net.SplitHostPort(banner.Addr().String())
+
+	d := harness.Start(t, bin, harness.Options{Upstream: "http://" + harness.FreePort(t),
+		Secrets: map[string]string{"unused": leak.Generate(leak.KindAPIKey).Value()},
+		Env:     []string{"SCRIM_STATE_BACKEND=sqlite", "SCRIM_STATE_SQLITE_PATH=" + filepath.Join(t.TempDir(), "state.db")}})
+	work := filepath.Join(d.Dir, "project")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ac, err := approval.NewClient("unix:" + d.Admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	var mu sync.Mutex
+	var asked []approval.ApprovalView
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		seen := map[string]bool{}
+		for ctx.Err() == nil {
+			list, _ := ac.ListApprovals(ctx, "pending", "")
+			for _, a := range list {
+				if seen[a.ID] {
+					continue
+				}
+				seen[a.ID] = true
+				mu.Lock()
+				asked = append(asked, a)
+				mu.Unlock()
+				_, _ = ac.DecideWith(ctx, a.ID, true, approval.DecideBody{Reason: "e2e", Always: true}, 0)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}()
+
+	out := t.TempDir()
+	first := filepath.Join(out, "first")
+	r := d.Scrim(t, work, nil, "run", "--", "sh", "-c", hostLoopbackScript, "sh", port, first)
+	cancel()
+	<-done
+	if r.Code != 0 {
+		t.Fatalf("scrim run: exit %d\n%s", r.Code, r.Output())
+	}
+	read := func(p string) string {
+		b, _ := os.ReadFile(p) //nolint:gosec // test output
+		return strings.TrimSpace(string(b))
+	}
+	if read(first) != "host-banner" {
+		t.Errorf("first session, approved always: %q", read(first))
+	}
+	mu.Lock()
+	got := append([]approval.ApprovalView(nil), asked...)
+	mu.Unlock()
+	if len(got) != 1 || got[0].Action != "egress.raw" || got[0].Ref != "connection://localhost:"+port {
+		t.Fatalf("approvals: %+v", got)
+	}
+
+	// A later session: no one answers approvals now; the grant lets it through.
+	second := filepath.Join(out, "second")
+	r = d.Scrim(t, work, nil, "run", "--", "sh", "-c", hostLoopbackScript, "sh", port, second)
+	if r.Code != 0 {
+		t.Fatalf("scrim run: exit %d\n%s", r.Code, r.Output())
+	}
+	if read(second) != "host-banner" {
+		t.Errorf("second session, after always: %q", read(second))
+	}
+	if list, _ := ac.ListApprovals(context.Background(), "", ""); len(list) != 1 {
+		t.Errorf("the second session asked again: %+v", list)
+	}
+
+	// A host loopback port nothing listens on refuses the connection.
+	closed := filepath.Join(out, "closed")
+	free := strings.TrimPrefix(harness.FreePort(t), "127.0.0.1:")
+	r = d.Scrim(t, work, nil, "run", "--", "sh", "-c", hostLoopbackScript, "sh", free, closed)
+	if r.Code != 0 {
+		t.Fatalf("scrim run: exit %d\n%s", r.Code, r.Output())
+	}
+	if read(closed) != "error ConnectionRefusedError" {
+		t.Errorf("a closed host port: %q", read(closed))
 	}
 }

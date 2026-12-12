@@ -57,7 +57,7 @@ With no rules file and `policy.default: deny`, scrim does this:
 | credential injection (`inject`) | injected for an identified agent, toward a host the credential is bound to | the built-in rule `builtin.inject-bound` |
 | signing with your own ssh keys in a `scrim run` session (`ssh.sign`, `ssh.source == "user"`) | allowed, for any host | the built-in rule `builtin.user-ssh-keys` ([ssh-agent.md](ssh-agent.md#your-own-keys)) |
 | a value a `scrim run` session registered, toward a host it is not bound to (`egress`) | asked | with no rule an egress always asks, whatever `policy.default` says ([approvals.md](approvals.md#egress-approvals)) |
-| a connection out of a `scrim run` session that scrim cannot read, toward a public address or the host's loopback (`egress.raw`) | asked | as for `egress`; private addresses are reached without a decision, the session's own loopback never reaches scrim ([approvals.md](approvals.md#connections-scrim-cannot-read)) |
+| a connection out of a `scrim run` session that scrim cannot read, toward a public address or the host's loopback (`egress.raw`) | asked | as for `egress`; private addresses are reached without a decision, the session's own loopback never reaches scrim, the host's loopback is `connection://localhost:<port>` ([approvals.md](approvals.md#connections-scrim-cannot-read)) |
 | everything else (store writes, generation, grants, agent tools) | denied | `policy.default` |
 | an agent's own tool call, from scrim's tool-call hook (`tool.call`) | runs, under the agent's own permissions | only tool rules decide tool calls, and neither the default nor any other rule does ([Tool rules](#tool-rules)) |
 

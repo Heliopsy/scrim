@@ -24,7 +24,8 @@ type Network struct {
 	Redirect *Redirect `json:"redirect,omitempty"`
 	// KeeperDir starts the keeper for a session without a filesystem view,
 	// so it can write the ID maps of user namespaces the session creates
-	// (Containers); a view's keeper serves them otherwise.
+	// (Containers) and update the redirect's host ports; a view's keeper
+	// serves them otherwise.
 	KeeperDir string `json:"keeper_dir,omitempty"`
 	// Containers, when set, gives the session the subordinate ID ranges
 	// rootless podman needs (run.network: scrim).
@@ -34,7 +35,11 @@ type Network struct {
 // Redirect is the namespace's nftables table: TCP to any address other than
 // loopback goes to the egress listener, DNS (UDP and TCP port 53) to the
 // DNS listeners, any other UDP and all ICMP leaving loopback are rejected.
-// Loopback stays the namespace's own. Default routes over loopback make
+// Loopback stays the namespace's own, except a connection to a loopback port
+// no socket of the namespace serves and the host listens on (the host ports,
+// which [Launch.SetHostPorts] keeps up to date): it goes to the egress
+// listener with its destination unchanged, so scrim can decide it. A port
+// neither serves refuses the connection. Default routes over loopback make
 // every address routable.
 type Redirect struct {
 	// Egress is the loopback port of the egress listeners (127.0.0.1 and
@@ -46,6 +51,8 @@ type Redirect struct {
 	// connection fails at once (network unreachable) and clients fall back
 	// to IPv4. Set when the host has an IPv6 route to the internet.
 	IPv6 bool `json:"ipv6,omitempty"`
+	// Host are the host ports when the agent starts.
+	Host HostPorts `json:"host"`
 }
 
 // Containers are the subordinate ID ranges mapped into the session's user
@@ -82,6 +89,18 @@ type Listen struct {
 	Optional bool `json:"optional,omitempty"`
 	// UDP binds a datagram socket instead of a listening TCP socket.
 	UDP bool `json:"udp,omitempty"`
+	// Transparent lets the listener take connections the redirect steers
+	// to it without rewriting their destination (IP_TRANSPARENT): those to
+	// the host's loopback services.
+	Transparent bool `json:"transparent,omitempty"`
+}
+
+// HostPorts are the loopback ports the host listens on, per address
+// family: a connection in the session to one of them that no program of
+// the session serves goes to the egress listener (see [Redirect]).
+type HostPorts struct {
+	V4 []uint16 `json:"v4,omitempty"`
+	V6 []uint16 `json:"v6,omitempty"`
 }
 
 // Listener is a listening socket bound inside the agent's network

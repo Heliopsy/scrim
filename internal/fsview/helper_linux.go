@@ -310,12 +310,15 @@ func readOnly(d DirRef) error {
 // (it holds a capability the agent does not); its channel is held by it and
 // scrim run only. When the channel closes it exits.
 
-// keepRequest asks the keeper to make sure each mount covers its target.
+// keepRequest asks the keeper to make sure each mount covers its target, or
+// to replace the host ports of the session network's redirect.
 // ID is echoed in the reply, so an answer that arrives after its request
 // timed out is never taken for the answer to a later one.
 type keepRequest struct {
 	ID     uint64  `json:"id"`
 	Mounts []mount `json:"mounts,omitempty"`
+	// HostPorts, when set, replaces the redirect's host ports.
+	HostPorts *HostPorts `json:"host_ports,omitempty"`
 }
 
 // keepReply says which mounts of request ID failed.
@@ -414,6 +417,11 @@ func serveKeeper(fd int, dir string) {
 			reply.Errors = append(reply.Errors, "malformed request")
 		}
 		reply.ID = req.ID
+		if req.HostPorts != nil {
+			if err := setHostPorts(req.HostPorts); err != nil {
+				reply.Errors = append(reply.Errors, err.Error())
+			}
+		}
 		for _, m := range req.Mounts {
 			if err := ensure(m, dir); err != nil {
 				reply.Errors = append(reply.Errors, err.Error())
@@ -635,6 +643,16 @@ func listenFD(l Listen) (int, error) {
 		_ = unix.SetsockoptInt(fd, unix.IPPROTO_IPV6, unix.IPV6_V6ONLY, 1)
 	}
 	_ = unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_REUSEADDR, 1)
+	if l.Transparent {
+		level, opt := unix.SOL_IP, unix.IP_TRANSPARENT
+		if family == unix.AF_INET6 {
+			level, opt = unix.SOL_IPV6, unix.IPV6_TRANSPARENT
+		}
+		if err := unix.SetsockoptInt(fd, level, opt, 1); err != nil {
+			_ = unix.Close(fd)
+			return -1, fmt.Errorf("transparent listener: %w", err)
+		}
+	}
 	if err := unix.Bind(fd, sa); err != nil {
 		_ = unix.Close(fd)
 		return -1, err
@@ -1005,6 +1023,27 @@ func (l *Launch) Ensure(entries []Entry) error {
 	defer l.mu.Unlock()
 	l.keepID++
 	reply, err := keeperExchange(l.keep, keepRequest{ID: l.keepID, Mounts: l.plan.mounts(entries)}, keeperTimeout)
+	if err != nil {
+		return err
+	}
+	if len(reply.Errors) > 0 {
+		return errors.New(strings.Join(reply.Errors, "; "))
+	}
+	return nil
+}
+
+// SetHostPorts replaces the loopback ports of the host that the session
+// network's redirect sends to the egress listener when nothing in the
+// session serves them. It fails when the session has no keeper or the
+// keeper is gone; the ports set before stay.
+func (l *Launch) SetHostPorts(p HostPorts) error {
+	if l.keep == nil {
+		return errors.New("the session has no keeper")
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.keepID++
+	reply, err := keeperExchange(l.keep, keepRequest{ID: l.keepID, HostPorts: &p}, keeperTimeout)
 	if err != nil {
 		return err
 	}

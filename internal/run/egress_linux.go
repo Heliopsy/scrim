@@ -14,6 +14,9 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +25,7 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 	"golang.org/x/sys/unix"
 
+	"github.com/heliopsy/scrim/internal/fsview"
 	"github.com/heliopsy/scrim/internal/localapi"
 )
 
@@ -34,8 +38,10 @@ import (
 //     connection to scrim's forward proxy as a CONNECT that says it was
 //     redirected, with the name the session's DNS gave the address. The
 //     forward proxy reads what it can (TLS, HTTP) and decides the rest.
-//     Connections to loopback are not redirected: they stay in the
-//     session's namespace;
+//     Connections to loopback stay in the session's namespace, except
+//     those to a port the host listens on and no program of the session
+//     serves: the redirect steers them here unchanged, and the forward
+//     proxy decides them as connections to the host's loopback;
 //   - the DNS listeners answer queries by forwarding them to the host's
 //     resolvers, after asking the daemon whether the name carries a value
 //     the session watches; such a name is answered REFUSED. Addresses in
@@ -136,13 +142,6 @@ func (s *sessionNet) egress(c net.Conn) {
 		s.warn("session egress: a connection without its original destination was closed", "error", err)
 		return
 	}
-	// The redirect leaves loopback alone: a loopback destination here was
-	// not sent by it, and the host's loopback services are no business of
-	// the session's.
-	if dst.Addr().Unmap().IsLoopback() || dst.Addr().IsUnspecified() {
-		s.warn("session egress: a connection to loopback was refused", "destination", dst.String())
-		return
-	}
 	up, err := net.DialTimeout("tcp", s.proxy, 10*time.Second)
 	if err != nil {
 		s.warn("session egress: scrim's forward proxy cannot be reached", "destination", dst.String(), "error", err)
@@ -187,17 +186,22 @@ func pipe(c, up net.Conn, from io.Reader) {
 	<-done
 }
 
-// originalDst is the destination a redirected connection was made to.
+// originalDst is the destination a redirected connection was made to: its
+// local address when the redirect steered it here unchanged (a connection
+// to the host's loopback), else what the NAT redirect recorded.
 func originalDst(c net.Conn) (netip.AddrPort, error) {
 	tc, ok := c.(*net.TCPConn)
 	if !ok {
 		return netip.AddrPort{}, errors.New("not a TCP connection")
 	}
+	local, _ := netip.ParseAddrPort(c.LocalAddr().String())
+	if local.IsValid() && local.Port() != egressPort {
+		return netip.AddrPortFrom(local.Addr().Unmap(), local.Port()), nil
+	}
 	raw, err := tc.SyscallConn()
 	if err != nil {
 		return netip.AddrPort{}, err
 	}
-	local, _ := netip.ParseAddrPort(c.LocalAddr().String())
 	var out netip.AddrPort
 	var serr error
 	cerr := raw.Control(func(fd uintptr) {
@@ -220,6 +224,93 @@ func originalDst(c net.Conn) (netip.AddrPort, error) {
 		return netip.AddrPort{}, cerr
 	}
 	return out, serr
+}
+
+// hostPortsInterval is how often the host's loopback ports are read.
+const hostPortsInterval = 500 * time.Millisecond
+
+// watchHostPorts keeps the redirect's host ports (the loopback ports the
+// host listens on) up to date in the session until stop is closed.
+func (s *sessionNet) watchHostPorts(l *fsview.Launch, stop <-chan struct{}) {
+	var last string
+	failed := false
+	t := time.NewTicker(hostPortsInterval)
+	defer t.Stop()
+	for {
+		p := hostLoopbackPorts("/proc/net")
+		if key := fmt.Sprint(p.V4, p.V6); key != last {
+			if err := l.SetHostPorts(p); err != nil {
+				select {
+				case <-stop:
+					return // the session is ending
+				default:
+				}
+				if !failed {
+					s.warn("session egress: the host's loopback ports cannot be passed to the session; they stay unreachable from it", "error", err)
+				}
+				failed = true
+			} else {
+				last, failed = key, false
+			}
+		}
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// hostLoopbackPorts are the TCP ports listening on loopback or on every
+// address in the network namespace whose /proc/net is dir, per family. A
+// dual-stack IPv6 listener on every address counts for IPv4 too.
+func hostLoopbackPorts(dir string) fsview.HostPorts {
+	v4, v6 := map[uint16]bool{}, map[uint16]bool{}
+	for _, f := range []string{"tcp", "tcp6"} {
+		data, err := os.ReadFile(filepath.Join(dir, f)) //nolint:gosec // the kernel's socket table
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(data), "\n")[1:] {
+			fields := strings.Fields(line)
+			if len(fields) < 4 || fields[3] != "0A" {
+				continue
+			}
+			hexAddr, hexPort, ok := strings.Cut(fields[1], ":")
+			port, err := strconv.ParseUint(hexPort, 16, 16)
+			if !ok || err != nil {
+				continue
+			}
+			switch hexAddr {
+			case "00000000", "0100007F":
+				v4[uint16(port)] = true
+			case "00000000000000000000000000000000":
+				v4[uint16(port)], v6[uint16(port)] = true, true
+			case "00000000000000000000000001000000":
+				v6[uint16(port)] = true
+			default:
+				// 127.0.0.0/8 other than 127.0.0.1, also IPv4-mapped; each
+				// 32-bit word is little-endian, so the first octet is the
+				// word's last byte.
+				mapped, isMapped := strings.CutPrefix(hexAddr, "0000000000000000FFFF0000")
+				if !isMapped {
+					mapped = hexAddr
+				}
+				if len(mapped) == 8 && strings.HasSuffix(mapped, "7F") {
+					v4[uint16(port)] = true
+				}
+			}
+		}
+	}
+	sorted := func(m map[uint16]bool) []uint16 {
+		out := make([]uint16, 0, len(m))
+		for p := range m {
+			out = append(out, p)
+		}
+		slices.Sort(out)
+		return out
+	}
+	return fsview.HostPorts{V4: sorted(v4), V6: sorted(v6)}
 }
 
 // nameOf is the name the session's DNS last gave addr, or "".

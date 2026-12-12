@@ -81,16 +81,33 @@ pub(crate) fn redirected<B>(
         return None;
     }
     let address: SocketAddr = req.uri().authority()?.as_str().parse().ok()?;
-    let name = req
-        .headers()
-        .get(REDIRECTED_NAME_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .map(|n| n.trim().trim_end_matches('.').to_ascii_lowercase())
-        .filter(|n| dns_name(n));
+    // This host's loopback is named `localhost` whatever the header says: one name for both
+    // address families, so a grant covers a port, and no other host's grant applies to it.
+    let name = if this_host(address.ip()) {
+        Some(LOCALHOST.to_owned())
+    } else {
+        req.headers()
+            .get(REDIRECTED_NAME_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .map(|n| n.trim().trim_end_matches('.').to_ascii_lowercase())
+            .filter(|n| dns_name(n))
+    };
     Some(RedirectedConn {
         raw: RawConnection { address, name },
         decider: Arc::clone(decider),
     })
+}
+
+/// The name a redirected connection to this host's loopback is decided under.
+const LOCALHOST: &str = "localhost";
+
+/// Whether `ip` is this host's: loopback or unspecified, IPv4-mapped forms included.
+fn this_host(ip: IpAddr) -> bool {
+    let ip = match ip {
+        IpAddr::V6(a) => a.to_ipv4_mapped().map_or(ip, IpAddr::V4),
+        v4 @ IpAddr::V4(_) => v4,
+    };
+    ip.is_loopback() || ip.is_unspecified()
 }
 
 /// Whether `n` is a DNS name (letters, digits, hyphens and dots; not an address).
@@ -335,7 +352,8 @@ impl ToolProxy {
     /// Serves a connection `scrim run` redirected out of a session's network (see
     /// [`redirected`]): TLS with a server name is intercepted like a `CONNECT` to that name,
     /// an HTTP request is served by its `Host`, and anything else is a connection scrim cannot
-    /// read, relayed to a private address or decided toward a public one.
+    /// read, relayed to a private address or decided toward a public one. A connection to this
+    /// host's loopback is always decided as one scrim cannot read, under the name `localhost`.
     pub(crate) async fn serve_redirected<IO>(
         &self,
         mut io: IO,
@@ -345,6 +363,13 @@ impl ToolProxy {
         IO: AsyncRead + AsyncWrite + Send + Unpin + 'static,
     {
         let port = conn.raw.address.port();
+        // A service on this host's loopback is reached only by a decision on its port, whatever
+        // it speaks: scrim's routing by name would refuse a name that resolves here.
+        if this_host(conn.raw.address.ip()) {
+            self.serve_raw(Prefixed::new(Bytes::new(), io), &conn, &client)
+                .await;
+            return;
+        }
         let mut first = [0u8; 1];
         let seen = match tokio::time::timeout(PEEK_TIMEOUT, io.read(&mut first)).await {
             Ok(Ok(1)) => vec![first[0]],

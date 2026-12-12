@@ -28,12 +28,19 @@ egress listener. That broke localhost development and opened a way to the host:
 ## What Changes
 
 - Loopback is the session's own: the namespace's nftables table no longer redirects connections to
-  `127.0.0.0/8` or `::1`. Servers the session starts are reached directly, a closed port refuses the
-  connection, and the host's loopback services are not reachable from the session. DNS to any
-  address, a loopback stub included, still goes to scrim's resolver.
+  `127.0.0.0/8` or `::1`. Servers the session starts are reached directly, and a port neither the
+  session nor the host listens on refuses the connection. DNS to any address, a loopback stub
+  included, still goes to scrim's resolver.
+- Host loopback services are asked about per port (owner decision): a prerouting chain lets the
+  kernel look up the destination's socket; a SYN that no socket of the session takes, to a port in
+  the set of ports the host listens on, is steered by TPROXY to the egress listener with its
+  destination unchanged. `scrim run` passes the host's listening ports at start and every half
+  second through the keeper. Where the kernel lacks the socket or TPROXY expressions, the table is
+  installed without the chain and the host's loopback is unreachable.
 - The forward proxy decides a redirected connection to a loopback or unspecified address as
-  `egress.raw` instead of relaying it without a decision; only a rule or an approval lets it
-  through.
+  `egress.raw`, always as a raw connection and under the name `localhost`
+  (`connection://localhost:<port>`, both families, whatever name the client sent), instead of
+  relaying it without a decision. "Always" leaves a grant per port.
 - The keeper no longer dials loopback for `scrim run` (the dial request, its socket mark and the
   redirect exception go). Its replies carry the request's ID, and a reply to an earlier request
   that timed out is dropped.
@@ -55,8 +62,7 @@ egress listener. That broke localhost development and opened a way to the host:
 - Affected specs: interception (session loopback, IPv6, temporary directory, cache sweep, failure
   logging); the "Connections scrim cannot read" requirement of `run-real-values` no longer relays
   loopback.
-- Behaviour change: a program in a session no longer reaches a service on the host's loopback (a
-  database a container publishes on `127.0.0.1`, for example). Use scrim's Unix-socket database
-  proxies, or `run.network: open` for such a session.
+- Behaviour change: a service on the host's loopback (a database a container publishes on
+  `127.0.0.1`, for example) is reached after an approval of its port, no longer without one.
 - Code: `internal/fsview` (redirect, keeper), `internal/run` (session network, TMPDIR, cache),
   `internal/cli` (log file), `dataplane/crates/scrim-toolproxy` (raw relay).

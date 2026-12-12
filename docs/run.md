@@ -1105,9 +1105,19 @@ The namespace is set up as for `proxy-only` (below), with three additions:
   "network unreachable" and clients fall back to IPv4.
 - Loopback is the session's own. Connections to `127.0.0.0/8` and `::1` are not redirected: scrim's
   bridged listeners and servers the session starts are reached as they are, on the address family
-  they listen on, and a loopback port nothing in the session listens on refuses the connection, so
-  `wait-on`, Playwright's `webServer` and `nc -z` see a port open only once the server is up. The
-  host's loopback services are not reachable from the session.
+  they listen on, also on a port the host listens on too. A loopback port that neither the session
+  nor the host listens on refuses the connection, so `wait-on`, Playwright's `webServer` and `nc -z`
+  see a port open only once the server is up.
+- Services on the host's loopback are asked about. A connection to a loopback port the host listens
+  on (a database a container publishes on `127.0.0.1:5432`, a dev server you started outside) and
+  nothing in the session serves goes to scrim with its destination unchanged, and is decided as
+  `egress.raw` with the reference `connection://localhost:<port>`, for either address family.
+  "Always" leaves a grant on that port, so later connections and later sessions go through without
+  asking. Approving a port that runs commands (the host's sshd, a container engine's TCP socket, a
+  debugger) lets the session act outside it. `scrim run` reads the host's listening ports when the
+  session starts and every half second after, so a service started outside later is reachable within
+  that time. This needs the kernel's nftables socket and TPROXY support (`nft_socket`,
+  `nft_tproxy`); without them the host's loopback stays unreachable from the session.
 - What scrim does with a connection. `scrim run` reads each connection's original address and
   hands it to scrim's forward proxy as a `CONNECT` for the session. The proxy looks at the first
   bytes: TLS with a server name is intercepted and scanned like any `HTTPS_PROXY` request, plain HTTP

@@ -474,7 +474,7 @@ func (n *NetworkPlan) fsNetwork(keeperDir string) (*fsview.Network, map[string]s
 	fn := &fsview.Network{Mask: n.Masked}
 	targets := map[string]string{}
 	if n.Scrim() {
-		r := &fsview.Redirect{Egress: egressPort, DNS: dnsPort, IPv6: hostIPv6()}
+		r := &fsview.Redirect{Egress: egressPort, DNS: dnsPort, IPv6: hostIPv6(), Host: hostLoopbackPorts("/proc/net")}
 		fn.Redirect, fn.KeeperDir, fn.Containers = r, keeperDir, n.Containers
 		for _, l := range sessionListeners() {
 			fn.Listen = append(fn.Listen, l.Listen)
@@ -540,7 +540,7 @@ func sessionListeners() []sessionListener {
 		egress := net.JoinHostPort(host, strconv.Itoa(egressPort))
 		dns := net.JoinHostPort(host, strconv.Itoa(dnsPort))
 		out = append(out,
-			sessionListener{fsview.Listen{Addr: egress, Optional: v6}, roleEgress},
+			sessionListener{fsview.Listen{Addr: egress, Optional: v6, Transparent: true}, roleEgress},
 			sessionListener{fsview.Listen{Addr: dns, Optional: v6}, roleDNS},
 			sessionListener{fsview.Listen{Addr: dns, Optional: v6, UDP: true}, roleDNS},
 		)

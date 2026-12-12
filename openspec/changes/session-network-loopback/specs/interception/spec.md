@@ -5,8 +5,8 @@
 In the `scrim` network, connections to loopback addresses (`127.0.0.0/8`, `::1`) SHALL stay in the
 session's network namespace: they SHALL NOT be redirected to scrim, a server a program of the
 session listens on SHALL be reached directly on the address and family it listens on, and a
-loopback port nothing in the session listens on SHALL refuse the connection. DNS queries to any
-address, loopback included, SHALL still go to scrim's resolver.
+loopback port that neither the session nor the host listens on SHALL refuse the connection. DNS
+queries to any address, loopback included, SHALL still go to scrim's resolver.
 
 #### Scenario: Dev server on IPv4 only
 
@@ -26,23 +26,37 @@ address, loopback included, SHALL still go to scrim's resolver.
   fetched
 - **THEN** the second fetch is answered without waiting for the first
 
-### Requirement: Host loopback is not reached from a session
+### Requirement: Host loopback services are asked about per port
 
-The host's loopback services SHALL NOT be reachable from a session in the `scrim` network. A
-redirected connection to a loopback or unspecified address that reaches the forward proxy SHALL be
-decided as `egress.raw`, never relayed without a decision.
+In the `scrim` network, a connection to a loopback port the host listens on and no socket of the
+session serves SHALL reach scrim with its destination unchanged and SHALL be decided as
+`egress.raw` with the reference `connection://localhost:<port>`, for either address family; an
+"Always" answer SHALL leave a grant on that reference. A redirected connection to a loopback or
+unspecified address SHALL never be relayed without a decision, whatever name the client gives it.
 
-#### Scenario: Host service on loopback
+#### Scenario: Host database, asked once
 
 - **WHEN** a program in the session connects to `127.0.0.1:5432`, where a database outside the
-  session listens
-- **THEN** the connection is refused and the database receives nothing
+  session listens, and the approval is answered "Always"
+- **THEN** the connection reaches the database, and a later session connects to it without asking
 
-#### Scenario: Forged redirected connection to loopback
+#### Scenario: Port closed on the host too
 
-- **WHEN** a client holding the session's proxy credentials sends `CONNECT 127.0.0.1:5432` with
-  `X-Scrim-Egress: redirected`
-- **THEN** the connection is decided as `egress.raw` toward `connection://127.0.0.1:5432`
+- **WHEN** a program in the session connects to a loopback port neither the session nor the host
+  listens on
+- **THEN** the connection is refused at once and nothing is asked
+
+#### Scenario: Session server on a port the host uses
+
+- **WHEN** the host listens on `127.0.0.1:3000` and a server in the session listens on the same port
+- **THEN** a program in the session reaches the session's server, without asking
+
+#### Scenario: Forged name
+
+- **WHEN** a client holding the session's proxy credentials sends `CONNECT 127.0.0.1:22` with
+  `X-Scrim-Egress: redirected` and `X-Scrim-Egress-Name: github.com`
+- **THEN** the connection is decided as `connection://localhost:22`, and no grant for `github.com`
+  applies
 
 ### Requirement: Session IPv6
 

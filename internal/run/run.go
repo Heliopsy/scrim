@@ -772,6 +772,7 @@ func (p *Prepared) Start(ctx context.Context) error {
 	cmd := &exec.Cmd{Path: path, Args: p.Plan.Args, Env: env, Dir: o.Dir,
 		Stdin: o.Stdin, Stdout: o.Stdout, Stderr: o.Stderr}
 	started := func() error { return nil }
+	hostStop := make(chan struct{})
 	var keeper *fsview.Launch
 	v := p.Plan.FSView
 	if !p.Unprotected && v != nil && v.Mode == fsview.ModeSeatbelt {
@@ -802,6 +803,8 @@ func (p *Prepared) Start(ctx context.Context) error {
 			return refused("%s: %v", what, err)
 		}
 		defer launch.Close()
+		// The host port watch stops before the keeper's channel closes.
+		defer close(hostStop)
 		if view {
 			keeper = launch
 		}
@@ -816,6 +819,7 @@ func (p *Prepared) Start(ctx context.Context) error {
 					_ = cmd.Process.Kill()
 					return refused("%s: %v", what, err)
 				}
+				go sn.watchHostPorts(launch, hostStop)
 			}
 			for _, ln := range launch.Listeners() {
 				target, ok := targets[listenerKey(ln.Addr, ln.Packet != nil)]

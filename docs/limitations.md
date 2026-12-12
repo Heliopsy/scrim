@@ -66,7 +66,7 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   view and the `scrim` and `proxy-only` networks keep the admin socket out of the agent's mount
   namespace, which every process the agent starts stays in; both networks also mask the user's
   service manager and container engine sockets, and ssh to localhost reaches only the session's own
-  loopback. The Seatbelt view (macOS)
+  loopback unless you approve the host's ssh port. The Seatbelt view (macOS)
   denies the admin socket to the session, but not to a process the agent has a service of that user
   start (`launchctl`). On Windows only the process tree check applies.
 - **The agent's own disk.** Transcripts, memory and history files hold whatever the agent read, in
@@ -453,8 +453,9 @@ session goes through scrim. What it does not cover:
   (shell rc files, systemd user units, autostart entries, git hooks of other repositories) carry a
   value out once the session is over; a Unix socket at a path not on the mask list, or one created
   after the session starts, still reaches a service outside it. A server the session starts listens
-  on its own loopback, which the host cannot reach, and the host's loopback services (a database a
-  container publishes on `127.0.0.1`) are not reachable from the session.
+  on its own loopback, which the host cannot reach. A service on the host's loopback is reached after
+  an approval of its port; once approved "always", what goes to it is not read by scrim, and a port
+  that runs commands (sshd, a container engine's TCP socket) lets the session act outside it.
 - **Podman in the session pulls its images again.** Its store is the session's own and is removed
   when the session ends; a container cannot reach the podman socket of the host, and docker is not
   available in the session.

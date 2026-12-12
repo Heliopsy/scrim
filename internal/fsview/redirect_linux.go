@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 
 	"github.com/google/nftables"
 	"github.com/google/nftables/binaryutil"
@@ -113,19 +114,36 @@ func routeMessage(family, ifindex int) []byte {
 	return b
 }
 
-// redirectTable is the name of the namespace's nftables table.
-const redirectTable = "scrim"
+// The table and sets of the session network.
+const (
+	redirectTable = "scrim"
+	hostSet4      = "host4"
+	hostSet6      = "host6"
+)
 
 // installRedirect installs the namespace's nftables table (see [Redirect])
 // and reads it back. It is installed before the default routes: without
 // the table, those routes send every connection to an address nothing in
-// the namespace holds, where it hangs instead of failing.
+// the namespace holds, where it hangs instead of failing. The steering of
+// the host's loopback ports needs the kernel's socket and TPROXY
+// expressions; where they are missing the table is installed without it,
+// and the host's loopback stays unreachable from the session.
 func installRedirect(r *Redirect) error {
+	if err := flushRedirect(r, true); err == nil {
+		return nil
+	}
+	return flushRedirect(r, false)
+}
+
+func flushRedirect(r *Redirect, host bool) error {
 	c, err := nftables.New()
 	if err != nil {
 		return err
 	}
-	t := c.AddTable(&nftables.Table{Family: nftables.TableFamilyINet, Name: redirectTable})
+	t := &nftables.Table{Family: nftables.TableFamilyINet, Name: redirectTable}
+	c.DelTable(t) // a failed first attempt may have left part of it; ignore
+	_ = c.Flush()
+	t = c.AddTable(t)
 	nat := c.AddChain(&nftables.Chain{
 		Name: "redirect", Table: t, Type: nftables.ChainTypeNAT,
 		Hooknum: nftables.ChainHookOutput, Priority: nftables.ChainPriorityNATDest,
@@ -141,18 +159,39 @@ func installRedirect(r *Redirect) error {
 	for _, e := range leave {
 		c.AddRule(&nftables.Rule{Table: t, Chain: filter, Exprs: e})
 	}
+	want := map[string]int{nat.Name: len(redirect), filter.Name: len(leave)}
+	if host {
+		sets := map[string]*nftables.Set{}
+		for name, ports := range map[string][]uint16{hostSet4: r.Host.V4, hostSet6: r.Host.V6} {
+			set := &nftables.Set{Table: t, Name: name, KeyType: nftables.TypeInetService}
+			if err := c.AddSet(set, portElements(ports)); err != nil {
+				return err
+			}
+			sets[name] = set
+		}
+		pre := c.AddChain(&nftables.Chain{
+			Name: "host", Table: t, Type: nftables.ChainTypeFilter,
+			Hooknum: nftables.ChainHookPrerouting, Priority: nftables.ChainPriorityMangle,
+		})
+		rules := hostRules(r, sets[hostSet4], sets[hostSet6])
+		for _, e := range rules {
+			c.AddRule(&nftables.Rule{Table: t, Chain: pre, Exprs: e})
+		}
+		want[pre.Name] = len(rules)
+	}
 	if err := c.Flush(); err != nil {
 		return err
 	}
-	return checkRedirect(c, map[string]int{nat.Name: len(redirect), filter.Name: len(leave)})
+	return checkRedirect(c, want)
 }
 
 // checkRedirect reads the namespace's table back and fails unless each
 // chain holds the number of rules want gives it. The kernel can drop a
 // whole batch without the netlink library reporting it: with an
-// expression's module missing (nft_reject_inet, nft_redir, nft_chain_nat)
-// and no way to load it, the batch is aborted after the module request,
-// and Flush still returns nil.
+// expression's module missing (nft_reject_inet, nft_redir, nft_chain_nat,
+// or nft_socket and nft_tproxy for the host chain) and no way to load it,
+// the batch is aborted after the module request, and Flush still returns
+// nil.
 func checkRedirect(c *nftables.Conn, want map[string]int) error {
 	t := &nftables.Table{Family: nftables.TableFamilyINet, Name: redirectTable}
 	for name, n := range want {
@@ -167,6 +206,72 @@ func checkRedirect(c *nftables.Conn, want map[string]int) error {
 		}
 	}
 	return nil
+}
+
+// hostRules are the prerouting rules that steer a connection to the host's
+// loopback: loopback traffic comes back in through prerouting, where the
+// kernel looks the destination's socket up. A packet some socket of the
+// namespace takes (a server of the session, an established connection)
+// passes; a TCP packet to a loopback port in the host set goes to the
+// egress listener by TPROXY, its destination unchanged; anything else
+// passes on and is refused by the kernel when nothing listens.
+func hostRules(r *Redirect, set4, set6 *nftables.Set) [][]expr.Any {
+	accept := &expr.Verdict{Kind: expr.VerdictAccept}
+	var out [][]expr.Any
+	for _, v := range []byte{0, 1} {
+		e := append(l4proto(unix.IPPROTO_TCP),
+			&expr.Socket{Key: expr.SocketKeyTransparent, Register: 1},
+			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{v}},
+			accept)
+		out = append(out, e)
+	}
+	steer := func(match []expr.Any, set *nftables.Set, family byte, to netip.Addr) []expr.Any {
+		e := append(slices.Clone(match), l4proto(unix.IPPROTO_TCP)...)
+		e = append(e,
+			&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 2, Len: 2},
+			&expr.Lookup{SourceRegister: 1, SetName: set.Name, SetID: set.ID},
+			&expr.Immediate{Register: 1, Data: to.AsSlice()},
+			&expr.Immediate{Register: 2, Data: binaryutil.BigEndian.PutUint16(r.Egress)},
+			&expr.TProxy{Family: family, TableFamily: byte(nftables.TableFamilyINet), RegAddr: 1, RegPort: 2},
+		)
+		return e
+	}
+	out = append(out,
+		steer(daddrLoopback4(), set4, unix.NFPROTO_IPV4, netip.MustParseAddr("127.0.0.1")),
+		steer(daddrIs(netip.IPv6Loopback()), set6, unix.NFPROTO_IPV6, netip.IPv6Loopback()),
+	)
+	return out
+}
+
+// setHostPorts replaces the elements of the host sets.
+func setHostPorts(p *HostPorts) error {
+	c, err := nftables.New()
+	if err != nil {
+		return err
+	}
+	t := &nftables.Table{Family: nftables.TableFamilyINet, Name: redirectTable}
+	for name, ports := range map[string][]uint16{hostSet4: p.V4, hostSet6: p.V6} {
+		set, err := c.GetSetByName(t, name)
+		if err != nil {
+			return fmt.Errorf("the session network steers no host ports here: %w", err)
+		}
+		c.FlushSet(set)
+		if elems := portElements(ports); len(elems) > 0 {
+			if err := c.SetAddElements(set, elems); err != nil {
+				return err
+			}
+		}
+	}
+	return c.Flush()
+}
+
+// portElements are set elements for ports.
+func portElements(ports []uint16) []nftables.SetElement {
+	var elems []nftables.SetElement
+	for _, port := range ports {
+		elems = append(elems, nftables.SetElement{Key: binaryutil.BigEndian.PutUint16(port)})
+	}
+	return elems
 }
 
 // redirectRules are the NAT output rules, in order: TCP and UDP to port 53
