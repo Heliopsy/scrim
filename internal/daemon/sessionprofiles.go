@@ -673,6 +673,23 @@ func (sp *sessionProfiles) buildConfig(ctx context.Context, files []string) (*co
 	return cfg, nil
 }
 
+// fileWarnings are the warnings about what files set, such as a setting a
+// more general configuration enforces (docs/configuration.md, "Enforcing
+// settings"), for scrim run to show at session start. Warnings about the
+// daemon's own files are left to its log.
+func fileWarnings(ws []config.Warning, files []string) []string {
+	var out []string
+	for _, w := range ws {
+		for _, f := range files {
+			if w.Source.Name == f || strings.HasPrefix(w.Source.Name, f+":") {
+				out = append(out, w.String())
+				break
+			}
+		}
+	}
+	return out
+}
+
 // perSessionKey reports whether a setting that differs from the daemon's
 // is served per session, or read by `scrim run` itself.
 func perSessionKey(key string) bool {
@@ -700,6 +717,7 @@ func (sp *sessionProfiles) build(ctx context.Context, files []string, hash strin
 	p := &sessionProfile{id: hash[:12], hash: hash, key: state.SessionConfigKey(files), files: files, cfg: cfg,
 		own: ownPathsOf(cfg), owned: map[string]map[string]any{},
 		names: map[string]catalog.Binding{}, created: time.Now().UTC(), sessions: map[string]bool{}}
+	p.warnings = append(p.warnings, fileWarnings(cfg.Warnings(), files)...)
 	defer func() {
 		if err != nil {
 			p.close()

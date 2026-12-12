@@ -21,7 +21,8 @@ From lowest to highest:
 
 1. built-in default
 2. profile (`profile`, see [Profiles](#profiles))
-3. config files, later files over earlier ones
+3. config files, later files over earlier ones, except settings a more general file
+   [enforces](#enforcing-settings)
 4. environment variables
 5. flags
 
@@ -85,6 +86,42 @@ file applies its own settings and then its includes, depth first, so a drop-in o
 that includes it. Sections and map settings merge key by key; scalars and lists are replaced.
 Include cycles, nesting deeper than 16 levels and more than 256 files are errors. Included files
 declare `apiVersion` and `kind` too.
+
+### Enforcing settings
+
+Config files come in layers, from the most general: the system file (`/etc/scrim/config.yaml`),
+the user's (`~/.config/scrim/config.yaml`, or the files `--config` and `SCRIM_CONFIG` name), and for
+a `scrim run` session the repository's (`.scrim.yaml`, `.scrim.local.yaml`). By default a more
+specific layer overrides a more general one: a repository's file can change anything the user's
+sets, policy included. A file can lock settings against every layer below its own with a top-level
+`enforce` list:
+
+```yaml
+apiVersion: scrim.dev/v1
+kind: Config
+enforce:
+  - policy            # a section: every policy.* setting
+  - redaction.allow-unredacted-on-error
+  - stores.vault      # one store; `stores` locks the whole collection
+policy:
+  default: ask
+```
+
+An entry is a setting key, a section (`policy`, `redaction`), a collection (`stores`), an instance
+(`stores.vault`) or a field of one (`stores.vault.address`). An entry that names none of them is an
+error. A locked setting keeps the value of the layer that locked it, or the default when that layer
+does not set it. A value a lower layer sets for it is ignored with a warning naming the key, the
+file that set it and the file that locked it; for a session, `scrim run` prints it at start and the
+session starts. A lower layer cannot unlock: its own `enforce` list only binds the layers below it.
+Locking `policy` (or `policy.rules-file`) in the user file keeps a repository's rules out entirely:
+its sessions are decided by the user's rules.
+
+The system file is read for its `enforce` list even when a user file exists, which otherwise
+shadows it: only the settings it locks apply from it, so `/etc/scrim/config.yaml` can hold a
+setting every user of the machine gets. A shadowed system file without `enforce` is not read.
+`enforce` binds config files only: the environment and flags are the invoking user's and still
+override, and so does a file a command is given with `--config` over the system file's
+unlocked settings.
 
 ### Unknown keys
 
