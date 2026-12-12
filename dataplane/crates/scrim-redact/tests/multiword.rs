@@ -164,6 +164,42 @@ fn own_forms_before_runs() {
     }
 }
 
+/// A run of one value that starts before another value's own form and overlaps it yields to
+/// that form. In a table extracted from a PDF the name column is padded with spaces up to the
+/// email column, so ` marlowe` (a run of `QUINLAN, MARLOWE`, from its space) starts one byte
+/// before the email that spells the same name. Matched leftmost, the run took the email's first
+/// word; the rest of the email, over half of it, went to the guard: one repair per row.
+#[test]
+fn own_form_wins_over_an_earlier_overlapping_run() {
+    let name: &[u8] = b"QUINLAN, MARLOWE";
+    let email: &[u8] = b"marlowe.quinlan.4f2a@corp.example";
+    for (kind, parallel) in [KINDS, KINDS]
+        .concat()
+        .into_iter()
+        .zip([false, false, true, true])
+    {
+        let mut cfg = config(kind);
+        if parallel {
+            // Matches found on several threads first, then consumed as a list.
+            cfg.parallel_threads = 4;
+            cfg.parallel_min_bytes = 1024;
+        }
+        let s = snapshot_with(&[name, email], ValueClass::Display, &cfg);
+        let row = "QUINLAN, MARLOWE     marlowe.quinlan.4f2a@corp.example     Active\\n";
+        let text = format!(
+            "Name                 Email                                 State\\n{}",
+            row.repeat(40)
+        );
+        let (out, n) = clean(&s, &text, &format!("{kind:?}"));
+        let own = String::from_utf8(ph(&s, email)).unwrap();
+        assert_eq!(out.matches(&own).count(), 40, "{kind:?}: {out}");
+        assert!(n >= 80, "{kind:?}: {n} replacements");
+        let low = out.to_ascii_lowercase();
+        assert!(!low.contains("quinlan"), "{kind:?}: {out}");
+        assert!(!low.contains("marlowe"), "{kind:?}: {out}");
+    }
+}
+
 /// Non-ASCII names: the runs are cut on character boundaries, and their JSON `\uXXXX` forms are
 /// redacted too.
 #[test]
@@ -227,13 +263,50 @@ proptest! {
     /// redactor and the guard agree on what a run of a multi-word value is. Split fragments
     /// (runs shorter than the fragment rule that together cover a value, from several places of
     /// a request) are a request-wide count the guard keeps to itself, so they are off here.
+    ///
+    /// Some values also have an email that spells them (`marlowe.quinn.4f2a@corp.example` for
+    /// `QUINN, MARLOWE`), as a value of its own, and the text holds table rows of a value padded
+    /// up to its email: a run of the name that starts in the padding overlaps the email, whose
+    /// own form wins.
     #[test]
     fn guard_finds_nothing_the_redactor_left(
-        values in prop::collection::vec((words(2..4), prop::sample::select(&[" ", ", "][..])), 1..4),
+        values in prop::collection::vec(
+            (words(2..4), prop::sample::select(&[" ", ", "][..]), any::<bool>(), 0u16..),
+            1..4,
+        ),
         text in text(),
+        rows in prop::collection::vec((any::<prop::sample::Index>(), 0usize..8, any::<u8>()), 0..6),
         kind in prop::sample::select(&KINDS[..]),
     ) {
-        let values: Vec<String> = values.into_iter().map(|(w, sep)| w.join(sep)).collect();
+        let mut emails = Vec::new();
+        let names: Vec<String> = values
+            .iter()
+            .map(|(w, sep, email, tag)| {
+                if *email {
+                    let mut parts: Vec<String> = w.iter().map(|x| x.to_ascii_lowercase()).collect();
+                    parts.reverse();
+                    emails.push(format!("{}.{tag:04x}@corp.example", parts.join(".")));
+                }
+                w.join(sep)
+            })
+            .collect();
+        let mut text = text;
+        let pairs: Vec<(&String, Option<&String>)> = {
+            let mut e = emails.iter();
+            names
+                .iter()
+                .zip(values.iter())
+                .map(|(n, v)| (n, if v.2 { e.next() } else { None }))
+                .collect()
+        };
+        for (i, pad, c) in rows {
+            let (n, e) = pairs[i.index(pairs.len())];
+            let n = if c % 2 == 0 { n.to_ascii_uppercase() } else { n.clone() };
+            let e = e.map_or("n/a", |e| e.as_str());
+            text.push_str(&format!("{n}{}{e}{}\\n", " ".repeat(pad), " ".repeat(c as usize % 5)));
+        }
+        let mut values = names.clone();
+        values.extend(emails);
         let refs: Vec<&[u8]> = values.iter().map(|v| v.as_bytes()).collect();
         let mut cfg = config(kind);
         cfg.transforms.split_fragments = false;

@@ -1217,6 +1217,19 @@ impl Redactor {
                 cur.seek(pe);
                 continue;
             }
+            let text = &input[m.start..m.end];
+            let info = self.set.resolve(m.pattern, text);
+            if info.variant == Variant::Fragment
+                && let Some(own) = self.own_form_inside(hay, m)
+            {
+                // A run of a value of several words that another value's own form starts inside
+                // and runs past: the own form is matched in full and the run is cut where it
+                // starts. What is left of the run is shorter than any run compiled from where it
+                // starts, so shorter than the guard's fragment length; it stays in the gap.
+                cur.seek(own.end);
+                pending = Some(own);
+                continue;
+            }
             // The replaced span takes in whole any escape the match cuts; a match inside the
             // digits of `\u0441` is not text and stays in the gap.
             let Some((start, end)) = crate::variants::align_to_escapes(input, m.start, m.end)
@@ -1224,10 +1237,8 @@ impl Redactor {
             else {
                 continue;
             };
-            let text = &input[m.start..m.end];
             let m = Match { start, end, ..m };
             self.gap_or_piece(input, pos, m.start, out, &mut st, on_hit, &mut pieces);
-            let info = self.set.resolve(m.pattern, text);
             let e = &self.entries[info.owner as usize];
             let out_from = out.len();
             let case = if self.set.exact(&info, text) {
@@ -1276,6 +1287,37 @@ impl Redactor {
         }
         self.gap_or_piece(input, pos, input.len(), out, &mut st, on_hit, &mut pieces);
         st
+    }
+
+    /// For `m`, a run of a value of several words ([`Variant::Fragment`]): the leftmost-longest
+    /// match of a value's own form (any other variant) that starts inside `m` and ends past it,
+    /// if there is one. Leftmost-first matching gives the run the bytes the two share, and the
+    /// rest of the own form, over half of it when the run is short, would be the guard's to
+    /// repair (`hiroshi.whoever.7cdd@...` after a padded column, where ` hiroshi` is a run of
+    /// `WHOEVER, HIROSHI`). Runs that start inside `m` are passed over: one ending past `m` is
+    /// matched after it as before.
+    fn own_form_inside(&self, hay: Hay<'_>, m: Match) -> Option<Match> {
+        let run = |p: &Match| {
+            self.set
+                .resolve(p.pattern, &hay.raw[p.start..p.end])
+                .variant
+        };
+        // Every match starting before `m.end` fits in this prefix, so it is found whole.
+        let probe = hay.prefix((m.end + self.max_pattern).min(hay.len()));
+        let mut from = m.start + 1;
+        while from < m.end {
+            let mut cur = Cursor::default();
+            cur.seek(from);
+            let o = self.engine.next(&self.set, probe, &mut cur)?;
+            if o.start >= m.end {
+                return None;
+            }
+            if o.end > m.end && run(&o) != Variant::Fragment {
+                return Some(o);
+            }
+            from = o.start + 1;
+        }
+        None
     }
 
     /// [`Self::gap`], or with `pieces` (the first phase of [`Self::redact_segments`]) a copy of
