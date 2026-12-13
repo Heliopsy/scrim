@@ -1,5 +1,38 @@
 # Changelog
 
+## [3.1.0](https://github.com/Heliopsy/scrim/compare/v3.0.2...v3.1.0) (2026-12-13)
+
+
+### Features
+
+* **config:** let a more general config file enforce settings ([#315](https://github.com/Heliopsy/scrim/issues/315)) ([3487c9c](https://github.com/Heliopsy/scrim/commit/3487c9c9f114607c826471c48f4c153ac7e18f8a))
+
+
+### Bug Fixes
+
+* **approval:** keep "always" grants usable across sessions ([#296](https://github.com/Heliopsy/scrim/issues/296)) ([ef54264](https://github.com/Heliopsy/scrim/commit/ef542646fb11b94a3ad3b55006da7a73924fb61d))
+* **approval:** share identical approvals, close settled notifications, answer without ids ([#305](https://github.com/Heliopsy/scrim/issues/305)) ([41d1e46](https://github.com/Heliopsy/scrim/commit/41d1e461be702bc067f70a86dc66b37b7286c45a))
+* **daemon:** count a background daemon's idle time from data plane ready ([#320](https://github.com/Heliopsy/scrim/issues/320)) ([e5cf847](https://github.com/Heliopsy/scrim/commit/e5cf847ea180a1df63f6dffd633f524aa23c787f))
+* **redact:** a value's own form wins over another value's overlapping run ([#312](https://github.com/Heliopsy/scrim/issues/312)) ([fbea530](https://github.com/Heliopsy/scrim/commit/fbea53005f9f3195d94c2eea89f3db6e315db0b1))
+* **redaction:** repair and send past the guard's limit instead of refusing ([#310](https://github.com/Heliopsy/scrim/issues/310)) ([f1f631f](https://github.com/Heliopsy/scrim/commit/f1f631ffe3eeae989794044d82e6cfd7c0749ff7))
+* **redact:** keep protocol tokens, thinking and attachments intact ([#309](https://github.com/Heliopsy/scrim/issues/309)) ([61bc056](https://github.com/Heliopsy/scrim/commit/61bc056022f2b1cae9e2cbde5f3f69c73639df98))
+* **redact:** match the bytes a cut run leaves before another value's own form ([#316](https://github.com/Heliopsy/scrim/issues/316)) ([f33811f](https://github.com/Heliopsy/scrim/commit/f33811f9e415e78567a5244bc3a5288d504a79a7))
+* **redact:** redact runs of multi-word values before the guard does ([#298](https://github.com/Heliopsy/scrim/issues/298)) ([ae668ee](https://github.com/Heliopsy/scrim/commit/ae668eefa865a7758af0fe710c055aa7f46812de))
+* **run:** fail loudly when the session's nftables table is dropped; known labels for connection:// and project:// ([#311](https://github.com/Heliopsy/scrim/issues/311)) ([2abec00](https://github.com/Heliopsy/scrim/commit/2abec0058b3cd5f2c26a96a709ec9b6ee9ef6667))
+* **run:** give each session its repository's configuration ([#307](https://github.com/Heliopsy/scrim/issues/307)) ([d486e08](https://github.com/Heliopsy/scrim/commit/d486e080210363b9a728f23add86aa60ffff2231))
+* **run:** keep git working on tracked project files in sessions ([#300](https://github.com/Heliopsy/scrim/issues/300)) ([33b4c06](https://github.com/Heliopsy/scrim/commit/33b4c06197df4cb9c51cde2dfb1fd2f0c61289e4))
+* **run:** keep loopback inside the scrim session network, ask per port for the host's ([#303](https://github.com/Heliopsy/scrim/issues/303)) ([195d7f2](https://github.com/Heliopsy/scrim/commit/195d7f2ed6a231f85df33e83a7a9c7b27a48aeaf))
+* **run:** keep the daemon scrim run starts alive for every session ([#302](https://github.com/Heliopsy/scrim/issues/302)) ([9af99c5](https://github.com/Heliopsy/scrim/commit/9af99c50f04725c212d3628395c29d4c14350692))
+* **run:** make the data plane know a session before its agent starts ([#318](https://github.com/Heliopsy/scrim/issues/318)) ([32e9af4](https://github.com/Heliopsy/scrim/commit/32e9af4b4a2dd844eb6f859dfa9d0006c0da2361))
+* **run:** never write session copies relative to the working directory ([#313](https://github.com/Heliopsy/scrim/issues/313)) ([e3ad202](https://github.com/Heliopsy/scrim/commit/e3ad2027950842f72ef881760d4ef29da227c5e5))
+* **run:** renew scrim run sessions and keep session DNS names ([#301](https://github.com/Heliopsy/scrim/issues/301)) ([cd33f19](https://github.com/Heliopsy/scrim/commit/cd33f19e4d417704d2396506223137f439830a36))
+* **run:** sessions read scrim's config files read-only ([#294](https://github.com/Heliopsy/scrim/issues/294)) ([c3eb2d7](https://github.com/Heliopsy/scrim/commit/c3eb2d7c5cdbbe3af6ecc5e23e3202f065634337))
+* **run:** skip covered paths that vanish before the view is mounted ([#306](https://github.com/Heliopsy/scrim/issues/306)) ([7182229](https://github.com/Heliopsy/scrim/commit/7182229a6fdfdb9d1c7bdc165b765c701fbeba1e))
+* **run:** wait for a starting daemon and use the next one when a found daemon stops ([#319](https://github.com/Heliopsy/scrim/issues/319)) ([df34805](https://github.com/Heliopsy/scrim/commit/df34805e80795959594427e5562a40a3b089d080))
+* **run:** write nothing into the agent's terminal while it runs ([#297](https://github.com/Heliopsy/scrim/issues/297)) ([4def134](https://github.com/Heliopsy/scrim/commit/4def13488d71c12290faa56f6c4dbc5937babb6f))
+* **state:** expire stale approvals on SQLite restart, read held state ([#299](https://github.com/Heliopsy/scrim/issues/299)) ([c534d89](https://github.com/Heliopsy/scrim/commit/c534d89494b24507a8517998e42407cc9c18e463))
+* **toolproxy:** relay tunnels and upgrades scrim cannot intercept after egress.raw ([#304](https://github.com/Heliopsy/scrim/issues/304)) ([3a22c4f](https://github.com/Heliopsy/scrim/commit/3a22c4f56bce2868c5e8a32cafb9f95c459b364c))
+
 ## [3.0.2](https://github.com/Heliopsy/scrim/compare/v3.0.1...v3.0.2) (2026-12-11)
 
 
