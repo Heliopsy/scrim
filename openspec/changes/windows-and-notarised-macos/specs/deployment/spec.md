@@ -86,7 +86,7 @@ CI SHALL build scrim and run the Go and Rust unit tests on Windows for every cha
 real data plane from Go over the stdio boundary. A package or test that cannot run on Windows SHALL
 be excluded with the reason stated next to the exclusion.
 
-#### Scenario: Windows job on a pull request
+#### Scenario: Windows jobs on a pull request
 
 - **WHEN** a pull request runs CI
-- **THEN** the Windows job runs both test suites and the real data plane test, and lists each excluded package with its reason
+- **THEN** the Windows jobs run both test suites and the real data plane test, and list each excluded package with its reason
