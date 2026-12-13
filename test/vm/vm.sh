@@ -68,7 +68,8 @@ vm_disk() {
 
 # vm_initrd ROOT KERNEL WORK: builds WORK/initrd.img, the vmboot init with
 # the virtio disk and ext4 modules of KERNEL from /lib/modules/<release>
-# (SCRIM_VM_MODULES overrides the directory).
+# (SCRIM_VM_MODULES overrides the directory), and the modules
+# SCRIM_VM_EXTRA_MODULES lists (space separated), with their dependencies.
 vm_initrd() {
   local root=$1 kernel=$2 work=$3 release mods n=0 m verb path out
   mkdir -p "$work/initrd/modules"
@@ -78,7 +79,8 @@ vm_initrd() {
   if [ -d "$mods" ]; then
     # modprobe prints each module and its dependencies in load order, or
     # "builtin" for those compiled in.
-    for m in virtio_pci virtio_blk ext4; do
+    # shellcheck disable=SC2086 # a list of module names
+    for m in virtio_pci virtio_blk ext4 ${SCRIM_VM_EXTRA_MODULES:-}; do
       while read -r verb path _; do
         [ "$verb" = insmod ] || continue
         n=$((n + 1))

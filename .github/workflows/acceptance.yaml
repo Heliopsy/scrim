@@ -1,0 +1,128 @@
+name: Acceptance
+
+# The real-use acceptance suite (test/e2e/acceptance, `just acceptance`):
+# scrim run the way its owner uses it, a daemon started by scrim run on
+# SQLite state, a project whose committed .scrim.yaml treats every .env key
+# as a secret, git and ssh with the system configuration, a long real
+# Claude Code conversation, an interactive agent under a terminal,
+# concurrent sessions, a daemon restart and an upgrade from the latest
+# published release. A withheld request fails it like a leak.
+#
+# On pull requests that touch the code (about 10 minutes), on the release
+# pull request (release-please dispatches it, like ci.yaml), nightly and by
+# hand. The AppArmor VM run (the git and ssh scenarios with Ubuntu's
+# restriction of unprivileged user namespaces on) is heavier: nightly, on
+# the release pull request and by hand, not on every pull request. The
+# release workflow runs the suite again against the release binaries before
+# anything is signed.
+on:
+  pull_request:
+    paths:
+      - internal/**
+      - dataplane/**
+      - proto/**
+      - main.go
+      - go.mod
+      - go.sum
+      - test/e2e/acceptance/**
+      - test/e2e/harness/**
+      - test/e2e/sandbox.sh
+      - test/fsview/apparmor-vm-test.sh
+      - test/vm/**
+      - .github/workflows/acceptance.yaml
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * *"
+
+permissions: read-all
+
+concurrency:
+  group: acceptance-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  acceptance:
+    name: Real-use acceptance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      # renovate: datasource=npm depName=@anthropic-ai/claude-code
+      CLAUDE_CODE_VERSION: 2.1.330
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version: 26
+      - run: rustup toolchain install && cargo --version
+        working-directory: dataplane
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          workspaces: dataplane
+          save-if: false
+      - name: Install Claude Code into the runner's temporary directory
+        run: |
+          set -euo pipefail
+          npm install --no-fund --no-audit --prefix "$RUNNER_TEMP/agents" "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+          echo "$RUNNER_TEMP/agents/node_modules/.bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/agents/node_modules/.bin/claude" --version
+      # The suite runs in test/e2e/sandbox.sh's network namespace, which
+      # needs unprivileged user namespaces; the AppArmor job below covers
+      # the restriction itself.
+      - name: Allow unprivileged user namespaces, install tmux
+        run: |
+          set -euo pipefail
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          command -v tmux >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends tmux; }
+      # A scenario that fails because of a known open bug names the branch
+      # that fixes it; it is not skipped here, so it shows.
+      - run: test/e2e/acceptance/run.sh
+        env:
+          SCRIM_E2E_REQUIRE_TOOLS: "1"
+          GITHUB_TOKEN: ${{ github.token }}
+
+  acceptance-apparmor:
+    name: Real-use acceptance under AppArmor (VM)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: ./.github/actions/setup-just
+      - run: rustup toolchain install && cargo --version
+        working-directory: dataplane
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          workspaces: dataplane
+          save-if: false
+      - name: Install qemu and give the runner user KVM and a readable kernel
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 cpio
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo install -m 0644 "/boot/vmlinuz-$(uname -r)" "$RUNNER_TEMP/vmlinuz"
+      - run: just acceptance-apparmor
+        env:
+          SCRIM_VM_KERNEL: ${{ runner.temp }}/vmlinuz
+      - name: Remove the test images
+        if: always()
+        run: podman rmi -f localhost/scrim-acceptance-vm:test docker.io/library/ubuntu:24.04 2>/dev/null || true

@@ -240,7 +240,7 @@ an emulator in podman. State backends follow the same shape with `state.Register
   marker or a pin the same way. After it opens or updates the pull request, the workflow runs
   `verify.sh --generate-only` on the release branch and pushes anything that changed.
 - That pull request and that push come from `GITHUB_TOKEN` and start no workflow, so the
-  release-please workflow dispatches `ci.yaml`, `leak.yaml`, `openspec.yaml` and
+  release-please workflow dispatches `ci.yaml`, `leak.yaml`, `openspec.yaml`, `acceptance.yaml` and
   `deploy-examples.yaml` (each has `workflow_dispatch`) on the release branch; their checks show on
   the pull request. It uses the `actions: write` the job already has, no App key or PAT.
 - The layout the scripts depend on (embed path, Go main package, version package, crate name) is

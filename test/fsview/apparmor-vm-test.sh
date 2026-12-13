@@ -23,6 +23,10 @@
 #   test/fsview/apparmor-vm-test.sh           # builds bin/scrim with `just build`
 #   SCRIM_SVC_BIN=path/to/scrim SCRIM_VM_KERNEL=/path/to/vmlinuz test/fsview/apparmor-vm-test.sh
 #
+# SCRIM_VM_GUEST and SCRIM_VM_CONTAINERFILE replace the guest script and the
+# root file system's Containerfile (the acceptance suite's AppArmor run,
+# test/e2e/acceptance/apparmor-vm.sh, uses both).
+#
 # The kernel must be an Ubuntu one (the restriction is an Ubuntu AppArmor
 # feature): the GitHub ubuntu-24.04 runner's own, or a noble kernel from
 # /boot. SCRIM_VM_IMAGE and SCRIM_VM_NAME rename the throwaway image and
@@ -35,6 +39,8 @@ root="$(cd "$here/../.." && pwd)"
 image="${SCRIM_VM_IMAGE:-localhost/scrim-apparmor-vm:test}"
 name="${SCRIM_VM_NAME:-scrim-apparmor-rootfs}-$$"
 built_image=0
+guest="${SCRIM_VM_GUEST:-$here/apparmor-guest.sh}"
+containerfile="${SCRIM_VM_CONTAINERFILE:-$here/Containerfile.ubuntu}"
 
 . "$root/test/vm/vm.sh"
 kernel="$(vm_kernel)" || { echo "apparmor-vm-test: no kernel" >&2; exit 2; }
@@ -59,15 +65,15 @@ fi
 log "guest files"
 mkdir -p "$work/test"
 install -m 0755 "$SCRIM_SVC_BIN" "$work/test/scrim"
-install -m 0755 "$here/apparmor-guest.sh" "$work/test/"
+install -m 0755 "$guest" "$work/test/"
 cat > "$work/test/scrim-vmtest.service" <<'EOF'
 [Unit]
-Description=scrim AppArmor VM test (test/fsview/apparmor-guest.sh)
+Description=scrim AppArmor VM test (GUEST)
 After=multi-user.target apparmor.service
 
 [Service]
 Type=oneshot
-ExecStart=/opt/scrim-test/apparmor-guest.sh
+ExecStart=/opt/scrim-test/GUEST
 StandardOutput=tty
 StandardError=tty
 TTYPath=/dev/ttyS0
@@ -75,10 +81,11 @@ TTYPath=/dev/ttyS0
 [Install]
 WantedBy=multi-user.target
 EOF
+sed -i "s|GUEST|$(basename "$guest")|g" "$work/test/scrim-vmtest.service"
 
 log "root file system"
 if ! podman image exists "$image"; then
-  podman build -q -t "$image" -f "$here/Containerfile.ubuntu" "$here" >/dev/null
+  podman build -q -t "$image" -f "$containerfile" "$(dirname "$containerfile")" >/dev/null
   built_image=1
 fi
 vm_disk "$image" "$name" "$work" 3G scrim-apparmor-vm scrim-vmtest.service
