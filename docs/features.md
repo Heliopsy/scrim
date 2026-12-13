@@ -14,12 +14,12 @@ quick start.
 | Secret stores | OpenBao, Vault, Infisical, Doppler, 1Password, Bitwarden, Vaultwarden, AWS, Google and Azure secret managers, Kubernetes, SOPS, keyring, env, files | Plus out-of-process plugins; scrim keeps no secrets of its own |
 | Agent sessions | `scrim run -- claude`, `codex`, `opencode` or `gemini`: routing, MCP registration and a session token in one command | Works with launcher scripts |
 | Filesystem view | The agent cannot read credential files, scrim's own files or other projects' `.env` files | Linux (mount namespace), macOS (Seatbelt) |
-| Project and shell secrets | `.env` files and secret-looking environment variables show placeholders; project commands keep working | Project files: Linux |
+| Project and shell secrets | Values in `.env` files and secret-looking environment variables are redacted from the model and asked about before they leave for an unbound host; programs read the real values | Placeholders instead: `run.project-overlay`, `run.environment-placeholders` |
 | Provider keys | The agent's own API key or OAuth token stays in scrim; the agent gets a per-session placeholder | |
 | SSH | ssh and git sign through scrim's ssh-agent with your keys or keys from a store; private key files show only their public half | Each signature decided by policy and audited |
 | Databases | PostgreSQL and MySQL auth proxies and a read-only query tool | The agent never holds the password |
 | Agent tools | MCP server and CLI: list, request, generate, capture and ask a person for secrets | No tool takes or returns a value |
-| Policy and approvals | CEL rules (`allow`, `deny`, `ask`), approvals by ntfy, webhook or terminal, time-limited grants, break-glass | Default is deny |
+| Policy and approvals | CEL rules (`allow`, `deny`, `ask`), approvals by desktop notification, ntfy, webhook or terminal, time-limited grants, break-glass | Default is deny |
 | Tool-call rules | Deny or hold an agent's tool calls for approval | Claude Code, Codex, Gemini CLI hooks |
 | Audit | One log of decisions, approvals, grants, writes and injections, exported to OTLP, Loki or Kafka | Metadata only, never values |
 | Deployment | Workstation, systemd, Quadlet, containers, Helm chart with sidecar and central modes, transparent nftables or eBPF interception | Linux, macOS, Windows (subset); amd64 and arm64 |
@@ -39,7 +39,8 @@ Details for each area follow below.
   compressed data are read when `redaction.guard.enable` names them.
 - Fail closed: a redaction or guard error refuses the request. There is no unredacted fallback.
 - Unknown request fields are redacted by default. Thinking blocks, signatures and encrypted
-  reasoning pass byte-identical.
+  reasoning pass byte-identical; a thinking block that holds a value is dropped from an earlier
+  turn and refuses the request in the current one ([limitations.md](limitations.md#redaction)).
 - Fallback detectors (pattern rules and entropy) for secrets no store knows about.
 - Streaming restore that holds back at most one placeholder length per content block.
 - Per-tool restore policy with escaping for shell, interpreter strings, SQL, JSON and YAML, and no
@@ -51,8 +52,10 @@ Details for each area follow below.
 - Capture mode, which writes each request exactly as it left for the provider.
 - Chaining through a context-compression proxy, with redaction first.
 - Images, PDFs and other attachments are decoded and scanned, metadata and document text included,
-  and a request whose attachment holds a secret is refused (`redaction.binary`; text in pixels is
-  not read, see [limitations.md](limitations.md#redaction)). Attachments referenced by
+  under `redaction.binary`. A PDF that holds a secret is sent as its extracted text with the secret
+  replaced, and any other attachment that holds one is replaced by a note; the request is refused
+  only where the API has no text block to put there (text in pixels is not read, see
+  [limitations.md](limitations.md#redaction)). Attachments referenced by
   URL are fetched by scrim, scanned and sent inline (`redaction.remote-attachments`).
 
 ## Credential injection
@@ -142,8 +145,8 @@ and bulk prefix mapping.
 - A filesystem view: the agent and everything it starts cannot read credential files, scrim's own
   files or other projects' `.env` files (a mount namespace on Linux, a Seatbelt profile on macOS).
 - No configuration needed: values in the project's `.env` and other config files are redacted at
-  any length, weak ones such as `postgres` included. On Linux the files are shown with placeholders,
-  read-only; on macOS the `.env` files are hidden.
+  any length, weak ones such as `postgres` included. Programs in the session read the real files;
+  with `run.project-overlay: true` (Linux) they are shown with placeholders, read-only.
 - A value goes back in on HTTPS requests to the host it is bound to, and the session's own tool
   calls get its project values back, so paths, folder names and the project's commands keep working.
 - Stand-ins for what the view hides: git and ssh sign through scrim's ssh-agent with your own keys,
@@ -156,9 +159,9 @@ and bulk prefix mapping.
 
 - Rules in [CEL](https://cel.dev) over operation, agent, secret, provider, destination and tool,
   deciding `allow`, `deny` or `ask`. The default is `deny`.
-- `ask` notifies through ntfy (with Approve and Deny buttons), a signed webhook, the terminal
-  (`scrim approve`) or a notifier plugin. Decision links are signed and single-use, and no answer within the timeout
-  counts as a denial.
+- `ask` notifies through a desktop notification, ntfy (with Approve and Deny buttons), a signed
+  webhook, the terminal (`scrim approve`) or a notifier plugin. Decision links are signed and
+  single-use, and no answer within the timeout counts as a denial.
 - Just-in-time grants with a ttl, a maximum ttl, a scope and a use count, listed and revoked from
   the CLI.
 - A break-glass switch, `scrim deny-all on`, that refuses every path at once.

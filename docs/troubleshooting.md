@@ -89,5 +89,6 @@ The audit entry has the action `dataplane.guard_refusal` and the attributes `why
 scrim audit log --action dataplane.guard_refusal --limit 1 -o json
 ```
 
-With the SQLite state backend only one scrim process opens the file, so run this once the daemon
-has stopped, or read the log line while it runs.
+With the SQLite state backend `scrim audit log` opens the file read-only while the daemon runs, so
+it works at any time; it refuses when the running daemon is another version with a different
+schema.

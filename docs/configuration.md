@@ -101,7 +101,7 @@ apiVersion: scrim.dev/v1
 kind: Config
 enforce:
   - policy            # a section: every policy.* setting
-  - redaction.allow-unredacted-on-error
+  - redaction.binary  # one setting
   - stores.vault      # one store; `stores` locks the whole collection
 policy:
   default: ask

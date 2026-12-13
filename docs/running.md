@@ -223,7 +223,8 @@ scrim install --quadlet         # the container image under rootless podman
 ```
 
 `scrim run` finds a running service on its own: this user's daemon first, then the system
-service's agent API at `/run/scrim/api.sock`, and starts a private daemon only when neither runs.
+service's agent API at `/run/scrim/api.sock`, and only when neither runs starts a background daemon
+that every later session shares ([run.md](run.md#which-scrim-serves-the-run)).
 
 ## From Go: `scrim run` and tests
 
@@ -240,6 +241,9 @@ info, err := daemon.Connect(ctx, cfg)                            // ask the runn
 l, err := daemon.Acquire(ctx, daemon.Options{Config: opts})       // what scrim run uses: Ensure, or the system service
 ```
 
-`Ensure` returns `d == nil` when it found a running daemon; otherwise the caller owns `d`.
-`Acquire` with nothing configured tries this user's admin socket, then the system service through
-its agent API (`GET /v1/endpoints`), then starts a daemon in the process.
+`Ensure` starts a daemon as a detached process when `Options.Spawn` is set (what `scrim run` does:
+`scrim proxy --detach --exit-when-idle`), otherwise in this process. It waits for a daemon that is
+still starting, and for one that is exiting to exit, before it starts another. It returns
+`d == nil` when it found or spawned a daemon; otherwise the caller owns `d`. `Acquire` with nothing
+configured tries this user's admin socket, then the system service through its agent API
+(`GET /v1/endpoints`), then `Ensure`.

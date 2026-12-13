@@ -46,14 +46,11 @@ scrim run --agent generic -- cmd ...  # anything else
 ```
 
 That is all. There is no config file to write and nothing in your project to change. scrim finds
-the secrets in the project's `.env` and config files and in your shell environment, and lists them
+the secrets in the project's `.env` and config files and in your shell environment, and says so
 when the session starts:
 
 ```text
 scrim run: 3 secret values in project files are redacted for this session
-scrim run: eltpostgres/.env: shown with placeholders, read-only
-scrim run:   API_KEY (line 1): unbound, injected nowhere
-scrim run:   DB_PASSWORD (line 2): unbound, injected nowhere
 ```
 
 Every value under a secret-looking key is redacted, whatever its length or strength, weak
@@ -178,13 +175,14 @@ matters. [docs/catalog.md](docs/catalog.md) has every option.
 
 - Programs the agent starts read the real `.env` and environment, so `psql` with the password from
   `.env` works. The model never sees the values, and when a program sends one through scrim's proxy
-  to a host it is not bound to, scrim asks first: `scrim run` prints the approval with `scrim
-  approve`, `scrim approve --always` and `scrim deny`, and a desktop notification with buttons
-  ([docs/run.md](docs/run.md#real-values-and-egress)). On Linux every connection and DNS query of
-  the session goes through scrim, including programs that ignore `HTTPS_PROXY`; a connection scrim
-  cannot read is asked about when it goes to a public address. `systemd-run --user` and D-Bus do
-  not reach outside the session, and rootless podman runs inside it
-  ([docs/run.md](docs/run.md#the-scrim-network)). On macOS and Windows only traffic through scrim's
+  to a host it is not bound to, scrim asks first: a desktop notification (with Allow and Deny
+  buttons for sessions on the scrim network), or from another terminal `scrim approvals watch` or
+  `scrim approve --latest [--always]` and `scrim deny --latest`. `scrim run` writes nothing into the
+  agent's terminal while it runs ([docs/run.md](docs/run.md#real-values-and-egress)). On Linux
+  every connection and DNS query of the session goes through scrim, including programs that ignore
+  `HTTPS_PROXY`; a connection scrim cannot read is asked about when it goes to a public address.
+  `systemd-run --user` and D-Bus do not reach outside the session, and rootless podman runs inside
+  it ([docs/run.md](docs/run.md#the-scrim-network)). On macOS and Windows only traffic through scrim's
   proxy is checked; `run.project-overlay: true` keeps the values out of the session instead.
 - scrim protects what is sent to the model, not the agent's local transcript and history files.
 - Secrets that are in neither your project files, your environment nor a configured store are
