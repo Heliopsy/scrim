@@ -34,9 +34,6 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # The Go and Rust gates are split so that no single job sets the pull
-  # request's wall time: lint apart from the tests, and the tests sharded.
-  #
   # gofmt, vet and golangci-lint. GitHub-hosted: they need nothing but CPU,
   # and the ubuntu-24.04 Go build cache is warm, while a ho-z10 pod compiles
   # every package from scratch for vet.
@@ -60,19 +57,11 @@ jobs:
           # renovate: datasource=github-releases depName=golangci/golangci-lint
           version: v2.15.0
 
-  # Every package under the race detector, in shards. scripts/ci-go-shard.sh
-  # splits `go list ./...` by weight, and each shard first checks that the
-  # shards together cover every package exactly once, so a new package cannot
-  # be missed. The shard count is the length of the matrix.
-  go-test:
-    name: Go tests (shard ${{ matrix.shard }})
+  go:
+    name: Go
     runs-on: ho-z10
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -80,92 +69,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Shards cover every package
-        run: scripts/ci-go-shard.sh --check "$TOTAL"
-        env:
-          TOTAL: ${{ strategy.job-total }}
       # Container-backed store tests run in their own job below.
-      - name: go test -race
-        run: |
-          list=$(scripts/ci-go-shard.sh "$SHARD" "$TOTAL")
-          [ -n "$list" ] || { echo "shard $SHARD of $TOTAL is empty" >&2; exit 1; }
-          mapfile -t pkgs <<<"$list"
-          printf '%s\n' "${pkgs[@]}"
-          go test -race -count=1 "${pkgs[@]}"
+      - run: go test -race -count=1 ./...
         env:
-          SHARD: ${{ matrix.shard }}
-          TOTAL: ${{ strategy.job-total }}
           SCRIM_TEST_PODMAN: "0"
-
-  # rust-toolchain.toml pins the toolchain and `rustup toolchain install`
-  # installs it. The ho-z10 pods have no default toolchain, and rust-cache runs
-  # `rustc -vV` from the repository root to build its key, so the pinned one is
-  # made the default too; without it the cache step fails and nothing is
-  # restored or saved.
-  rust-lint:
-    name: Rust fmt and clippy
-    runs-on: ho-z10
-    permissions:
-      contents: read
-    defaults:
-      run:
-        working-directory: dataplane
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-rust
-      - run: |
-          rustup toolchain install
-          rustup default "$(rustup show active-toolchain | cut -d' ' -f1)"
-          cargo --version
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
-        with:
-          workspaces: dataplane
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo fmt --all --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
-
-  # The workspace tests in two shards: scrim-redact, whose tests take most of
-  # the run time, and every other crate. --workspace --exclude keeps a new
-  # crate in the second shard.
-  rust-test:
-    name: Rust tests (${{ matrix.name }})
-    runs-on: ho-z10
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: scrim-redact
-            shard: redact
-            args: -p scrim-redact
-          - name: other crates
-            shard: rest
-            args: --workspace --exclude scrim-redact
-    defaults:
-      run:
-        working-directory: dataplane
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-rust
-      - run: |
-          rustup toolchain install
-          rustup default "$(rustup show active-toolchain | cut -d' ' -f1)"
-          cargo --version
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
-        with:
-          workspaces: dataplane
-          key: ${{ matrix.shard }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: |
-          read -ra args <<<"$ARGS"
-          cargo test --locked "${args[@]}"
-        env:
-          ARGS: ${{ matrix.args }}
 
   # GitHub-hosted: the store adapters are tested against real OpenBao, Vault,
   # Infisical and Vaultwarden containers, and LocalStack for the AWS ones;
@@ -386,6 +293,36 @@ jobs:
           podman ps -a --filter name=scrim-db- --format '{{.Names}}'
           podman ps -aq --filter name=scrim-db- | xargs -r podman rm -f -t 0 -v || true
 
+  rust:
+    name: Rust
+    runs-on: ho-z10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: dataplane
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+      # rust-toolchain.toml pins the toolchain; rustup installs it. The ho-z10
+      # pods have no default toolchain, and rust-cache runs `rustc -vV` from
+      # the repository root to build its key, so the pinned one is made the
+      # default too; without it the cache step fails and nothing is restored
+      # or saved.
+      - run: |
+          rustup toolchain install
+          rustup default "$(rustup show active-toolchain | cut -d' ' -f1)"
+          cargo --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          workspaces: dataplane
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
   # ntfy as its release binary, not as a container: the ho-z10 pods have no
   # podman. It listens on a free port picked at run time, never a fixed one.
 
@@ -431,12 +368,8 @@ jobs:
   # GitHub-hosted: there is no self-hosted Windows runner. Packages and test
   # files that cannot run on Windows are listed with their reason in
   # scripts/test-windows.sh and in `//go:build unix` constraints.
-  # Three jobs, so none sets the pull request's wall time: the Go half, the
-  # scrim-redact tests, and the rest of the Rust half with the boundary test.
-  # In each, every step after the first check runs even when an earlier one
-  # failed, so one run shows every Windows failure.
-  windows-go:
-    name: Windows (Go)
+  windows:
+    name: Windows
     runs-on: windows-2025
     timeout-minutes: 60
     permissions:
@@ -446,6 +379,8 @@ jobs:
         shell: bash
     env:
       SCRIM_TEST_PODMAN: "0"
+    # Every step after vet runs even when an earlier one failed, so one run
+    # shows every Windows failure.
     steps:
       # Fixtures and goldens byte for byte as committed: no CRLF conversion.
       - run: git config --global core.autocrlf false
@@ -464,76 +399,27 @@ jobs:
       - name: Go tests
         if: ${{ !cancelled() }}
         run: scripts/test-windows.sh -timeout 30m
-
-  # Its tests take most of the Windows Rust test time. It restores the cache
-  # the `windows` job saves (shared-key) and saves none of its own.
-  windows-redact:
-    name: Windows (Rust, scrim-redact tests)
-    runs-on: windows-2025
-    timeout-minutes: 60
-    permissions:
-      contents: read
-    defaults:
-      run:
-        shell: bash
-    steps:
-      # Fixtures and goldens byte for byte as committed: no CRLF conversion.
-      - run: git config --global core.autocrlf false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
       - name: Rust toolchain
+        if: ${{ !cancelled() }}
         working-directory: dataplane
         run: rustup toolchain install && cargo --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
-        with:
-          workspaces: dataplane
-          shared-key: windows
-          save-if: false
-      - name: Rust tests
-        working-directory: dataplane
-        run: cargo test --locked -p scrim-redact
-
-  # The job id stays `windows`: rust-cache keys on it.
-  windows:
-    name: Windows (Rust and boundary)
-    runs-on: windows-2025
-    timeout-minutes: 60
-    permissions:
-      contents: read
-    defaults:
-      run:
-        shell: bash
-    env:
-      SCRIM_TEST_PODMAN: "0"
-    steps:
-      # Fixtures and goldens byte for byte as committed: no CRLF conversion.
-      - run: git config --global core.autocrlf false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Rust toolchain
-        working-directory: dataplane
-        run: rustup toolchain install && cargo --version
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        if: ${{ !cancelled() }}
         with:
           workspaces: dataplane
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Rust clippy
+        if: ${{ !cancelled() }}
         working-directory: dataplane
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Rust tests
         if: ${{ !cancelled() }}
         working-directory: dataplane
-        run: cargo test --locked --workspace --exclude scrim-redact
+        run: cargo test --locked --workspace
       - name: Data plane binary
         if: ${{ !cancelled() }}
         working-directory: dataplane
         run: cargo build --locked -p scrim-dataplane
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
-        if: ${{ !cancelled() }}
-        with:
-          go-version-file: go.mod
       - name: Launch the real data plane from Go, the daemon end to end and scrim run
         if: ${{ !cancelled() }}
         run: go test -count=1 -run 'TestRealDataPlane|TestEndToEndRealDataPlane|TestRunPrintEnvWithRealDaemon' -v ./internal/dataplane/ ./internal/daemon/ ./internal/cli/
@@ -594,7 +480,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version-file: go.mod
-      # The pinned toolchain is made the default for rust-cache (see rust-lint).
+      # The pinned toolchain is made the default for rust-cache (see rust).
       - run: |
           rustup toolchain install
           rustup default "$(rustup show active-toolchain | cut -d' ' -f1)"
