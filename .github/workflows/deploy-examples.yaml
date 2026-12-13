@@ -55,7 +55,7 @@ jobs:
       - name: Set up rustup
         run: scripts/ci-setup-rust.sh
       - name: Install musl tools
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends musl-tools
+        run: sudo apt-get update -qq || true && sudo apt-get install -y -qq --no-install-recommends musl-tools
       - run: podman version && systemd-analyze --version | head -1 && shellcheck --version | head -2
       # The release recipe from this commit's source, as in the chart-kind job
       # of ci.yaml: the examples are checked against the scrim they ship with.

@@ -82,7 +82,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          command -v tmux >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends tmux; }
+          command -v tmux >/dev/null || { sudo apt-get update -qq || true && sudo apt-get install -y -qq --no-install-recommends tmux; }
       # A scenario that fails because of a known open bug names the branch
       # that fixes it; it is not skipped here, so it shows.
       - run: test/e2e/acceptance/run.sh
@@ -114,7 +114,7 @@ jobs:
       - name: Install qemu and give the runner user KVM and a readable kernel
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
+          sudo apt-get update -qq || true
           sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 cpio
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules

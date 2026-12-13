@@ -227,7 +227,7 @@ jobs:
           echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
       - name: Install musl tools
         if: runner.os == 'Linux'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends musl-tools
+        run: sudo apt-get update -qq || true && sudo apt-get install -y -qq --no-install-recommends musl-tools
       - name: Install cargo-auditable
         run: |
           scripts/release/tools.sh "$RUNNER_TEMP/tools" cargo-auditable
@@ -490,7 +490,7 @@ jobs:
         working-directory: elsewhere/scrim
         run: |
           set -euo pipefail
-          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends musl-tools
+          sudo apt-get update -qq || true && sudo apt-get install -y -qq --no-install-recommends musl-tools
           export CARGO_TARGET_DIR="$RUNNER_TEMP/target"
           scripts/release/tools.sh "$RUNNER_TEMP/tools" cargo-auditable
           export PATH="$RUNNER_TEMP/tools/bin:$PATH"
@@ -610,7 +610,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          command -v nft >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends nftables; }
+          command -v nft >/dev/null || { sudo apt-get update -qq || true && sudo apt-get install -y -qq --no-install-recommends nftables; }
           podman version --format '{{.Client.Version}}'
       - name: Cells of the ${{ matrix.store }} store
         env:
@@ -699,7 +699,7 @@ jobs:
         run: |
           scripts/release/tools.sh "$RUNNER_TEMP/tools" cosign
           echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
-          sudo apt-get update -q
+          sudo apt-get update -q || true
           sudo apt-get install -y -q --no-install-recommends valgrind
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
