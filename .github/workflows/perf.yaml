@@ -68,7 +68,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install Valgrind
         run: |
-          sudo apt-get update -q
+          sudo apt-get update -q || true
           sudo apt-get install -y -q --no-install-recommends valgrind
           valgrind --version
       - name: Compare with the base
