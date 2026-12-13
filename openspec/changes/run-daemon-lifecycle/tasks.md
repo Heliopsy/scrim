@@ -19,3 +19,4 @@
 - [x] 3.2 End to end: two `scrim run` sessions, the first exits and its run returns, the second's next model and tool requests go through (fails on 3.x main)
 - [x] 3.3 docs/run.md, docs/troubleshooting.md, docs/upgrading.md, settings reference
 - [x] 3.4 End to end: a run in a repository with .scrim.yaml spawns a daemon without --config or SCRIM_CONFIG, and the session gets the repository's catalog entry
+- [x] 3.5 A run that finds a daemon still starting waits for it; one that finds a daemon stopping (idle timeout, or `scrim proxy` replacing it) uses the next daemon

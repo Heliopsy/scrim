@@ -38,6 +38,13 @@ configuration only.
 - **AND** a background daemon that is still exiting when `scrim proxy` starts is waited for before
   `scrim proxy` opens the state
 
+#### Scenario: Run finds a daemon starting or stopping
+
+- **WHEN** `scrim run` finds a daemon that is not ready yet, or one that stops before the run has
+  read its CA certificate
+- **THEN** the run waits for the starting one to be ready, and uses or starts the next daemon in
+  place of the stopping one once it has exited, without failing on either
+
 #### Scenario: Two runs start together
 
 - **WHEN** two `scrim run` start at the same moment with no daemon running

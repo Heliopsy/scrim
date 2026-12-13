@@ -1761,7 +1761,9 @@ a daemon it has to start runs in its own process and stops when it has printed t
 `scrim proxy` started by hand stops such a background daemon when it has no session left, or waits
 for one that is already exiting, until it has exited, so its listeners and state file are free; it
 refuses while the daemon still serves a session. A `scrim run` started meanwhile waits for the new
-daemon instead of starting another.
+daemon instead of starting another. A `scrim run` that finds a daemon still starting waits until it
+is ready, and one that finds a daemon on its way out waits for it to exit and then uses or starts the
+next one.
 
 When the daemon runs another version than the `scrim` you start, `scrim run` says so before the
 agent starts:

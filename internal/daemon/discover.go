@@ -175,10 +175,21 @@ func Ensure(ctx context.Context, o Options) (Info, *Daemon, error) {
 	}
 	in, err := Connect(ctx, cfg)
 	if err == nil {
-		return in, nil, nil
+		// One that is still starting is waited for.
+		wctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+		in, err := waitReady(wctx, cfg, in, 0, nil)
+		return in, nil, err
 	}
 	if !errors.Is(err, ErrNotRunning) {
 		return Info{}, nil, err
+	}
+	// One that no longer answers but is still exiting holds the listeners
+	// and the state file: wait for it before starting another.
+	if gone, ok := exitingBackground(cfg); ok {
+		if err := waitExit(ctx, gone.PID); err != nil {
+			return Info{}, nil, err
+		}
 	}
 	if o.Spawn != nil {
 		in, err := spawn(ctx, cfg, o.Spawn)
