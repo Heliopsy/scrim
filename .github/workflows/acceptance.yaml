@@ -13,8 +13,8 @@ name: Acceptance
 # hand. The AppArmor VM run (the git and ssh scenarios with Ubuntu's
 # restriction of unprivileged user namespaces on) is heavier: nightly, on
 # the release pull request and by hand, not on every pull request. The
-# release workflow runs the suite again against the release binaries before
-# anything is signed.
+# release workflow does not run the suite; the release pull request's run
+# is the release gate.
 on:
   pull_request:
     paths:

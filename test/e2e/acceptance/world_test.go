@@ -65,16 +65,15 @@ const (
 	sshAddr = "203.0.113.10"
 )
 
-// knownBugsEnv skips the scenarios that fail on main because of a known bug.
-const knownBugsEnv = "ACCEPTANCE_KNOWN_BUGS"
-
 // knownBug marks a check that fails on main until branch lands. By default
 // the check runs and fails, so CI shows it; with ACCEPTANCE_KNOWN_BUGS=1 the
 // test is skipped with the branch and the reason. Remove the call when the
-// branch is merged.
+// branch is merged. No scenario has an open known bug at the moment.
+//
+//nolint:unused // kept for the next known bug (leak-assurance spec, scenario "Known bug")
 func knownBug(t *testing.T, branch, why string) {
 	t.Helper()
-	if os.Getenv(knownBugsEnv) == "1" {
+	if os.Getenv("ACCEPTANCE_KNOWN_BUGS") == "1" {
 		t.Skipf("known bug, fixed by %s: %s", branch, why)
 	}
 	t.Logf("expected to fail until %s lands: %s", branch, why)

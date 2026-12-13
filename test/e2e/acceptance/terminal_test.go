@@ -127,7 +127,6 @@ func checkTranscript(t *testing.T, transcript, agentLog string) {
 		t.Logf("before the agent started, scrim wrote to the terminal:\n%s", got[:start])
 	}
 	if extra := got[start:]; !bytes.Equal(extra, want) {
-		knownBug(t, "fix/approvals-ux", "scrim run writes the approval prompt into the terminal of a running full-screen agent")
 		t.Errorf("the terminal received bytes the agent did not write while it ran:\nagent wrote:\n%q\nterminal got:\n%q", want, extra)
 	}
 }
@@ -227,9 +226,7 @@ func TestTerminalClaudeCode(t *testing.T) {
 	}
 	checkNoLeaks(t, w.fake.Exchanges(), p.Values)
 
-	// Checked last: a known bug skips here, after the other checks.
 	if i := bytes.Index(got, []byte(a.ID)); i >= 0 || strings.Contains(shot, "scrim approve") {
-		knownBug(t, "fix/approvals-ux", "scrim run writes the approval prompt into Claude Code's terminal")
 		t.Errorf("the approval prompt was written into Claude Code's terminal; the screen after the answer:\n%s", shot)
 	}
 }
