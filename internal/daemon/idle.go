@@ -49,8 +49,8 @@ func idleTick(after time.Duration) time.Duration {
 	return min(max(after/4, 10*time.Millisecond), time.Second)
 }
 
-// idle returns a channel closed once no session has been open for after
-// and the endpoints route was not asked for min(after, contactGrace). It
+// idle returns a channel closed once the data plane has been ready, no
+// session has been open for after and the endpoints route was not asked for min(after, contactGrace). It
 // returns nil (never ready) when after is not positive. The count comes
 // from the state backend, whose sweep revokes the sessions of runs that were
 // killed, so a crashed run does not keep the daemon up past its root.
@@ -64,6 +64,7 @@ func (d *Daemon) idle(ctx context.Context, after, tick time.Duration) <-chan str
 		t := time.NewTicker(tick)
 		defer t.Stop()
 		busy := time.Now()
+		ready := false
 		for {
 			select {
 			case <-ctx.Done():
@@ -73,7 +74,12 @@ func (d *Daemon) idle(ctx context.Context, after, tick time.Duration) <-chan str
 			case <-t.C:
 			}
 			now := time.Now()
-			if d.openSessions(ctx) > 0 {
+			// Until the data plane is first ready the run that started
+			// this daemon is still waiting for it: not idle.
+			if !ready {
+				ready = d.dpReady.Load()
+			}
+			if !ready || d.openSessions(ctx) > 0 {
 				busy = now
 				continue
 			}

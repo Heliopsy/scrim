@@ -63,6 +63,10 @@ const (
 )
 
 func fakeDataPlane() int {
+	// SCRIM_FAKE_START_DELAY stands for a data plane slow to start.
+	if d, err := time.ParseDuration(os.Getenv("SCRIM_FAKE_START_DELAY")); err == nil {
+		time.Sleep(d)
+	}
 	fd, _ := strconv.Atoi(os.Getenv("SCRIM_DP_FD"))
 	c, err := net.FileConn(os.NewFile(uintptr(fd), "control"))
 	if err != nil {
