@@ -279,7 +279,7 @@ podman run --rm --network=host --name "scrim-examples-cloudinit-$$" \
   -v "$ex/cloud-init:/w:ro,Z" "$UBUNTU_IMAGE" sh -ec "
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq >/dev/null
-    apt-get install -y -qq --no-install-recommends cloud-init=$CLOUD_INIT_VERSION >/dev/null 2>&1
+    apt-get install -y -qq --no-install-recommends cloud-init=$CLOUD_INIT_VERSION cloud-init-base=$CLOUD_INIT_VERSION >/dev/null 2>&1
     cloud-init schema --config-file /w/user-data.yaml --annotate" ||
   fail "cloud-init schema"
 
