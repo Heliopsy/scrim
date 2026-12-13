@@ -81,6 +81,7 @@ jobs:
           echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
           echo "mod=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        id: go-cache
         with:
           path: |
             ${{ steps.go-env.outputs.build }}
@@ -91,7 +92,8 @@ jobs:
       - run: go test -race -count=1 ./...
         env:
           SCRIM_TEST_PODMAN: "0"
-      - if: github.ref == 'refs/heads/main'
+      # An entry under the same key cannot be replaced: skip the upload.
+      - if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: |
