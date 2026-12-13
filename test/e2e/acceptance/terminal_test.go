@@ -211,6 +211,11 @@ func TestTerminalClaudeCode(t *testing.T) {
 	if bytes.Contains(got, []byte(value)) {
 		t.Errorf("the project value was printed in the terminal")
 	}
+	// After the agent exits scrim run lists the approvals it asked; only
+	// what was written while the agent ran counts.
+	if i := bytes.Index(got, []byte("asked while the agent ran:")); i >= 0 {
+		got = got[:i]
+	}
 	var reached int
 	for _, e := range w.fake.Exchanges() {
 		if bytes.Contains(e.Body, []byte(`"tools"`)) {
