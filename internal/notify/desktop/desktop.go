@@ -25,7 +25,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
@@ -71,6 +73,10 @@ const (
 	keyApprove = "approve"
 	keyAlways  = "always"
 	keyDeny    = "deny"
+	// keyDefault is the action a click on the notification itself invokes;
+	// keyOpen is the Open button of an entry link.
+	keyDefault = "default"
+	keyOpen    = "open"
 )
 
 // Settle decides an approval: approve or deny, and for an egress approval
@@ -87,7 +93,10 @@ type Options struct {
 	Conn *dbus.Conn
 	// Settle decides an approval when a button is pressed.
 	Settle Settle
-	Log    *slog.Logger
+	// Open opens an entry link in the user's browser when its notification
+	// is clicked; nil runs xdg-open.
+	Open func(url string) error
+	Log  *slog.Logger
 }
 
 // Notifier shows approvals as desktop notifications.
@@ -95,6 +104,7 @@ type Notifier struct {
 	conn    *dbus.Conn
 	own     bool
 	settle  Settle
+	open    func(url string) error
 	log     *slog.Logger
 	actions bool
 	signals chan *dbus.Signal
@@ -103,6 +113,9 @@ type Notifier struct {
 	closed Closed
 	// pending are the notifications with buttons, by notification id.
 	pending map[uint32]shown
+	// links are the entry links shown, by notification id, until one is
+	// opened or its notification closes.
+	links map[uint32]string
 	// shownFor are every notification shown for an approval, so that they
 	// can be closed when it no longer needs a decision.
 	shownFor map[string][]uint32
@@ -148,8 +161,11 @@ func New(o Options) (*Notifier, error) {
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
-	n := &Notifier{conn: o.Conn, settle: o.Settle, log: o.Log, pending: map[uint32]shown{}, shownFor: map[string][]uint32{},
-		done: make(chan struct{})}
+	if o.Open == nil {
+		o.Open = xdgOpen
+	}
+	n := &Notifier{conn: o.Conn, settle: o.Settle, open: o.Open, log: o.Log, pending: map[uint32]shown{}, links: map[uint32]string{},
+		shownFor: map[string][]uint32{}, done: make(chan struct{})}
 	if n.conn == nil {
 		c, err := dbus.ConnectSessionBus()
 		if err != nil {
@@ -271,6 +287,51 @@ func (n *Notifier) Notice(ctx context.Context, no notify.Notice) error {
 	return err
 }
 
+// Ask implements notify.Asker: the entry link as text and, where the server
+// shows buttons, an Open button and a clickable notification that open it in
+// the browser. It stays up until the link expires.
+func (n *Notifier) Ask(ctx context.Context, a notify.Ask) error {
+	if !webLink(a.URL) {
+		return fmt.Errorf("desktop notification: the entry link is not an http URL")
+	}
+	var actions []string
+	if n.actions {
+		actions = []string{keyDefault, "Open", keyOpen, "Open"}
+	}
+	timeout := int32(-1)
+	if !a.ExpiresAt.IsZero() {
+		timeout = int32(max(1, min(time.Until(a.ExpiresAt).Milliseconds(), int64(1<<31-1))))
+	}
+	body := fmt.Sprintf("%s\n\nEnter it at %s\n(one-time link, expires %s)", a.Prompt, a.URL, a.ExpiresAt.Local().Format(time.Kitchen))
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	id, err := n.call(ctx, escape("scrim: agent "+a.Agent+" asks you for "+a.Ref), escape(body), actions, timeout)
+	if err != nil {
+		return err
+	}
+	if len(actions) > 0 {
+		n.links[id] = a.URL
+	}
+	return nil
+}
+
+// webLink reports whether u is an http or https URL, the only kind Ask
+// opens.
+func webLink(u string) bool {
+	p, err := url.Parse(u)
+	return err == nil && (p.Scheme == "http" || p.Scheme == "https") && p.Host != ""
+}
+
+// xdgOpen opens u with the desktop's default browser.
+func xdgOpen(u string) error {
+	cmd := exec.Command("xdg-open", u)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
+}
+
 // Withdraw implements notify.Withdrawer: it closes every notification shown
 // for approvalID. It does not block; the bus calls run in the background.
 func (n *Notifier) Withdraw(approvalID string) {
@@ -346,7 +407,13 @@ func (n *Notifier) handle(sig *dbus.Signal) {
 	n.mu.Lock()
 	sh, found := n.pending[id]
 	delete(n.pending, id)
+	link, isLink := n.links[id]
+	delete(n.links, id)
 	n.mu.Unlock()
+	if isLink {
+		n.openLink(sig, link)
+		return
+	}
 	if !found {
 		return
 	}
@@ -373,6 +440,21 @@ func (n *Notifier) handle(sig *dbus.Signal) {
 	if err := n.settle(ctx, sh.approvalID, approve, always); err != nil {
 		n.log.Warn("settling an approval from a desktop notification failed", "approval", sh.approvalID, "err", err)
 		n.failed(ctx, sh, err)
+	}
+}
+
+// openLink opens an entry link when its notification was clicked or its
+// Open button pressed; a closed notification just forgets it.
+func (n *Notifier) openLink(sig *dbus.Signal, link string) {
+	if sig.Name != busIface+".ActionInvoked" {
+		return
+	}
+	if key, _ := sig.Body[1].(string); key != keyDefault && key != keyOpen {
+		return
+	}
+	if err := n.open(link); err != nil {
+		// The error names the opener, not the link: the link is a credential.
+		n.log.Warn("opening an entry link from a desktop notification failed", "err", err)
 	}
 }
 

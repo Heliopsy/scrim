@@ -931,6 +931,7 @@ func (p *Prepared) Start(ctx context.Context) error {
 	var asked approvalLog
 	if watchApprovals {
 		wg.Go(func() { p.watchApprovals(wctx, time.Second, &asked) })
+		wg.Go(func() { p.watchDaemon(wctx, daemonWatchEvery) })
 	}
 	if keeper == nil {
 		watch(nil)
@@ -964,6 +965,11 @@ func (p *Prepared) Start(ctx context.Context) error {
 	}
 	if watchApprovals && !slices.Contains(p.notifiers, notifierDesktop) {
 		for _, l := range approvalSummary(asked.list()) {
+			o.say("%s", l)
+		}
+	}
+	if watchApprovals {
+		for _, l := range askSummary(p.openAsks(ctx)) {
 			o.say("%s", l)
 		}
 	}

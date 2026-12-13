@@ -68,6 +68,22 @@ func TestApprovalSummary(t *testing.T) {
 	}
 }
 
+func TestAskSummary(t *testing.T) {
+	if got := askSummary(nil); got != nil {
+		t.Fatalf("no asks: %q", got)
+	}
+	exp := time.Date(2026, 12, 12, 15, 4, 0, 0, time.Local)
+	got := askSummary([]localapi.PendingAsk{{ID: "ask_1", Agent: "claude", Ref: "bao://kv/agents/x", Prompt: "token for CI",
+		URL: "http://127.0.0.1:1/entry/t", ExpiresAt: exp}})
+	want := []string{
+		"1 value the agent asked you for is still waiting:",
+		"  bao://kv/agents/x (token for CI): enter it at http://127.0.0.1:1/entry/t (one-time link, expires 3:04PM)",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestTerminalHold(t *testing.T) {
 	var out bytes.Buffer
 	h := NewTerminalHold(&out)
@@ -117,6 +133,12 @@ func TestRunWritesNothingWhileTheAgentRuns(t *testing.T) {
 			h.api.API.SessionApprovals = func(context.Context, string) ([]localapi.PendingApproval, error) {
 				return []localapi.PendingApproval{pending}, nil
 			}
+			// An entry link still open when the agent exits is shown after
+			// the exit, whatever else showed it.
+			h.api.API.SessionAsks = func(context.Context, string) ([]localapi.PendingAsk, error) {
+				return []localapi.PendingAsk{{ID: "ask_1", Ref: "bao://kv/agents/x", Prompt: "token for CI",
+					URL: "http://127.0.0.1:1/entry/link-token", ExpiresAt: time.Now().Add(time.Minute)}}, nil
+			}
 			// One stream for the agent and scrim run, as on a terminal.
 			var term syncBuf
 			err := Run(context.Background(), Options{
@@ -140,6 +162,9 @@ func TestRunWritesNothingWhileTheAgentRuns(t *testing.T) {
 			}
 			if got := strings.Contains(after, "apr-held-1: a connection scrim cannot read to git.example:2222"); got != c.told {
 				t.Errorf("summary after the exit: %v, want %v\n%s", got, c.told, after)
+			}
+			if !strings.Contains(after, "bao://kv/agents/x") || !strings.Contains(after, "http://127.0.0.1:1/entry/link-token") {
+				t.Errorf("open entry link not shown after the exit:\n%s", after)
 			}
 		})
 	}

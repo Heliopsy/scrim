@@ -7,7 +7,7 @@
 #
 # bob (uid 1001) has scrim in ~/.local/bin, as a user install leaves it, and
 # a generated ssh key that run.fs-view-hide covers. scrim run starts its own
-# daemon (no service).
+# daemon in the background (no service); it exits 2s after the last session.
 set -euo pipefail
 
 t=/opt/scrim-test
@@ -37,7 +37,7 @@ fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 asbob() {
   local rc=0
   runuser -u bob -- env -i HOME=/home/bob USER=bob LOGNAME=bob PATH=/home/bob/.local/bin:/usr/bin:/bin \
-    XDG_RUNTIME_DIR=/tmp/bob-run sh -c 'cd /home/bob/work && exec "$@"' sh "$@" >"$out" 2>&1 || rc=$?
+    XDG_RUNTIME_DIR=/tmp/bob-run SCRIM_RUN_DAEMON_IDLE_TIMEOUT=2s sh -c 'cd /home/bob/work && exec "$@"' sh "$@" >"$out" 2>&1 || rc=$?
   cat "$out"
   return "$rc"
 }
@@ -127,6 +127,11 @@ log "3. scrim uninstall --apparmor removes the profile"
 if grep -q "^$(basename "$profile") " /sys/kernel/security/apparmor/profiles; then fail "$profile is still loaded"; fi
 run_view "$bin"
 [ "$rc" = 125 ] || fail "scrim run after uninstall exited $rc, want 125"
+
+# The service binds the ports bob's background daemon held: wait for it to
+# exit after bob's last session.
+for _ in $(seq 1 60); do [ -e /tmp/bob-run/scrim/admin.sock ] || break; sleep 0.5; done
+[ ! -e /tmp/bob-run/scrim/admin.sock ] || fail "bob's background daemon did not exit after the last session"
 
 log "4. scrim install --system writes the profile for /usr/local/bin/scrim"
 "$bin" install --system --agent-user bob | tee "$out"

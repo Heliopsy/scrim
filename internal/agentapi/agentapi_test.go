@@ -25,6 +25,7 @@ import (
 	"github.com/heliopsy/scrim/internal/grant"
 	"github.com/heliopsy/scrim/internal/identity"
 	"github.com/heliopsy/scrim/internal/localapi"
+	"github.com/heliopsy/scrim/internal/notify"
 	"github.com/heliopsy/scrim/internal/policy"
 	"github.com/heliopsy/scrim/internal/secret"
 	"github.com/heliopsy/scrim/internal/state"
@@ -288,6 +289,29 @@ func TestTerminalNotifier(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "http://127.0.0.1:1/entry/t") || !strings.Contains(buf.String(), "agent dev") {
 		t.Fatalf("%q", buf.String())
+	}
+}
+
+// TestAskNotifierReachesTheHuman: an entry link goes to the log stream and
+// to every notifier that shows links (desktop, ntfy), and one failing
+// notifier does not stop the others.
+func TestAskNotifierReachesTheHuman(t *testing.T) {
+	var buf bytes.Buffer
+	desk, broken := &notify.Recorder{NotifierName: "desktop"}, &notify.Recorder{NotifierName: "ntfy", Fail: errors.New("offline")}
+	n := askNotifier(&TerminalNotifier{W: &buf}, []notify.Asker{broken, desk}, nil)
+	in := agenttools.Notice{AskID: "ask_1", Agent: "dev", Ref: "bao://x", Prompt: "token", URL: "http://127.0.0.1:1/entry/t", ExpiresAt: time.Now()}
+	if err := n.NotifyAsk(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	want := notify.Ask{ID: "ask_1", Agent: "dev", Ref: "bao://x", Prompt: "token", URL: in.URL, ExpiresAt: in.ExpiresAt}
+	if got := desk.Asks(); len(got) != 1 || got[0] != want {
+		t.Fatalf("desktop got %+v", got)
+	}
+	if !strings.Contains(buf.String(), in.URL) {
+		t.Fatalf("log stream %q", buf.String())
+	}
+	if n := askNotifier(nil, nil, nil); n != nil {
+		t.Fatalf("no notifier at all built %T", n)
 	}
 }
 

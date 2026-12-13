@@ -87,3 +87,88 @@ func TestRunDaemonConfig(t *testing.T) {
 		}
 	}
 }
+
+// TestRunSpawnOptions: the background daemon a run starts is `scrim proxy
+// --detach` with the run's setting flags. In a repository with its own
+// files it reads the user configuration only: neither --config nor
+// SCRIM_CONFIG is passed on (the files reach each session at mint). Files
+// that name another daemon are passed on whole, made absolute.
+func TestRunSpawnOptions(t *testing.T) {
+	home := t.TempDir()
+	repo := filepath.Join(home, "repo")
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+	userCfg := filepath.Join(home, ".config", "scrim", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(userCfg), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const head = "apiVersion: scrim.dev/v1\nkind: Config\n"
+	for p, body := range map[string]string{
+		userCfg:              "run: {daemon-idle-timeout: 45s}\n",
+		".scrim.yaml":        "run: {daemon-idle-timeout: 5m}\nlog: {level: debug}\n",
+		"dedicated.yaml":     "admin: {url: 'unix:" + filepath.Join(home, "other.sock") + "'}\nrun: {daemon-idle-timeout: 50s}\n",
+		"repo-explicit.yaml": "log: {level: debug}\n",
+	} {
+		if err := os.WriteFile(p, []byte(head+body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := scrimExecutable
+	scrimExecutable = func() (string, error) { return "/opt/scrim/bin/scrim", nil }
+	t.Cleanup(func() { scrimExecutable = old })
+
+	for _, c := range []struct {
+		name    string
+		env     []string
+		flags   []string
+		command string
+		envCfg  string
+	}{
+		{name: ".scrim.yaml found in the repository", flags: []string{"--proxy-listen", "127.0.0.1:19999"},
+			command: "--proxy-listen=127.0.0.1:19999 proxy --detach --exit-when-idle=45s"},
+		{name: "repository files named by --config and SCRIM_CONFIG", env: []string{"SCRIM_CONFIG=repo-explicit.yaml"},
+			flags: []string{"--config", "repo-explicit.yaml"}, command: "proxy --detach --exit-when-idle=45s"},
+		{name: "files of another daemon", env: []string{"SCRIM_CONFIG=dedicated.yaml"}, flags: []string{"--config", "dedicated.yaml"},
+			command: "--config=" + filepath.Join(repo, "dedicated.yaml") + " proxy --detach --exit-when-idle=50s",
+			envCfg:  filepath.Join(repo, "dedicated.yaml")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e, _, _ := newEnv(append([]string{"HOME=" + home, "XDG_CONFIG_HOME=" + filepath.Join(home, ".config")}, c.env...)...)
+			root := NewRoot(e)
+			// Parsed as cobra does for `scrim --config f ... run`: in the
+			// subcommand's flag set.
+			run, _, err := root.Find([]string{"run"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := run.ParseFlags(c.flags); err != nil {
+				t.Fatal(err)
+			}
+			opts, err := runDaemonOptions(e.ConfigOptions(), repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sp, err := runDaemonAdapter{e: e}.spawnOptions(opts, repo, filepath.Join(home, "run-daemon.log"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, want := strings.Join(sp.Command, " "), "/opt/scrim/bin/scrim "+c.command; got != want {
+				t.Fatalf("command\n got %s\nwant %s", got, want)
+			}
+			var envCfg string
+			for _, kv := range sp.Env {
+				if v, ok := strings.CutPrefix(kv, "SCRIM_CONFIG="); ok {
+					envCfg = v
+				}
+			}
+			if envCfg != c.envCfg {
+				t.Fatalf("SCRIM_CONFIG passed on: %q, want %q", envCfg, c.envCfg)
+			}
+			if sp.Dir != repo || sp.LockPath == "" {
+				t.Fatalf("dir %q lock %q", sp.Dir, sp.LockPath)
+			}
+		})
+	}
+}
