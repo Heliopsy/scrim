@@ -35,7 +35,8 @@ The latency scrim adds to a request (redaction and guard, excluding the upstream
 configured p99 target, initially 5 ms for 1 MB bodies with 1,000 secrets and 10 ms with 10,000
 secrets on the reference machine, measured on an agent's next turn: the previous 1 MB request
 again plus one new exchange. Requests seen for the first time SHALL have their own budget. Targets
-tighten as the matcher improves and never loosen without a recorded reason.
+tighten as the matcher improves and never loosen without a recorded reason. It SHALL be measured
+with the production redaction engine.
 
 #### Scenario: Budget met
 
@@ -56,3 +57,8 @@ tighten as the matcher improves and never loosen without a recorded reason.
 
 - **WHEN** the benchmark measures a 1 MB body the guard has not seen, with the cache cleared
 - **THEN** the p99 added latency is below the configured first-sight target
+
+#### Scenario: Production engine measured
+
+- **WHEN** the benchmark measures added request latency
+- **THEN** the redactor and guard measured are those the data plane ships, built with its default configuration

@@ -1428,7 +1428,7 @@ its cgroup or pod, and confirm it fails.
 | Kubernetes injection | 5 |
 | Hooks-only mode is reported as partial | 6 |
 | Agent hooks redact through the data plane and fail closed | 6, "Fails closed" |
-| Project-scoped agent hooks (unarchived change `openspec/changes/project-scoped-hooks`) | 6, "Setup"; [`scrim run` with Claude Code hooks](#scrim-run-with-claude-code-hooks) |
+| Project-scoped agent hooks | 6, "Setup"; [`scrim run` with Claude Code hooks](#scrim-run-with-claude-code-hooks) |
 | Managed agent settings | managed settings add-on |
 | Managed agent settings are kept apart and reverted | managed settings add-on |
 | (none; agent-tools spec) | 7 |

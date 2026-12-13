@@ -118,7 +118,7 @@ redacted, the session reads the real file) instead of being hidden. See
 Approvals for egress show as desktop notifications where the daemon has a notification server, so
 no notifier needs configuring; answer them there or from another terminal with `scrim approvals
 list`, then `scrim approve <id>`, `scrim approve --always <id>` or `scrim deny <id>`
-([approvals.md](approvals.md#egress-approvals)). Since 3.0.3 `scrim run` no longer prints them into
+([approvals.md](approvals.md#egress-approvals)). Since 3.1.0 `scrim run` no longer prints them into
 the agent's terminal, where they garbled full-screen agents: without a desktop notifier it says so
 before the agent starts and lists the approvals asked after the agent exits. An "always" answer is a
 grant without expiry on the value's fingerprint and the host, listed by `scrim grants list`.
@@ -127,7 +127,7 @@ Approvals also show as a desktop notification (`notify.desktop.enabled: auto`), 
 Deny buttons for sessions on the scrim network, which cannot reach the session bus to press them
 ([approvals.md](approvals.md#desktop)).
 
-Later 3.0 releases change three approval defaults; set them back in the configuration if you relied
+3.1.0 changes three approval defaults; set them back in the configuration if you relied
 on the old ones ([approvals.md](approvals.md#settings)):
 
 | Setting | Before | Now | Why |

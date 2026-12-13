@@ -451,3 +451,450 @@ need an explicit operator action.
 
 - **WHEN** `policy.deny-all` is set in configuration and an operator runs `scrim deny-all off`
 - **THEN** the command is refused and names the setting
+
+### Requirement: Agent tool calls are decided by tool rules
+
+scrim SHALL decide an agent's own tool call, sent by its PreToolUse hook before the tool runs, as
+the operation `tool.call`, with `tool.name`, `tool.server` (the MCP server of an
+`mcp__<server>__<tool>` name), `tool.input.command` (a shell tool's command) and `tool.input.path`
+(a file tool's path).
+
+#### Scenario: MCP tool call attributes
+
+- **WHEN** Claude Code calls `mcp__github__create_issue`
+- **THEN** rules see `tool.name` `mcp__github__create_issue` and `tool.server` `github`
+
+### Requirement: Only tool rules decide tool calls
+
+A tool call SHALL be evaluated only against tool rules, the rules whose condition contains the
+string literal `"tool.call"`. Every other rule, including rules without an `op` test and the
+built-in rules, SHALL be skipped for a tool call and SHALL keep its meaning for other operations.
+When no tool rule matches, the call SHALL be allowed with rule `default`, whatever `default` and
+`policy.default` say, and the hook SHALL give no answer.
+
+#### Scenario: No tool rules
+
+- **WHEN** the hook is installed, `policy.default` is deny and no tool rule exists
+- **THEN** every tool call runs, the hook answers nothing, and the decision is audited with rule
+  `default`
+
+#### Scenario: Broad secret rule
+
+- **WHEN** an op-less rule denies the agent `claude`, or asks for everything it does
+- **THEN** its tool calls are not denied or held, and its secret use still is
+
+#### Scenario: Tool rule for the same agent
+
+- **WHEN** a rule `op == "tool.call" && agent.id == "claude"` asks
+- **THEN** that agent's tool calls are held for an approval
+
+### Requirement: Tool rules deny, allow or ask
+
+A deny rule SHALL refuse a tool call, an allow rule SHALL let it run, and an ask rule SHALL hold it
+until an approval settles: approved runs, denied or timed out is refused. An approval SHALL release
+only the call it was raised for and SHALL create no grant. While break-glass is engaged a call no
+rule stops SHALL run and an ask SHALL be refused.
+
+#### Scenario: Break-glass and tool calls
+
+- **WHEN** break-glass is engaged
+- **THEN** a tool call no rule matches runs, a deny rule still denies, and an ask rule is refused
+  without an approval
+
+#### Scenario: Ask on git push
+
+- **WHEN** an ask rule matches `tool.input.command` of a `git push` and an operator approves the
+  approval through the admin API
+- **THEN** the call is held until the approval, then runs, and the next push asks again
+
+#### Scenario: Denied call
+
+- **WHEN** a deny rule matches a tool call, or its approval is denied
+- **THEN** the agent does not run the tool and the model receives the rule name and reason
+
+#### Scenario: MCP server rule
+
+- **WHEN** a rule tests `tool.server == "billing"` and the agent calls `mcp__billing__refund`
+- **THEN** the rule matches
+
+### Requirement: Tool calls are redacted before they are decided
+
+The control plane SHALL pass the tool name, MCP server, command and path of a tool call through the
+data plane's redactor and guard before building the policy request, so rules, approvals, audit
+entries and notifications hold placeholders and never a known value. A tool call that cannot be
+redacted SHALL NOT be decided.
+
+#### Scenario: Secret in a command
+
+- **WHEN** a held tool call's command holds a known value
+- **THEN** the approval record, the audit entries and the notification hold its placeholder and not
+  the value
+
+#### Scenario: Redaction unavailable
+
+- **WHEN** the data plane cannot redact a tool call
+- **THEN** no approval or decision is recorded and the hook applies its failure behaviour
+
+### Requirement: Tool call callers
+
+A tool call SHALL be decided as the `scrim run` session whose token the hook presents; without a
+token, as the agent identity the local user is mapped to, or as an unknown caller when the user is
+mapped to none. An unknown caller SHALL be decided, not refused. A session token scrim refuses SHALL
+deny the call. No route reachable by the agent SHALL decide an approval.
+
+#### Scenario: Unknown caller
+
+- **WHEN** an unmapped local user's hook sends a tool call and a rule denies `!agent.known`
+- **THEN** the call is denied by that rule
+
+#### Scenario: Refused session
+
+- **WHEN** the hook presents the token of a session that has ended
+- **THEN** the call is denied
+
+### Requirement: Egress decisions
+
+The system SHALL decide a watched value toward a host its binding does not name as the operation
+`egress` (`secret.*`, `dest.*`, caller), and an unreadable connection to a public address as
+`egress.raw` (`dest.host`, `secret.ref` `connection://<host>:<port>`, caller). A deny rule SHALL refuse, an allow rule SHALL let
+it through, and with no matching rule the system SHALL ask, whatever `policy.default` says.
+Break-glass deny-all SHALL refuse both without asking.
+
+#### Scenario: No rule
+
+- **WHEN** no rule names `egress` and `policy.default` is `allow`
+- **THEN** a watched value toward an unbound host is held for an approval
+
+#### Scenario: Allow rule
+
+- **WHEN** a rule `op == "egress" && dest.host == "paste.example"` allows
+- **THEN** the request is sent without an approval
+
+#### Scenario: Break-glass
+
+- **WHEN** break-glass deny-all is on
+- **THEN** every `egress` and `egress.raw` operation is refused without an approval
+
+### Requirement: Allow once, always or deny
+
+Approving an `egress` or `egress.raw` approval SHALL release the held operation only. Approving it
+with "always" SHALL also create a grant for the caller's agent identity with scope `host` and no
+expiry or use limit, on `value://<fingerprint>` (an HMAC of the value with the placeholder key) and
+the host for `egress`, and on `connection://<host>:<port>` for `egress.raw`. `grants.max-ttl` SHALL
+NOT shorten it, and no grant SHALL contain a value.
+
+#### Scenario: Once
+
+- **WHEN** an `egress` approval is approved without "always"
+- **THEN** the held request is sent and the next one with the same value and host asks again
+
+#### Scenario: Always across sessions
+
+- **WHEN** an `egress` approval for a value toward `paste.example` is approved with "always"
+- **THEN** `scrim grants list` shows a grant on `value://<fingerprint>` toward `paste.example` with no
+  expiry
+- **AND** a later session of the same agent identity sends the same value there without asking,
+  until the grant is revoked
+
+#### Scenario: Rotated value
+
+- **WHEN** the value changes in `.env`
+- **THEN** its fingerprint differs and the next request with it toward `paste.example` asks
+
+### Requirement: Desktop notifier
+
+The system SHALL offer a `desktop` notifier that sends each approval as a freedesktop notification
+on the daemon's session bus with the actions "Allow once", "Always" and "Deny", and settles the
+approval when one is invoked. With `notify.desktop.enabled: auto` (the default) it SHALL be on when
+the daemon runs as a user other than root with a notification server on its session bus. A
+delivery failure SHALL NOT approve anything.
+
+#### Scenario: No notifier configured
+
+- **WHEN** a user-level daemon with no notifier configured raises an `egress` approval for a session
+  with a closed network
+- **THEN** a desktop notification shows the reference, the host and the three actions
+- **AND** choosing "Deny" refuses the held request
+
+#### Scenario: No session bus
+
+- **WHEN** the daemon runs as a system service
+- **THEN** the desktop notifier is off and the approval is delivered to the other notifiers
+
+### Requirement: Desktop actions only where a session cannot press them
+
+The desktop notifier SHALL offer actions only for approvals of a `scrim run` session started with
+a closed network, which cannot reach the session bus; every other approval SHALL get the text and
+the `scrim approve` commands only. An action SHALL be accepted only from the bus name that owns
+`org.freedesktop.Notifications`.
+
+#### Scenario: Session with an open network
+
+- **WHEN** the approval belongs to a session started with `run.network: open`
+- **THEN** the notification shows the `scrim approve` commands and no actions
+
+#### Scenario: Another bus client sends the action
+
+- **WHEN** a process on the session bus other than the notification server emits `ActionInvoked`
+  for the notification
+- **THEN** the approval stays pending
+
+### Requirement: Session approvals listed to the session's root only
+
+The local API SHALL list a session's pending approvals only to that session's root process, the
+`scrim run` that started it, which reports them as the `run-quiet-terminal` change's "Session
+approvals while the agent owns the terminal" says.
+
+#### Scenario: Agent lists approvals
+
+- **WHEN** a process of the session calls the session approvals endpoint with the session token
+- **THEN** it is refused
+
+### Requirement: Always grants apply to later sessions
+
+An "always" answer to an `egress` or `egress.raw` approval SHALL leave a stored grant that covers
+the request, and that grant SHALL stay usable for every later session of the same agent identity,
+across restarts of scrim, until it is revoked.
+
+#### Scenario: Connection allowed always from a later session
+
+- **WHEN** an `egress.raw` approval for `connection://git.example.org:2222` is approved with
+  "always" and the session ends
+- **THEN** `scrim grants list` shows an active grant on `connection://git.example.org:2222` that
+  never expires
+- **AND** a connection to `git.example.org:2222` from a new `scrim run` session of the same user
+  goes through without an approval, also after scrim restarts, until `scrim grants revoke` ends the
+  grant
+
+### Requirement: Always never degrades to allow once
+
+When an "always" answer cannot leave a grant that covers the request (no known agent identity, no
+reference, or a grant the state backend does not keep usable), scrim SHALL refuse the answer with
+the reason and leave the approval pending. It SHALL NOT settle the approval as allow-once.
+
+#### Scenario: No grant can be left
+
+- **WHEN** an `egress` approval for a request without a known agent identity is approved with
+  "always"
+- **THEN** the answer is refused with an error that says no grant can be left and why
+- **AND** the approval is still pending, and can be allowed once or denied
+
+### Requirement: Session approvals while the agent owns the terminal
+
+`scrim run` SHALL NOT print an approval raised for its session into the agent's terminal while the
+agent runs. The local API SHALL return with a minted session the names of the daemon's notifiers
+that show approvals outside a terminal. When those include the desktop notifier, the desktop
+notification SHALL be the only prompt.
+
+#### Scenario: Desktop notifier
+
+- **WHEN** a program in a session whose daemon has a desktop notifier triggers an `egress.raw`
+  approval while the agent runs
+- **THEN** a desktop notification shows it
+- **AND** nothing about it is written to the terminal `scrim run` was started from, before, during
+  or after the agent's run
+
+### Requirement: Session approvals without a desktop notifier
+
+When the daemon names no desktop notifier, or does not name its notifiers, `scrim run` SHALL print
+before the agent starts one line saying that no desktop notification shows approvals and how to
+answer them from another terminal, and SHALL list after the agent exits the approvals asked while it
+ran.
+
+#### Scenario: No desktop notifier
+
+- **WHEN** the daemon has no desktop notifier and a program in the session triggers an approval
+- **THEN** `scrim run` prints before the agent starts how to answer approvals from another terminal
+- **AND** nothing is written to the terminal while the agent runs
+- **AND** after the agent exits `scrim run` lists the approval's ID and what it was asked for
+
+### Requirement: Terminal notifier writes to the log stream
+
+The terminal notifier SHALL write to the control plane's log stream, which for a daemon `scrim run`
+starts in its own process is that daemon's log file, never the agent's terminal.
+
+#### Scenario: Daemon started by scrim run
+
+- **WHEN** `scrim run` starts the daemon in its own process and an approval is raised
+- **THEN** the terminal notifier's lines go to `run-daemon.log` and not to the agent's terminal
+
+### Requirement: Identical requests share one approval
+
+Egress requests (`egress`, `egress.raw`) that wait for an approval at the same time and ask the
+same question (same agent and session, action, reference, grant reference, destination and rule)
+SHALL wait on one pending approval with one notification. A request that joins a pending approval
+SHALL NOT count against `ratelimit.approvals`. Allowing the approval once SHALL release every
+request waiting on it. Requests of other actions SHALL each get their own approval.
+
+#### Scenario: Parallel connections to one host
+
+- **WHEN** a session opens five connections to `github.com:22` at once and no rule or grant
+  allows them
+- **THEN** one approval is pending and one notification is sent
+- **AND** allowing it once lets all five connections through
+
+#### Scenario: Another port is another approval
+
+- **WHEN** one connection to `github.com:22` and one to `github.com:443` wait at the same time
+- **THEN** each has its own approval
+
+### Requirement: An approval nobody waits on is abandoned
+
+When every request waiting on a pending approval has gone away, scrim SHALL mark the approval
+expired by `scrim:abandoned`, record an `approval.abandoned` audit entry and withdraw its
+notifications, so that a later decision is refused instead of appearing to release something.
+
+#### Scenario: Client gives up
+
+- **WHEN** the only connection waiting on an approval is closed by its client
+- **THEN** the approval is no longer pending, its notification is closed
+- **AND** `scrim approve <id>` answers that it was already decided
+
+### Requirement: The data plane withdraws asks nobody waits for
+
+The data plane SHALL withdraw an ask (`AskRequest.withdraw`) when the request waiting on it goes
+away or its deadline passes, but only to a control plane that said it understands withdrawals
+(`HelloRequest.ask_withdraw`). A raw connection waiting for a decision SHALL stop waiting when its
+client closes it. The control plane SHALL stop waiting on a withdrawn ask's behalf.
+
+#### Scenario: Older control plane
+
+- **WHEN** the control plane's Hello does not set `ask_withdraw` and a waiting request goes away
+- **THEN** the data plane sends no withdrawal
+
+#### Scenario: Raw connection closed while waiting
+
+- **WHEN** a connection to `github.com:22` waits for a decision and its client closes it
+- **THEN** the data plane withdraws the ask and records the refusal
+
+### Requirement: Refused approval requests are announced
+
+When `ratelimit.approvals` refuses an agent's request for an approval, scrim SHALL tell the human
+through every notifier that can show a notice, naming the limit and how to stop the requests, at
+most once every 10 minutes per agent. The default limit SHALL suit interactive use: a burst of 30
+and 300 per hour.
+
+#### Scenario: Burst exhausted
+
+- **WHEN** an agent's approval requests exceed `ratelimit.approvals.burst`
+- **THEN** the next request is refused without an approval and one desktop notification says that
+  the agent's approval requests are being refused by `ratelimit.approvals`
+- **AND** further refusals within 10 minutes show nothing more
+
+### Requirement: A settled approval's notification is closed
+
+When an approval leaves pending by any channel (a button, `scrim approve`, a decision link, the
+admin API, break-glass, expiry or abandonment), every notifier that can take a request back SHALL
+be told, and the desktop notifier SHALL close the notifications it showed for that approval.
+Desktop notifications SHALL use normal urgency, not critical.
+
+#### Scenario: Approved from the terminal
+
+- **WHEN** a desktop notification with buttons is showing and the approval is approved with
+  `scrim approve`
+- **THEN** the notification is closed
+
+### Requirement: A failed button press is shown
+
+When a desktop button press cannot settle its approval, the desktop notifier SHALL show why. When
+Always cannot leave a grant, the approval stays pending and the notification SHALL be shown again
+with the reason and the buttons that still work (Allow once, Deny). A press on an approval that
+expired or was already decided SHALL show a short notice without buttons.
+
+#### Scenario: Always refused
+
+- **WHEN** Always is pressed on an approval for which no lasting grant can be left
+- **THEN** a notification with the reason and Allow once and Deny buttons is shown
+- **AND** pressing Allow once allows the request
+
+#### Scenario: Pressed too late
+
+- **WHEN** a button is pressed after the approval expired
+- **THEN** a notice says the approval expired before the answer arrived
+
+### Requirement: Refusals name the approval and a next step
+
+A request refused after an approval (denied, timed out, abandoned) or by the approvals rate limit
+SHALL tell the agent the approval id, if one was created, and one line on what to do next. The
+control plane SHALL send both in `AskAnswer.approval_id` and `AskAnswer.hint`; the tool proxy's
+403 `egress_denied` body SHALL carry them as `error.approval_id` and `error.hint`. Neither SHALL
+contain a value.
+
+#### Scenario: Approval timed out
+
+- **WHEN** a request carrying a session value waits on an approval that times out
+- **THEN** the agent gets 403 `egress_denied` whose body names the approval id
+- **AND** a hint naming `scrim approvals watch` and `scrim approve --latest`
+
+### Requirement: Approval timeout below agent tool timeouts
+
+`approvals.timeout` SHALL default to 90 seconds, below the two minutes agent shell tools commonly
+wait for a command (Claude Code's `BASH_DEFAULT_TIMEOUT_MS`), so that an answer given late still
+reaches the waiting command.
+
+#### Scenario: Default
+
+- **WHEN** neither `approvals.timeout` nor a rule's `approval.timeout` is set
+- **THEN** an approval expires 90 seconds after it was created
+
+### Requirement: Deciding the latest approval
+
+`scrim approve --latest [--always]` and `scrim deny --latest` SHALL decide the newest pending
+approval of the caller's own `scrim run` sessions (sessions bound to the user the admin socket's
+peer runs as) and print which approval they decided.
+
+#### Scenario: Latest
+
+- **WHEN** two approvals of the caller's session and a newer one of another user's session are
+  pending, and the caller runs `scrim approve --latest`
+- **THEN** the newer of the caller's two approvals is approved and named in the output
+- **AND** the other user's approval stays pending
+
+### Requirement: Answering approvals from a terminal
+
+`scrim approvals watch` SHALL show each new pending approval of the caller's own sessions and ask
+for the answer in its own terminal: allow once, always (egress only), deny or skip. With
+`--no-prompt`, or once its input ends, it SHALL only print the approvals and their commands.
+
+#### Scenario: Watch
+
+- **WHEN** `scrim approvals watch` runs in a second terminal and a session asks for an approval
+- **THEN** the approval is shown with a prompt, and typing `a` approves it always
+
+### Requirement: Labels of scrim's own references
+
+A reference whose scheme is `connection` or `project` and names no configured store SHALL NOT be a
+failed label lookup. A connection SHALL have no labels; a project value SHALL have the labels its
+reference gives it, the same ones the snapshot carries for it.
+
+#### Scenario: Raw connection under a label rule
+
+- **WHEN** a deny rule reads `secret.labels` and a session opens a raw connection to `connection://203.0.113.10:22`
+- **THEN** the deny rule does not match, no error is logged and the audit entry records no label failure
+
+#### Scenario: Project value egress
+
+- **WHEN** a rule allows `egress` when `secret.labels["store.name"] == "project"` and a project value is seen toward an unbound host
+- **THEN** the rule matches and no error is logged
+
+### Requirement: Pending approvals end with a single-process daemon
+
+With a single-process state backend (`sqlite`, `memory`), a starting daemon SHALL expire every
+approval still pending from before it started, since the operation waiting on it ended with the
+previous process. The expiry SHALL be audited like a deadline expiry, and a later answer to such an
+approval SHALL be refused as already decided. With a shared state backend (`postgres`) pending
+approvals SHALL stay answerable until their deadline, because another replica may hold the request.
+
+#### Scenario: Pending approvals do not outlive a single-process restart
+
+- **WHEN** the scrim daemon restarts on the SQLite backend while an approval is pending
+- **THEN** the new daemon marks that approval expired when it starts, and the audit log records
+  `approval.expired` for it with `cause=restart`
+- **AND** an approval the new daemon creates stays pending
+- **AND** approving the expired approval afterwards is refused as already decided
+
+#### Scenario: Restart with a shared backend
+
+- **WHEN** a scrim replica restarts on the PostgreSQL backend while an approval is pending
+- **THEN** the approval is still pending after the restart and can be approved or denied until its
+  deadline

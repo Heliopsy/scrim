@@ -11,12 +11,19 @@ The tool proxy SHALL NOT read an upgraded stream (for example WebSocket). A prot
 client that proves a `scrim run` session SHALL be decided as `egress.raw` toward
 `connection://host:port`; when allowed it SHALL be sent upstream without the client's proxy
 credentials and relayed byte for byte after the server's `101`. An upgrade from any other client
-SHALL be refused with `upgrade_unsupported`.
+SHALL be refused with `upgrade_unsupported`. A WebSocket handshake toward a provider host the LLM
+proxy claims SHALL be handed to the LLM proxy and served there (llm-proxy spec, "WebSocket
+connections").
 
 #### Scenario: WebSocket handshake
 
 - **WHEN** a client that proves no session sends a WebSocket upgrade request through the tool proxy
 - **THEN** the request is refused with `upgrade_unsupported`
+
+#### Scenario: WebSocket handshake to a provider host
+
+- **WHEN** an agent sends a WebSocket upgrade request through the forward proxy to `api.openai.com`
+- **THEN** the LLM proxy serves it and redacts every message
 
 #### Scenario: kubectl exec in a session
 

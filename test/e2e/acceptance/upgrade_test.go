@@ -47,7 +47,7 @@ func TestUpgrade(t *testing.T) {
 	version := strings.TrimSpace(w.command(prev, w.home, prevEnv, "version").Stdout)
 	t.Logf("previous release: %s", version)
 	// 3.0.2 and earlier stored "always" grants already expired (the SQL
-	// backends wrapped the time; openspec/changes/approval-always-grant):
+	// backends wrapped the time; openspec/changes/archive/2026-12-14-approval-always-grant):
 	// from those, only the approval history carries over, not the grant.
 	grantCarries := !regexp.MustCompile(`^scrim (0|1|2)\.|^scrim 3\.0\.[0-2][ -]`).MatchString(version)
 	want := "LLM=200 UPLOAD=200"
@@ -119,9 +119,7 @@ func TestUpgrade(t *testing.T) {
 	if l := w.daemonLog(); strings.Contains(strings.ToLower(l), "migrat") && strings.Contains(l, "level=ERROR") {
 		t.Errorf("state migration errors:\n%s", tail(l, 20))
 	}
-	// Checked last: a known bug skips here.
 	if !olderNoticed {
-		knownBug(t, "fix/daemon-lifecycle", "a newer scrim run uses an older running daemon without a word, so an upgrade silently does not take effect")
 		t.Errorf("the new scrim run used the previous release's daemon without saying so")
 	}
 }

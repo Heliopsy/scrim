@@ -257,14 +257,15 @@ Report a gap that is not here as described in [SECURITY.md](../SECURITY.md).
   likewise the provider's transcripts of the user's audio. Audio the agent sends is a binary part
   ([Redaction](#redaction)): a value spoken by the user reaches the provider. scrim adds no
   instruction telling the model to avoid saying placeholders (see the
-  [design note](../openspec/changes/websocket-provider-restore/design.md)).
+  [design note](../openspec/changes/archive/2026-12-14-websocket-provider-restore/design.md)).
 - **Amazon Nova Sonic's bidirectional stream does not work through scrim.**
   `InvokeModelWithBidirectionalStream` is an HTTP/2 event stream whose request body stays open for
   the whole session; scrim reads a request body whole before forwarding it, so the session never
   starts.
 - **A running scrim keeps its own upstream proxy.** `scrim run` chains an inherited `HTTPS_PROXY`
-  behind scrim only when it starts scrim itself; a scrim already running as a service uses the
-  upstream proxy it was configured with for every session, and `scrim run` only warns when yours
+  behind scrim only when it starts scrim itself; a scrim already running (a service, or the
+  background daemon an earlier `scrim run` started) uses the upstream proxy it was configured with
+  for every session, and `scrim run` only warns when yours
   differs ([run.md](run.md#corporate-proxies)). Runtimes with their own trust store (Java, for one)
   do not trust scrim's CA inside the session ([run.md](run.md#limitations)).
 - **Plugins do not use the upstream proxy.** A plugin's own outbound connections follow the

@@ -99,7 +99,9 @@ Nothing to configure. `scrim run` looks in this order:
 3. The system service: `/run/scrim/api.sock`. Its admin socket accepts only the user `scrim` and
    root, so agents of other users ask the agent API instead (`GET /v1/endpoints`: readiness, the
    base URL, the forward proxy, the bypass list and the public CA, nothing secret).
-4. None of these: `scrim run` starts a private daemon for the run.
+4. None of these: `scrim run` starts a daemon in the background on the user/global configuration.
+   Every later `scrim run` of the user shares it, and it exits `run.daemon-idle-timeout` after the
+   last session ([run.md](run.md#which-scrim-serves-the-run)).
 
 `scrim mcp`, `scrim secret` and `scrim api whoami` use `api.socket` when it is set (inside
 `scrim run`, `SCRIM_API_SOCKET` sets it), otherwise `api.sock` in this user's runtime directory
@@ -108,11 +110,11 @@ when it exists, otherwise `/run/scrim/api.sock`. They never start a daemon.
 A user unit or Quadlet listens in `$XDG_RUNTIME_DIR/scrim`, which systemd sets for the user
 manager. A shell without `$XDG_RUNTIME_DIR` (`su`, cron, an ssh session without a systemd login
 session) looks in `$TMPDIR/scrim-<uid>` instead and does not find it, so `scrim run` starts a
-private daemon: export `XDG_RUNTIME_DIR=/run/user/$(id -u)` there, or set `admin.url`. A runtime
-directory that belongs to another user, is writable by group or others, or is a symbolic link is
-refused, never used, and the error names it ([running.md](running.md#runtime-directory)).
+background daemon of its own next to the service: export `XDG_RUNTIME_DIR=/run/user/$(id -u)`
+there, or set `admin.url`. A runtime directory that belongs to another user, is writable by group
+or others, or is a symbolic link is refused, never used, and the error names it ([running.md](running.md#runtime-directory)).
 
-A system service that does not answer or is not ready is an error, not a reason to start a private
+A system service that does not answer or is not ready is an error, not a reason to start another
 daemon. A user outside `scrim-agents` cannot read `/etc/scrim/config.yaml`, so without a
 configuration file of its own every `scrim` command refuses with "permission denied" on that file.
 With one (`--config`, `SCRIM_CONFIG` or `~/.config/scrim/config.yaml`), it is refused by the socket

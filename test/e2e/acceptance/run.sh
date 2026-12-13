@@ -10,10 +10,10 @@
 #   test/e2e/acceptance/run.sh [go test flags, e.g. -test.run TestGitWorkflow]
 #
 # SCRIM_DATAPLANE_PATH names a data plane binary to use instead of building
-# the debug one, SCRIM_E2E_SCRIM a scrim binary instead of building one (the
-# release workflow runs the suite against its own builds). SCRIM_ACCEPTANCE_PREV names a previous release's scrim
-# binary to use instead of downloading one; SCRIM_ACCEPTANCE_PREV_VERSION
-# picks the release to download (default: the latest). Without network the
+# the debug one, SCRIM_E2E_SCRIM a scrim binary instead of building one.
+# SCRIM_ACCEPTANCE_PREV names a previous release's scrim binary to use
+# instead of downloading one; SCRIM_ACCEPTANCE_PREV_VERSION picks the
+# release to download (default: the latest). Without network the
 # upgrade scenario is skipped (it fails with SCRIM_E2E_REQUIRE_TOOLS=1).
 # ACCEPTANCE_KNOWN_BUGS=1 skips the scenarios that fail because of a known
 # open bug instead of failing them.

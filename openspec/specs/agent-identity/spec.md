@@ -122,13 +122,14 @@ with the `memory` backend a restart SHALL end every session.
 
 The system SHALL identify in-cluster callers by projected service account tokens with a scrim-specific
 audience, verified through the cluster (TokenReview), and SHALL derive the identity from namespace,
-service account and pod: a configured agent name, else `<namespace>/<service account>`, kind `k8s`,
-with those as labels. Tokens with another audience SHALL be refused, and the caller SHALL be unknown.
+service account and pod: the agent name of the `identity.kubernetes.agents` rule that maps the
+service account, kind `k8s`, with those as labels. Tokens with another audience SHALL be refused, and
+the caller SHALL be unknown.
 
 #### Scenario: Pod with a projected token
 
-- **WHEN** a pod in namespace `agents` with service account `agent-a` calls scrim with its projected
-  token
+- **WHEN** `identity.kubernetes.unmapped` is `derive` and a pod in namespace `agents` with service
+  account `agent-a` calls scrim with its projected token
 - **THEN** it is identified as `agents/agent-a` with its pod name attached
 
 #### Scenario: Token with the wrong audience
@@ -139,7 +140,7 @@ with those as labels. Tokens with another audience SHALL be refused, and the cal
 #### Scenario: Two service accounts, two outcomes
 
 - **WHEN** a rule denies injection for `agent.labels.service_account == "agent-b"` and pods running as
-  `agent-a` and `agent-b` send the same request through the forward proxy
+  `agent-a` and `agent-b`, both identified, send the same request through the forward proxy
 - **THEN** the request from `agent-a` is injected and the one from `agent-b` is refused, and each
   decision's audit entry names the caller as `kubernetes` with its namespace and service account
 
@@ -193,13 +194,29 @@ key.
 ### Requirement: Optional mutual TLS identity
 
 The system SHALL accept client certificates, including SPIFFE identities, as an agent identity source
-when configured, and SHALL refuse certificates that do not chain to a configured trust root or are
-expired.
+when configured (`identity.client-certificates`), on TLS listeners of the LLM proxy, the forward
+proxy, the tool proxy and the edge listener, and SHALL never hold the client's private key. A request
+on such a connection SHALL have the certificate as its only identity, with kind `mtls` and principal
+`mtls:<agent>`.
 
 #### Scenario: SPIFFE identity
 
-- **WHEN** a workload presents a valid certificate for `spiffe://example.org/agents/builder`
-- **THEN** it is identified by that SPIFFE ID
+- **WHEN** a workload presents a valid certificate for `spiffe://example.org/agents/builder` and a
+  rule maps `spiffe:spiffe://example.org/agents/builder` to the agent `builder`
+- **THEN** it is identified as `builder`, with `agent.kind == "mtls"` and
+  `agent.labels.spiffe_id == "spiffe://example.org/agents/builder"`
+
+#### Scenario: Two certificates, two outcomes
+
+- **WHEN** a rule denies `llm.forward` for `agent.id == "reviewer"` and the agents `builder` and
+  `reviewer` send the same provider request with their certificates
+- **THEN** the request from `builder` is redacted and forwarded, the one from `reviewer` is refused,
+  and each decision's audit entry names the caller as `certificate` with its agent
+
+#### Scenario: Token on a certificate connection
+
+- **WHEN** a request on a TLS listener also carries `x-scrim-session` with another agent's token
+- **THEN** it is identified by its certificate and the header is not forwarded
 
 ### Requirement: Grants belong to one identity
 
@@ -224,10 +241,16 @@ account, labels, SPIFFE ID), so each agent can be limited to its own secrets, de
 ### Requirement: Data-plane identity from the transport
 
 The data plane SHALL take a request's caller only from its transport: Unix socket peer credentials,
-`Proxy-Authorization: Basic` on the forward proxy, or the `x-scrim-session` header on a base-URL
-listener, each carrying a session or a service account token, neither of which SHALL be forwarded. A request with none of these
-SHALL be an unknown caller. A rule on the agent of a request that carries one SHALL be decided by
-the control plane, with what the transport said in the ask.
+`Proxy-Authorization: Basic` on the forward proxy, `x-scrim-session` on a base-URL listener (neither
+header forwarded), or a client certificate verified on a TLS listener. A request with none SHALL be
+an unknown caller. A rule on the agent of a request that carries one SHALL be decided by the control
+plane, with what the transport said in the ask.
+
+#### Scenario: Session header carries a token
+
+- **WHEN** a request carries a session token or a service account token in `x-scrim-session` or
+  `Proxy-Authorization`
+- **THEN** the caller is taken from that token and the header is not forwarded
 
 #### Scenario: Request without a session
 
@@ -238,6 +261,12 @@ the control plane, with what the transport said in the ask.
 
 - **WHEN** a provider request carries `x-scrim-session` and a rule on `agent.session` could deny it
 - **THEN** the data plane asks the control plane with the session id, and the provider never sees the header
+
+#### Scenario: Request with a client certificate
+
+- **WHEN** a provider request arrives on a TLS listener and a rule on `agent.id` could deny it
+- **THEN** the data plane asks the control plane with the certificate chain, and the control plane
+  maps it to the agent
 
 ### Requirement: Session tokens stay out of the data plane
 
@@ -597,7 +626,7 @@ SHALL be reported as weakening.
 The stricter option, `redaction.limit-to-agent-identity`, SHALL be off by default and reported as
 weakening in logs, `scrim status` and `scrim doctor`. It SHALL leave out only values the store
 refused that agent's identity, and only for provider requests carrying a token of that agent's
-session; every other caller and path SHALL keep the whole redaction set.
+session that has not been revoked; every other caller and path SHALL keep the whole redaction set.
 
 #### Scenario: Stricter option narrows only proven sessions
 
@@ -615,3 +644,366 @@ session; every other caller and path SHALL keep the whole redaction set.
 - **WHEN** `redaction.limit-to-agent-identity` is on and the check of a value as `agent-a` fails or
   has not run yet
 - **THEN** the value is redacted from `agent-a`'s sessions
+
+### Requirement: Narrowed redaction is the same on every replica
+
+With shared session tokens (state-and-scaling "Every replica redacts scrim's own tokens"),
+`redaction.limit-to-agent-identity` SHALL narrow a session's redaction on every replica alike, and a
+revocation made through any replica SHALL end the narrowing on every replica.
+
+#### Scenario: Session minted on another replica
+
+- **WHEN** `redaction.limit-to-agent-identity` is on, two replicas share PostgreSQL state, and a
+  session of `agent-a` minted through replica A sends a request through replica B
+- **THEN** B narrows the request's redaction as A would
+
+#### Scenario: Revoked session
+
+- **WHEN** a session with narrowed redaction is revoked
+- **THEN** its requests get the whole redaction set on every replica
+
+### Requirement: Client certificate verification
+
+The system SHALL refuse a client certificate that does not chain to a configured trust anchor, is
+outside its validity period, is not for client authentication or is revoked, and SHALL audit every
+refusal with its reason. The data plane SHALL verify the certificate in the TLS handshake, and the
+control plane SHALL verify the chain again against its own trust anchors and revocation lists before
+it maps it.
+
+#### Scenario: Untrusted, expired or revoked certificate
+
+- **WHEN** a client presents a certificate from another CA, an expired certificate or one a
+  configured CRL revokes
+- **THEN** the TLS handshake fails, nothing is forwarded, and an audit entry records the refusal
+  with its reason
+
+#### Scenario: Unusable trust is refused before the data plane
+
+- **WHEN** the trust anchors do not parse, a CRL does not parse, no listener names are configured,
+  or a listener kind that does not serve HTTP to agents has TLS set
+- **THEN** the control plane refuses to build the snapshot with an error naming the setting, and
+  the data plane keeps the snapshot in force
+
+### Requirement: Client certificates map to agents
+
+The system SHALL map a verified client certificate to an agent through configured rules on its
+SPIFFE ID, subject common name, DNS, URI or email SANs (globs allowed), with optional scopes and
+labels. A certificate no rule maps SHALL be an unknown caller unless
+`identity.client-certificates.unmapped` is `derive`, which SHALL name the agent after the SPIFFE ID
+without its scheme and leave a certificate without a SPIFFE ID unknown.
+
+#### Scenario: Unmapped certificate
+
+- **WHEN** a certificate that chains to the trust anchor matches no rule and `unmapped` is the
+  default
+- **THEN** the caller is unknown, its injection is refused, and the decision is audited as
+  `caller=unmapped` with the certificate's fingerprint
+
+#### Scenario: Derived name
+
+- **WHEN** `unmapped` is `derive` and an unmapped certificate carries
+  `spiffe://example.org/agents/x`
+- **THEN** it is the agent `example.org/agents/x`
+
+### Requirement: Client certificate labels
+
+A client certificate identity SHALL carry the certificate's SPIFFE ID, subject common name, issuer
+common name and SHA-256 fingerprint as labels policy can match, and configuration SHALL NOT be able
+to set those labels.
+
+#### Scenario: Rule on the SPIFFE ID
+
+- **WHEN** a rule allows injection for `agent.labels.spiffe_id.startsWith("spiffe://example.org/agents/")`
+- **THEN** a mapped certificate with such a SPIFFE ID is allowed, and a rule label `spiffe_id` in the
+  mapping is a configuration error
+
+### Requirement: Client certificate revocation
+
+The system SHALL check client certificates against configured CRL files, read again periodically,
+and SHALL refuse a certificate whose issuer has no current CRL among them, or whose issuer's CRL is
+past its next update, once any CRL is configured, unless OCSP checking answers for it. With no CRL
+and no OCSP checking configured it SHALL check no revocation, for short-lived certificates.
+
+#### Scenario: Revoked certificate
+
+- **WHEN** the CRL of the client certificate's issuer lists its serial number
+- **THEN** the certificate is refused as `revoked`
+
+#### Scenario: Stale CRL
+
+- **WHEN** the configured CRL of the issuer is past its next update
+- **THEN** every certificate of that issuer is refused until a current CRL is in place
+
+#### Scenario: New CRL picked up
+
+- **WHEN** the CRL file is replaced with one that revokes a certificate
+- **THEN** new connections with that certificate are refused within the refresh interval, without
+  a restart
+
+### Requirement: Peer credentials on Windows
+
+On Windows the system SHALL identify a caller on its Unix socket by the peer process ID the kernel
+records (`SIO_AF_UNIX_GETPEERPID`) and the user of that process's token: a caller running as the
+account scrim runs as is that account's peer identity, any other account is unknown. Peer rules
+SHALL be able to name only scrim's own account there. Session tokens SHALL be bound to a process
+tree through the process snapshot and creation times, and a parent created after its child SHALL
+end the walk.
+
+#### Scenario: Same account
+
+- **WHEN** a process running as scrim's own Windows account connects to the agent API socket
+- **THEN** it is identified as the default agent
+
+#### Scenario: Other account
+
+- **WHEN** a process running as another Windows account connects
+- **THEN** it is unknown and denied
+
+#### Scenario: Peer rule naming another account
+
+- **WHEN** `identity.peers` names a Windows account other than scrim's own
+- **THEN** scrim refuses the configuration
+
+### Requirement: Operator certificate for the TLS listeners
+
+When the operator configures a certificate and key for the TLS listeners of client certificate
+identity, the system SHALL present that certificate instead of one issued by its interception CA,
+SHALL refuse to start with a key that does not match it or a certificate that cannot serve TLS now,
+and SHALL present a renewed pair on new connections without a restart.
+
+#### Scenario: Agent that trusts only the organisation's PKI
+
+- **WHEN** an agent that trusts the operator's CA and not scrim's connects to the TLS base URL
+- **THEN** the handshake succeeds with the operator's certificate
+
+#### Scenario: Renewal written halfway
+
+- **WHEN** the certificate file is replaced but the key file still holds the old key
+- **THEN** the certificate in force is kept and the mismatch is logged, and once the key is replaced
+  too, new connections get the renewed certificate
+
+### Requirement: OCSP checking of client certificates
+
+When OCSP checking is on, the system SHALL ask the responder of each client certificate, from its
+authority information access or a configured URL, before serving its connection, SHALL accept only
+current responses signed by the issuer or a responder it delegated to, SHALL keep answers until their
+next update in a bounded cache, and SHALL refuse a certificate the responder reports revoked or
+unknown unless a current CRL covers the unknown one.
+
+#### Scenario: Revoked by the responder
+
+- **WHEN** the responder reports a client certificate revoked
+- **THEN** its connection is closed before any request is served, and the refusal is audited as
+  `revoked`
+
+#### Scenario: Answer reused
+
+- **WHEN** the same certificate connects again before the answer's next update
+- **THEN** the responder is not asked again
+
+#### Scenario: Forged response
+
+- **WHEN** a response is signed by a responder certificate the issuer did not issue for OCSP signing
+- **THEN** it counts as no answer
+
+### Requirement: Unreachable OCSP responder
+
+When OCSP checking is on and no valid answer can be had for a certificate that no current CRL
+covers, the system SHALL refuse it as `ocsp unavailable` by default, and SHALL accept it only when
+the operator chose soft-fail.
+
+#### Scenario: Responder down, fail closed
+
+- **WHEN** the responder cannot be reached and soft-fail is not set
+- **THEN** the certificate is refused as `ocsp unavailable`
+
+#### Scenario: Responder down, soft-fail
+
+- **WHEN** the responder cannot be reached and soft-fail is set
+- **THEN** the certificate is accepted and a warning is logged
+
+### Requirement: Revocation scope
+
+The system SHALL check only the end entity for revocation by default and, when the operator chooses
+the chain scope, SHALL check every certificate below the trust anchor against CRLs and OCSP, so a
+revoked intermediate refuses every certificate it issued.
+
+#### Scenario: Revoked intermediate
+
+- **WHEN** the chain scope is set and the root's CRL or responder reports the intermediate revoked
+- **THEN** a client certificate issued by that intermediate is refused as `revoked`
+
+### Requirement: Agent writes are checked as the agent
+
+After scrim's rules allow an agent's write to a governed store (`secret_gen`, `secret_capture`,
+`secret_ask_human`, `scrim secret put`), the control plane SHALL ask the agent's own store identity
+whether it may write there where the store can tell without writing (OpenBao, Vault, Google,
+Bitwarden Secrets Manager, Vaultwarden), before anything is generated, run or asked, and SHALL
+refuse the write when it may not or when the agent has no identity for that store.
+
+#### Scenario: Read-only Vaultwarden collection
+
+- **WHEN** agent B's own Vaultwarden account may only view collection `TeamA`, scrim's rules allow
+  B to write there and scrim's own account could
+- **THEN** B's `secret_gen` into `TeamA` is refused with the store's reason and no item is created
+
+#### Scenario: Rules deny first
+
+- **WHEN** scrim's rules deny a write
+- **THEN** it is refused without asking the store
+
+### Requirement: Agent writes to stores that cannot check
+
+For a governed store that cannot say whether an identity may write without writing (AWS, Azure Key
+Vault, Infisical, Doppler, 1Password Connect), an agent's write SHALL be refused when
+`identity.refuse-unchecked-writes` names the store or is `*`, which SHALL be the default, and SHALL
+otherwise be made with scrim's own identity once scrim's rules allow it.
+
+#### Scenario: Unchecked write refused by default
+
+- **WHEN** `identity.refuse-unchecked-writes` is not set, agent A has its own identity for store
+  `aws`, and scrim's rules allow its `secret_gen` into `aws://prod/db`
+- **THEN** the write is refused, nothing is written, and the log names
+  `identity.refuse-unchecked-writes`
+
+#### Scenario: Refused by setting
+
+- **WHEN** `identity.refuse-unchecked-writes` is `[aws]` and scrim's rules allow an agent's write to
+  `aws://prod/db`
+- **THEN** the write is refused and nothing is written
+
+#### Scenario: Old behaviour restored
+
+- **WHEN** `identity.refuse-unchecked-writes` is `[]` and scrim's rules allow an agent's write to
+  `aws://prod/db`
+- **THEN** it is written with scrim's own identity and audited with `store_write_check` `unchecked`
+
+### Requirement: Unchecked store writes are reported
+
+A write that `identity.refuse-unchecked-writes` refuses SHALL be logged as a warning naming the
+setting, and its error SHALL name the store and the setting. `scrim doctor` SHALL warn per store
+whose agents' writes are unchecked.
+
+#### Scenario: Refused write explained
+
+- **WHEN** `identity.refuse-unchecked-writes` refuses an agent's write to `aws://prod/db`
+- **THEN** the error names the store and `identity.refuse-unchecked-writes`, and a warning naming the setting is logged
+
+#### Scenario: Doctor names unchecked stores
+
+- **WHEN** `identity.refuse-unchecked-writes` is `[]` and an agent has its own identity for store `aws`
+- **THEN** `scrim doctor` warns that agents' writes to `aws` are unchecked
+
+### Requirement: Skipping agent write checks is weakening
+
+`identity.skip-agent-write-checks` SHALL default to off. When on, agents' writes SHALL be made with
+scrim's own identity without asking the agent's identity, and the setting SHALL be logged at
+start-up and listed as weakened in `scrim status` and `scrim doctor`.
+
+#### Scenario: Skipped
+
+- **WHEN** `identity.skip-agent-write-checks` is on and agent B's account may only view `TeamA`
+- **THEN** B's `secret_gen` into `TeamA` is stored and audited with `store_write_check` `skipped`
+
+### Requirement: Write audit names the store identity
+
+Every agent write audit entry SHALL record which store identity checked it (`store_identity`) and
+how (`store_write_check`: `checked`, `unchecked`, `skipped` or `shared`), and no refusal SHALL hold a
+value or the agent's credential.
+
+#### Scenario: Checked write
+
+- **WHEN** an agent's write is allowed by scrim's rules and by its static store credential
+- **THEN** its audit entry has `store_identity` `static` and `store_write_check` `checked`
+
+### Requirement: Unmapped service accounts are unknown by default
+
+A verified service account no `identity.kubernetes.agents` rule maps SHALL be an unknown caller
+unless `identity.kubernetes.unmapped` is `derive`, which names it `<namespace>/<service account>`.
+`unknown` SHALL be the default. The first time an account is treated as unknown, the system SHALL
+log a warning naming the namespace, the service account and the settings that change it, never the
+token.
+
+#### Scenario: Unmapped service account by default
+
+- **WHEN** no `identity.kubernetes.agents` rule maps service account `agents/agent-a`, the unmapped
+  setting is left at its default, and a pod running as it calls scrim twice
+- **THEN** both calls are from an unknown caller, nothing is injected for them, and one warning names
+  `agents`, `agent-a`, `identity.kubernetes.agents` and `identity.kubernetes.unmapped: derive`
+
+### Requirement: Operator routes refuse session processes
+
+The agent API SHALL refuse a caller without a token whose process belongs to an active `scrim run`
+session, or whose process tree cannot be read while a session is active, on its operator routes:
+listing scrim's own files, minting a session and revoking a session other than the caller's own.
+`scrim run` SHALL make these calls before it mints its session.
+
+#### Scenario: Agent drops its token
+
+- **WHEN** a process of a session unsets `SCRIM_SESSION_TOKEN` and asks the agent API for scrim's
+  own files or a new session
+- **THEN** both are refused as forbidden and audited
+
+#### Scenario: Ending its own session
+
+- **WHEN** the process that minted a session revokes that session by ID without the token
+- **THEN** the session is revoked
+
+### Requirement: Sessions last as long as their scrim run
+
+`scrim run` SHALL renew its session while its agent runs, before the session expires. A renewal
+SHALL move the expiry to the renewal time plus `session.ttl` (or the lifetime `scrim run` asked
+for), and never later than `session.max-ttl` after the session was minted. A `scrim run` whose
+daemon cannot renew sessions SHALL run the agent as before and say so once.
+
+#### Scenario: Agent left open overnight
+
+- **WHEN** an agent started by `scrim run` keeps running longer than `session.ttl`
+- **THEN** its session token is still accepted from the session's process tree, and approvals and
+  asks of the session still work
+
+#### Scenario: Renewal stops
+
+- **WHEN** `scrim run` stops renewing its session without ending it
+- **THEN** the session's token is refused as expired `session.ttl` after the last renewal
+
+#### Scenario: Maximum lifetime
+
+- **WHEN** a session reaches `session.max-ttl` after it was minted
+- **THEN** it expires, and a further renewal is refused
+
+#### Scenario: Older daemon
+
+- **WHEN** `scrim run` talks to a daemon that has no renewal route
+- **THEN** the agent runs as before, `scrim run` logs once that the session cannot be renewed, and
+  the session ends at its expiry
+
+### Requirement: Only the session's root renews it
+
+Only the session's root process, matched by PID and start time, presenting the session's token as
+the session's user, SHALL renew a session. The live root MAY renew a session that expired; a
+revoked session SHALL NOT be renewed. A renewal SHALL be stored in the state backend and audited
+with the new expiry, without the token or its hash, and the renewed token SHALL stay in the
+redaction set until its new expiry.
+
+#### Scenario: Agent tries to renew
+
+- **WHEN** a process of the session other than its `scrim run` presents the token to renew it
+- **THEN** the renewal is refused and audited as `not the session's root process`
+
+#### Scenario: Wake from suspend
+
+- **WHEN** a machine wakes from suspend after the session's expiry with `scrim run` still running
+- **THEN** `scrim run` renews the session within a minute and the session's token is accepted
+  again
+
+#### Scenario: Revoked session
+
+- **WHEN** the root of a revoked session asks to renew it
+- **THEN** the renewal is refused and the session stays revoked
+
+#### Scenario: Renewed token echoed
+
+- **WHEN** an agent prints its session token after the session's first expiry, the session having
+  been renewed
+- **THEN** the token is redacted from the provider request

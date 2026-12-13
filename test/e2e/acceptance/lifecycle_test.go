@@ -92,7 +92,6 @@ await `+filepath.Join(sig, "end-first"))
 	touch(t, filepath.Join(sig, "go-b"))
 	got := waitResult(t, sig, "b", 90*time.Second, second)
 	if got != "200 200" || second.exited() && second.wait(t, time.Second) != 0 {
-		knownBug(t, "fix/daemon-lifecycle", "the daemon lives in the first scrim run's process and stops when that session exits, taking the second session's LLM and egress with it")
 		t.Errorf("after the first session exited, the second session's LLM request and egress gave %q, want \"200 200\"\n%s", got, second.out.String())
 	}
 	if c := second.wait(t, time.Minute); c != 0 {
@@ -157,11 +156,9 @@ wait
 	if code != 0 {
 		t.Errorf("the session exited %d:\n%s", code, s.out.String())
 	}
-	// Checked last: a known bug skips here, after the session's checks.
 	if staleErr != nil {
 		t.Errorf("approvals after the restart: %v", staleErr)
 	} else if len(stale) > 0 {
-		knownBug(t, "fix/approvals-ux", "an approval whose request went away with the old daemon stays pending in SQLite after a restart (approvals-ux abandons unwaited approvals; unverified that it covers a restart)")
 		t.Errorf("the restarted daemon lists %d approvals as pending that nothing can answer: %+v", len(stale), stale)
 	}
 }

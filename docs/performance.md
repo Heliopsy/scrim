@@ -103,7 +103,7 @@ allocations and bytes do not change at all. The thresholds in
   handful of allocations does not fail on one more.
 
 The design of the change that introduced the gate
-(`openspec/changes/perf-gate-merge-base/design.md`) records the measurements behind these numbers.
+(`openspec/changes/archive/2026-12-14-perf-gate-merge-base/design.md`) records the measurements behind these numbers.
 
 ### Time, interleaved
 

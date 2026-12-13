@@ -18,8 +18,9 @@ Spec: `openspec/specs/interception` ("Wrapper mode") and
 ## What happens
 
 1. **scrim is found or started.** `scrim run` reuses the scrim already running for your user or the
-   system service, or starts one in its own process, and waits until its data plane is ready to
-   redact. See [Which scrim serves the run](#which-scrim-serves-the-run).
+   system service, or starts one in the background that your later `scrim run` sessions share, and
+   waits until its data plane is ready to redact. See
+   [Which scrim serves the run](#which-scrim-serves-the-run).
 2. **A session is minted.** `scrim run` asks the local agent API for a session token
    (`POST /v1/sessions`). The token is bound to your Unix user and to this `scrim run` process and
    its descendants; see [identity.md](identity.md).
@@ -387,8 +388,8 @@ redacted, and it answers with each value's placeholder and the hosts it is injec
 values leave the redaction set when the session ends.
 
 Spec: `specs/credential-injection` ("Secrets in project files", "Project values in force before the
-first request") and the change `openspec/changes/project-overlay` ("Project file overlay", "Project
-values are injected toward their bound hosts", "Covered paths replaced outside the session"). Code:
+first request", "Project file overlay", "Project values are injected toward their bound hosts",
+"Covered paths replaced outside the session"). Code:
 `internal/projectscan`, `internal/run/project.go`, `internal/run/overlay.go`,
 `internal/daemon/projectbind.go`.
 
@@ -451,9 +452,9 @@ the session makes, including programs that ignore `HTTPS_PROXY`; a connection sc
 decided by address. Under `run.network: open` only what goes through the forward proxy is checked;
 see [limitations.md](limitations.md#real-values-in-the-session).
 
-Spec: `openspec/changes/run-real-values` ("Real values in the session", "Session values are
-watched on egress", "Egress decisions", "Allow once, always or deny"),
-`openspec/changes/run-quiet-terminal` ("Session approvals while the agent owns the terminal").
+Spec: `specs/credential-injection` ("Real values in the session", "Session values are watched on
+egress"), `specs/policy-approvals` ("Egress decisions", "Allow once, always or deny", "Session
+approvals while the agent owns the terminal").
 Code: `dataplane/crates/scrim-toolproxy/src/egress.rs`, `dataplane/crates/scrim-dataplane/src/egress.rs`,
 `internal/gate/gate.go`, `internal/run/prompt.go`, `internal/run/hold.go`.
 
@@ -616,7 +617,8 @@ session's own working tree (without the namespace view the session reads that fi
 still never reaches the provider, and no other session or store value is exposed. If a project file
 holds a value the agent must not have, turn the setting off (`run.restore-project-values: false`,
 read by the scrim that serves the session) or move the value into a store with `scrim project
-move`. Spec: `openspec/changes/restore-project-values`.
+move`. Spec: `specs/redaction` ("Project values are restored for their own session", "Project
+value restore scope").
 
 ### A workstation, start to finish
 
@@ -634,6 +636,8 @@ catalog:
     stripe:
       ref: project://.env#STRIPE_SECRET_KEY
       hosts: [api.stripe.com]
+run:
+  project-overlay: true   # the stricter mode: the session sees placeholders in .env
 ```
 
 Then:
@@ -715,7 +719,7 @@ database's protocol, a signing key) gets the placeholder and fails, as with proj
 values cannot be registered, `scrim run` refuses to start the agent (exit 125); unset the variables
 or set `run.scan-project=false` to skip them.
 
-Spec: `openspec/changes/project-overlay` ("Secrets in the environment"). Code:
+Spec: `specs/credential-injection` ("Secrets in the environment"). Code:
 `internal/run/environment.go`.
 
 ## Filesystem view
@@ -797,9 +801,8 @@ ssh-agent holds it ([ssh-agent.md](ssh-agent.md#your-own-keys)).
 
 Spec: `specs/credential-injection` ("Session filesystem view for fixed paths", "Filesystem view
 integrity", "Filesystem view selection", "Filesystem view fallback without namespaces", "Session home
-mirror"), "Session filesystem view hides scrim's own files" in the unarchived change
-`openspec/changes/hide-own-files`, and "Seatbelt view on macOS" in the unarchived change
-`openspec/changes/macos-seatbelt-view`. Code: `internal/fsview`.
+mirror", "Session filesystem view hides scrim's own files", "Seatbelt view on macOS"). Code:
+`internal/fsview`.
 
 | `run.fs-view` | What the agent gets |
 | --- | --- |
@@ -1117,8 +1120,7 @@ namespace of their own, the scrim network, in which every connection goes throug
 that ignores `HTTPS_PROXY`, clears its environment, dials an address itself or speaks a protocol
 other than HTTP is still seen. Flag `--run-network`, variable `SCRIM_RUN_NETWORK`.
 
-Spec: "Session network" in the unarchived change `openspec/changes/run-real-values`, and "Proxy-only
-agent network" in `openspec/changes/run-proxy-only-network`. Code: `internal/run/network.go`,
+Spec: `specs/interception` ("Session network", "Proxy-only agent network"). Code: `internal/run/network.go`,
 `internal/run/egress_linux.go`, `internal/run/containers.go`, `internal/fsview/helper_linux.go`,
 `internal/fsview/redirect_linux.go`.
 
@@ -1317,6 +1319,9 @@ database proxies on Unix sockets work, and podman works as described above):
 - the host cannot create the namespace (no unprivileged user namespaces, see
   [Checking the view](#checking-the-view) for the Ubuntu setting), or the helper does not run;
 - a listener cannot be bound inside the namespace or a socket cannot be covered;
+- the kernel does not keep the session's nftables table (a netfilter module among `nf_tables`,
+  `nft_chain_nat`, `nft_redir` and `nft_reject_inet` is missing and cannot be loaded); the error
+  names them;
 - scrim's LLM base URL or forward proxy listens on an address that is not loopback;
 - the platform is not Linux. macOS has no unprivileged network namespaces: `proxy-only` is not
   supported there, and `open` with [managed agent settings](interception.md#managed-agent-settings-enforcement-add-on)
@@ -1502,9 +1507,10 @@ included, from the same environment, so provider and tool traffic leaves through
 redaction ([configuration.md](configuration.md#upstream-proxy)). The agent never sees the proxy's
 credentials.
 
-A scrim that already runs (a user or system service) was started with its own environment and
-serves every session the same way. When its upstream differs from your `HTTPS_PROXY`, or it has
-none, `scrim run` says so before the agent starts, showing the proxy without credentials. Set
+A scrim that already runs (a user or system service, or the background daemon an earlier `scrim
+run` started) was started with its own environment and serves every session the same way. When its
+upstream differs from your `HTTPS_PROXY`, or it has none, `scrim run` says so before the agent
+starts, showing the proxy without credentials. Set
 `network.upstream-proxy.url` in that scrim's configuration, or the proxy variables in its service
 environment.
 
@@ -1679,8 +1685,9 @@ set
 One daemon serves every `scrim run` session of a user, whichever repository each one starts in.
 The daemon runs on the user/global configuration only: the first file that exists of
 `$XDG_CONFIG_HOME/scrim/config.yaml`, `~/.config/scrim/config.yaml` and `/etc/scrim/config.yaml`
-([configuration.md](configuration.md#where-scrim-looks)). A daemon that `scrim run` starts in its
-own process reads it too, never the files of the repository that run was started in. It does take
+([configuration.md](configuration.md#where-scrim-looks)). A daemon that `scrim run` starts (in the
+background, or inside the run for `--print-env`) reads it too, never the files of the repository
+that run was started in. It does take
 the `SCRIM_*` variables of the environment that run was started from (except `SCRIM_CONFIG`), as any
 `scrim` command does, so set daemon-wide variables in the environment every session starts from, or
 in the user configuration. The exception
@@ -1780,7 +1787,9 @@ until its data plane is ready and logs it to
 `$XDG_STATE_HOME/scrim/run-daemon.log`. Every later `scrim run` of the user shares it, and it keeps
 running while any of their sessions is open: the run that started it returns to the shell when its
 agent exits, and the other sessions carry on. Once the last session has ended it exits after
-`run.daemon-idle-timeout` (30 seconds), so the next `scrim run` starts the installed version. Runs
+`run.daemon-idle-timeout` (30 seconds), so the next `scrim run` starts the installed version. Before
+its first session the timeout counts from when its data plane is ready, so a slow start does not
+stop it. Runs
 started at the same moment start one daemon between them. `scrim run --print-env` mints no session:
 a daemon it has to start runs in its own process and stops when it has printed the plan.
 `scrim proxy` started by hand stops such a background daemon when it has no session left, or waits
