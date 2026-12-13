@@ -28,6 +28,13 @@ configuration only.
 - **THEN** the daemon exits after `run.daemon-idle-timeout`, and the next `scrim run` starts the
   installed version
 
+#### Scenario: Data plane slow to start
+
+- **WHEN** `scrim run` starts a daemon whose data plane takes longer than
+  `run.daemon-idle-timeout` to become ready
+- **THEN** the daemon does not exit before its data plane is ready, and the idle timeout counts
+  from then
+
 #### Scenario: scrim proxy started after a session
 
 - **WHEN** a user starts `scrim proxy` while the daemon a `scrim run` started has no session left
