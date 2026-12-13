@@ -385,3 +385,86 @@ func TestSessionHostLoopbackAlways(t *testing.T) {
 		t.Errorf("a closed host port: %q", read(closed))
 	}
 }
+
+// firstConnectionScript opens a raw connection to a public address as soon
+// as the session starts, writes its first byte like an ssh client does, and
+// records what came back in $1: "eof" when scrim closed it, "data <hex>"
+// when something answered.
+const firstConnectionScript = `python3 - "$1" <<'PY'
+import socket, sys
+out = sys.argv[1]
+try:
+    s = socket.create_connection(("203.0.113.10", 22), timeout=60)
+    s.sendall(b"SSH-2.0-OpenSSH_9.6\r\n")
+    s.settimeout(60)
+    data = s.recv(100)
+    open(out, "w").write("eof" if data == b"" else "data " + data.hex())
+except Exception as e:
+    open(out, "w").write("error " + type(e).__name__)
+PY
+`
+
+// TestSessionNetworkFirstConnection: a session with no project values (so
+// nothing else makes the daemon wait for the data plane) opens a raw
+// connection to a public address before anything else. The data plane must
+// already know the session: the connection is asked about as egress.raw,
+// never answered as an ordinary CONNECT (a TLS alert to an ssh client,
+// "banner exchange: invalid format"). The long push debounce makes the
+// window between the mint and the data plane's snapshot wide enough to hit
+// every time.
+func TestSessionNetworkFirstConnection(t *testing.T) {
+	bin := harness.Require(t)
+	harness.LookPath(t, "python3")
+	d := harness.Start(t, bin, harness.Options{Upstream: "http://" + harness.FreePort(t),
+		Secrets: map[string]string{"unused": leak.Generate(leak.KindAPIKey).Value()},
+		Env:     []string{"SCRIM_DATAPLANE_PUSH_DEBOUNCE=5s"}})
+	work := filepath.Join(d.Dir, "project")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ac, err := approval.NewClient("unix:" + d.Admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	var mu sync.Mutex
+	var asked []approval.ApprovalView
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		seen := map[string]bool{}
+		for ctx.Err() == nil {
+			list, _ := ac.ListApprovals(ctx, "pending", "")
+			for _, a := range list {
+				if seen[a.ID] {
+					continue
+				}
+				seen[a.ID] = true
+				mu.Lock()
+				asked = append(asked, a)
+				mu.Unlock()
+				_, _ = ac.Decide(ctx, a.ID, false, 0, "e2e")
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}()
+	out := filepath.Join(t.TempDir(), "first")
+	r := d.Scrim(t, work, nil, "run", "--", "sh", "-c", firstConnectionScript, "sh", out)
+	cancel()
+	<-done
+	if r.Code != 0 {
+		t.Fatalf("scrim run: exit %d\n%s", r.Code, r.Output())
+	}
+	if !strings.Contains(r.Stderr, "protections: network scrim") {
+		t.Fatalf("the session did not get the scrim network:\n%s", r.Stderr)
+	}
+	b, _ := os.ReadFile(out) //nolint:gosec // test output
+	if got := strings.TrimSpace(string(b)); got != "eof" {
+		t.Errorf("the first raw connection of the session: %q, want it asked about, denied and closed", got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(asked) != 1 || asked[0].Action != "egress.raw" || asked[0].Ref != "connection://203.0.113.10:22" {
+		t.Errorf("approvals: %+v, want one egress.raw for connection://203.0.113.10:22", asked)
+	}
+}

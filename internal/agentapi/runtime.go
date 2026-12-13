@@ -304,6 +304,12 @@ func (r *Runtime) SetSessionValues(fn func(ctx context.Context, sessionID string
 	r.api.SessionEnded = ended
 }
 
+// SetSessionApplied makes a mint wait for fn, which returns once the data
+// plane serves the new session. Call it before Serve.
+func (r *Runtime) SetSessionApplied(fn func(ctx context.Context, sessionID string) error) {
+	r.api.SessionApplied = fn
+}
+
 // SetSessionConfigs gives `scrim run` sessions the configuration of the
 // repository they start in. Call it before Serve.
 func (r *Runtime) SetSessionConfigs(c localapi.SessionConfigs) { r.api.SessionConfigs = c }

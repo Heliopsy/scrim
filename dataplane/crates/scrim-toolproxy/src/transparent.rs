@@ -66,21 +66,46 @@ pub(crate) struct RedirectedConn {
 }
 
 /// The redirected connection a `CONNECT` announces: `X-Scrim-Egress: redirected` toward an
-/// address, from a client that proved a live session. Anything else is an ordinary `CONNECT`.
+/// address, from a client that proved a live session. `None` when the `CONNECT` carries no such
+/// header: an ordinary `CONNECT`. A `CONNECT` that carries it but proves no session this snapshot
+/// lists, or names no address, is refused: served as an ordinary `CONNECT`, its TLS interception
+/// would answer a protocol where the server speaks first (ssh) with a TLS alert, and no
+/// `egress.raw` decision would be taken.
 pub(crate) fn redirected<B>(
     engine: &Engine,
     req: &Request<B>,
     client: &ClientInfo,
-) -> Option<RedirectedConn> {
-    let h = req.headers().get(REDIRECTED_HEADER)?.to_str().ok()?;
-    if !h.trim().eq_ignore_ascii_case("redirected") {
+) -> Option<Result<RedirectedConn, Refusal>> {
+    let h = req.headers().get(REDIRECTED_HEADER)?;
+    if !h
+        .to_str()
+        .is_ok_and(|h| h.trim().eq_ignore_ascii_case("redirected"))
+    {
         return None;
     }
-    let decider = engine.redirected.as_ref()?;
+    let unproven = || {
+        Refusal::new(
+            ErrorCode::EgressDenied,
+            "a connection redirected out of a session's network proves no live scrim run session \
+             this data plane knows; it was refused, not served as an ordinary CONNECT",
+        )
+    };
+    let Some(decider) = engine.redirected.as_ref() else {
+        return Some(Err(unproven()));
+    };
     if !decider.proves(client) {
-        return None;
+        return Some(Err(unproven()));
     }
-    let address: SocketAddr = req.uri().authority()?.as_str().parse().ok()?;
+    let Some(address) = req
+        .uri()
+        .authority()
+        .and_then(|a| a.as_str().parse::<SocketAddr>().ok())
+    else {
+        return Some(Err(Refusal::new(
+            ErrorCode::BadRequest,
+            "a redirected CONNECT names an address and port",
+        )));
+    };
     // This host's loopback is named `localhost` whatever the header says: one name for both
     // address families, so a grant covers a port, and no other host's grant applies to it.
     let name = if this_host(address.ip()) {
@@ -92,10 +117,10 @@ pub(crate) fn redirected<B>(
             .map(|n| n.trim().trim_end_matches('.').to_ascii_lowercase())
             .filter(|n| dns_name(n))
     };
-    Some(RedirectedConn {
+    Some(Ok(RedirectedConn {
         raw: RawConnection { address, name },
         decider: Arc::clone(decider),
-    })
+    }))
 }
 
 /// The name a redirected connection to this host's loopback is decided under.

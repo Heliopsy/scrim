@@ -420,23 +420,29 @@ async fn a_client_that_leaves_stops_the_wait_for_approval() {
 }
 
 #[tokio::test]
-async fn an_unproven_client_gets_an_ordinary_connect() {
+async fn an_unproven_redirected_connect_is_refused() {
+    // A redirected connection whose session the snapshot does not list (yet): refused at the
+    // CONNECT, never served as an ordinary one (whose TLS interception would answer an ssh
+    // client with a TLS alert).
     let w = world(false, true).await;
     let (addr, accepted) = echo_server(None).await;
-    let mut s = w.redirect(addr, None).await;
-    s.write_all(b"\x00\x01raw bytes").await.unwrap();
+    let mut s = TcpStream::connect(w.proxy.addr).await.unwrap();
+    let head = format!(
+        "CONNECT {addr} HTTP/1.1\r\nHost: {addr}\r\nProxy-Authorization: Basic c2Vzc2lvbjE6dG9rZW4=\r\nX-Scrim-Egress: redirected\r\n\r\n"
+    );
+    s.write_all(head.as_bytes()).await.unwrap();
     let mut out = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(5), s.read_to_end(&mut out)).await;
-    assert!(
-        !out.windows(9).any(|w| w == b"raw bytes"),
-        "the bytes were not echoed"
-    );
+    let text = String::from_utf8_lossy(&out);
+    assert!(text.starts_with("HTTP/1.1 403"), "{text}");
+    assert!(text.contains("egress_denied"), "{text}");
+    assert!(text.contains("no live scrim run session"), "{text}");
     assert_eq!(*accepted.lock().unwrap(), 0, "nothing was relayed");
     assert!(w.redirected.asked.lock().unwrap().is_empty());
     assert!(
         w.refusals()
             .iter()
-            .any(|r| r.contains("no TLS client hello")),
+            .any(|r| r.contains("no live scrim run session")),
         "{:?}",
         w.refusals()
     );

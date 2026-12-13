@@ -415,7 +415,15 @@ impl ToolProxy {
             let Some(engine) = self.shared.current() else {
                 return refusal_response(&not_ready());
             };
-            let redirected = crate::transparent::redirected(&engine, &req, &client);
+            let redirected = match crate::transparent::redirected(&engine, &req, &client) {
+                None => None,
+                Some(Ok(conn)) => Some(conn),
+                Some(Err(r)) => {
+                    tracing::warn!(destination = %dest, reason = %r.message, "redirected CONNECT refused");
+                    self.interception_refused(&dest, r.message.clone(), false);
+                    return refusal_response(&r);
+                }
+            };
             // A tunnel scrim cannot intercept (the client brings its own trust or certificate)
             // is decided and opened before the `200`, so a refusal is an answer to the CONNECT.
             let relay = match redirected {
