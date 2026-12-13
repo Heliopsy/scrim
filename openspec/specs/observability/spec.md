@@ -280,3 +280,33 @@ problem with a suggested fix, exiting non-zero when any check fails.
 
 - **WHEN** transparent mode is active and a supported runtime does not trust scrim's CA
 - **THEN** `scrim doctor` reports the runtime and the command to fix it, and exits non-zero
+
+### Requirement: Readable own files reported
+
+`scrim status` SHALL list scrim's own secret files (`file:` reference targets, key-material settings
+and store fields, the state directory of a user-level install) that the current user can read, and
+`scrim doctor` SHALL warn about them, recommending a system install with `--agent-user` or systemd
+credentials.
+
+#### Scenario: User-level install with a file reference
+
+- **WHEN** scrim's configuration has `approvals.signing-key: file:<path>` and the current user can
+  read that file
+- **THEN** `scrim status` lists the path and `scrim doctor` prints an `own-files` warning with the fix
+
+### Requirement: Degraded guard requests are reported
+
+A request the guard repaired past `redaction.guard.max-repairs`, or forwarded with values
+withheld, SHALL be recorded as a `dataplane.guard_degraded` audit entry with outcome ok, carrying
+counts and references only. It SHALL be counted, shown by `scrim status` and `scrim doctor`, and
+announced on notifiers that can show a notice, at most once per agent per ten minutes.
+
+#### Scenario: Conversation past the limit
+
+- **WHEN** an agent's request is forwarded with 69 repairs and the limit is 64
+- **THEN** the audit log has a `dataplane.guard_degraded` entry with count 69, limit 64 and the references, `scrim_guard_degraded_total{provider,agent}` goes up by one, `scrim status` shows the degraded request of the last 24 hours, and the desktop notifier shows one notice naming the agent, the count and the limit
+
+#### Scenario: Every turn degraded
+
+- **WHEN** the same agent sends ten degraded requests within ten minutes
+- **THEN** each is audited and counted, and one notice is shown

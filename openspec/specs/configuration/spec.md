@@ -300,3 +300,218 @@ a setting lacks a description.
 
 - **WHEN** a setting is added without a description
 - **THEN** the release check fails and names the setting
+
+### Requirement: Weakening values
+
+A weakening setting with more than one safe value (for example `redaction.binary`, whose `scan` and
+`block` are safe and whose `pass` weakens) SHALL name its weakening values, and SHALL be logged and
+reported as weakened only while it holds one of them. No built-in profile SHALL set a weakening
+value.
+
+#### Scenario: Only the weakening value is reported
+
+- **WHEN** `redaction.binary` is set to `block`
+- **THEN** neither `scrim status` nor `scrim doctor` reports it as weakened
+- **AND** when it is set to `pass`, both report it as weakened
+
+#### Scenario: Profiles cannot weaken
+
+- **WHEN** a built-in profile sets a setting to one of its weakening values
+- **THEN** registering the setting fails
+
+### Requirement: Paths with home and environment variables
+
+A setting or collection field that holds a filesystem path, and the path of a `file:` reference,
+SHALL have a leading `~` or `~/` expanded to `$HOME` and each `${NAME}` expanded to the variable
+`NAME` of scrim's environment when the configuration is built. The four XDG base directory
+variables other than `XDG_RUNTIME_DIR` SHALL take their XDG defaults below `$HOME` when unset,
+empty or not absolute. A running daemon SHALL expand with the environment it started with.
+
+#### Scenario: Home-relative store root
+
+- **WHEN** a config file sets `stores.team.root: ~/secrets` and
+  `stores.team.age-identity: file:${XDG_CONFIG_HOME}/sops/age/keys.txt`, with `HOME=/home/u` and
+  `XDG_CONFIG_HOME` unset
+- **THEN** the store's root is `/home/u/secrets`, the identity is read from
+  `/home/u/.config/sops/age/keys.txt`, and `scrim status` lists both with the form written
+
+#### Scenario: Reload with a changed environment
+
+- **WHEN** a daemon started with `HOME=/home/a` reloads after its config file changed
+- **THEN** `~` still expands to `/home/a`
+
+### Requirement: Path expansion refuses missing values and stays out of secrets
+
+An unset or empty variable, `~` without an absolute `HOME`, and a path that expands to a relative
+path SHALL be an error naming the setting and its source; scrim SHALL NOT substitute an empty
+string. Strings that are not paths, `env:`, `cred:` and store references, literal secrets and
+resolved values SHALL NOT be expanded.
+
+#### Scenario: Unset variable
+
+- **WHEN** `policy.rules-file` is `${RULES_DIR}/rules.yaml` and `RULES_DIR` is not set
+- **THEN** start-up stops, or a reload is rejected, with an error naming `policy.rules-file`, its
+  source and `${RULES_DIR}`
+
+#### Scenario: Secret references and other strings
+
+- **WHEN** a secret setting is `env:TOKEN` whose value contains `${HOME}`, or a setting that is not
+  a path contains `~/`
+- **THEN** neither is expanded
+
+#### Scenario: Secret reference syntax in a path
+
+- **WHEN** a path setting contains `${env:NAME}`
+- **THEN** the configuration is rejected with an error that names the form `${NAME}`
+
+### Requirement: Configuration per repository for scrim run sessions
+
+The daemon that serves `scrim run` sessions SHALL run on the user/global configuration only. Each
+session SHALL get its repository's configuration files (`--config` or `SCRIM_CONFIG`, otherwise
+`.scrim.yaml` and `.scrim.local.yaml` of its repository) layered over it, read by the daemon, which
+SHALL refuse a file another user owns or other users can write.
+
+#### Scenario: Session outside any repository
+
+- **WHEN** a session starts in a directory with no repository configuration
+- **THEN** it gets the user/global configuration alone
+
+#### Scenario: Repository configuration changed
+
+- **WHEN** a repository's configuration file changes and a new session starts there
+- **THEN** the new session gets the changed configuration and running sessions keep theirs
+
+### Requirement: Repository configuration applies to its sessions only
+
+A session's stores, catalog entries, policy rules, brokered MCP servers, provider chain and own
+files SHALL come from its layered configuration. One repository's rules SHALL NOT decide another
+repository's sessions, and its secrets SHALL NOT be injected or restored for them. A daemon-wide
+setting a repository sets differently SHALL keep the daemon's value, with a warning at session
+start.
+
+#### Scenario: Two repositories, one daemon
+
+- **WHEN** sessions start from repositories A and B, each with its own store and catalog entry and
+  B with its own rules, on one daemon
+- **THEN** each session's own files are hidden from it, each repository's values are redacted, B's
+  rules decide B's sessions only, and A's secret is not injected for B's session
+
+#### Scenario: Daemon-wide setting in a repository
+
+- **WHEN** a repository's configuration sets a listener or the state backend to another value
+- **THEN** the session starts with a warning naming the setting and the daemon keeps its value
+
+#### Scenario: Conflicting store
+
+- **WHEN** a repository defines a store of the same name as the user configuration's, differently
+- **THEN** the session is refused with an error naming the store
+
+### Requirement: Repository secrets stay protected in every session
+
+Once a session has named a repository's configuration files, the daemon SHALL hide the files that
+configuration reads secrets from, and SHALL redact its stores' values, in every session, also after
+that repository's sessions ended and after a daemon restart. It SHALL keep the paths of those files
+in its state and SHALL forget a set whose files went away. Between the repository's sessions its
+values SHALL NOT be injected or restored for any session.
+
+#### Scenario: Session in another repository after B's session ended
+
+- **WHEN** a session in repository B ends and a session starts in repository A
+- **THEN** B's store and config files are hidden in A's session and B's value sent from A reaches
+  the provider as a placeholder
+
+#### Scenario: Daemon restart
+
+- **WHEN** the daemon restarts and a session starts in repository A before any B session
+- **THEN** B's files are hidden and B's value is redacted in A's session
+
+#### Scenario: Configuration removed
+
+- **WHEN** B's configuration file is deleted
+- **THEN** the daemon forgets B's configuration and deletes it from its state
+
+### Requirement: Only scrim run names a session's configuration files
+
+The daemon SHALL accept session configuration files, at mint and in the own-paths query, only from a
+mapped local user with `sessions:mint` whose process is outside every session, and SHALL refuse them
+from a session token or a process of a session before reading any of them. It SHALL refuse a path
+that contains `..`, is not absolute, or does not resolve inside the directory the client names for
+them, and a directory that does not belong to the user.
+
+#### Scenario: A session names config files
+
+- **WHEN** a process of a `scrim run` session, with or without the session's token, mints a session
+  or asks for scrim's own paths naming config files
+- **THEN** the request is refused as forbidden and the daemon reads none of the files
+
+#### Scenario: A config file outside the repository
+
+- **WHEN** `scrim run` names a config file that resolves, through a symbolic link, outside the
+  repository root it names
+- **THEN** the mint is refused with an error naming the file
+
+### Requirement: A looser repository policy is shown
+
+When a repository's policy replaces the user configuration's for its sessions and is looser (a
+looser default, a rule that allows, or a user rule that stops applying), `scrim run` SHALL say so in
+one line at start. The session SHALL still start.
+
+#### Scenario: Repository allows by default
+
+- **WHEN** the user configuration's `policy.default` is ask and a repository's `.scrim.yaml` sets
+  allow
+- **THEN** the session starts and `scrim run` prints one line naming both defaults
+
+### Requirement: A more general config file can enforce settings
+
+Config files SHALL be layered system, user, then project (a session's repository files), a more
+specific layer overriding a more general one by default. A setting, section or collection a file's
+top-level `enforce` list names SHALL keep that layer's value, or the default, in every more
+specific layer, where a value set for it SHALL be ignored with a warning naming the key and both
+files. A lower `enforce` list SHALL NOT unlock it.
+
+#### Scenario: Repository configuration wins by default
+
+- **WHEN** the user configuration sets `policy.default: ask`, has no `enforce` list, and a
+  repository's `.scrim.yaml` sets `policy.default: allow`
+- **THEN** the repository's sessions get allow, with no warning
+
+#### Scenario: User configuration locks policy.default
+
+- **WHEN** the user configuration has `enforce: [policy.default]` and `policy.default: ask`, and a
+  repository's `.scrim.yaml` sets `policy.default: allow`
+- **THEN** the repository's sessions get ask
+
+#### Scenario: Repository attempt warns
+
+- **WHEN** a repository's file sets a setting the user configuration enforces
+- **THEN** the session starts and `scrim run` prints a warning naming the setting, the repository's
+  file and the user configuration file
+
+#### Scenario: Locked policy keeps a repository's rules out
+
+- **WHEN** the user configuration enforces `policy` and a repository sets `policy.rules-file`
+- **THEN** the repository's rules file is ignored with a warning and its sessions are decided by the
+  user's rules
+
+#### Scenario: System lock beats the user configuration
+
+- **WHEN** `/etc/scrim/config.yaml` has `enforce: [policy.default]` and `policy.default: deny`,
+  and the user configuration, which shadows it, sets `policy.default: allow`
+- **THEN** the effective `policy.default` is deny, and the system file's other settings do not
+  apply
+
+#### Scenario: Unknown enforce entry
+
+- **WHEN** a config file's `enforce` list names `policy.defualt`
+- **THEN** the configuration is refused with an error naming the entry
+
+### Requirement: The system file enforces over a user file that shadows it
+
+The system file SHALL be read for its `enforce` list also when a user file shadows it, and only the
+settings it enforces SHALL apply from it. A shadowed system file without `enforce` SHALL NOT be read.
+
+#### Scenario: Shadowed system file without enforce
+
+- **WHEN** the system file sets `policy.default: allow` without `enforce` and a user file exists
+- **THEN** the system file is not read and the user file alone applies

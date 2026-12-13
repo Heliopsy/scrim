@@ -9,13 +9,19 @@ reverted.
 
 ### Requirement: Single static binary per platform
 
-Each release SHALL ship one self-contained `scrim` binary per supported platform, at least Linux
-amd64, Linux arm64 and macOS arm64, with no runtime dependencies beyond the operating system.
+Each release SHALL ship one self-contained `scrim` binary per supported platform: Linux amd64 and
+arm64, macOS amd64 and arm64, and Windows amd64 and arm64, with no runtime dependencies beyond the
+operating system.
 
 #### Scenario: Run on a minimal host
 
 - **WHEN** the Linux amd64 binary is copied to a minimal host with no extra libraries
 - **THEN** `scrim version` runs and prints the version
+
+#### Scenario: Windows binaries need no runtime
+
+- **WHEN** a Windows release binary is checked by the release scripts
+- **THEN** it is a PE file for its architecture and imports no DLL outside the operating system (the C runtime is linked statically)
 
 ### Requirement: Hardened container image
 
@@ -482,8 +488,8 @@ unknown callers.
 
 #### Scenario: Agent started through the launcher
 
-- **WHEN** an agent command in a labelled pod runs through the launcher and sends a placeholder
-  toward the credential's bound host
+- **WHEN** an agent command in a labelled pod whose service account `identity.kubernetes.agents`
+  maps runs through the launcher and sends a placeholder toward the credential's bound host
 - **THEN** scrim identifies the pod's service account with TokenReview and the built-in rule injects
   the credential
 
@@ -555,14 +561,15 @@ probe passes only once the central scrim accepts the pod's token, with `SSH_AUTH
 
 ### Requirement: Edge forwarder mounts nothing secret
 
-The injected forwarder SHALL mount only the CA's public certificate, the pod's identity token and its
-socket volume, and the NetworkPolicies SHALL let central agent pods reach the edge port and nothing
-else new.
+The injected forwarder SHALL mount only the edge CA's public certificate, the pod's identity token
+and its socket volume, and the NetworkPolicies SHALL let central agent pods reach the edge port and
+nothing else new.
 
 #### Scenario: Forwarder volumes
 
 - **WHEN** the central injection policy is rendered with `edge.enabled`
-- **THEN** the forwarder container mounts no Secret, CA key or placeholder key
+- **THEN** the forwarder container mounts no Secret, CA key or placeholder key, and verifies central
+  scrim against the edge CA certificate, not the interception CA
 
 ### Requirement: Edge forwarder values checked
 
@@ -707,8 +714,9 @@ snapshot and every listener is bound, and SHALL stop gracefully on SIGINT or SIG
 
 The admin API SHALL attribute every request to an operator from the connection: on its Unix socket
 only the user scrim runs as or root, by peer credentials; on a TCP listener only a request
-presenting the configured `admin.token`. The daemon SHALL refuse to start a TCP admin listener
-without a token.
+presenting the configured `admin.token`, and the daemon SHALL refuse to start a TCP listener without
+one. On the Unix socket it SHALL refuse, and audit, a peer process of an active `scrim run` session
+and, while a session is active, a peer whose process tree it cannot read.
 
 #### Scenario: Another local user
 
@@ -719,6 +727,28 @@ without a token.
 
 - **WHEN** `admin.url` is a TCP address and `admin.token` is not set
 - **THEN** the daemon refuses to start and names `admin.token`
+
+#### Scenario: Agent of a user-level install
+
+- **WHEN** an agent started by `scrim run`, running as the daemon's user, or a child of it without
+  the session token, connects to the admin socket by its path and approves a pending approval
+- **THEN** the call is refused as unauthenticated, the approval stays pending, and the refusal is
+  audited with the session's ID
+
+#### Scenario: Terminal outside any session
+
+- **WHEN** the same user approves from a process that is not in any session's process tree
+- **THEN** the approval is approved
+
+#### Scenario: Process tree cannot be read
+
+- **WHEN** a session is active and the peer's process, or one of its parents, cannot be looked up
+- **THEN** the call is refused
+
+#### Scenario: Reused process ID
+
+- **WHEN** a session's root has exited and an unrelated process reused its process ID
+- **THEN** that process and its children are not taken for the session
 
 ### Requirement: Tested deployment examples
 
@@ -748,3 +778,421 @@ request SHALL move all of them to the version it releases.
 - **WHEN** an example names a scrim version other than the current release on a line the release
   pull request updates
 - **THEN** the deployment example check fails and names the file
+
+### Requirement: Edge CA in the chart
+
+With `edge.enabled` the chart SHALL give the edge listener its own CA, generated once and kept
+across upgrades and uninstalls or supplied as a TLS Secret, mount its key only into central scrim,
+and publish its certificate to every agent namespace under a CA ConfigMap key of its own that only
+the forwarder mounts and that is in neither of the agents' trust files.
+
+#### Scenario: Edge CA published to the forwarder only
+
+- **WHEN** the chart is rendered with `edge.enabled`
+- **THEN** the CA ConfigMap of every agent namespace carries the edge CA certificate as
+  `scrim-edge-ca.pem`, the forwarder mounts only that key, and agent containers do not mount it
+
+### Requirement: Edge CA values checked
+
+The chart SHALL refuse the interception CA's Secret as the edge CA and an edge forwarder without an
+edge CA, and SHALL offer the upgrade window for forwarders that trust the interception CA only as a
+value that is off by default.
+
+#### Scenario: Interception CA Secret as the edge CA
+
+- **WHEN** `edge.ca.existingSecret` names the interception CA's Secret
+- **THEN** the chart refuses to render and names the value
+
+### Requirement: Windows support level
+
+On Windows, scrim SHALL run the daemon with its data plane, the TCP listeners, the stores, the
+agent API, MCP and `scrim run`, and SHALL refuse to start, naming each setting and why, when the
+configuration asks for a feature Windows cannot provide (docs/limitations.md, Platforms).
+
+#### Scenario: Unsupported settings are named
+
+- **WHEN** scrim starts on Windows with `proxy.socket` and `exec.commands` set
+- **THEN** it refuses to start, and the error names both settings with the reason
+
+#### Scenario: Defaults start
+
+- **WHEN** scrim starts on Windows with the default configuration
+- **THEN** it starts and serves the base URL and forward proxy listeners
+
+#### Scenario: scrim run skips what Windows lacks
+
+- **WHEN** `scrim run` starts an agent on Windows
+- **THEN** it leaves `SSH_AUTH_SOCK` as it is and uses no filesystem view, and says so in its warnings
+
+### Requirement: Data plane boundary on Windows
+
+On Windows, the control plane SHALL run the data plane with its stdin and stdout as the boundary
+connection (`scrim-dataplane --stdio`), anonymous pipes that only the two processes hold, and the
+data plane SHALL exit when its stdin reaches end of file.
+
+#### Scenario: Handshake over stdio
+
+- **WHEN** the control plane starts the data plane on Windows
+- **THEN** the handshake, snapshot and status calls run over the child's stdin and stdout, and the data plane exits when the control plane closes its end
+
+### Requirement: Private files on Windows
+
+Where scrim refuses a key, state or capture file or directory that other users can reach, it SHALL
+on Windows decide from the owner and DACL: the owner SHALL be the user scrim runs as, SYSTEM or
+Administrators, and no ACE SHALL grant access to any other account. Directories scrim creates for
+such files SHALL get a protected DACL granting only the user, SYSTEM and Administrators.
+
+#### Scenario: Directory readable by Everyone is refused
+
+- **WHEN** the CA directory's DACL grants Everyone read access
+- **THEN** scrim refuses to use it and names the account the DACL grants
+
+### Requirement: Notarised macOS binaries
+
+When the repository's Apple signing secrets are set, the release SHALL sign every darwin binary with
+a Developer ID Application certificate (hardened runtime, secure timestamp) and have Apple notarise
+it, in jobs that build no code, signing the data plane before it is embedded. When none is set, the
+release SHALL publish unsigned darwin binaries with a notice, and the release notes SHALL say they are
+not notarised. When only some are set, the release SHALL fail.
+
+#### Scenario: Release without the secrets
+
+- **WHEN** a release runs and no Apple signing secret is set
+- **THEN** it publishes, and the release notes say the darwin binaries are not signed or notarised
+
+#### Scenario: Embedded copy stays the shipped one
+
+- **WHEN** a release with the secrets signs the darwin binaries
+- **THEN** the data plane embedded in each darwin `scrim` is byte for byte the signed `scrim-dataplane` of the same release
+
+### Requirement: Windows tested in CI
+
+CI SHALL build scrim and run the Go and Rust unit tests on Windows for every change, and launch the
+real data plane from Go over the stdio boundary. A package or test that cannot run on Windows SHALL
+be excluded with the reason stated next to the exclusion.
+
+#### Scenario: Windows job on a pull request
+
+- **WHEN** a pull request runs CI
+- **THEN** the Windows job runs both test suites and the real data plane test, and lists each excluded package with its reason
+
+### Requirement: Client certificates in the chart
+
+With `identity.clientCertificates.enabled` the chart SHALL have central scrim serve the LLM base URL,
+forward proxy and tool proxy on TLS listeners that require a client certificate, trust only the CA bundle and
+CRLs it mounts from ConfigMaps, and expose those listeners on a Service of their own carrying no
+plain listener.
+
+#### Scenario: Agent outside the cluster
+
+- **WHEN** an agent presents a certificate issued by a CA in the configured bundle to the TLS
+  listener on the `<fullname>-mtls` Service
+- **THEN** scrim identifies it from the certificate, and the central Service still carries only the
+  plain listeners
+
+#### Scenario: Missing trust anchors refused
+
+- **WHEN** the chart is rendered with client certificates on and no CA ConfigMap
+- **THEN** rendering fails and names the missing value
+
+### Requirement: Upstream proxy in the chart
+
+With `upstreamProxy.url` the chart SHALL write `network.upstream-proxy` for central scrim and every
+sidecar, reach in-cluster Services directly unless told otherwise, and take the proxy password only
+from a Secret, never from values or from credentials in the URL.
+
+#### Scenario: Cluster behind a corporate proxy
+
+- **WHEN** the chart is rendered with a proxy URL, a username and the Secret slot `upstream-proxy`
+- **THEN** central scrim and the sidecars use the proxy with that user, read the password from the
+  mounted Secret, and list `.svc` and the cluster domain as no-proxy entries
+
+#### Scenario: Credentials in the proxy URL refused
+
+- **WHEN** `upstreamProxy.url` carries a user name and password
+- **THEN** rendering fails and points to `username` and the Secret slot
+
+### Requirement: Operator listener certificate in the chart
+
+With client certificates on and an operator's TLS Secret given for the listener certificate, the
+chart SHALL mount that Secret into central scrim only and have the TLS listeners present its
+certificate, and SHALL refuse a CA's Secret in its place.
+
+#### Scenario: Listener certificate from cert-manager
+
+- **WHEN** the chart is rendered with a cert-manager Certificate's Secret for the listener certificate
+- **THEN** central scrim mounts it and its TLS listeners present that certificate, read again on
+  every refresh
+
+#### Scenario: CA Secret refused
+
+- **WHEN** the listener certificate Secret is the interception CA's or the edge CA's
+- **THEN** rendering fails
+
+### Requirement: TLS tool proxy listener in the chart
+
+With client certificates on, the chart SHALL serve the tool proxy on a TLS listener that requires a
+client certificate, on its own port of the `<fullname>-mtls` Service and NetworkPolicy, and SHALL
+leave it off when its port is 0.
+
+#### Scenario: Tool pointed at the tool proxy
+
+- **WHEN** a tool outside the cluster connects to the tool proxy port of the mtls Service with a
+  certificate issued by a CA in the bundle
+- **THEN** scrim identifies it from the certificate
+
+### Requirement: Revocation settings in the chart
+
+The chart SHALL map its revocation scope and OCSP values to the client certificate settings, and
+with OCSP on SHALL allow central scrim's egress to the responders unless the operator narrows it.
+
+#### Scenario: OCSP on
+
+- **WHEN** the chart is rendered with OCSP enabled
+- **THEN** central scrim's configuration turns OCSP on and its NetworkPolicy allows egress to the
+  responders
+
+### Requirement: Per-user runtime directory
+
+scrim SHALL keep its default sockets, daemon info file, database proxy sockets and session
+directories in one per-user runtime directory: `$XDG_RUNTIME_DIR/scrim`, else on Unix
+`$TMPDIR/scrim-<uid>`, else on Windows `%TEMP%\scrim`. On Unix it SHALL refuse, naming it, a
+runtime directory or one below it that another user owns, that group or others can write, or that
+is a symbolic link: the daemon SHALL NOT listen there and clients SHALL NOT connect there.
+
+#### Scenario: No XDG_RUNTIME_DIR
+
+- **WHEN** `$XDG_RUNTIME_DIR` is unset on Unix and `admin.url` is empty
+- **THEN** the daemon listens on, and `scrim status` dials, `$TMPDIR/scrim-<uid>/admin.sock`, never
+  a directory shared by every user
+
+#### Scenario: Directory planted by another user
+
+- **WHEN** the runtime directory exists but another user owns it, or its mode lets group or others
+  write it
+- **THEN** the daemon refuses to start, `scrim status` and `scrim approve` refuse to connect, and
+  each error names the directory
+
+#### Scenario: Explicit paths
+
+- **WHEN** `api.socket` or `admin.url` names a path outside the runtime directory, such as the
+  system service's `/run/scrim`
+- **THEN** that path is used under its existing rules
+
+### Requirement: Shared approvals signing key in the chart
+
+Unless the configuration sets `approvals.signing-key`, the chart SHALL give every central scrim
+replica the same approvals signing key from the Secret slot `approvals`: a key of at least 32 bytes
+generated once and kept across upgrades and uninstalls, or a Secret the operator supplies. A key
+the user's configuration sets, including one in an existing ConfigMap, SHALL win over the chart's,
+and the chart SHALL refuse a configuration key together with the `approvals` slot.
+
+#### Scenario: Generated key shared and kept
+
+- **WHEN** the chart is installed with no `approvals.signing-key` in `config` and no
+  `secrets.existing.approvals`
+- **THEN** it renders a kept Secret `<fullname>-approvals` with a generated `signing-key`, mounts
+  it into central scrim and sets `approvals.signing-key` to the mounted file, and an upgrade reads
+  the same key back
+
+#### Scenario: Operator key wins
+
+- **WHEN** `config.approvals.signing-key` is set
+- **THEN** the chart renders, mounts and sets no approvals key of its own
+
+#### Scenario: Key in an existing ConfigMap wins
+
+- **WHEN** `existingConfigMap` names a configuration that sets `approvals.signing-key`
+- **THEN** the chart's reference is in a file scrim reads before that configuration, so the
+  configuration's key is the one used
+
+#### Scenario: Both sources refused
+
+- **WHEN** `config.approvals.signing-key` and `secrets.existing.approvals` are both set
+- **THEN** the chart refuses to render and names both
+
+### Requirement: Kubernetes API reached directly behind a proxy
+
+With `upstreamProxy.url` set to a proxy and `upstreamProxy.inClusterDirect` on, the chart SHALL
+have TokenReview call the API server by the name `kubernetes.default.svc`, which the in-cluster
+no-proxy entries cover, for central scrim and every sidecar.
+
+#### Scenario: TokenReview in a cluster behind a corporate proxy
+
+- **WHEN** the chart is rendered with `upstreamProxy.url: http://proxy.corp.example:3128` and
+  Kubernetes identity
+- **THEN** the configuration sets `identity.kubernetes.api-server` to
+  `https://kubernetes.default.svc` and TokenReview does not go through the proxy
+
+#### Scenario: In-cluster entries turned off
+
+- **WHEN** `upstreamProxy.inClusterDirect` is false
+- **THEN** the chart does not set the API server, and scrim uses `KUBERNETES_SERVICE_HOST` through
+  the proxy unless `noProxy` names it
+
+### Requirement: Chart maps agents explicitly by default
+
+The chart's `identity.kubernetes.unmapped` SHALL default to `unknown`, so only service accounts
+mapped in `identity.kubernetes.agents` are agents unless the operator sets `derive`.
+
+#### Scenario: Unmapped agent pod
+
+- **WHEN** the same request comes through the launcher from a labelled pod whose service account no
+  rule maps, with the chart's defaults
+- **THEN** the caller is unknown, nothing is injected, and scrim logs a warning naming the account
+
+### Requirement: AppArmor profile for the namespace view
+
+`scrim install --apparmor`, run as root, SHALL write `/etc/apparmor.d/scrim-<hash of the path>`, a
+profile with `flags=(unconfined)` and the `userns` rule attached to the resolved path of the running
+scrim binary only, load it with `apparmor_parser -r`, and record both in `/etc/scrim/apparmor.json`
+so that `scrim uninstall --apparmor` unloads and removes it. Run again for the same path it SHALL
+change nothing; for another path it SHALL add that path's profile.
+
+#### Scenario: User install on Ubuntu
+
+- **WHEN** root runs `/home/bob/.local/bin/scrim install --apparmor` on Ubuntu 24.04 with the restriction on
+- **THEN** the profile for that path is loaded, bob's `scrim run` gets the namespace view and a hidden ssh key is unreadable in the session, and `scrim uninstall --apparmor` brings the refusal back
+
+#### Scenario: Upgrade in place
+
+- **WHEN** the binary at a path with a profile is replaced
+- **THEN** the profile still applies, and `scrim install --apparmor` run again changes nothing
+
+### Requirement: AppArmor profile install checks
+
+`scrim install --apparmor` SHALL refuse on a kernel without the restriction, without AppArmor's
+userspace, and for a path the profile cannot name literally, and SHALL point out a binary that a
+user other than root can replace.
+
+#### Scenario: Binary in the user's home
+
+- **WHEN** the binary is owned by a user other than root
+- **THEN** the install says so and how to give a root-owned copy the profile instead
+
+### Requirement: System install writes the AppArmor profile
+
+`scrim install --system` SHALL write and load the profile for `/usr/local/bin/scrim` when the
+kernel has the restriction and AppArmor's userspace is installed, and `scrim uninstall --system`
+SHALL remove it.
+
+#### Scenario: System install
+
+- **WHEN** `scrim install --system` runs on a kernel with the restriction
+- **THEN** `/usr/local/bin/scrim` has a loaded profile that `scrim uninstall --system` unloads and removes
+
+### Requirement: Self-update command
+
+`scrim update` SHALL install the newest published release. `scrim update --version vX.Y.Z` SHALL
+install the named release, whether it is newer or older. `scrim update --check` SHALL only report
+whether a newer release exists and SHALL write nothing.
+
+#### Scenario: Update to the newest release
+
+- **WHEN** a user runs `scrim update` with a binary older than the newest release
+- **THEN** the binary is replaced by the newest release's after its signature and checksum verify
+
+#### Scenario: Check only
+
+- **WHEN** a user runs `scrim update --check`
+- **THEN** it reports whether a newer release exists and nothing is downloaded or written
+
+#### Scenario: Older release
+
+- **WHEN** a user runs `scrim update --version` with an older release
+- **THEN** that release is verified and installed
+
+### Requirement: Self-update verifies the release signature
+
+Before downloading an archive, `scrim update` SHALL verify the keyless cosign signature in
+`checksums.txt.sigstore.json` over `checksums.txt` against the Sigstore public-good trust root: a
+Fulcio certificate with a signed certificate timestamp, a Rekor entry, and the release identity and
+issuer of docs/install.md. A failure SHALL refuse the update with nothing written.
+
+#### Scenario: Tampered checksums
+
+- **WHEN** `checksums.txt` was changed after it was signed
+- **THEN** the update is refused, the archive is not downloaded and the binary is unchanged
+
+#### Scenario: Signed by another identity
+
+- **WHEN** `checksums.txt` carries a valid Sigstore signature by a workflow other than the release workflow of Heliopsy/scrim on main or a release tag
+- **THEN** the update is refused and the binary is unchanged
+
+### Requirement: Self-update checks the archive against the signed checksums
+
+`scrim update` SHALL install an archive only when its sha256 equals the line the verified
+`checksums.txt` lists under the archive's exact name, which carries the version, operating system
+and architecture.
+
+#### Scenario: Archive does not match
+
+- **WHEN** the archive's sha256 differs from the signed checksum, or the signed file does not list it
+- **THEN** the update is refused and the binary is unchanged
+
+### Requirement: Self-update replaces the binary atomically
+
+`scrim update` SHALL write the new binary beside the running one and rename it over it, so an
+interrupted update leaves either the old binary or the new one. On Windows it SHALL first rename
+the running binary to its name with `.old` appended.
+
+#### Scenario: Failed write
+
+- **WHEN** the replacement cannot be written
+- **THEN** the old binary is in place and no temporary file is left
+
+### Requirement: Self-update refuses binaries it does not own
+
+Before downloading, `scrim update` SHALL refuse when the binary's directory is not writable, when
+the binary was installed with `go install`, and when it lies under a package manager prefix (the
+nix store, a Homebrew Cellar, snap, flatpak, `/usr/bin`), naming the command that upgrades it.
+
+#### Scenario: Installed with go install
+
+- **WHEN** `scrim update` runs from a binary that `go install` built
+- **THEN** it refuses before downloading and names `go install github.com/heliopsy/scrim@latest`
+
+#### Scenario: Unwritable directory
+
+- **WHEN** the user cannot write the binary's directory
+- **THEN** it refuses before downloading anything
+
+### Requirement: Self-update restarts the user service
+
+After replacing the binary that a `scrim install --user` unit runs, `scrim update` SHALL restart it
+with `systemctl --user try-restart scrim.service` and record the new binary's hash in the install
+manifest, so `scrim uninstall` still removes it. As root, it SHALL do the same for the system unit
+when it replaced `/usr/local/bin/scrim`.
+
+#### Scenario: User service
+
+- **WHEN** `scrim update` replaces the binary a `scrim install --user` unit runs
+- **THEN** the unit is restarted if it was running and `scrim uninstall --user` still removes the binary
+
+### Requirement: Self-update reports what it did not restart
+
+`scrim update` SHALL print the exact command for a service it did not restart: the sudo command
+for the system service when not run as root, `scrim install` for a service that runs another
+binary, and `scrim install --quadlet` for a Quadlet container. It SHALL say that running
+`scrim run` sessions keep the old version until restarted.
+
+#### Scenario: System service as a user
+
+- **WHEN** a user updates a binary while `scrim install --system` is installed
+- **THEN** the output names the sudo command that upgrades the system service
+
+### Requirement: A session refuses a daemon of another major version
+
+When `scrim run` reuses a running daemon, it SHALL compare the daemon's major version with its own
+and, when both are release versions and they differ, SHALL refuse to start the agent with an error
+naming the daemon's process id, both versions and how to make the old daemon exit.
+
+#### Scenario: 2.x daemon still running after an upgrade
+
+- **WHEN** a 3.x `scrim run` finds a 2.x daemon running for this user
+- **THEN** it refuses to start the agent and the error names the daemon's pid and version 2.x
+
+#### Scenario: Old daemon gone
+
+- **WHEN** the 2.x daemon has exited
+- **THEN** the next 3.x `scrim run` starts its own daemon and the session starts

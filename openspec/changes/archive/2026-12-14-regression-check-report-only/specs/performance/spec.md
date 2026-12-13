@@ -17,3 +17,13 @@ rounds up to a configured cap, and SHALL run in CI against the newest release.
 
 - **WHEN** the comparison is configured report only and a measurement regresses
 - **THEN** the release proceeds and its published regression report names the measurement
+
+#### Scenario: Slower clock is not a regression
+
+- **WHEN** every measurement and the calibration workload of a run are slower by the same factor
+- **THEN** no measurement regresses
+
+#### Scenario: Noise is not a regression
+
+- **WHEN** one round of a measurement is slow and the median of the rounds is within the threshold
+- **THEN** the measurement does not regress

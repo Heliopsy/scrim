@@ -23,6 +23,16 @@ pull request or a release; changes in the code are held by the regression gate.
 - **WHEN** the latency report measures a 1 MB body with 10,000 secrets
 - **THEN** it reports the p99 added latency against the configured large-set target
 
+#### Scenario: First sight
+
+- **WHEN** the latency report measures a 1 MB body the guard has not seen, with the cache cleared
+- **THEN** it reports the p99 added latency against the configured first-sight target
+
+#### Scenario: Production engine measured
+
+- **WHEN** the latency report measures added request latency
+- **THEN** the redactor and guard measured are those the data plane ships, built with its default configuration
+
 ### Requirement: Streamed chunk budget
 
 The time scrim adds per streamed response chunk SHALL be measured at every release and reported

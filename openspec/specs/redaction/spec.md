@@ -99,13 +99,21 @@ below the minimum.
 ### Requirement: Value floor
 
 Values shorter than the floor (`redaction.short_floor`, default and minimum 4 bytes) SHALL be
-rejected when the value set is built, listed by reference in the status output and documented as
-not protected.
+protected as whole words (see "Values below the floor are matched as whole words"); only empty
+values SHALL be rejected when the value set is built and listed by reference in the status output
+as not protected. Values of the floor and longer SHALL be matched inside longer words as well.
 
 #### Scenario: Value below the floor
 
 - **WHEN** a store holds a three-byte value
-- **THEN** the value set builds without it and the status command names its reference as unprotected
+- **THEN** the value set builds with it, the status command lists no unprotected reference for it,
+  and the value is replaced where it stands as a word
+
+#### Scenario: Empty value
+
+- **WHEN** a store holds an empty value
+- **THEN** the value set builds without it and the status command names its reference as
+  unprotected
 
 ### Requirement: Values inside other values
 
@@ -144,7 +152,8 @@ placeholder SHALL name the secret reference's alias, never the value.
 Placeholders SHALL use a fixed, documented format with distinctive delimiters that compression and
 tokenisation do not split or alter, and SHALL be valid inside JSON strings, shell words and source
 code without escaping. The format SHALL be `⟦scrim:<slug>:<vv><tag>⟧` with `⟦` U+27E6 and `⟧`
-U+27E7, at most 79 bytes.
+U+27E7, or `⟦scrim:<slug>:<vv><tag>.<case>⟧` with a case suffix (see "Case survives the round
+trip"), at most 96 bytes.
 
 #### Scenario: Placeholder survives a compression proxy
 
@@ -159,9 +168,9 @@ U+27E7, at most 79 bytes.
 ### Requirement: Percent-form placeholders
 
 Where only ASCII may go (an HTTP request header value or request target), a placeholder SHALL be
-written in its percent form `%E2%9F%A6scrim:<slug>:<vv><tag>%E2%9F%A7`, at most 91 bytes: the two
-brackets percent-encoded, either hex case accepted, nothing else changed. The percent form SHALL
-name the same entry: it SHALL resolve wherever the placeholder resolves, the redactor and guard
+written in its percent form `%E2%9F%A6scrim:<slug>:<vv><tag>%E2%9F%A7`, at most 108 bytes: the
+two brackets percent-encoded in either hex case, a case suffix kept before the closing bracket,
+nothing else changed. It SHALL resolve wherever the placeholder resolves, the redactor and guard
 SHALL treat it as that placeholder, and a value restored in its place SHALL be percent-encoded.
 
 #### Scenario: Placeholder in a request header
@@ -261,7 +270,10 @@ placeholders made with retained older keys SHALL still resolve until those keys 
 
 Redaction SHALL run configurable fallback detectors (pattern rules and entropy thresholds) for
 secrets not in any store, replacing matches with placeholders. Each detector SHALL be individually
-enabled, disabled or tuned in configuration.
+enabled, disabled or tuned in configuration, and the pattern rules SHALL also be switched as a
+group (`redaction.detectors.enabled`, `redaction.detectors.disable`,
+`redaction.detectors.enable`). An unknown rule name, or a name both enabled and disabled, SHALL be
+a configuration error.
 
 #### Scenario: Unknown token matching a pattern
 
@@ -271,21 +283,31 @@ enabled, disabled or tuned in configuration.
 #### Scenario: Detector defaults
 
 - **WHEN** no detector settings are configured
-- **THEN** every built-in pattern rule is enabled, the entropy detector is disabled, and detector placeholders use the slug `det-<rule>` and never resolve to a value
+- **THEN** every built-in pattern rule except `generic-secret-assignment` is enabled, the entropy detector is disabled, and detector placeholders use the slug `det-<rule>` and never resolve to a value
+
+#### Scenario: Group switch
+
+- **WHEN** `redaction.detectors.enabled` is false
+- **THEN** no pattern rule runs, whatever the `enable` and `disable` lists name
+
+#### Scenario: One rule off
+
+- **WHEN** `redaction.detectors.disable` names `slack-webhook-url`
+- **THEN** a Slack webhook URL no store holds is forwarded, and every other rule still runs
 
 ### Requirement: Independent guard
 
 After redaction, an independent guard SHALL scan the exact outgoing bytes for every known value and
-its variants, repair any it finds, and refuse the request when it cannot repair. The guard SHALL
-not share matching logic with the redactor. The one exception runs the other way: around a match
-of a value that lies inside another one, the redactor asks the guard's decoders what they read in
-its input (see "Values inside other values"); the guard's check of the outgoing bytes does not
-depend on it.
+its variants and repair any it finds (see "Guard repair rounds"). The guard SHALL not share
+matching logic with the redactor. The one
+exception runs the other way: around a match of a value that lies inside another one, the redactor
+asks the guard's decoders what they read in its input (see "Values inside other values"); the
+guard's check of the outgoing bytes does not depend on it.
 
 #### Scenario: Redactor misses a value
 
 - **WHEN** a known value remains in the bytes after redaction
-- **THEN** the guard replaces it or refuses the request
+- **THEN** the guard replaces it
 - **AND** the audit log records a guard intervention
 
 #### Scenario: Guard decodes what the redactor does not
@@ -299,10 +321,22 @@ depend on it.
 - **THEN** the redactor and the guard keep the placeholder byte for byte, and the occurrence is not a surviving value, because every byte of a genuine placeholder is fixed by the keyring, the slug and its own value
 - **AND** the same bytes outside a genuine placeholder are replaced or refused like any other occurrence
 
+#### Scenario: A repair leaves another value
+
+- **WHEN** a replacement that is not a genuine placeholder carries another known value
+- **THEN** the next round replaces that value too, and the request is forwarded with neither
+
 #### Scenario: Repair cannot complete
 
-- **WHEN** a known value is still present after repair, or more values reach the guard than `redaction.guard.max_repairs` allows
-- **THEN** the request is refused and nothing is forwarded
+- **WHEN** a known value is still present after the last repair round
+- **THEN** the guard reports its byte range, and the request is forwarded only once the value's enclosing JSON string is withheld and the guard finds the result clean (see llm-proxy "Values left after repair are withheld"); otherwise it is refused and nothing is forwarded
+
+#### Scenario: Refusal states its reason
+
+- **WHEN** the guard refuses a request, because a value is still present after repair where nothing can be withheld, or because more places need repair than `redaction.guard.max-repairs` allows while `redaction.guard.on-limit` is `refuse`
+- **THEN** the refusal message states the reason in plain words, `a value was still present after repair` or `too many places needed repair (N, limit M)` with the count and the limit, names the references of the values involved (at most three, the rest counted), and gives one next step
+- **AND** the audit entry and the data plane's log line for the refusal carry the same reason and every reference involved
+- **AND** none of them contains a value or any byte of the request
 
 ### Requirement: Guard decodes tool transforms
 
@@ -455,12 +489,19 @@ replaces whole files and SHALL receive none.
 ### Requirement: Credentials are never restored into commands
 
 Values classed as credentials SHALL never be resolved into tool arguments, commands or file
-contents. They SHALL reach their destination only through credential injection.
+contents. They SHALL reach their destination only through credential injection. The one exception is
+a session's own project values while `run.restore-project-values` is on ("Project values are restored
+for their own session").
 
 #### Scenario: Curl command with a token placeholder
 
 - **WHEN** the model writes a shell command containing a credential placeholder
 - **THEN** the shell tool receives the placeholder, not the credential
+
+#### Scenario: Store credential with the same value as a project value
+
+- **WHEN** a session's project file holds the same value as a store credential and the model writes that value's placeholder into a shell command
+- **THEN** the shell tool receives the placeholder
 
 ### Requirement: Context-aware escaping
 
@@ -592,3 +633,571 @@ Credentials SHALL be revealed only when their reference matches a pattern in
 
 - **WHEN** a user runs `reveal` on text holding a credential's placeholder that no reveal pattern names
 - **THEN** the placeholder stays and display values in the same text are resolved
+
+### Requirement: Known-format detectors
+
+The built-in pattern rules SHALL recognise secrets in known formats by a distinctive prefix, a key
+name or a URL structure, together with an exact alphabet and length (the rule list is in
+`docs/configuration.md`, setting `redaction.detectors.disable`). A match SHALL not be glued to a
+longer token on either side. No rule SHALL drop a match because a vendor checksum does not verify.
+
+#### Scenario: Cloud key in a .env file
+
+- **WHEN** a tool result holds `AWS_SECRET_ACCESS_KEY=` followed by a 40-character key that no store holds
+- **THEN** the key is replaced by a `det-aws-secret-access-key` placeholder and the key name is forwarded as it was
+
+#### Scenario: AWS secret next to its key id
+
+- **WHEN** a line holds an access key id followed, within 200 bytes, by a 40-character base64 value mixing upper case, lower case and digits
+- **THEN** both are replaced, the second as `det-aws-secret-access-key`
+
+#### Scenario: Token glued to a word
+
+- **WHEN** a known prefix and body sit inside a longer identifier
+- **THEN** nothing is replaced
+
+### Requirement: Value-only detections
+
+A rule that recognises a secret by a key name or inside a URL SHALL replace only the value: the
+key name, the assignment, the URL scheme, user and host SHALL be forwarded unchanged. When the
+value itself matches a prefix rule, that rule's name SHALL be reported. A URL password that is a
+template, a variable, a run of one character or a word documentation uses for a password SHALL not
+be replaced.
+
+#### Scenario: Database URL
+
+- **WHEN** a request holds `postgres://app:<password>@db:5432/app` with a password no store holds
+- **THEN** only the password becomes a `det-database-url-password` placeholder
+
+#### Scenario: Documentation URL
+
+- **WHEN** a request holds `postgres://user:password@localhost/app` or `postgres://user:${DB_PASSWORD}@db/app`
+- **THEN** it is forwarded unchanged
+
+#### Scenario: Token in the user part
+
+- **WHEN** a database URL carries a GitHub token as its user and a password
+- **THEN** both are replaced, the token as `det-github-token`
+
+### Requirement: Generic secret assignments
+
+The rule `generic-secret-assignment` SHALL be off by default. When enabled, it SHALL replace the
+literal value assigned to a key whose name contains `password`, `passwd`, `secret`, `token` or
+`api_key`, and SHALL not replace variables, calls, dotted names, templates, URLs, or values with
+fewer than three of lower case, upper case, digits and symbols or without a digit.
+
+#### Scenario: Literal password
+
+- **WHEN** the rule is enabled and a request holds `DB_PASSWORD=` followed by a random literal
+- **THEN** the literal is replaced by a `det-generic-secret-assignment` placeholder
+
+#### Scenario: Assignment from code
+
+- **WHEN** the rule is enabled and a request holds `secret_key = settings.SECRET_KEY` or `password = getpass.getpass(prompt)`
+- **THEN** nothing is replaced
+
+### Requirement: Detector matching cost
+
+The pattern rules SHALL be found by multi-pattern automata over their anchors (a fixed prefix,
+part of a key name, or the `://` of a URL; each at least three bytes), and a rule's regular
+expression SHALL run only where one of its own anchors was found. Detection SHALL add no false
+positive on the repository's own documentation, specifications and source outside its deliberate
+test credentials.
+
+#### Scenario: Many rules, few passes
+
+- **WHEN** every rule is enabled
+- **THEN** the anchors fit in at most eight automata of at most 24 patterns, and a request body without secrets runs no rule's regular expression except where one of its anchors occurs
+
+### Requirement: Encoded forms of known formats
+
+When `redaction.detectors.encoded` is true, the pattern rules SHALL also run over the decoded form
+of base64 runs (either alphabet), hex runs and percent-encoded text, within bounded run lengths, and
+SHALL replace the characters that encode a match with the rule's placeholder, leaving the text
+around them unchanged. It SHALL be off by default.
+
+#### Scenario: Token in a Kubernetes secret
+
+- **WHEN** encoded forms are on and a tool result holds `token: ` followed by the base64 of a GitHub token that no store holds
+- **THEN** the base64 characters are replaced by a `det-github-token` placeholder and the other keys of the secret are forwarded unchanged
+
+#### Scenario: Encoded forms off
+
+- **WHEN** no detector settings are configured
+- **THEN** the base64 of a GitHub token is forwarded unchanged and the bypass matrix row `base64-encoded-token` is a limitation
+
+### Requirement: Entropy detector context
+
+The entropy detector SHALL be switched by `redaction.detectors.entropy.enabled` (off by default)
+and tuned by `context`, `threshold`, `min-length` and `min-classes`. With the default `key-name`
+context it SHALL only consider values assigned to a key name that says secret, and SHALL skip
+pagination, sync and anti-forgery token names, paths, calls and references; `any` SHALL consider
+every token.
+
+#### Scenario: Random password in a .env file
+
+- **WHEN** entropy is enabled and a tool result holds `SESSION_SECRET=` followed by a random 20-character value
+- **THEN** the value is replaced by a `det-high-entropy` placeholder and the key name is forwarded
+
+#### Scenario: Pagination token
+
+- **WHEN** entropy is enabled with the key-name context and a tool result holds `"nextPageToken": "<random 24 characters>"`
+- **THEN** the value is forwarded unchanged
+
+### Requirement: Detector status
+
+`scrim status` SHALL list a `fallback detectors` protection naming how many pattern rules are in
+force and whether encoded forms and entropy are on, inactive when `redaction.detectors.enabled`
+is false, and `scrim doctor` SHALL report the same as a check.
+
+#### Scenario: Detectors off
+
+- **WHEN** `redaction.detectors.enabled` is false
+- **THEN** `scrim status` shows the `fallback detectors` protection inactive and `scrim doctor` warns
+
+### Requirement: Referenced content is scanned before it leaves
+
+Content an agent references by URL SHALL reach the provider only after scrim fetched it and ran the
+redactor and the guard over it as over an inline part, so the bytes scanned are the bytes the model
+sees. The provider SHALL NOT be left to fetch referenced content unless `redaction.remote-attachments`
+is `pass`.
+
+#### Scenario: Text file by URL
+
+- **WHEN** an Anthropic document block references a plain-text URL whose content holds a known value
+- **THEN** the provider receives the text inline with the value replaced by its placeholder
+
+#### Scenario: Weakening reported
+
+- **WHEN** `redaction.remote-attachments` is `pass` or `redaction.remote-attachments-allowed-networks` is not empty
+- **THEN** `scrim status` and `scrim doctor` list the setting as weakened
+
+### Requirement: Guard transforms
+
+The guard SHALL also read the outgoing bytes through optional transforms switched by name with
+`redaction.guard.disable` and `redaction.guard.enable`: `confusables`, `spelled-out` and
+`split-fragments` on by default, `base85` and `compressed` off. Turning a default transform off
+SHALL be a weakening setting, and an unknown name SHALL be a configuration error.
+
+#### Scenario: Look-alike letters
+
+- **WHEN** a tool result holds a known value with Cyrillic look-alikes for some of its letters
+- **THEN** the guard repairs the request and reports the `confusable` view
+
+#### Scenario: Value spelled in the NATO alphabet
+
+- **WHEN** a tool result spells a known value as NATO, digit and symbol words separated by spaces
+- **THEN** the guard repairs the request and reports the `spelled` view
+
+#### Scenario: Transform turned off
+
+- **WHEN** `redaction.guard.disable` names `confusables`
+- **THEN** the look-alike form passes the guard and `scrim status` lists the setting as weakened
+
+### Requirement: Split value within one request
+
+The guard SHALL treat pieces of a known value of at least the minimum length, found in at least two
+places of one request, as the value when together they cover all of it but its last
+`min(7, length / 4)` bytes, and SHALL repair each piece. Pieces that arrive in separate requests
+SHALL each be checked alone.
+
+#### Scenario: Value in three fields
+
+- **WHEN** a request holds a 26-byte known value split into pieces of 9, 9 and 8 bytes in three fields
+- **THEN** each piece is replaced and the request is forwarded repaired
+
+#### Scenario: One short piece
+
+- **WHEN** a request holds a single 9-byte piece of a 26-byte known value
+- **THEN** the guard reports nothing
+
+### Requirement: Compressed documents
+
+With `compressed` enabled, the guard SHALL inflate gzip, zlib, zstd, brotli and raw deflate
+streams in base64 runs, within 64 MiB per request, and SHALL replace a run whose inflated text holds
+a known value.
+
+#### Scenario: gzip piped to base64
+
+- **WHEN** `compressed` is enabled and a tool result holds `gzip -c .env | base64` of a file with a known value
+- **THEN** the base64 run is replaced and the guard reports the `compressed` view
+
+### Requirement: Spelled-out values with symbols written as they are
+
+The guard's `spelled-out` transform SHALL keep a run of spelled units when its spelled words
+(NATO, digit and symbol words) are at least as many as its single letters and digits; single
+symbols written as they are SHALL count for neither, so a value made mostly of symbols is read
+like any other. A run made mostly of single letters and digits SHALL be left to the separated
+view.
+
+#### Scenario: Password with many symbols spelled out
+
+- **WHEN** a tool result spells a known password of letters, digits and symbols with NATO, digit
+  and symbol words, writing symbols that have no word as they are, and fewer than half its units
+  are NATO words
+- **THEN** the guard repairs the request so that no run of the value's letters and digits of at
+  least half their number is left in the spelled text
+
+#### Scenario: Single letters with a word among them
+
+- **WHEN** a body holds single letters separated by spaces with one NATO word among them
+- **THEN** the guard does not report the `spelled` view for them
+
+### Requirement: Case variants are redacted
+
+The redactor SHALL match every known value in any ASCII case in its raw, JSON-escaped,
+hexadecimal and percent-encoded forms, wherever the value's exact bytes would be matched, including
+inside longer words, and SHALL replace each such occurrence with the value's placeholder. Base64
+forms SHALL be matched byte for byte. A request SHALL NOT be refused for holding many case variants
+of a known value; the guard's repair limit applies to what the redactor leaves.
+
+#### Scenario: Many case variants in one request
+
+- **WHEN** `postgres` is a known value and a request carries `Postgres` 70 times, and
+  `POSTGRES_PASSWORD`, `PostgreSQL` and `eltpostgres` besides
+- **THEN** the request is forwarded with every occurrence replaced (`<placeholder>_PASSWORD`,
+  `<placeholder>QL`, `elt<placeholder>`), the guard finds nothing, and no ASCII case of the value
+  is left in the forwarded bytes
+
+#### Scenario: Two values equal but for case
+
+- **WHEN** `Hunter2-pass` and `hunter2-pass` are both known
+- **THEN** each exact occurrence is replaced with its own value's placeholder, and other cases with
+  the placeholder of the value with the lower id
+
+#### Scenario: Base64 in another case
+
+- **WHEN** a request holds the base64 encoding of a known value with its letters' case changed
+- **THEN** those bytes are not replaced, since they decode to other bytes
+
+### Requirement: Values below the floor are matched as whole words
+
+Values shorter than the floor (`redaction.short_floor`, default and minimum 4 bytes) SHALL be
+matched in any ASCII case, raw, JSON-escaped and percent-encoded, only where they stand as a whole
+word, and the guard SHALL NOT look for them.
+
+#### Scenario: Three-byte password
+
+- **WHEN** `abc` is a known value and a request holds `"pw":"abc"`, `ABC`, `(abc)` and
+  `a\nabc` in a JSON string, and `fabric`, `abcd` and `xabc`
+- **THEN** the standalone occurrences are replaced with the value's placeholder and `fabric`,
+  `abcd` and `xabc` are forwarded unchanged
+
+#### Scenario: Value next to another value
+
+- **WHEN** a whole-word value directly follows a longer known value
+- **THEN** whether it stands alone is judged by the longer value's bytes, not by its placeholder
+
+### Requirement: Word boundaries
+
+A whole-word form that starts with an ASCII letter or digit SHALL be preceded by a byte that is not
+one, the start of the input, or the end of a JSON escape (`\n`, `\t`, `\r`, `\b`, `\f`,
+`\uXXXX`) or percent escape (`%XX`). One that ends with an ASCII letter or digit SHALL be followed
+by a byte that is not one or the end of the input. Bytes outside ASCII SHALL count as boundaries.
+
+#### Scenario: Word after an escape
+
+- **WHEN** a JSON string holds a short value right after `\n` or `\u00e9`, or a URL holds it
+  right after `%20`
+- **THEN** it is replaced
+
+#### Scenario: Symbol at the edge
+
+- **WHEN** a known value `x!` ends with a symbol and a request holds `x!y`
+- **THEN** `x!` is replaced, since only its first byte needs a boundary
+
+### Requirement: Case survives the round trip
+
+A placeholder that replaces a value in another ASCII case than the one stored SHALL carry that case
+as a suffix before its closing bracket, and resolving it SHALL give the value in that case wherever
+a placeholder resolves (restore, injection, the database tool). A placeholder whose exact bytes
+matched SHALL be unchanged.
+
+#### Scenario: Shell command restored
+
+- **WHEN** `postgres` is a display value, a request holds `echo $POSTGRES_PASSWORD`, `PostgreSQL` and `pOsTgReS`, and the model writes the placeholders it saw into a tool call that restores them
+- **THEN** the tool receives `echo $POSTGRES_PASSWORD`, `PostgreSQL` and `pOsTgReS` byte for byte
+
+#### Scenario: Altered suffix
+
+- **WHEN** a placeholder's suffix is altered
+- **THEN** it resolves to the value in some ASCII case, or, when it names a letter the value does not have or the value has no letters, it does not resolve and shields nothing it contains
+
+#### Scenario: Long value
+
+- **WHEN** a value has letters flipped past its 64th letter, and not all its letters are in one case
+- **THEN** the placeholder carries no suffix and resolves to the value as stored
+
+### Requirement: Case suffix
+
+The suffix SHALL be `.u` (every letter upper case), `.l` (every letter lower case) or `.<hex>`, 1 to
+16 lowercase hexadecimal digits, the last not `0`, naming the letters flipped from the stored
+value: letter `i` of the value's ASCII letters is bit `i % 4` of digit `i / 4`. The case SHALL be
+read through the form that matched, JSON and percent escapes decoded; hexadecimal and base64 forms
+SHALL take no suffix.
+
+#### Scenario: Escaped form
+
+- **WHEN** `pa"ss/Word-x` is a value and a JSON body holds `PA\"SS/WORD-X`
+- **THEN** the placeholder carries `.u` and resolves to `PA"SS/WORD-X`
+
+#### Scenario: Hexadecimal form
+
+- **WHEN** the value's hexadecimal form appears in upper-case digits
+- **THEN** the placeholder has no suffix: the digits' case is not the value's
+
+### Requirement: Case of a format-preserving value
+
+A format-preserving placeholder has no room for a suffix. Another ASCII case of a value with a
+format-preserving placeholder SHALL be replaced with the value's bracket placeholder and suffix;
+the value's own bytes SHALL keep the format-preserving placeholder.
+
+#### Scenario: Upper-cased token
+
+- **WHEN** a GitHub token with a format-preserving placeholder appears upper-cased
+- **THEN** it is replaced with `⟦scrim:<slug>:<vv><tag>.u⟧`, which resolves to the upper-cased token
+
+### Requirement: Whole words in a stream
+
+A stream redacted chunk by chunk SHALL give the same bytes as the whole stream redacted at once:
+the bytes before and after a chunk edge decide whether a short value stands as a word.
+
+#### Scenario: Chunk edge before a short value
+
+- **WHEN** `abc` is a value below the floor and a streamed tool-proxy body holding `xabc` and `abcd` is cut just before or just after `abc`
+- **THEN** neither is replaced
+
+### Requirement: Project values are restored for their own session
+
+While `run.restore-project-values` is on (the default), a placeholder of a value from the session's
+project files SHALL be restored in responses to that session's provider requests under the rules
+for display values. A data plane that cannot tell the session SHALL keep the placeholder. The docs
+SHALL say that a process in the session can then obtain the value through the model.
+
+#### Scenario: Folder name containing a weak project value
+
+- **WHEN** `.env` holds `POSTGRES_PASSWORD=postgres`, the model sees the folder `eltpostgres` as `elt` followed by the placeholder, and it calls a read tool with that path
+- **THEN** the agent receives the call with `eltpostgres` in the path
+
+#### Scenario: Shell command with a project value
+
+- **WHEN** the model writes `ls` with an argument holding the session's project value placeholder
+- **THEN** the shell tool receives the value, escaped as a shell word
+
+#### Scenario: Setting off
+
+- **WHEN** `run.restore-project-values` is false
+- **THEN** project value placeholders are kept in every response, as for any credential
+
+### Requirement: Project value restore scope
+
+A request SHALL count as the session's only when it carries the session's token and the session is
+live. Values from the environment, values a catalog entry binds, and values another source of the
+redaction set holds too SHALL NOT be restored. A restored project value SHALL stay a credential
+everywhere else: redacted from every provider request, injected only toward its bound hosts, kept in
+responses to every other caller, and reported to rules as class `credential`.
+
+#### Scenario: Another session's project value
+
+- **WHEN** two sessions register `project://.env#DB_PASSWORD` with different values and the model of the first writes the second's placeholder into a tool call
+- **THEN** the tool receives the placeholder
+
+#### Scenario: Request without the session token
+
+- **WHEN** a request names the session by its id only
+- **THEN** every project value placeholder in its response is kept
+
+#### Scenario: Value bound by a catalog entry
+
+- **WHEN** a catalog entry's reference names the project value, or a catalog credential holds the same value
+- **THEN** its placeholder is kept in every response
+
+#### Scenario: Still redacted toward the provider
+
+- **WHEN** the agent runs the restored command and its output holding the value goes back to the model
+- **THEN** the provider request carries the placeholder, not the value
+
+### Requirement: JSON escapes stay whole
+
+Redaction and the guard's repairs SHALL NOT replace bytes that start or end inside the four hex
+digits of a JSON `\uXXXX` escape, so that a redacted JSON body is still valid JSON. Such digits
+encode one character and SHALL NOT count as an occurrence of a value.
+
+#### Scenario: PIN made of hex digits and Cyrillic text
+
+- **WHEN** a session value is `0441` and a request carries `с` (the letter `с`) and the
+  standalone text `PIN 0441`
+- **THEN** the escape is sent unchanged, `PIN 0441` is sent with a placeholder, and the body is
+  valid JSON
+
+### Requirement: A redacted JSON body stays valid
+
+Redaction and the guard's repairs SHALL leave a valid JSON body valid: no replacement SHALL start
+or end inside a UTF-8 character or a JSON string escape. A guard fragment SHALL count only whole
+characters of a value.
+
+#### Scenario: Fragment that would end inside a placeholder bracket
+
+- **WHEN** a session value is `иван€` and a request carries the text `иваниван€`
+- **THEN** the value is replaced, `иван` is left as it is, and the body is valid UTF-8 and valid
+  JSON
+
+#### Scenario: Match after an escaped backslash
+
+- **WHEN** a session value is `с` and a request carries `\\` followed by `с`
+- **THEN** the escaped backslash is kept whole and the body is valid JSON
+
+### Requirement: Runs of multi-word values are redacted
+
+For every known value of several words, the redactor SHALL match every run of the value that the
+guard's fragment rule counts (half the value, at least the minimum length, at most 24 bytes), in
+any ASCII case, raw and JSON-escaped, and SHALL replace it with the value's placeholder. A value of
+several words is printable text with a space inside, of at least the minimum length and at most 64
+bytes.
+
+#### Scenario: A name repeated in receipt text
+
+- **WHEN** `Marlowe Quinn`, `MARLOWE QUINN`, `Marlowe, Quinn` and `MARLOWE, QUINN` are known values
+  and a request repeats, more than 64 times, `MARLOWE  QUINN` padded with spaces, `Marlowe` followed
+  by a run of spaces, and `Marlowe, the account owner`
+- **THEN** the request is forwarded with every such run replaced, the guard finds nothing, and no
+  case of the first name is left next to a space or comma
+
+#### Scenario: Words alone
+
+- **WHEN** a request holds `Marlowe` or `Quinn` alone, or `Marlowe` and `Quinn` separated only by a
+  line break
+- **THEN** those bytes are forwarded unchanged, since no run of half the value is present
+
+#### Scenario: Run next to another value
+
+- **WHEN** a run of a multi-word value directly precedes or follows another known value
+- **THEN** both are replaced and the guard finds nothing
+
+### Requirement: Own forms before runs
+
+A known value's own forms SHALL take precedence over a run of another value with the same bytes,
+and over a run of another value that starts before the own form and ends inside it: the run is
+cut where the own form starts.
+
+#### Scenario: Run equal to another value
+
+- **WHEN** a run of one multi-word value has the same bytes as another known value
+- **THEN** an occurrence of those bytes is replaced with the other value's placeholder
+
+#### Scenario: Run overlapping the start of another value
+
+- **WHEN** `QUINLAN, MARLOWE` and `marlowe.quinlan.4f2a@corp.example` are known values and a table
+  row pads the name with spaces up to the email, so that ` marlowe` (a run of the name, from its
+  space) starts one byte before the email and overlaps it
+- **THEN** the email is replaced whole with its own placeholder, what is left of the run before it
+  is shorter than the guard's fragment length, and the guard finds nothing
+
+### Requirement: Guard repair limit setting
+
+The guard's repair limit SHALL be the setting `redaction.guard.max-repairs` (default 64, 1 to
+4096, applied without restart), and what happens past it SHALL be the setting
+`redaction.guard.on-limit`: `repair` (default) or `refuse`. Under `repair`, a body that needs
+more repairs than the limit SHALL be repaired whole, checked again, forwarded and reported as
+degraded; under `refuse` it SHALL be refused. The documentation SHALL say that raising the limit
+does not fix values the redactor misses.
+
+#### Scenario: Past the default limit
+
+- **WHEN** `redaction.guard.on-limit` is `repair`, the limit is 64 and a request needs 69 guard repairs
+- **THEN** the request is forwarded with all 69 places repaired, the guard finds the forwarded bytes clean, and a degraded event records 69 repairs and the limit 64
+
+#### Scenario: Refuse on limit
+
+- **WHEN** `redaction.guard.on-limit` is `refuse` and a request needs more repairs than the limit
+- **THEN** the request is refused with `too_many_repairs`, naming the count and the limit, and nothing is forwarded
+
+#### Scenario: Limit raised
+
+- **WHEN** `redaction.guard.max-repairs` is 200 and a request needs 100 guard repairs
+- **THEN** the request is forwarded repaired, each repair is audited and no degraded event is recorded
+
+#### Scenario: Limit out of range
+
+- **WHEN** `redaction.guard.max-repairs` is 0 or 4097
+- **THEN** the configuration is refused with an error naming the setting
+
+### Requirement: Repairs counted once per part
+
+Only repairs in parts of a request body that no earlier request under the same snapshot repaired
+SHALL count against `redaction.guard.max-repairs`.
+
+#### Scenario: A conversation resends its history
+
+- **WHEN** an agent resends a conversation whose earlier turns needed guard repairs, and appends a turn
+- **THEN** only the repairs in the appended turn count against the limit, the earlier turns are forwarded as the same bytes as before, and no number of turns reaches a refusal under `refuse` unless one turn alone passes the limit
+
+### Requirement: Guard repair rounds
+
+The guard SHALL check repaired bytes again and repair what it still finds, up to four rounds in
+all, and SHALL report the byte range of any value still present after the last round.
+
+#### Scenario: Value left after every round
+
+- **WHEN** each round's replacements carry another known value, through all four rounds
+- **THEN** the guard reports the range of the value still present and does not report the body clean
+
+### Requirement: Guard repairs are deterministic
+
+The guard's repair SHALL be a function of the outgoing bytes and the snapshot only: the same bytes
+under the same snapshot SHALL be repaired to the same bytes, whatever earlier requests were seen,
+so a resent conversation keeps hitting the provider's prompt cache.
+
+#### Scenario: Thirty turns of one conversation
+
+- **WHEN** a multi-word value is repeated 500 times in a tool result, at the default limit, and the conversation grows for 30 turns, each resent
+- **THEN** no turn is withheld, no form of the value is forwarded, each resend is forwarded as the same bytes, and each turn's history is forwarded as the bytes it was forwarded as in the turn before
+
+### Requirement: Bytes before a cut run
+
+When the redactor cuts a run of a value of several words where another value's own form starts, it
+SHALL match the bytes the run left before the own form again, and SHALL replace every known value
+or run of a value lying whole in them, so that the guard finds nothing the redactor left there.
+
+#### Scenario: Run of another value before the own form
+
+- **WHEN** `Street, Smithers, Smithers` and `Smithers Marlowe` are known values and a request holds
+  `Smithers, SMITHERS MARLOWE`, where a run of the first value starts at `Smithers, ` and the
+  second value's own form starts inside it
+- **THEN** `SMITHERS MARLOWE` is replaced whole, `Smithers, ` is replaced as a run of
+  `Smithers Marlowe`, and the guard finds nothing
+
+### Requirement: Short values are whole words
+
+Values shorter than `redaction.min_length` (8 bytes by default) SHALL be matched only as whole
+words by the redactor, the guard and the guard's oracle: a letter or digit at an edge of the match
+needs a byte that is not one next to it (a genuine placeholder next to such an edge is not one).
+They SHALL be matched in textual forms and in the text a binary part carries, not in base64 or
+hex, a binary part's bytes, thinking text or protocol headers.
+
+#### Scenario: Short value inside a longer word
+
+- **WHEN** `main` and `3000` are registered and a request carries `domain`, `130005` and `toolu_01mainX`
+- **THEN** those words leave unchanged and the guard reports nothing
+
+#### Scenario: Short value standing alone
+
+- **WHEN** `main` and `3000` are registered and a request carries `git checkout main` and `port 3000.`
+- **THEN** both are replaced by placeholders
+
+#### Scenario: Short value glued to another value
+
+- **WHEN** a short value runs straight into a longer registered value (`42 42` before
+  `42.42.0000@corp.example`)
+- **THEN** the redactor judges the edge by the longer value's bytes and leaves the short value, and
+  the guard does not count the placeholder next to it as a word boundary
+
+#### Scenario: Short value in a PDF's text
+
+- **WHEN** a seven-byte registered surname is in the text of an attached PDF
+- **THEN** the PDF gives way to its text with the surname replaced by a placeholder
+
+#### Scenario: Short value in base64
+
+- **WHEN** a short value occurs by chance in the base64 of an image
+- **THEN** the image leaves unchanged

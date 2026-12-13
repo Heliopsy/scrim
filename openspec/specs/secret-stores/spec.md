@@ -156,6 +156,13 @@ refreshed redaction set SHALL take effect for new requests without a restart.
 - **WHEN** several replicas or stores refresh on the same interval
 - **THEN** their refresh times are offset by jitter rather than aligned
 
+#### Scenario: Change made before a watch begins
+
+- **WHEN** a secret is added or rotated after a load and before the store's watch is on, at start or
+  when a failed watch is started again
+- **THEN** the refresher reads the store once more as the watch begins, and the value is redacted
+  without waiting for the next full refresh
+
 ### Requirement: Store outage keeps the last known redaction set
 
 The system SHALL keep redacting with the last successfully loaded values of a store when that store
@@ -597,11 +604,10 @@ one-time codes SHALL NOT appear in labels.
 
 ### Requirement: SOPS file source
 
-The system SHALL provide a read-only `sops` source for SOPS-encrypted YAML, JSON, dotenv and INI files
-under a configured root, addressed as `<instance>://<path under root>[#key-path]`, a key path joining
-map keys and list positions with `/`. It SHALL decrypt only with the age identities its configuration
-names, never with ambient sops key locations, and SHALL declare read, list, watch and glob, refusing
-writes as read-only.
+The system SHALL provide a `sops` source for SOPS-encrypted YAML, JSON, dotenv and INI files: every
+file under a root (`<instance>://<path under root>[#key-path]`) or a list of files, each addressed by
+its base name or configured name. It SHALL decrypt only with the age identities its configuration
+names, and SHALL declare read, list, watch and glob, and write only with `writable: true`.
 
 #### Scenario: Decrypt with the configured age key
 
@@ -613,9 +619,18 @@ writes as read-only.
 
 #### Scenario: Write refused as read-only
 
-- **WHEN** a rule targets a `sops` instance for `secret_capture` or `secret_gen`
+- **WHEN** a rule targets a `sops` instance without `writable: true` for `secret_capture` or
+  `secret_gen`
 - **THEN** the call is refused with an error saying the sops source is read-only
 - **AND** nothing is written under the root
+
+#### Scenario: Store defined by a list of files
+
+- **WHEN** a `sops` store lists `~/secrets/app.enc.env` and `{path: /srv/x/creds.yaml, name: creds}`
+- **THEN** `mine://app.enc.env#API_TOKEN` and `mine://creds#db/password` read those files, listing
+  returns only those two, and a file next to them that is not listed is not found
+- **AND** two listed files with the same base name and no `name` stop start-up with an error naming
+  both
 
 ### Requirement: SOPS files are authenticated before use
 
@@ -1792,3 +1807,171 @@ automatically.
 
 - **WHEN** the user runs `scrim catalog suggest` in a project whose `.env` references three APIs
 - **THEN** three draft entries with placeholder names, candidate references and hosts are printed
+
+### Requirement: Environment proxy password is one of scrim's own credentials
+
+The system SHALL treat the password in the user info of an upstream proxy URL it took from its
+environment like its secret-ref settings: in the redaction set with no reference and no bound
+host, never injected, and left out with a warning when shorter than 8 bytes.
+
+#### Scenario: Proxy password from the environment
+
+- **WHEN** scrim was started with `HTTPS_PROXY=http://user:<password>@proxy.corp:3128` and an agent
+  sends that password to a provider
+- **THEN** the provider receives a placeholder in its place
+- **AND** the password appears in no log line, status output or error
+
+### Requirement: Boundary transport copies are zeroed
+
+The control plane and the data plane SHALL zero the buffers their gRPC connection encodes a
+message into, receives DATA frames into and decodes a message from, once each is used. The copies
+the libraries make that scrim cannot reach SHALL be listed in docs/limitations.md.
+
+#### Scenario: Snapshot and redact calls leave no copy in the client's transport
+
+- **WHEN** the control plane sends a snapshot and redact calls holding generated values, larger
+  and smaller than one HTTP/2 frame, and the calls return
+- **THEN** no buffer its transport read into or wrote from, and none its buffer pool handed out,
+  holds any part of the values
+
+#### Scenario: Data plane frames are zeroed once consumed
+
+- **WHEN** the data plane receives a request body in DATA frames and sends a response
+- **THEN** each received payload is zeroed once tonic has copied it, each gRPC message header
+  reaches tonic apart from its body, and each sent chunk is zeroed once h2 has dropped it
+
+### Requirement: Credentials handed to libraries are built per use
+
+Where an HTTP client or SDK takes a credential as a string, scrim SHALL build that string from
+its secret type for one request, tunnel or signature, and SHALL NOT keep it in a proxy URL, a
+header map, a credentials cache or an HTTP/2 header table of its own clients.
+
+#### Scenario: Proxy password per CONNECT
+
+- **WHEN** the control plane opens a tunnel to an https destination through an upstream proxy with
+  a password
+- **THEN** the proxy URL it uses has no user info and the CONNECT carries `Proxy-Authorization`
+  built from the current password
+
+#### Scenario: Bearer token not indexed over HTTP/2
+
+- **WHEN** a store client sends the same bearer token on two requests over one HTTP/2 connection
+- **THEN** the token is sent as a literal both times, so it is not in the connection's header table
+
+#### Scenario: AWS static keys are not cached
+
+- **WHEN** an AWS store is configured with a static access key
+- **THEN** the SDK gets a credentials provider that builds the key strings for each signature and
+  returns nothing once the key is wiped
+
+### Requirement: SOPS writes keep the rest of the file
+
+A `sops` store with `writable: true` SHALL write a secret's fields into its file and keep every other
+value, the comments, the key order and the recipients. To change an existing file it SHALL decrypt
+the data key with its age identity, verify the MAC, and encrypt the whole file again under a new data
+key encrypted to the file's recipients. Every file it writes SHALL decrypt with the `sops` command,
+and it SHALL update files `sops` wrote.
+
+#### Scenario: Update keeps the rest of the file
+
+- **WHEN** scrim captures a value into `team://prod/app.yaml#db/password` and the file, written by
+  sops, holds other values, comments and an unencrypted key
+- **THEN** `sops decrypt prod/app.yaml` shows the new value and is otherwise unchanged
+- **AND** every recipient of the file can still decrypt it
+
+### Requirement: SOPS writes encrypt only to the configured recipients
+
+A writable `sops` store SHALL encrypt only to its configured age `recipients`, scrim's own among
+them. A new file SHALL be encrypted to exactly those; a `.sops.yaml` rule or an existing file naming
+any other key SHALL be refused. No secret scrim writes SHALL be protected by a data key scrim did not
+generate.
+
+#### Scenario: New file from the creation rule
+
+- **WHEN** scrim writes `team://prod/new.yaml#token`, the store's recipients are scrim's and a
+  person's, and the `.sops.yaml` above it has a creation rule for `prod/` naming both
+- **THEN** the file is created for both recipients with the rule's encryption rule, and both scrim and
+  `sops decrypt` read the value
+
+#### Scenario: Recipient injected into .sops.yaml
+
+- **WHEN** a session adds its own age recipient to the `.sops.yaml` rule for a new file, or creates a
+  closer `.sops.yaml` in a subdirectory naming it
+- **THEN** the write is refused with a permission error naming that recipient, no file is created
+  and no secret is encrypted to that recipient
+
+#### Scenario: File planted with an extra recipient
+
+- **WHEN** a store file, or a listed file the session created before scrim first wrote it, is
+  encrypted to scrim's recipient and another
+- **THEN** a write into it is refused and the file is unchanged
+
+#### Scenario: File planted by someone who knows its data key
+
+- **WHEN** a store file is encrypted only to the store's recipients but was made by a session that
+  kept its data key
+- **THEN** after scrim writes into it, that data key decrypts nothing in the file
+
+### Requirement: SOPS writes refuse unsafe targets
+
+A write SHALL be refused before anything changes when the file's MAC does not verify, the file is not
+a SOPS file, or the field is one the file's encryption rule leaves unencrypted. A create-only write
+SHALL conflict when one of its fields exists.
+
+#### Scenario: Secret never written in clear
+
+- **WHEN** a write targets `db/host_unencrypted` in a file whose encryption rule is the default
+  unencrypted suffix
+- **THEN** the write is refused and the file is unchanged
+
+#### Scenario: Tampered file not signed again
+
+- **WHEN** a value of a SOPS file was changed by anything but sops and scrim writes another field
+- **THEN** the write is refused with a permission error and the file is unchanged
+
+#### Scenario: Create-only per field
+
+- **WHEN** an agent creates `team://app.yaml#b` without overwrite and the file holds `a` but not `b`
+- **THEN** `b` is added, and creating `team://app.yaml#a` the same way conflicts
+
+### Requirement: SOPS writes do not overwrite concurrent changes
+
+Before replacing a file, the store SHALL read it again and, when it changed since it was read, start
+the write over on the new content; scrim's own writes to a store SHALL run one at a time.
+
+#### Scenario: A person saves the file meanwhile
+
+- **WHEN** the file changes on disk between scrim reading it and replacing it
+- **THEN** scrim reads it again and sets the field on the new content, keeping the person's change
+- **AND** a file that keeps changing fails the write with a conflict and is not overwritten
+
+### Requirement: SOPS store files hidden from sessions
+
+The `sops` store's files SHALL be scrim's own files: the whole root of a store defined by a root, and
+exactly the listed files of a store defined by a list, not their directories. An update to a listed
+file SHALL keep the file's inode so a session's mount over it keeps hiding it.
+
+#### Scenario: Only the listed files are hidden
+
+- **WHEN** a store lists `~/secrets/app.enc.env` and the agent runs under `scrim run`
+- **THEN** the session cannot read `~/secrets/app.enc.env` and can read other files in `~/secrets`
+- **AND** after scrim writes a value into that file, the session still cannot read it
+
+### Requirement: Sessions see a sops store's encrypted files
+
+A sops store SHALL take an option `session-files`, `encrypted` by default or `hidden`. With
+`encrypted`, `scrim run` sessions SHALL see the store's files that parse as sops documents with
+valid sops metadata and the store's `.sops.yaml`, and SHALL NOT see any other file under the root
+or the age identity. With `hidden`, sessions SHALL NOT see the root or any listed file.
+
+#### Scenario: Repository that tracks its sops files
+
+- **WHEN** a repository tracks sops-encrypted files under the store's root and a session runs
+  `git stash` or `git pull --autostash` with local changes
+- **THEN** git reads the encrypted files and the command succeeds, while the age identity stays
+  unreadable
+
+#### Scenario: Plain file under the root
+
+- **WHEN** the root holds a file that is not sops encrypted
+- **THEN** the session cannot read it

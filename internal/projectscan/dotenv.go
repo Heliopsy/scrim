@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// The dotenv reader (openspec/changes/project-overlay, design.md "Dotenv
+// The dotenv reader (openspec/changes/archive/2026-12-14-project-overlay, design.md "Dotenv
 // readings"). Dotenv files have no standard, and the parsers in use (Node
 // dotenv, python-dotenv, godotenv, docker compose's env_file) disagree at
 // the edges. Wherever they do, this reader takes the reading under which the

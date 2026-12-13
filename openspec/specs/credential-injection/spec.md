@@ -35,14 +35,21 @@ placeholder to any other destination.
 
 ### Requirement: Injection locations
 
-Injection SHALL support placing the credential in a header, a query parameter or a body field, as
-declared per credential, and SHALL refuse a request whose placeholder appears in a location the
-credential does not declare.
+Injection SHALL support placing the credential in a header, a cookie, the query, the path or the
+body, as declared per credential, and SHALL refuse a request whose placeholder appears in a
+location the credential does not declare. A credential that declares no locations SHALL be
+injectable in every location of a request to its bound hosts.
 
 #### Scenario: Placeholder in an undeclared location
 
 - **WHEN** a placeholder for a header-only credential appears in the request body
 - **THEN** the request is refused
+
+#### Scenario: No declared locations
+
+- **WHEN** a credential without declared locations is bound to a host and its placeholder appears
+  in the body of a request to that host
+- **THEN** the upstream receives the real value in the body
 
 ### Requirement: Interception certificate authority
 
@@ -254,15 +261,40 @@ SHALL be refused. The upstream's answer to a cut-off request SHALL not reach the
 - **THEN** the upload is cut off before the placeholder leaves scrim and the agent receives
   `body_too_large`
 
-### Requirement: Protocol upgrades are refused
+### Requirement: Protocol upgrades are relayed after a decision
 
-The tool proxy SHALL refuse protocol upgrades (for example WebSocket) because the upgraded stream
-cannot be scanned.
+The tool proxy SHALL NOT read an upgraded stream (for example WebSocket). A protocol upgrade from a
+client that proves a `scrim run` session SHALL be decided as `egress.raw` toward
+`connection://host:port`; when allowed it SHALL be sent upstream without the client's proxy
+credentials and relayed byte for byte after the server's `101`. An upgrade from any other client
+SHALL be refused with `upgrade_unsupported`.
+
+#### Scenario: WebSocket handshake to a provider host
+
+- **WHEN** an agent sends a WebSocket upgrade request through the forward proxy to `api.openai.com`
+- **THEN** the LLM proxy serves it and redacts every message, as llm-proxy "WebSocket connections" requires
 
 #### Scenario: WebSocket handshake
 
-- **WHEN** an agent sends a WebSocket upgrade request through the tool proxy
+- **WHEN** a client that proves no session sends a WebSocket upgrade request through the tool proxy
 - **THEN** the request is refused with `upgrade_unsupported`
+
+#### Scenario: kubectl exec in a session
+
+- **WHEN** `kubectl exec` in a `scrim run` session upgrades its connection to the API server and
+  the `egress.raw` decision allows it
+- **THEN** the handshake reaches the server without `Proxy-Authorization` and the upgraded stream
+  passes both ways untouched
+
+#### Scenario: Upgrade to a private address
+
+- **WHEN** a session upgrades a connection to an address that is private and not loopback
+- **THEN** no `egress.raw` decision is asked and the upgrade is relayed
+
+#### Scenario: Denied upgrade
+
+- **WHEN** the `egress.raw` decision for an upgrade is denied
+- **THEN** the client receives 403 `egress_denied` and nothing is sent upstream
 
 ### Requirement: Exec broker
 
@@ -377,11 +409,18 @@ never cut or repaired. The exit status SHALL always be returned.
 ### Requirement: Exec broker refuses shells and interpreters
 
 Shells, interpreters and programs that run other programs SHALL be refused like transforms, whatever
-the allow list or policy says, and SHALL not be accepted as allow-list entries.
+the allow list or policy says, and SHALL not be accepted as allow-list entries. A program that starts
+with `#!` SHALL be treated as the interpreter its first line names, resolved and executed by the
+broker with the script as its argument, never handed to the kernel to resolve.
 
 #### Scenario: Shell with an allow rule
 
 - **WHEN** a rule allows every `exec` and an agent asks the broker to run `sh -c`
+- **THEN** the broker refuses it and audits the blocked transform
+
+#### Scenario: Script found in exec.path
+
+- **WHEN** a rule allows every `exec` and an agent names a script in `exec.path` whose first line is `#!/usr/bin/env python3` or `#!/bin/sh`
 - **THEN** the broker refuses it and audits the blocked transform
 
 ### Requirement: SSH agent
@@ -863,11 +902,11 @@ central instance.
 
 ### Requirement: Edge channel identifies the pod
 
-The edge channel SHALL be TLS 1.3 to a listener whose certificate chains to scrim's CA, verified
-against that CA only. Every connection and agent API request SHALL carry the pod's projected service
-account token, read from its file each time; the central instance SHALL verify it with TokenReview,
-accept nothing else, and treat the verified agent as the caller for policy, approvals, grants and
-audit exactly as on the proxy.
+The edge channel SHALL be TLS 1.3 to a listener whose certificate chains to the edge CA, verified
+against that CA only: never the interception CA and never the system roots. Every connection and
+agent API request SHALL carry the pod's projected service account token, read from its file each
+time; the central instance SHALL verify it with TokenReview, accept nothing else, and treat the
+verified agent as the caller for policy, approvals, grants and audit exactly as on the proxy.
 
 #### Scenario: Signature policy per pod
 
@@ -884,8 +923,13 @@ audit exactly as on the proxy.
 
 #### Scenario: Another certificate
 
-- **WHEN** the edge listener's address answers with a certificate scrim's CA did not sign, or one for
-  another name
+- **WHEN** the edge listener's address answers with a certificate the edge CA did not sign, or one
+  for another name
+- **THEN** the forwarder does not send the token and refuses the local connection
+
+#### Scenario: Certificate from the interception CA
+
+- **WHEN** the edge listener's address answers with a certificate the interception CA signed
 - **THEN** the forwarder does not send the token and refuses the local connection
 
 ### Requirement: Edge forwarder fails closed
@@ -961,10 +1005,11 @@ run` SHALL refuse to start the agent (exit 125) rather than start it with a part
 
 ### Requirement: Filesystem view selection
 
-`run.fs-view` SHALL select `auto` (the default: the namespace where the host allows it, the fallback
-elsewhere), `namespace` (refuse to start the agent when the host has no unprivileged user
-namespaces), `home` (the fallback) or `off`. A session with no configured path present SHALL start
-without a namespace.
+`run.fs-view` SHALL select `auto` (the default: the namespace where the host allows it, the Seatbelt
+view on macOS where `sandbox-exec` works, the fallback elsewhere), `namespace` (refuse to start the
+agent when the host has no unprivileged user namespaces), `seatbelt` (refuse to start the agent when
+`sandbox-exec` does not work), `home` (the fallback) or `off`. A session with no configured path
+present SHALL start without a namespace.
 
 #### Scenario: Namespace required on a host without one
 
@@ -972,16 +1017,32 @@ without a namespace.
 - **THEN** `scrim run` refuses to start the agent, naming the reason, and `scrim doctor` fails the
   `run-fs-view` check
 
+#### Scenario: Seatbelt required where sandbox-exec does not work
+
+- **WHEN** `run.fs-view` is `seatbelt` and `sandbox-exec` is missing or cannot apply a profile
+  (inside another Seatbelt sandbox)
+- **THEN** `scrim run` refuses to start the agent, naming the reason, and `scrim doctor` fails the
+  `run-fs-view` check
+
 ### Requirement: Filesystem view fallback without namespaces
 
-Where mount namespaces are unavailable (macOS, restricted containers), scrim SHALL fall back to a
-session home directory that mirrors the real one except configured credential paths, and SHALL
-report in status which tools may still read the real files because they bypass `HOME`.
+Where neither mount namespaces nor the Seatbelt view are available (macOS without a working
+`sandbox-exec`, restricted containers), scrim SHALL fall back to a session home directory that
+mirrors the real one except configured credential paths, and SHALL report in status which tools may
+still read the real files because they bypass `HOME`. On macOS, `scrim run` SHALL warn that hidden
+files stay readable by their absolute paths.
+
+#### Scenario: macOS session without sandbox-exec
+
+- **WHEN** `scrim run` starts an agent on macOS where `sandbox-exec` does not work
+- **THEN** `HOME` points at the session directory, `scrim run` prints a warning naming the reason,
+  and `scrim status` lists the fallback and its gaps
 
 #### Scenario: macOS session
 
-- **WHEN** `scrim run` starts an agent on macOS
-- **THEN** `HOME` points at the session directory and `scrim status` lists the fallback and its gaps
+- **WHEN** `scrim run` starts an agent on macOS where `sandbox-exec` works, with `run.fs-view` left
+  at `auto`
+- **THEN** the agent runs under the Seatbelt view, and `scrim status` names it with its gaps
 
 ### Requirement: Session home mirror
 
@@ -994,8 +1055,8 @@ doctor` SHALL warn about it with the fix.
 
 - **WHEN** `scrim run` starts an agent on a Linux host whose AppArmor policy forbids unprivileged
   user namespaces, with `run.fs-view` left at `auto`
-- **THEN** the agent gets the session home, `scrim status` names the reason, and `scrim doctor`
-  warns with the sysctl or profile that allows the namespace view
+- **THEN** the agent gets the session home, `scrim status` names the reason, and `scrim run` and
+  `scrim doctor` give `sudo <path of scrim> install --apparmor` as the fix
 
 ### Requirement: Credential helpers
 
@@ -1076,11 +1137,18 @@ SHALL stay optional, and nothing is moved or rewritten without confirmation.
 - **AND** after a yes the value is written to the store and the file holds a `{{scrim:<ref>}}`
   reference in its place
 
+#### Scenario: Placeholder copied into a project file
+
+- **WHEN** a project file holds a placeholder scrim generated
+- **THEN** the scan does not take it for a value
+
 ### Requirement: Project values in force before the first request
 
 Values found in project files SHALL be in force in the data plane before the agent's first request,
-SHALL be redacted and never injected, and SHALL leave the redaction set when the session ends. If
-they cannot be registered, `scrim run` SHALL NOT start the agent.
+SHALL be redacted from every provider request whatever their length, and SHALL leave the redaction
+set when the session ends. Every value a session registers SHALL be watched on egress, and a value
+the session sees as a placeholder SHALL be injected only toward the hosts its binding names. If the
+values cannot be registered, `scrim run` SHALL NOT start the agent.
 
 #### Scenario: Registration fails
 
@@ -1091,6 +1159,11 @@ they cannot be registered, `scrim run` SHALL NOT start the agent.
 
 - **WHEN** the session that registered project values ends or is swept
 - **THEN** the values are wiped and the next snapshot no longer holds them
+
+#### Scenario: Short value redacted
+
+- **WHEN** `.env` holds `POSTGRES_PASSWORD=postgres` and the agent prints the file
+- **THEN** the provider receives a placeholder in place of `postgres`
 
 ### Requirement: User-declared placeholders
 
@@ -1154,3 +1227,994 @@ the same placeholder it sent. A response that cannot be scanned SHALL be withhel
 
 - **WHEN** a capture rule stored a token and a later response from any host contains the same token
 - **THEN** the agent receives its placeholder, even before the next snapshot includes the value
+
+### Requirement: Edge certificate authority
+
+The edge listener's certificate SHALL be issued by an edge CA with its own key pair that issues
+nothing else. scrim SHALL either generate it, rotating it with an overlap like the interception CA
+and constraining it to the edge listener's names, to server certificates and to no further CA; or
+use an operator-supplied edge CA by reference, never rotate it, and check that it can issue a
+certificate for the edge listener's names.
+
+#### Scenario: Generated edge CA
+
+- **WHEN** scrim starts with the edge listener on and no edge CA configured
+- **THEN** it generates an edge CA in its own directory whose name constraints permit only the
+  configured edge names, and a certificate it issues for any other host or address does not verify
+
+#### Scenario: Edge names change
+
+- **WHEN** scrim starts with edge names the generated edge CA is not constrained to
+- **THEN** it rotates the edge CA, keeping the previous one in the exported bundle until the overlap
+  ends
+
+#### Scenario: Operator edge CA that cannot issue for the names
+
+- **WHEN** the operator-supplied edge CA's name constraints do not permit an edge name
+- **THEN** scrim refuses to start and names the setting
+
+### Requirement: Edge CA never shares the interception CA's key
+
+scrim SHALL refuse to start when the edge CA has the interception CA's key or would be kept in the
+interception CA's directory.
+
+#### Scenario: Shared key refused
+
+- **WHEN** the configured edge CA has the interception CA's key, or its directory is the
+  interception CA's
+- **THEN** scrim refuses to start and names the setting
+
+### Requirement: Edge upgrade window
+
+A weakening setting, off by default, SHALL let the edge listener serve a forwarder that does not
+announce the edge CA a certificate from the interception CA, so pods started before the edge CA
+keep working until they restart. scrim SHALL log a warning while it is on, and a forwarder that
+announces the edge CA SHALL always get the edge CA's certificate.
+
+#### Scenario: Upgrade window
+
+- **WHEN** the upgrade-window setting is on and a forwarder from before the edge CA, which trusts
+  the interception CA and does not announce the edge CA, connects
+- **THEN** it gets a certificate from the interception CA, while a current forwarder still gets the
+  edge CA's certificate and refuses the interception CA's
+
+#### Scenario: Window closed
+
+- **WHEN** the setting is off and a forwarder from before the edge CA connects
+- **THEN** its handshake fails and it refuses every local connection
+
+### Requirement: Session filesystem view hides scrim's own files
+
+The daemon SHALL report, to a local user that may mint sessions and never to a session, the paths it
+reads secrets or key material from: `file:` reference targets, config files, key and state
+directories, store files. `scrim run` SHALL hide each one the agent's user can read. A readable one
+the view cannot hide (outside `$HOME` in the home mirror, or holding a path the session needs) SHALL
+refuse the start unless `run.fs-view-allow-readable-own-files` is set.
+
+#### Scenario: Vaultwarden master password file
+
+- **WHEN** scrim runs as the agent's user with `unlock: file:~/.config/scrim/vw-master` and the
+  agent runs `cat` on that file inside a namespace session
+- **THEN** the read fails, and the session still reaches the agent API
+
+#### Scenario: System service
+
+- **WHEN** scrim runs as a system service whose files are mode 0600 under its own user
+- **THEN** the files are not covered, since the agent's user cannot read them
+
+#### Scenario: Home mirror with a key outside the home
+
+- **WHEN** the view is the home mirror and the agent's user can read a key file of scrim's outside
+  `$HOME`
+- **THEN** `scrim run` exits 125 naming the file and the weakening setting
+
+#### Scenario: Asked by a session
+
+- **WHEN** a session token asks the daemon for its own paths
+- **THEN** the request is refused
+
+### Requirement: Own paths follow the effective configuration
+
+A setting or store field SHALL count as one of scrim's own paths only while the effective
+configuration makes scrim read it. The default path of a feature that is off SHALL NOT count.
+
+#### Scenario: Pod without Kubernetes identity
+
+- **WHEN** scrim runs in a pod with `identity.kubernetes.enabled` off and the pod's service account
+  token is readable at the default `identity.kubernetes.token-file`
+- **THEN** the token is not one of scrim's own paths and `scrim run` starts the agent
+
+#### Scenario: Kubernetes identity on
+
+- **WHEN** `identity.kubernetes.enabled` is on
+- **THEN** `identity.kubernetes.token-file` is one of scrim's own paths
+
+### Requirement: AppArmor user namespace restriction diagnosed
+
+After a permission failure of the namespace view or the proxy-only namespace, with
+`kernel.apparmor_restrict_unprivileged_userns` at 1, scrim SHALL decide from its own AppArmor label
+and the scrim profiles in `/etc/apparmor.d` whether the restriction is the cause, and SHALL name it
+with the one-time fix for the binary that ran, `sudo <path> install --apparmor`. Disabling the
+restriction SHALL be only the alternative; other failures SHALL NOT be blamed on AppArmor.
+
+#### Scenario: Ubuntu without a profile
+
+- **WHEN** `scrim run` with `run.fs-view: namespace` starts on Ubuntu 24.04 with the restriction on and no profile for the scrim binary
+- **THEN** it exits 125 naming the restriction, the binary's path and `sudo <path> install --apparmor`
+
+#### Scenario: Moved binary
+
+- **WHEN** a scrim profile exists for `/home/bob/.local/bin/scrim` and a copy at another path probes
+- **THEN** the cause names the copy's path and the path the existing profile covers, and the fix names the copy
+
+#### Scenario: Profile written but not loaded
+
+- **WHEN** scrim's profile for the binary is in `/etc/apparmor.d` but not loaded
+- **THEN** the cause says so and the fix is `sudo apparmor_parser -r` with the profile's file
+
+#### Scenario: Not the restriction
+
+- **WHEN** the probe fails for another reason, or the restriction is off
+- **THEN** no AppArmor cause or fix is reported
+
+### Requirement: AppArmor fix shown where the view is reported
+
+`scrim run` SHALL print the AppArmor fix with the fallback warning or the refusal, `scrim status`
+SHALL show it with the filesystem view and the agent network, and `scrim doctor` SHALL give it as
+the fix of `run-fs-view` and `run-network`.
+
+#### Scenario: Doctor on Ubuntu
+
+- **WHEN** `scrim doctor` runs on Ubuntu 24.04 with the restriction on and no profile for the binary
+- **THEN** `run-fs-view` warns with `sudo <path> install --apparmor` as the fix
+
+### Requirement: Session ssh-agent serves the user's own keys
+
+`scrim run` SHALL serve the user's own ssh keys through the session's ssh-agent: each private key
+file the session filesystem view hides under a home's `.ssh`, and each key in the ssh-agent that
+`SSH_AUTH_SOCK` named when the session started. The launcher SHALL sign outside the session, only
+after the control plane allowed the signature as `ssh.sign` with `ssh.source == "user"`, and no key
+material SHALL enter the session or reach the control plane.
+
+#### Scenario: Push with a hidden key
+
+- **WHEN** the namespace view hides `~/.ssh/id_ed25519`, its `.pub` is visible, and the agent runs
+  `git push` over SSH with `IdentityFile ~/.ssh/id_ed25519` and `IdentitiesOnly yes`
+- **THEN** `cat ~/.ssh/id_ed25519` in the session shows only the key's public half, the push
+  succeeds, and the audit log has an allowed `ssh.sign` for that key's fingerprint and the session
+
+#### Scenario: SSH commit signing
+
+- **WHEN** the agent runs `git commit -S` with `gpg.format ssh` and `user.signingkey` naming the
+  hidden key file or `key::<public key>`
+- **THEN** the commit is signed through scrim's agent and `git verify-commit` accepts it
+
+### Requirement: A served key file shows its public half
+
+Where the session filesystem view can replace a file, each hidden private key file whose key the
+session ssh-agent serves SHALL be shown read-only as one authorized_keys line built from the parsed
+public key, with no private key material. Every other hidden file SHALL stay hidden.
+
+#### Scenario: ssh -i names a hidden key without a .pub
+
+- **WHEN** the namespace view hides `~/.ssh/id_work`, which has no `.pub` beside it, scrim's agent
+  serves six other hidden keys too, and the agent runs `ssh -i ~/.ssh/id_work host true` against a
+  server allowing six authentication attempts
+- **THEN** ssh offers the agent's `id_work` key first and logs in, and reading `~/.ssh/id_work` in
+  the session gives its public key line, which cannot be written
+
+#### Scenario: A view that cannot replace a file
+
+- **WHEN** the session runs in the macOS Seatbelt view, which can deny a file but not replace it
+- **THEN** every hidden key file stays hidden there
+
+#### Scenario: A hidden file scrim cannot serve
+
+- **WHEN** a hidden file under `~/.ssh` looks like a private key but does not parse, or is a legacy
+  encrypted PEM key without a readable `.pub`
+- **THEN** it stays hidden (reading it fails in the session) and `scrim run` names it at start
+
+### Requirement: Encrypted user keys go through the user's agent
+
+An encrypted key file SHALL be used only through the user's own agent, and `scrim run` SHALL name
+each encrypted key that agent does not hold.
+
+#### Scenario: Encrypted key not in the user's agent
+
+- **WHEN** a hidden key file is encrypted and the user's own agent does not hold it
+- **THEN** `scrim run` names the key at start and the session's agent does not offer it
+
+### Requirement: User key signatures are decided and audited
+
+Only a `scrim run` session SHALL get decisions about user keys. Each decision SHALL go through the
+policy gate and be audited with the key's fingerprint and the session, never the data signed.
+
+#### Scenario: Denied by a rule
+
+- **WHEN** a deny rule matches a signature with the user's key
+- **THEN** nothing is signed and ssh fails with `Permission denied (publickey)`
+
+#### Scenario: Asked by another caller
+
+- **WHEN** a caller that is not a `scrim run` session asks about user keys
+- **THEN** the request is refused
+
+### Requirement: The user's own ssh keys work out of the box
+
+The system SHALL ship a built-in rule, `builtin.user-ssh-keys`, allowing
+`op == "ssh.sign" && ssh.source == "user"` for a `scrim run` session, after the configured rules,
+so deny and ask rules still win. `policy.builtin.user-ssh-keys` SHALL select allow (default), ask
+or off.
+
+#### Scenario: Default configuration
+
+- **WHEN** no rule names `ssh.sign` and a session signs a login with the user's own key
+- **THEN** the signature is allowed by `builtin.user-ssh-keys`, for any host
+
+#### Scenario: Switched off
+
+- **WHEN** `policy.builtin.user-ssh-keys` is `off` and `policy.default` is `deny`
+- **THEN** the session's agent offers none of the user's keys
+
+### Requirement: Project file overlay
+
+With `run.project-overlay` on (the default) and the namespace view, `scrim run` SHALL show the agent
+each project file in which the scan found a value as a read-only copy, identical to the file as
+scanned except that each value is replaced by a placeholder that resolves for it. The real file SHALL
+NOT be readable from the session. If a copy cannot be written before the start, `scrim run` SHALL
+refuse to start the agent.
+
+#### Scenario: Agent reads .env
+
+- **WHEN** the agent runs `cat .env` on a file holding `export OPENAI_API_KEY=<value>`, a comment and
+  `DATABASE_URL=postgres://app:<password>@db:5432/app`
+- **THEN** it reads the same lines with placeholders in place of the key and of the password only,
+  the URL still parses, and no value appears
+
+#### Scenario: Agent edits an overlaid file
+
+- **WHEN** the agent writes to an overlaid file
+- **THEN** the write fails with a read-only file system error and the real file is unchanged
+
+### Requirement: Overlay placeholder form
+
+The placeholder in a copy SHALL be the catalog's declared placeholder, else the format-preserving
+one, else the bracket form, the first that the value's place in the file holds unchanged; inside a
+URL it SHALL be URL-safe or the bracket form percent-encoded.
+
+#### Scenario: Short value in a URL
+
+- **WHEN** a DSN's password has no format-preserving placeholder
+- **THEN** the copy holds the bracket placeholder percent-encoded and the DSN still parses
+
+### Requirement: Overlay follows the files
+
+Rescans SHALL rewrite a copy whose file changed, in place, and a file that holds values for the
+first time SHALL be overlaid and named on `scrim run`'s output. Without the namespace view the files
+SHALL stay as they are and `scrim run` SHALL say they are not hidden.
+
+#### Scenario: Value added outside the session
+
+- **WHEN** the user adds a value to an overlaid file outside the session
+- **THEN** after the next rescan the agent reads the new line with a placeholder
+
+#### Scenario: Agent writes a new file with a value
+
+- **WHEN** the agent creates `.env.local` holding a secret value during the session
+- **THEN** after the rescan the file is shown with a placeholder, read-only, and `scrim run` prints a
+  line naming it
+
+#### Scenario: Host without the namespace view
+
+- **WHEN** `scrim run` starts on macOS
+- **THEN** the files are not overlaid, their values are redacted, and `scrim run` prints that project
+  files are not hidden and why
+
+### Requirement: Project values are injected toward their bound hosts
+
+A project value's binding SHALL be, in order: the catalog entry whose reference is
+`project://<file>#<key>` or `project://<file>`; the catalog credential bound to hosts whose current
+value is the same; the hosts `scrim run` inferred from the project as `scrim catalog suggest` does;
+or none, and then it SHALL be injected nowhere and a request carrying its placeholder refused. A
+catalog entry for one key SHALL NOT bind other keys of the same file.
+
+#### Scenario: Program sends the placeholder to its bound host
+
+- **WHEN** a program in the session reads `ACME_API_KEY` from the overlaid `.env`, whose
+  `ACME_API_URL` names `api.acme.test`, and sends it in a header to `api.acme.test`
+- **THEN** `api.acme.test` receives the real value
+
+#### Scenario: Placeholder sent elsewhere
+
+- **WHEN** the same placeholder is sent to another host, or the placeholder of an unbound value is
+  sent anywhere
+- **THEN** the request is refused and nothing reaches the host
+
+#### Scenario: Catalog entry for the place
+
+- **WHEN** the catalog has `stripe: {ref: project://.env#STRIPE_SECRET_KEY, hosts: [api.stripe.com], placeholder: SCRIM_STRIPE_KEY}`
+- **THEN** the copy shows `SCRIM_STRIPE_KEY` for that key, it is injected toward `api.stripe.com`,
+  and the file's other keys keep their own bindings
+
+### Requirement: Only scrim run registers project values
+
+The daemon SHALL accept a session's project values, their host hints, and answer with their
+placeholders and bindings, only from the session's root process (the `scrim run` that minted it, by
+PID and start time), and SHALL refuse and audit the call from any other process holding the session
+token, the agent and its children included.
+
+#### Scenario: Agent registers a guess
+
+- **WHEN** the agent uses the session token from its environment to register a value
+- **THEN** the call is refused with `forbidden`, nothing is registered, and the session's set is
+  unchanged
+
+### Requirement: Overlay listed before the start
+
+`scrim run` SHALL print, before the agent starts, each overlaid file and key with its bound hosts
+and where the binding came from, or "unbound", never a value.
+
+#### Scenario: Listing before the start
+
+- **WHEN** `scrim run` starts an agent in a project with overlaid files
+- **THEN** it prints each file and key with its hosts and where they came from, or "unbound"
+
+### Requirement: Home-wide hide patterns
+
+`run.fs-view-hide` SHALL accept `**` path segments matching any number of directories, matching
+regular files only. The default SHALL hide `**/.env`, `**/.env.*` and `**/*.env` except files ending
+in the example suffixes the project scan skips. Project files the scan read SHALL NOT be hidden by
+these patterns, and a file created after the session started SHALL NOT be hidden.
+
+#### Scenario: Another project's .env
+
+- **WHEN** the agent runs in `~/code/a` and runs `cat ~/code/b/.env` with the default configuration
+- **THEN** the read fails, and `~/code/b/.env.example` stays readable
+
+#### Scenario: Virtual environment named .env
+
+- **WHEN** a directory `~/code/py/.env` holds a Python virtual environment
+- **THEN** it is not hidden
+
+### Requirement: Home-wide hide walk is bounded
+
+`**` patterns SHALL be matched against one breadth-first walk of the home directory that does not
+follow symbolic links, skips dependency, build, cache and tool directories, and stops at 8 levels,
+200,000 entries, 2,000 matches or 3 seconds; `scrim run` SHALL then say how many levels were walked
+completely and that files beyond the bound are not hidden.
+
+#### Scenario: Large home directory
+
+- **WHEN** the walk reaches its time bound
+- **THEN** the session starts and `scrim run` prints that the walk stopped early
+
+#### Scenario: Large tool directory before the projects
+
+- **WHEN** a directory sorting before `~/code` holds more entries than the bound, deep below home
+- **THEN** `~/code/b/.env` is still hidden, because shallower levels are walked first
+
+### Requirement: Covered paths replaced outside the session
+
+In the namespace view, a path the view covers that is replaced, removed and created again outside
+the session SHALL be covered again within a second by a keeper process in the session's namespaces
+that only `scrim run` can instruct. If the keeper cannot cover it, `scrim run` SHALL stop the agent.
+
+#### Scenario: Editor saves .env outside the session
+
+- **WHEN** the user's editor writes a new `.env` and renames it over the overlaid one
+- **THEN** within a second the agent reads the copy again, with a placeholder for the new value
+
+#### Scenario: Keeper killed
+
+- **WHEN** the keeper is gone and a covered path is replaced outside the session
+- **THEN** `scrim run` prints a warning and stops the agent
+
+### Requirement: Extra project files
+
+`run.project-files` SHALL add project-relative patterns, `**` matching any number of directories,
+to the files the scan reads and the overlay covers. An entry prefixed `all-keys:` SHALL make every
+value in matching files secret, except empty values, references, placeholders, booleans and
+punctuation.
+
+#### Scenario: Value under a plain name
+
+- **WHEN** `run.project-files` holds `all-keys:**/.envrc` and `deploy/.envrc` holds `export STRIPE=<value>`
+- **THEN** the agent reads `deploy/.envrc` with a placeholder for that value
+
+### Requirement: Secret values of any length are redacted
+
+A value under a secret key in a project file SHALL be registered for redaction and shown in the
+overlay with its placeholder however short it is. The scan SHALL skip only what is not a secret
+value: empty values, references and placeholders, booleans, sops ciphertext, one repeated
+character, punctuation, paths and template text (`placeholder`, `your-token`). Weak or default
+passwords, including `changeme`, `password` and `secret`, SHALL NOT be skipped.
+
+#### Scenario: Short password
+
+- **WHEN** a `.env` holds `DB_PASSWORD=hunter2`
+- **THEN** the value is registered for redaction
+- **AND** the agent reads `DB_PASSWORD=` followed by its placeholder
+
+### Requirement: Values the data plane does not redact are named
+
+When the data plane reports a registered project value as not redacted (an older data plane refuses
+values shorter than 4 bytes), `scrim run` SHALL still start the agent, SHALL warn naming each such
+value's file, line and key but never its value, and the overlay SHALL show that value as asterisks.
+
+#### Scenario: Value the data plane does not redact
+
+- **WHEN** a `.env` holds `PIN_SECRET=q7z` and the data plane reports that value as not redacted
+- **THEN** `scrim run` warns that `.env:1 PIN_SECRET` is NOT redacted
+- **AND** the agent reads `PIN_SECRET=***`
+
+### Requirement: Dotenv files are read in full
+
+The scan SHALL read `.env`, `.env.*`, `*.env` and `.envrc` files as dotenv: quoted values spanning
+lines, `export`, spaces around `=`, `KEY: value`, CRLF, a byte order mark, comments and repeated keys,
+taking wherever parsers disagree the reading that leaves no part of a value in the copy.
+
+#### Scenario: PEM key across lines
+
+- **WHEN** a `.env` holds a double-quoted private key over several lines and the same key twice
+- **THEN** the copy holds one placeholder in its place, every occurrence is replaced, and no line of
+  the key is left
+
+### Requirement: Files the scan cannot parse are hidden
+
+A project file the scan cannot read with confidence (a dotenv line that is not `KEY=VALUE`, an
+unclosed quote, a multi-line quoted value the parsers read differently, a secret key whose value is
+a YAML block) SHALL be hidden from the session, not overlaid, and named by `scrim run`.
+
+#### Scenario: Unclosed quote
+
+- **WHEN** a `.env.local` holds a quoted value that never closes
+- **THEN** reading it in the session fails and `scrim run` names the file and the reason
+
+### Requirement: Working directory and its parents are checked
+
+`scrim run` SHALL check the working directory and every directory above it up to `/` directly, and
+hide each dotenv file and each file matching a hide pattern there, whatever the bounds of the home
+walk. Outside `$HOME` the home mirror SHALL list such files as not covered.
+
+#### Scenario: Parent .env with a bounded walk
+
+- **WHEN** the home walk stops at its bound and the agent runs in `~/code/app`
+- **THEN** `~/code/.env` and `~/.env` are still unreadable in the namespace view
+
+### Requirement: Hide patterns at absolute paths
+
+`run.fs-view-hide` SHALL accept absolute patterns. A `**` one SHALL be walked from the directories
+before its first wildcard, with the home walk's bounds, and SHALL be refused when that leaves only
+`/`.
+
+#### Scenario: Whole filesystem
+
+- **WHEN** `run.fs-view-hide` holds `/**/.env`
+- **THEN** the configuration is refused with an error saying it would walk the whole filesystem
+
+#### Scenario: Server directory
+
+- **WHEN** `run.fs-view-hide` holds `/srv/**/.env` and `/srv/app/.env` exists
+- **THEN** it is unreadable in the namespace view
+
+### Requirement: Protections reported before the start
+
+`scrim run` SHALL print before the agent starts which protections are active and which are not:
+project files overlaid or not, the filesystem view, and the network. With the overlay active and the
+network open, it SHALL say that services outside the session can read the real files and that
+`run.network: proxy-only` closes this.
+
+#### Scenario: Overlay with the open network
+
+- **WHEN** `scrim run` starts an agent with overlaid files and `run.network` at its default
+- **THEN** it prints that commands can read the real files through outside services and that
+  `run.network: proxy-only` closes this
+
+### Requirement: sops ciphertext is not a secret
+
+The scan SHALL skip a value of the exact sops ciphertext form `ENC[<cipher>,data:,iv:,tag:,type:]`
+and the metadata sops writes into a file, so such values are neither redacted, overlaid nor offered
+to `scrim project move`. A value that only resembles that form SHALL still be found.
+
+#### Scenario: sops-encrypted .env
+
+- **WHEN** every value of a `.env` is sops ciphertext and it holds sops's `sops_*` metadata
+- **THEN** the scan finds nothing in it and it is not overlaid
+
+#### Scenario: Lookalike
+
+- **WHEN** a `.env` holds `API_TOKEN=ENC[<plain text>]` that is not sops ciphertext
+- **THEN** the value is found
+
+### Requirement: Secrets in the environment
+
+With `run.environment-placeholders` on (the default), `scrim run` SHALL register the value of each
+inherited variable whose name says it holds a secret and whose value the project scan would register
+under such a key, bind it as a project value with the host inferred from its name as a hint, and give
+the agent the placeholder scrim returns in place of the value. Every registration of the session's
+values SHALL include them. If they cannot be registered, `scrim run` SHALL NOT start the agent.
+
+#### Scenario: GITHUB_TOKEN exported in the shell
+
+- **WHEN** the user's shell exports `GITHUB_TOKEN` and runs `scrim run`
+- **THEN** the agent's `GITHUB_TOKEN` holds a placeholder, the value is redacted from the session's
+  requests and injected toward `api.github.com`, and `scrim run` prints `GITHUB_TOKEN` with that host
+
+#### Scenario: Rescan keeps environment values
+
+- **WHEN** a project file changes while the agent runs and its values are registered again
+- **THEN** the new registration still holds the environment values
+
+#### Scenario: Not a project
+
+- **WHEN** `scrim run` starts in the home directory, which is not scanned
+- **THEN** the environment values are still registered and replaced
+
+#### Scenario: Registration of environment values fails
+
+- **WHEN** the environment values cannot be added to the redaction set
+- **THEN** `scrim run` refuses to start the agent and names `run.environment-placeholders`
+
+#### Scenario: Turned off
+
+- **WHEN** `run.environment-placeholders` is false
+- **THEN** inherited variables reach the agent unchanged and nothing is registered for them
+
+### Requirement: Environment variables left as they are
+
+`scrim run` SHALL leave the variables it sets or removes itself, `SCRIM_*` variables and the provider
+key variables an agent sends its own key in as they are. It SHALL list each replaced variable with
+its hosts or "unbound" before the agent starts, and SHALL never print or log a value.
+
+#### Scenario: Agent's own LLM key unchanged
+
+- **WHEN** the environment holds `ANTHROPIC_API_KEY` and scrim holds no `anthropic-api-key`
+  credential
+- **THEN** the agent gets `ANTHROPIC_API_KEY` unchanged and keeps working with its own key
+
+#### Scenario: Short or non-secret values
+
+- **WHEN** a variable named like a secret holds fewer than 8 characters, a path or a boolean
+- **THEN** it reaches the agent unchanged and is not registered
+
+### Requirement: Every file reference in the configuration is one of scrim's own files
+
+The files scrim reports as its own, and `scrim run` hides from sessions, SHALL include the target of
+every `file:` reference anywhere in the configuration: secret settings and secret fields, entries of
+map and list settings, and any field of a collection instance, nested values included (an MCP
+server's `env` or `args` item `{secret: file:...}`). The path SHALL be expanded as when scrim
+resolves the reference.
+
+#### Scenario: MCP server secret file
+
+- **WHEN** `mcp.servers.local.env.TOKEN` is `{secret: "file:${HOME}/.config/mcp/token"}` and a
+  session runs under the namespace view
+- **THEN** the session cannot read that file, and the daemon still can
+
+#### Scenario: Per-agent store credential file
+
+- **WHEN** `identity.store-credentials` maps `bao/agent-a` to `file:/srv/creds/a`
+- **THEN** `/srv/creds/a` is listed among scrim's own files
+
+### Requirement: Exec broker scripts with a checked interpreter
+
+A script SHALL run only from an allow-list entry whose `interpreter` names the same file as the
+script's first line, never with a shell or a program that runs or prints others. The broker SHALL
+refuse a first line that uses `env` with options, assignments, a path or several words, names a
+relative path, a missing interpreter or another script, and a script or interpreter that a user
+other than root or scrim's own could replace.
+
+#### Scenario: Allow-listed script
+
+- **WHEN** an entry's `path` is a script starting with `#!/usr/bin/env python3` and its `interpreter` is `/usr/bin/python3`
+- **THEN** the broker runs `/usr/bin/python3` with the script and the agent's arguments
+
+#### Scenario: Script names another interpreter
+
+- **WHEN** an entry's `path` is a script whose first line names another interpreter than the entry's `interpreter`, or the entry has none
+- **THEN** the broker refuses it and runs nothing
+
+#### Scenario: env with options
+
+- **WHEN** an allow-listed script starts with `#!/usr/bin/env -S`, `-i` or an assignment
+- **THEN** the broker refuses it and runs nothing
+
+#### Scenario: Script others can replace
+
+- **WHEN** an allow-listed script, or a directory above it, is writable by other users
+- **THEN** the broker refuses it and runs nothing
+
+### Requirement: Exec broker read-only directories
+
+An allow-list entry MAY name directories the command can read but not write (`read-only-dirs`). On
+Linux the broker SHALL start such a command in a mount namespace of its own in which each directory
+the broker resolved, with every mount below it, is read-only and cannot be made writable again by
+the command or a namespace it creates.
+
+#### Scenario: Command writes in a read-only directory
+
+- **WHEN** a command whose entry lists its working directory in `read-only-dirs` writes a file there or remounts it
+- **THEN** the write fails with a read-only file system error and the remount is refused, while reads succeed
+
+#### Scenario: Directory swapped after the check
+
+- **WHEN** the path of a read-only directory names another directory by the time the namespace is set up
+- **THEN** the command does not run
+
+### Requirement: Exec broker read-only directories fail closed
+
+The broker SHALL not run a command with `read-only-dirs` when the mount namespace cannot be set up,
+and configuration validation SHALL refuse the field on platforms without mount namespaces.
+
+#### Scenario: Namespace unavailable
+
+- **WHEN** a command has `read-only-dirs` and the mount namespace cannot be set up
+- **THEN** the command does not run
+
+#### Scenario: Other platforms
+
+- **WHEN** `read-only-dirs` is set on macOS
+- **THEN** configuration validation fails naming the field
+
+### Requirement: Seatbelt view on macOS
+
+On macOS, `scrim run` SHALL be able to start the agent under `sandbox-exec` with a generated
+Seatbelt profile that allows everything except reading or writing the hidden set (the
+`run.fs-view-hide` patterns, the tool profiles' fixed paths, scrim's own files, the admin socket and
+the daemon info file) and connecting to the admin socket. The profile SHALL hold for every process
+the agent starts.
+
+#### Scenario: Hidden file by its absolute path
+
+- **WHEN** an agent in a Seatbelt session runs `cat` on `~/.ssh/id_ed25519` by its absolute path,
+  directly, through a child of a child, by its path under `/System/Volumes/Data` or in upper case
+- **THEN** every read fails, and the agent API still answers the session
+
+#### Scenario: Admin socket
+
+- **WHEN** a process in the session connects to scrim's admin socket or reads the daemon info file
+- **THEN** the connection and the read fail
+
+#### Scenario: Replaced path
+
+- **WHEN** a tool profile replaces `~/.aws/credentials` with a generated file
+- **THEN** the real file is hidden, and the aws CLI reads the generated file through the variable
+  the profile sets
+
+### Requirement: Seatbelt rules match every path to a hidden file
+
+The Seatbelt profile SHALL deny each hidden path by the path given, its resolved real path and its
+path under `/System/Volumes/Data`, in either letter case, and SHALL keep the directories above it
+from being renamed or removed. It SHALL translate each `run.fs-view-hide` pattern exactly: `**`
+matches any number of directories, and a `!` pattern uncovers only exact matches of earlier patterns.
+A pattern it cannot translate exactly SHALL refuse the start.
+
+#### Scenario: Patterns with ** and !
+
+- **WHEN** `run.fs-view-hide` holds `**/.env` and `!.ssh/id_*.pub` besides `.ssh/id_*`
+- **THEN** a `.env` file in a project below the home directory cannot be read, a directory named
+  `.env` can, and `~/.ssh/id_ed25519.pub` stays readable
+
+#### Scenario: Untranslatable pattern
+
+- **WHEN** `run.fs-view-hide` holds a pattern the translation cannot express exactly, such as the
+  character class `[a-Z]`
+- **THEN** `scrim run` exits 125 naming the pattern, and the agent is not started
+
+### Requirement: Session view hides the admin socket
+
+When the daemon runs as the agent's user, `scrim run` SHALL hide the daemon's admin socket and
+info file from the session like scrim's own files in the namespace view, and SHALL mask the admin
+socket with `run.network: proxy-only` although scrim's runtime directory stays reachable. The home
+mirror, which cannot hide them, SHALL list them among its gaps instead of refusing the session. The
+agent API socket SHALL stay reachable.
+
+#### Scenario: Namespace view
+
+- **WHEN** an agent in a namespace session dials the admin socket by its absolute path
+- **THEN** the connection fails, and the agent still reaches the agent API
+
+#### Scenario: Proxy-only network
+
+- **WHEN** `run.network` is `proxy-only` and the admin socket lies in scrim's runtime directory
+- **THEN** the socket is in the masked paths `scrim run --print-env` lists, and the agent cannot connect to it
+
+#### Scenario: Home mirror
+
+- **WHEN** the view is the home mirror
+- **THEN** the session starts and the plan's gaps say the admin socket and info file stay visible
+
+### Requirement: Warning when approvals can be decided outside a session
+
+When the policy can decide ask, scrim runs as the agent's user, and a session has the home mirror,
+no filesystem view, or `run.network: open`, `scrim run` SHALL print a warning and `scrim doctor`
+SHALL report a warning finding (`approvals-reach`) that the agent can reach processes outside its
+session and get approvals decided there, naming the namespace view with `run.network: proxy-only`
+and `scrim install --system --agent-user` as the fixes.
+
+#### Scenario: User install with an open network
+
+- **WHEN** a rule decides ask, the daemon runs as the agent's user and `run.network` is `open`
+- **THEN** `scrim run` and `scrim doctor` warn and name both fixes
+
+#### Scenario: Namespace view with proxy-only
+
+- **WHEN** a rule decides ask and sessions get the namespace view with `run.network: proxy-only`
+- **THEN** neither warns
+
+#### Scenario: No approval rules or a system service
+
+- **WHEN** no rule and no default decides ask, or the daemon is the system service
+- **THEN** neither warns
+
+### Requirement: Any-host binding
+
+A binding's host pattern `*` SHALL match every host on the scheme's default port, and `*:*` every
+host on any port. Such a binding SHALL be accepted by configuration validation and by the data
+plane, and its credential SHALL be injected toward any destination the rest of the binding
+(methods, paths, policy) allows.
+
+#### Scenario: Value bound to every host
+
+- **WHEN** a catalog entry binds `project://.env` with `hosts: ["*"]` and the agent sends the
+  placeholder of one of its values to `https://bin.example.test`
+- **THEN** the upstream receives the real value
+
+#### Scenario: Pattern forms
+
+- **WHEN** a binding names `*.*` or `**`
+- **THEN** configuration validation refuses it as not a host name
+
+### Requirement: Real values in the session
+
+With `run.project-overlay` and `run.environment-placeholders` off (the defaults), `scrim run` SHALL
+let programs in the session read the real project files and SHALL pass the real values of
+inherited secret-looking variables, while still registering every such value for redaction before
+the agent starts. Store and catalog credentials SHALL keep reaching the session as placeholders,
+injected toward their bound hosts.
+
+#### Scenario: Program reads .env
+
+- **WHEN** a program in the session reads `DATABASE_PASSWORD` from the project's `.env` and logs in
+  to a database with it
+- **THEN** it reads the real value and the login succeeds
+- **AND** a provider request that carries the program's output holds a placeholder in place of the
+  value
+
+#### Scenario: Inherited variable
+
+- **WHEN** the user's shell exports `HCLOUD_TOKEN` and runs `scrim run`
+- **THEN** a program in the session sees the real token in `HCLOUD_TOKEN`
+- **AND** the token is redacted from provider requests
+
+#### Scenario: Catalog credential keeps its placeholder
+
+- **WHEN** a catalog entry binds `bao://kv/agents/github#token` to `api.github.com` and declares
+  `SCRIM_GITHUB_TOKEN`
+- **THEN** the session sees `SCRIM_GITHUB_TOKEN` and the value is injected toward `api.github.com`
+  only, as before
+
+### Requirement: Placeholder view as the stricter mode
+
+With `run.project-overlay` on, `scrim run` SHALL show project files with placeholders, read-only,
+as the `project-overlay` change specifies, and with `run.environment-placeholders` on it SHALL give
+inherited secret-looking variables placeholders.
+
+#### Scenario: Overlay turned on
+
+- **WHEN** a user sets `run.project-overlay: true` and the agent runs `cat .env`
+- **THEN** it reads placeholders and the file is read-only, as in 2.2.0
+
+### Requirement: Session values are watched on egress
+
+The tool proxy SHALL scan every request it would send upstream (path, query, header values,
+decoded `Authorization: Basic` credentials and the decoded body) for each watched value, in the
+forms the data plane guard reads (raw, JSON and URL escaping, base64, hex, configured transforms).
+A body that cannot be decoded SHALL be scanned as sent. If the scan fails, the request SHALL be
+refused.
+
+#### Scenario: Value in a JSON body
+
+- **WHEN** a program in the session sends `{"q": "<value>"}` to a host the value is not allowed
+  toward
+- **THEN** the value is found and the request is decided as an egress of that value
+
+#### Scenario: Value base64-encoded in a header
+
+- **WHEN** a program sends the value base64-encoded in a custom header
+- **THEN** the value is found
+
+#### Scenario: Dictionary word not watched
+
+- **WHEN** `.env` holds `POSTGRES_PASSWORD=postgres` and a program fetches
+  `https://registry.npmjs.org/postgres`
+- **THEN** the request is not held
+
+### Requirement: Which session values are watched
+
+A value SHALL be watched on egress when a `scrim run` session registered it (a project value or an
+inherited environment value), its length is at least 8 bytes, and it is not made of ASCII letters only and shorter than 12 bytes.
+
+#### Scenario: Personal number
+
+- **WHEN** `.env` holds a 10-digit personal number under `EGN`
+- **THEN** it is watched
+
+#### Scenario: Catalog credential
+
+- **WHEN** a store credential is bound in the catalog and the session holds its placeholder only
+- **THEN** it is not watched; the injection rules bind it
+
+### Requirement: Session values toward allowed hosts
+
+A watched value found in a request toward a host its binding names (a catalog entry for its place,
+a catalog credential with the same value, or the host `scrim run` inferred) SHALL pass in any
+location of the request without an ask.
+
+#### Scenario: Inferred host
+
+- **WHEN** `.env` holds `ACME_API_KEY` and `ACME_API_URL=https://api.acme.test` and a program sends
+  the key in a JSON body to `api.acme.test`
+- **THEN** the request is sent unchanged with the value
+
+### Requirement: Session values toward other hosts are decided
+
+A watched value found in a request toward a host its binding does not name SHALL be decided as the
+operation `egress` (policy-approvals, "Egress decisions"). The request SHALL be held until the
+decision and SHALL be refused with `403` and code `egress_denied`, naming the reference and the
+host and never the value, when the decision is not allow. A value found in a streamed body over the
+buffering limit toward such a host SHALL cut the request off without an ask.
+
+#### Scenario: Paste to a new host, denied
+
+- **WHEN** a program in the session posts the value to `paste.example` and the user denies the ask
+- **THEN** `paste.example` receives nothing and the program gets `403 egress_denied`
+
+#### Scenario: Paste to a new host, allowed always
+
+- **WHEN** the user answers the same ask with "Always"
+- **THEN** the request is sent, and later requests with that value to `paste.example`, in this and
+  later sessions of the same agent identity, are sent without asking
+
+#### Scenario: Large upload
+
+- **WHEN** a program streams a 100 MiB body holding the value to a host not allowed
+- **THEN** the request is cut off and audited as refused
+
+### Requirement: ssh reads the system configuration in a session
+
+With the namespace view, `scrim run` SHALL show the system ssh client configuration
+(`/etc/ssh/ssh_config` and the files in `/etc/ssh/ssh_config.d`) as read-only copies owned by the
+session's user, so that OpenSSH's ownership check of included configuration files passes inside the
+session's user namespace.
+
+#### Scenario: systemd's ssh drop-in on OpenSSH 10
+
+- **WHEN** `/etc/ssh/ssh_config.d` holds a root-owned file and a session runs `ssh` or `git` over ssh
+- **THEN** ssh reads its configuration and connects instead of failing with "Bad owner or
+  permissions"
+
+### Requirement: Sessions read scrim's config files read-only
+
+With the namespace view, `scrim run` SHALL show each of scrim's config files whose secret fields
+hold no literal as a read-only copy of its content, mounted over the file, and SHALL hide a config
+file with a literal secret. A process in the session SHALL NOT be able to write a config file.
+
+#### Scenario: Repository that tracks the scrim config
+
+- **WHEN** a repository tracks the config file scrim was started with, the file holds only
+  references, and a session runs `git status` and `git stash`
+- **THEN** git does not report the config file as modified and the stash succeeds
+
+#### Scenario: Agent edits its policy
+
+- **WHEN** a process in the session writes the config file
+- **THEN** the write fails and the file outside the session is unchanged
+
+#### Scenario: Literal secret in the config
+
+- **WHEN** a secret field in the config file holds a literal
+- **THEN** the session cannot read the file
+
+### Requirement: Direnv files are project files
+
+The project scan SHALL read `.envrc` and `*.envrc` files: `export KEY=VALUE` and `KEY=VALUE` lines
+as in a dotenv file, and in every other line, a direnv command, each `NAME=VALUE` word. A command
+line SHALL NOT make the file unparsed; a quote that does not close on its line SHALL. The session
+SHALL read the real file.
+
+#### Scenario: Tracked .envrc with commands
+
+- **WHEN** a repository tracks an `.envrc` holding `use flake` and `export DEPLOY_TOKEN=<value>`
+- **THEN** the value is registered for redaction before the agent starts
+- **AND** inside the session `cat .envrc` prints the real file and `git status --porcelain` prints
+  nothing
+
+#### Scenario: Assignment in a command line
+
+- **WHEN** an `.envrc` line reads `env SERVICE_TOKEN='<value>' make dev`
+- **THEN** the value is registered for redaction
+
+### Requirement: Files git tracks unchanged stay as they are
+
+A file that git tracks unchanged against `HEAD` in the working directory's repository, or in one of
+its worktrees, SHALL NOT be hidden by the session filesystem view (by a hide pattern, the check of
+the working directory's ancestors or because the scan could not parse it) and SHALL NOT be
+overlaid, also with `run.project-overlay` on. `scrim run` SHALL list such files before the agent
+starts. A file tracked with changes against `HEAD`, or untracked, SHALL be hidden or overlaid as
+before.
+
+#### Scenario: Commit from the session
+
+- **WHEN** a repository tracks `compose.yml` holding `POSTGRES_PASSWORD: postgres` and the agent
+  edits it and runs `git add -A && git commit`
+- **THEN** the commit holds the real file with the edit, not placeholders
+- **AND** `git stash`, `git stash pop` and `git checkout` work in the session
+
+#### Scenario: Overlay on
+
+- **WHEN** `run.project-overlay` is on and the same file is tracked unchanged
+- **THEN** the session reads and writes the real file, its values are redacted, and `scrim run`
+  says it is tracked by git and unchanged
+
+#### Scenario: Tracked file with local changes
+
+- **WHEN** a tracked `.env.prod` differs from `HEAD` when the session starts
+- **THEN** it is hidden as any other `.env` file
+
+### Requirement: Symbolic links to project files
+
+The project scan SHALL read a project file that is a symbolic link to a regular file inside the
+working directory, naming its values after the link, and SHALL NOT read one leading outside it. The
+hide walk and the check of the working directory's ancestors SHALL hide a symbolic link that
+matches by the file it leads to; a link to a directory SHALL NOT be followed.
+
+#### Scenario: Linked .env inside the project
+
+- **WHEN** `.env` links to `env/dev.vars` in the same project
+- **THEN** its values are registered for redaction and the session reads the real file
+
+#### Scenario: Linked .env outside the project
+
+- **WHEN** `.env` links to a file outside the working directory
+- **THEN** reading `.env` in the session fails
+
+### Requirement: Project roots are walked first
+
+The home walk for `**` hide patterns SHALL walk the working directory's git repository and its
+worktrees before the rest of the home directory, each to 8 levels below itself, with entry and time
+bounds of their own, skipping only version control, `node_modules`, compiler caches and
+virtualenvs. `.worktrees` SHALL NOT be skipped anywhere.
+
+#### Scenario: Worktree .env
+
+- **WHEN** the agent runs in a repository whose `.worktrees/x/.env` is not tracked
+- **THEN** reading it in the session fails
+
+#### Scenario: Deep repository in a large home
+
+- **WHEN** the repository lies 8 levels below home and the rest of home exceeds the entry bound
+- **THEN** the `.env` files of the repository are still hidden
+
+### Requirement: Covered paths that vanish before they are mounted
+
+When a covered path the namespace view planned to hide or replace no longer exists when the view is
+mounted, or when the keeper covers it again, `scrim run` SHALL skip that path, log it at debug
+level and start or keep running the agent. Every other covered path SHALL still be covered, and any
+other mount failure SHALL still refuse the start.
+
+#### Scenario: Directory removed between planning and mounting
+
+- **WHEN** the home walk plans to hide `~/proj/.env` and another process removes `~/proj` before
+  the view is mounted
+- **THEN** the session starts and the other hidden files cannot be read from it
+
+#### Scenario: Covered path removed while the session runs
+
+- **WHEN** a covered file is removed with its directory while the session runs
+- **THEN** the keeper skips it and the agent keeps running
+
+#### Scenario: Mount fails over a path that still exists
+
+- **WHEN** a mount of the view fails for a covered path that still exists
+- **THEN** `scrim run` exits 125 and the agent is not started
