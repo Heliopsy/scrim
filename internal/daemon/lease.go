@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/heliopsy/scrim/internal/agentapi"
 	"github.com/heliopsy/scrim/internal/approval"
@@ -82,6 +83,27 @@ func Acquire(ctx context.Context, o Options) (*Lease, error) {
 	if useSystemService(cfg) {
 		return acquireSystem(ctx, cfg)
 	}
+	// A daemon found running may be stopping (its idle timeout, or scrim
+	// proxy replacing it) before the run has what it needs from it: that
+	// one is gone, not broken, and the run uses the next one.
+	for attempt := 1; ; attempt++ {
+		l, err := acquire(ctx, o, cfg)
+		if err == nil || !errors.Is(err, errGone) || attempt == 20 {
+			return l, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+// errGone means the daemon found running went away while the run was
+// acquiring it.
+var errGone = errors.New("daemon: the scrim daemon found running went away")
+
+func acquire(ctx context.Context, o Options, cfg *config.Config) (*Lease, error) {
 	info, d, err := Ensure(ctx, o)
 	if err != nil {
 		return nil, err
@@ -89,16 +111,12 @@ func Acquire(ctx context.Context, o Options) (*Lease, error) {
 	if d == nil && info.ExitWhenIdle {
 		// A daemon that exits when idle may have decided to between
 		// Connect and now. Asking its agent API keeps it up for the
-		// session about to be minted; if it is already gone, start
-		// another.
+		// session about to be minted.
 		probe := &Lease{info: info}
-		if perr := probe.Ready(ctx); perr != nil {
-			probe.closeClients()
-			if info, d, err = Ensure(ctx, o); err != nil {
-				return nil, err
-			}
-		} else {
-			probe.closeClients()
+		perr := probe.Ready(ctx)
+		probe.closeClients()
+		if perr != nil {
+			return nil, fmt.Errorf("%w: %w", errGone, perr)
 		}
 	}
 	if d == nil {
@@ -114,13 +132,20 @@ func Acquire(ctx context.Context, o Options) (*Lease, error) {
 		_ = l.Release(context.WithoutCancel(ctx))
 		return nil, fmt.Errorf("daemon %d is not ready: %v", info.PID, info.Problems)
 	}
+	var caErr error
 	if d != nil {
 		l.ca = []byte(d.TrustBundlePEM())
-	} else if pem, err := TrustBundle(ctx, cfg); err == nil {
-		l.ca = pem
+	} else {
+		l.ca, caErr = TrustBundle(ctx, cfg)
 	}
 	if info.Addrs.ForwardProxy != "" && len(l.ca) == 0 {
 		_ = l.Release(context.WithoutCancel(ctx))
+		if d == nil && caErr != nil {
+			if now, err := Connect(ctx, cfg); err != nil || now.PID != info.PID {
+				return nil, fmt.Errorf("%w: %w", errGone, caErr)
+			}
+			return nil, fmt.Errorf("the daemon runs a forward proxy but its CA certificate could not be read: %w", caErr)
+		}
 		return nil, errors.New("the daemon runs a forward proxy but reports no CA certificate to trust")
 	}
 	return l, nil

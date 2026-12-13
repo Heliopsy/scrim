@@ -122,6 +122,9 @@ func waitReady(ctx context.Context, cfg *config.Config, in Info, pid int, tail f
 			}
 		case !errors.Is(err, ErrNotRunning):
 			return Info{}, err
+		case pid == 0 && in.PID != 0:
+			// The daemon found running went away before it was ready.
+			return Info{}, fmt.Errorf("%w (pid %d)", errGone, in.PID)
 		}
 		if pid > 0 && !processAlive(pid) && (err != nil || got.PID == pid) {
 			if got, err := Connect(ctx, cfg); err == nil && got.Ready {
