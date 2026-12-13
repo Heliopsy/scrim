@@ -355,3 +355,58 @@ func TestSessionAsksRoute(t *testing.T) {
 		t.Fatalf("session: %v %+v", err, got)
 	}
 }
+
+// TestMintWaitsForTheDataPlane: a mint without config files is answered
+// only after SessionApplied returned for the new session, so its agent's
+// first connection already proves the session; when it fails the session
+// is ended and the mint fails. A mint whose configuration was bound does
+// not wait again (the bind pushed already).
+func TestMintWaitsForTheDataPlane(t *testing.T) {
+	var mu sync.Mutex
+	var applied []string
+	h := startWith(t, func(s *Server) {
+		s.SessionApplied = func(_ context.Context, id string) error {
+			mu.Lock()
+			defer mu.Unlock()
+			applied = append(applied, id)
+			return nil
+		}
+	})
+	m, err := h.peer.Mint(bg, MintInput{Name: "agent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	got := slices.Clone(applied)
+	mu.Unlock()
+	if len(got) != 1 || got[0] != m.Session.ID {
+		t.Fatalf("applied %v before the mint was answered, want [%s]", got, m.Session.ID)
+	}
+
+	var ended []string
+	h2 := startWith(t, func(s *Server) {
+		s.SessionApplied = func(context.Context, string) error { return errors.New("push failed") }
+		s.SessionEnded = func(id string) { ended = append(ended, id) }
+	})
+	if _, err := h2.peer.Mint(bg, MintInput{Name: "agent"}); codeOf(t, err) != agenttools.CodeUnavailable ||
+		!strings.Contains(err.Error(), "data plane") {
+		t.Fatalf("mint with a data plane that did not take the session: %v", err)
+	}
+	if len(ended) != 1 {
+		t.Fatalf("ended %v", ended)
+	}
+
+	fc := &fakeConfigs{bound: map[string][]string{}}
+	calls := 0
+	h3 := startWith(t, func(s *Server) {
+		s.SessionConfigs = fc
+		s.SessionApplied = func(context.Context, string) error { calls++; return nil }
+	})
+	repo, file := repoConfig(t)
+	if _, err := h3.peer.Mint(bg, MintInput{Config: &SessionConfig{Files: []string{file}, Root: repo}}); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 0 {
+		t.Fatalf("a bound session waited for the data plane again (%d calls)", calls)
+	}
+}

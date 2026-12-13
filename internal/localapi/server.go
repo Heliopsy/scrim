@@ -94,6 +94,13 @@ type Server struct {
 	// SessionEnded, when set, is called with the ID of every session this
 	// API revokes or sweeps.
 	SessionEnded func(id string)
+	// SessionApplied, when set, is called after a session is minted and
+	// before the mint is answered, unless binding its configuration already
+	// waited for the data plane: it returns once the data plane serves the
+	// session, so the first connection of its agent proves it (a `scrim
+	// run` session's redirected connections are refused until then). An
+	// error revokes the session and fails the mint.
+	SessionApplied func(ctx context.Context, sessionID string) error
 	// ToolCalls, when set, serves POST /v1/tool-calls: an agent's tool
 	// call from its PreToolUse hook, redacted and decided by policy, which
 	// may hold it for an approval. It never decides an approval: those are
@@ -690,13 +697,23 @@ func (s *Server) mint(w http.ResponseWriter, r *http.Request, id identity.Identi
 		return
 	}
 	defer m.Token.Wipe()
-	if prepared.Bind != nil {
+	fail := func(msg string, err error) {
+		s.logger().Error(msg, "session", m.Session.ID, "error", err)
+		if rerr := s.Sessions.Revoke(r.Context(), m.Session.ID, identity.RevokeEnded); rerr == nil && s.SessionEnded != nil {
+			s.SessionEnded(m.Session.ID)
+		}
+	}
+	switch {
+	case prepared.Bind != nil:
 		if err := prepared.Bind(r.Context(), m.Session.ID); err != nil {
-			s.logger().Error("applying a session's configuration failed", "session", m.Session.ID, "error", err)
-			if rerr := s.Sessions.Revoke(r.Context(), m.Session.ID, identity.RevokeEnded); rerr == nil && s.SessionEnded != nil {
-				s.SessionEnded(m.Session.ID)
-			}
+			fail("applying a session's configuration failed", err)
 			writeError(w, agenttools.Errorf(agenttools.CodeUnavailable, "the session's configuration could not be applied: %s", err.Error()))
+			return
+		}
+	case s.SessionApplied != nil:
+		if err := s.SessionApplied(r.Context(), m.Session.ID); err != nil {
+			fail("the data plane did not take a new session", err)
+			writeError(w, agenttools.Errorf(agenttools.CodeUnavailable, "the data plane did not take the session: %s", err.Error()))
 			return
 		}
 	}

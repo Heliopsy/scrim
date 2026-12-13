@@ -596,6 +596,11 @@ func Start(ctx context.Context, o Options) (_ *Daemon, err error) {
 	d.runtime.SetSessionApprovals(sessionApprovals(pp.Approvals))
 	d.runtime.SetApprovalNotifiers(pp.OutsideNotifiers())
 	d.runtime.SetSessionConfigs(d.profiles)
+	// A session's token reaches the data plane with the next push; the mint
+	// waits for it, so the first connection of the session's agent already
+	// proves the session (a redirected connection that proves none is
+	// refused).
+	d.runtime.SetSessionApplied(func(ctx context.Context, _ string) error { return d.pushNow(ctx) })
 	d.runtime.SetEgressName(d.egressName)
 	if pp.Desktop != nil {
 		// Buttons only for sessions that cannot reach the session bus.
