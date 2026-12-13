@@ -41,10 +41,10 @@ internal/plugin 11
 internal/sshuser 9
 '
 
+# shard INDEX TOTAL: the packages on stdin that go to shard INDEX.
 shard() {
-  local index=$1 total=$2 module
-  module=$(go list -m)
-  go list ./... | awk -v index_="$index" -v total="$total" -v module="$module/" \
+  local index=$1 total=$2
+  awk -v index_="$index" -v total="$total" -v module="$module/" \
     -v def="$default_weight" -v weights="$weights" '
     BEGIN {
       n = split(weights, lines, "\n")
@@ -71,21 +71,23 @@ shard() {
     }' | sort
 }
 
+module=$(go list -m)
+all=$(go list ./... | sort)
+
 if [ "$1" = --check ]; then
   total=$2
   [[ $total =~ ^[1-9][0-9]*$ ]] || usage
-  all=$(go list ./... | sort)
-  got=$(for ((i = 0; i < total; i++)); do shard "$i" "$total"; done | sort)
+  got=$(for ((i = 0; i < total; i++)); do shard "$i" "$total" <<<"$all"; done | sort)
   if [ "$all" != "$got" ]; then
     echo "Go test shards do not cover each package exactly once:" >&2
     diff <(echo "$all") <(echo "$got") >&2 || true
     exit 1
   fi
   echo "$(echo "$all" | wc -l) packages in $total shards"
-  for ((i = 0; i < total; i++)); do echo "shard $i: $(shard "$i" "$total" | wc -l) packages"; done
+  for ((i = 0; i < total; i++)); do echo "shard $i: $(shard "$i" "$total" <<<"$all" | wc -l) packages"; done
   exit 0
 fi
 
 [[ $1 =~ ^[0-9]+$ && $2 =~ ^[1-9][0-9]*$ ]] || usage
 (( $1 < $2 )) || usage
-shard "$1" "$2"
+shard "$1" "$2" <<<"$all"

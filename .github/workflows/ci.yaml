@@ -139,8 +139,10 @@ jobs:
       matrix:
         include:
           - name: scrim-redact
+            shard: redact
             args: -p scrim-redact
           - name: other crates
+            shard: rest
             args: --workspace --exclude scrim-redact
     defaults:
       run:
@@ -157,7 +159,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
           workspaces: dataplane
-          key: ${{ matrix.name }}
+          key: ${{ matrix.shard }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: |
           read -ra args <<<"$ARGS"
@@ -429,9 +431,10 @@ jobs:
   # GitHub-hosted: there is no self-hosted Windows runner. Packages and test
   # files that cannot run on Windows are listed with their reason in
   # scripts/test-windows.sh and in `//go:build unix` constraints.
-  # Two jobs, the Go half and the Rust half with the boundary test, so neither
-  # sets the pull request's wall time. Every step after the first check runs
-  # even when an earlier one failed, so one run shows every Windows failure.
+  # Three jobs, so none sets the pull request's wall time: the Go half, the
+  # scrim-redact tests, and the rest of the Rust half with the boundary test.
+  # In each, every step after the first check runs even when an earlier one
+  # failed, so one run shows every Windows failure.
   windows-go:
     name: Windows (Go)
     runs-on: windows-2025
@@ -461,6 +464,35 @@ jobs:
       - name: Go tests
         if: ${{ !cancelled() }}
         run: scripts/test-windows.sh -timeout 30m
+
+  # Its tests take most of the Windows Rust test time. It restores the cache
+  # the `windows` job saves (shared-key) and saves none of its own.
+  windows-redact:
+    name: Windows (Rust, scrim-redact tests)
+    runs-on: windows-2025
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Fixtures and goldens byte for byte as committed: no CRLF conversion.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        working-directory: dataplane
+        run: rustup toolchain install && cargo --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          workspaces: dataplane
+          shared-key: windows
+          save-if: false
+      - name: Rust tests
+        working-directory: dataplane
+        run: cargo test --locked -p scrim-redact
 
   # The job id stays `windows`: rust-cache keys on it.
   windows:
@@ -493,7 +525,7 @@ jobs:
       - name: Rust tests
         if: ${{ !cancelled() }}
         working-directory: dataplane
-        run: cargo test --locked --workspace
+        run: cargo test --locked --workspace --exclude scrim-redact
       - name: Data plane binary
         if: ${{ !cancelled() }}
         working-directory: dataplane
