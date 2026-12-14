@@ -77,7 +77,8 @@ way fits which situation: [deploy/README.md](deploy/README.md).
 | [ssh-agent.md](ssh-agent.md) | scrim's ssh-agent: keys from stores, a policy decision and audit entry per signature, approvals, git over SSH |
 | [edge-forwarder.md](edge-forwarder.md) | Agent pods with a central scrim: ssh-agent, database ports and the agent API forwarded over TLS with the pod's token |
 | [providers/README.md](providers/README.md) | Cloud provider routes: Bedrock, Claude Platform on AWS, Foundry and Vertex, authenticated by scrim after redaction |
-| [agent-tools.md](agent-tools.md) | The MCP server, `scrim secret` commands and the human entry page |
+| [agent-tools.md](agent-tools.md) | The MCP server, `scrim secret` commands, the human entry page and the MCP directory listings (official MCP Registry, Glama) |
+| [gateways.md](gateways.md) | scrim with LLM gateways and context proxies: Headroom chained behind scrim, calling `/v1/redact` from a gateway, fail-closed settings for Portkey, ContextForge and LiteLLM |
 | [databases.md](databases.md) | PostgreSQL and MySQL auth proxies and the read-only database tool |
 | [exec-broker.md](exec-broker.md) | `secret_exec` and `scrim exec`: allowed commands run as another user with a secret, output redacted |
 | [identity.md](identity.md) | How scrim knows which agent is calling (peer credentials, session tokens, Kubernetes service accounts), scrim as identity provider, per-agent store identity by token exchange, and the redaction identity |
