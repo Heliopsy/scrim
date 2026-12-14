@@ -1,7 +1,7 @@
 {
   "names": [
     "STRIPE",
-    "ALGOLIA",
+    "MAPS_KEY",
     "DATABASE",
     "USER"
   ]

@@ -25,9 +25,9 @@ import (
 )
 
 // testdata/nono-approval-status-v1.json is nono's own fixture
-// (nolabs-ai/nono, tests/fixtures/approval-status-v1.json, Apache-2.0): the
-// response shapes of the approval webhook protocol and the decision each
-// must produce.
+// (nolabs-ai/nono, tests/fixtures/approval-status-v1.json, Apache-2.0; see
+// testdata/NOTICE and testdata/LICENSE): the response shapes of the approval
+// webhook protocol and the decision each must produce.
 func TestParseMatchesNonoFixture(t *testing.T) {
 	data, err := os.ReadFile("testdata/nono-approval-status-v1.json")
 	if err != nil {

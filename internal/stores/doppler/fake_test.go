@@ -19,10 +19,11 @@ import (
 )
 
 // fake is an in-memory Doppler speaking the subset of the v3 API the adapter
-// uses. Its response shapes follow the fixtures in testdata, which are the
-// examples from Doppler's API reference (docs.doppler.com/reference) and the
-// field types the Doppler CLI decodes (github.com/DopplerHQ/cli,
-// pkg/models). TestFakeMatchesFixtures keeps the two in step.
+// uses. Its response shapes follow the fixtures in testdata, which are
+// scrim's own values written in the shapes Doppler's API reference
+// (docs.doppler.com/reference) documents, with the field types the Doppler
+// CLI decodes (github.com/DopplerHQ/cli, pkg/models). No value is copied from
+// either. TestFakeMatchesFixtures keeps the two in step.
 //
 // Fidelity limits (no Doppler test account was available, so none of this is
 // checked against the live service; docs/stores/doppler.md repeats them):
@@ -131,7 +132,7 @@ func newFake(t *testing.T) (*fake, map[string]string) {
 		oidc:          map[string]fakeIdentity{},
 		oidcTTL:       time.Hour,
 	}
-	f.workplace.slug, f.workplace.name = "2faa85f6610102d983522", "Doppler University"
+	f.workplace.slug, f.workplace.name = "wpscrimfixture0000001", "Scrim Fixtures"
 	for _, c := range []fakeConfig{
 		{project: "billing", name: "dev", environment: "dev", root: true},
 		{project: "billing", name: "dev_feature", environment: "dev"},
@@ -289,12 +290,12 @@ func (f *fake) me(w http.ResponseWriter, _ *http.Request, tok *fakeToken) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"slug":          "5ba6e0fd-a80a-4c39-9e85-3d5230d44e62",
+		"slug":          "3f1c9d2e-6a7b-4c8d-9e0f-5c41a0f1e001",
 		"name":          "scrim",
-		"created_at":    "2023-06-15T20:17:33.539Z",
+		"created_at":    "2026-01-05T08:55:10.500Z",
 		"last_seen_at":  time.Now().UTC().Format(time.RFC3339Nano),
 		"type":          tok.kind,
-		"token_preview": "dp.xx...b8aked",
+		"token_preview": "dp.xx...fx0001",
 		"workplace":     map[string]any{"slug": f.workplace.slug, "name": f.workplace.name},
 	})
 }
@@ -315,9 +316,9 @@ func (f *fake) config(w http.ResponseWriter, r *http.Request, tok *fakeToken) {
 		"name":             c.name,
 		"root":             c.root,
 		"locked":           c.locked,
-		"initial_fetch_at": "2019-11-19T07:32:12.000Z",
-		"last_fetch_at":    "2019-11-19T07:36:10.980Z",
-		"created_at":       "2019-11-19T07:19:00.480Z",
+		"initial_fetch_at": "2026-01-05T09:12:40.000Z",
+		"last_fetch_at":    "2026-01-05T09:30:02.250Z",
+		"created_at":       "2026-01-05T09:00:00.125Z",
 		"environment":      c.environment,
 		"project":          c.project,
 	}})

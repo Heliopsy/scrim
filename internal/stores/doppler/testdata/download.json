@@ -1,6 +1,6 @@
 {
   "STRIPE": "stripe-fixture-not-a-key-0001",
-  "ALGOLIA": "N9TOPUCTO",
-  "DATABASE": "brian@aws.dynamodb.com:9876",
-  "USER": "brian"
+  "MAPS_KEY": "maps-fixture-not-a-key-0002",
+  "DATABASE": "app@db.fixture.test:5432",
+  "USER": "app"
 }

@@ -93,6 +93,22 @@ Do not add `Co-Authored-By` trailers.
 Never commit, paste or attach a real secret, not even an expired one. Test fixtures use generated
 values. Bug reports use placeholders.
 
+## Third-party material in tests
+
+Write test fixtures yourself. Do not copy example responses, IDs, tokens, keys, prompts or test
+vectors from a vendor's API reference, OpenAPI document, SDK or tests: most documentation carries no
+licence that lets scrim redistribute it, and a contribution has to fit the [CLA](CLA.md). Keep the
+documented shape (field names, types, ID formats) and use your own values; mark them as fixtures
+(`scrimfixture...`, `example.test`) so nobody mistakes them for real data.
+
+A fixture that must be byte-identical to an upstream file, because a test checks compatibility with
+it, may be copied only when its licence allows redistribution (Apache-2.0, MIT, BSD). Keep it
+unchanged and put the upstream `LICENSE` next to it with a `NOTICE` naming the repository, the path
+and the commit it came from, as `internal/notify/webhook/testdata` and
+`dataplane/crates/scrim-toolproxy/testdata/aws-sigv4-test-suite` do. Files derived from such a
+fixture (fuzz seeds, for example) carry the same `LICENSE` and `NOTICE`. Never copy from a source
+whose licence forbids it or that has none.
+
 ## Contributor License Agreement
 
 scrim is released under the AGPL-3.0. Contributions are accepted under the [CLA](CLA.md). The CLA

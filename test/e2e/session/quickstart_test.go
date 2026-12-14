@@ -163,13 +163,13 @@ func (h *quickstartHome) env(provider, agentDir string) []string {
 	return env
 }
 
-// request is the agent's first Messages request: a Claude Code system
-// prompt naming the working directory, a history in which the agent already
-// read the project's .env and compose files (their real contents, as a tool
-// that bypasses the overlay would show them), a long tail of notes and logs
-// with well over 100 mentions of Postgres, POSTGRES, PostgreSQL and
-// eltpostgres, and a question that names init.sql by its path. About 200
-// KB.
+// request is the agent's first Messages request: a system prompt in Claude
+// Code's layout (scrim's own wording) naming the working directory, a
+// history in which the agent already read the project's .env and compose
+// files (their real contents, as a tool that bypasses the overlay would show
+// them), a long tail of notes and logs with well over 100 mentions of
+// Postgres, POSTGRES, PostgreSQL and eltpostgres, and a question that names
+// init.sql by its path. About 200 KB.
 func (h *quickstartHome) request() map[string]any {
 	files := h.files()
 	var listing strings.Builder
@@ -177,8 +177,8 @@ func (h *quickstartHome) request() map[string]any {
 		"eltpostgres/dags/load_orders.py", "eltpostgres/postgres/init.sql"} {
 		fmt.Fprintf(&listing, "==> %s <==\n%s\n", name, files[name])
 	}
-	system := "You are Claude Code, Anthropic's official CLI for Claude.\n\n" +
-		"You are an interactive CLI tool that helps users with software engineering tasks.\n\n" +
+	system := "You are a coding agent running in the user's terminal.\n\n" +
+		"You help the user read, run and change the code in their projects.\n\n" +
 		"<env>\nWorking directory: " + h.projects + "\nIs directory a git repo: No\nPlatform: linux\n" +
 		"Today's date: 2026-12-09\n</env>\n\n<directoryStructure>\n- " + h.projects + "/\n  - eltpostgres/\n" +
 		"    - dags/\n      - load_orders.py\n    - docker-compose.yml\n    - postgres/\n      - init.sql\n" +

@@ -1,0 +1,20 @@
+The seed inputs in sigv4/, except chunked and chunked-trailer, are built from
+the AWS SigV4 signing test suite in ../../testdata/aws-sigv4-test-suite
+(tests/fuzz_seeds.rs splits each signed request into fields). That suite is
+copied from the aws-sigv4 1.6.6 crate (aws-signing-test-suite/v4), which
+takes it from the AWS CRT suite:
+https://github.com/awslabs/aws-c-auth/tree/v0.9.0/tests/aws-signing-test-suite
+
+Copyright Amazon.com, Inc. or its affiliates. Licensed under the Apache
+License, Version 2.0 (LICENSE in this directory). The credentials in these
+files are AWS's published examples, not real keys. chunked and
+chunked-trailer are scrim's own.
+
+aws-c-auth's NOTICE (v0.9.0) reads:
+
+    AWS C Auth
+    Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+    SPDX-License-Identifier: Apache-2.0.
+
+LICENSE and NOTICE sit here, not in sigv4/, because every file in sigv4/ is
+a fuzz input.

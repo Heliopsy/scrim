@@ -133,7 +133,7 @@ func seedFixture(t *testing.T, f *fake) (*fakeVault, map[string]string) {
 	t.Helper()
 	it, vals := fixture(t)
 	f.mu.Lock()
-	v := &fakeVault{ID: "ionaiwtdvgclrixbt6ztpqcxnq", Name: "Prod", Type: "USER_CREATED", items: map[string]map[string]any{}}
+	v := &fakeVault{ID: "scrimfixturevault000000001", Name: "Prod", Type: "USER_CREATED", items: map[string]map[string]any{}}
 	f.vaults[v.ID] = v
 	f.mu.Unlock()
 	f.put(v, it)
@@ -228,10 +228,10 @@ func TestReadFixture(t *testing.T) {
 	}
 	wantLabels := map[string]string{
 		"onepassword.vault":                   "Prod",
-		"onepassword.vault-id":                "ionaiwtdvgclrixbt6ztpqcxnq",
+		"onepassword.vault-id":                "scrimfixturevault000000001",
 		"onepassword.vault-type":              "USER_CREATED",
 		"onepassword.item":                    "GitHub/deploy",
-		"onepassword.item-id":                 "p7eflcy7f5mk7vg6zrzf5rjjyu",
+		"onepassword.item-id":                 "scrimfixtureitem0000000001",
 		"onepassword.category":                "LOGIN",
 		"onepassword.favorite":                "true",
 		"onepassword.version":                 "3",
@@ -346,7 +346,7 @@ func TestMetadataWithoutValues(t *testing.T) {
 		t.Errorf("List = %+v, want the labels Read reports", ls[0])
 	}
 	// By item ID too, which the listing resolves.
-	if _, err := a.ReadMetadata(t.Context(), ref("Prod/p7eflcy7f5mk7vg6zrzf5rjjyu")); err != nil {
+	if _, err := a.ReadMetadata(t.Context(), ref("Prod/scrimfixtureitem0000000001")); err != nil {
 		t.Errorf("ReadMetadata by ID: %v", err)
 	}
 	if got := f.gets(); got != before {
@@ -366,7 +366,7 @@ func TestAddressByID(t *testing.T) {
 	f := newFake(t)
 	_, vals := seedFixture(t, f)
 	a := newAdapter(t, f, nil)
-	s, err := a.Read(t.Context(), ref("ionaiwtdvgclrixbt6ztpqcxnq/p7eflcy7f5mk7vg6zrzf5rjjyu#password"))
+	s, err := a.Read(t.Context(), ref("scrimfixturevault000000001/scrimfixtureitem0000000001#password"))
 	if err != nil {
 		t.Fatalf("Read by IDs: %v", err)
 	}
@@ -475,7 +475,7 @@ func TestWriteKeepsTheRestOfTheItem(t *testing.T) {
 		}
 	}
 	f.mu.Lock()
-	it := v.items["p7eflcy7f5mk7vg6zrzf5rjjyu"]
+	it := v.items["scrimfixtureitem0000000001"]
 	files, _ := it["files"].([]any)
 	tags, _ := it["tags"].([]any)
 	var pwType string
@@ -651,7 +651,7 @@ func TestWriteLabels(t *testing.T) {
 	if _, err := a.ReadMetadata(t.Context(), ref("Prod/GitHub/deploy")); err != nil {
 		t.Fatal(err)
 	}
-	if got := a.WriteLabels(ref("Prod/new")); got["onepassword.vault-id"] != "ionaiwtdvgclrixbt6ztpqcxnq" {
+	if got := a.WriteLabels(ref("Prod/new")); got["onepassword.vault-id"] != "scrimfixturevault000000001" {
 		t.Errorf("WriteLabels after a lookup = %v", got)
 	}
 }
