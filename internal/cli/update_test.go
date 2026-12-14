@@ -120,7 +120,13 @@ func newUpdateFixture(t *testing.T, euid int) *updateFixture {
 
 func (f *updateFixture) run(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
-	e, out, errb := newEnv("HOME="+f.home, "XDG_STATE_HOME="+filepath.Join(f.home, ".local/state"))
+	return f.runEnv(t, nil, args...)
+}
+
+// runEnv is run with environ added to the invocation's environment.
+func (f *updateFixture) runEnv(t *testing.T, environ []string, args ...string) (int, string, string) {
+	t.Helper()
+	e, out, errb := newEnv(append([]string{"HOME=" + f.home, "XDG_STATE_HOME=" + filepath.Join(f.home, ".local/state")}, environ...)...)
 	code := Run(context.Background(), e, append([]string{"update"}, args...))
 	return code, out.String(), errb.String()
 }
@@ -242,14 +248,34 @@ func TestUpdateRefusesGoInstall(t *testing.T) {
 }
 
 func TestUpdateRefusesAPackageManagerPath(t *testing.T) {
-	f := newUpdateFixture(t, 1000)
-	installExecutable = func() (string, error) { return "/nix/store/abc-scrim-2.0.0/bin/scrim", nil }
-	code, _, errb := f.run(t)
-	if code == 0 || !strings.Contains(errb, "package manager") || !strings.Contains(errb, "nix profile upgrade") {
-		t.Fatalf("exit %d, err %q", code, errb)
-	}
-	if f.downloaded() {
-		t.Fatal("downloaded before refusing")
+	for _, tc := range []struct {
+		path string
+		env  []string
+		want []string
+	}{
+		{"/nix/store/abc-scrim-2.0.0/bin/scrim", nil, []string{"belongs to nix", "nix profile upgrade"}},
+		{"/opt/homebrew/Caskroom/scrim/2.0.0/scrim", nil, []string{"belongs to Homebrew", "upgrade with: brew upgrade scrim"}},
+		{`C:\Users\ada\scoop\apps\scrim\current\scrim.exe`, nil, []string{"belongs to Scoop", "upgrade with: scoop update scrim"}},
+		{"/srv/tools/mise/installs/scrim/2.0.0/scrim", []string{"MISE_DATA_DIR=/srv/tools/mise"}, []string{"belongs to mise", "upgrade with: mise upgrade"}},
+		{"/srv/aqua/pkgs/github_release/github.com/Heliopsy/scrim/v2.0.0/scrim", []string{"AQUA_ROOT_DIR=/srv/aqua"}, []string{"belongs to aqua", "aqua update scrim"}},
+		{"/usr/bin/scrim", nil, []string{"belongs to the system package manager"}},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			f := newUpdateFixture(t, 1000)
+			installExecutable = func() (string, error) { return tc.path, nil }
+			code, _, errb := f.runEnv(t, tc.env)
+			if code == 0 {
+				t.Fatalf("exit 0, err %q", errb)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(errb, w) {
+					t.Errorf("err %q, want it to contain %q", errb, w)
+				}
+			}
+			if f.downloaded() {
+				t.Fatal("downloaded before refusing")
+			}
+		})
 	}
 }
 

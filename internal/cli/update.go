@@ -41,8 +41,8 @@ func (Commands) Update(e *Env) *cobra.Command {
 			"checks the archive's sha256 against it, and writes the new binary beside this one and renames it over " +
 			"it. Any failure stops it before anything is written.\n\n" +
 			"Refused before downloading: a directory this user cannot write, a binary installed with go install, and a " +
-			"binary under a package manager's prefix (nix store, Homebrew Cellar, snap, flatpak, /usr/bin); the " +
-			"refusal names the command to use instead.\n\n" +
+			"binary a package manager owns (Homebrew, Scoop, WinGet, mise, aqua, asdf, nix, snap, flatpak, /usr/bin " +
+			"and /usr/lib); the refusal names the package manager and its upgrade command.\n\n" +
 			"Afterwards a user service of `scrim install --user` that runs this binary is restarted (systemctl --user " +
 			"try-restart); for the system service the command prints what to run as root, and for a Quadlet container " +
 			"the install command that moves it to this release's image. Running `scrim run` sessions and a `scrim " +
@@ -103,7 +103,7 @@ func runUpdate(cmd *cobra.Command, e *Env, check bool, want string) error {
 		return err
 	}
 
-	if err := refuseUnlessOurs(target); err != nil {
+	if err := refuseUnlessOurs(e, target); err != nil {
 		return err
 	}
 	if err := selfupdate.Writable(target); err != nil {
@@ -137,7 +137,7 @@ func runUpdate(cmd *cobra.Command, e *Env, check bool, want string) error {
 
 // refuseUnlessOurs stops `scrim update` overwriting a binary another tool
 // owns, naming the command that upgrades it.
-func refuseUnlessOurs(target string) error {
+func refuseUnlessOurs(e *Env, target string) error {
 	modVer, rev := "", ""
 	if info, ok := updateBuildInfo(); ok {
 		modVer = info.Main.Version
@@ -147,30 +147,14 @@ func refuseUnlessOurs(target string) error {
 			}
 		}
 	}
-	switch selfupdate.Detect(target, modVer, rev) {
+	method, owner := selfupdate.Detect(target, modVer, rev, e.getenv)
+	switch method {
 	case selfupdate.MethodGoInstall:
 		return fmt.Errorf("update: this scrim was installed with go install, which owns it; upgrade it with: go install %s@latest", selfupdate.GoModule)
 	case selfupdate.MethodManaged:
-		return fmt.Errorf("update: %s belongs to a package manager (%s); upgrade it with that package manager", target, packageManager(target))
+		return fmt.Errorf("update: %s belongs to %s, which would put its own copy back; upgrade with: %s", target, owner.Name, owner.Upgrade)
 	}
 	return nil
-}
-
-// packageManager names the tool that owns a managed path, as an upgrade
-// command where there is one.
-func packageManager(p string) string {
-	s := filepath.ToSlash(p)
-	switch {
-	case strings.HasPrefix(s, "/nix/store/"):
-		return "nix: nix profile upgrade, or your NixOS or home-manager configuration"
-	case strings.Contains(s, "/Cellar/"):
-		return "Homebrew: brew upgrade scrim"
-	case strings.HasPrefix(s, "/snap/"):
-		return "snap: sudo snap refresh scrim"
-	case strings.Contains(s, "flatpak/"):
-		return "flatpak: flatpak update"
-	}
-	return "your distribution's package manager"
 }
 
 // afterUpdate brings the services `scrim install` set up onto the new

@@ -88,52 +88,118 @@ const (
 	MethodManaged
 )
 
-// managedRoots are directories a package manager owns, matched as prefixes
-// of the resolved path. Not substrings: "/bin/" is in ~/.local/bin/scrim,
-// the most common place for a release binary.
-//
-// /usr/local/bin is deliberately absent: it is where `scrim install
-// --system` copies the binary. Homebrew reaches it through a symlink into
-// its Cellar, which the resolved path exposes.
-var managedRoots = []string{
-	"/nix/store/",
-	"/snap/",
-	"/var/lib/flatpak/",
-	"/usr/bin/",
-	"/usr/lib/",
-	"/usr/libexec/",
-	"/bin/",
+// PackageManager is a tool that owns an installed binary, and how to upgrade
+// scrim with it.
+type PackageManager struct {
+	// Name is how the user knows the tool.
+	Name string
+	// Upgrade is the command, or the advice, that upgrades scrim through it.
+	Upgrade string
 }
 
-// managedFragments appear anywhere in a managed path: Homebrew's Cellar and
-// a per-user flatpak installation can sit under any prefix.
-var managedFragments = []string{"/Cellar/", "/.local/share/flatpak/"}
+// managedPath is one place a package manager keeps what it installs.
+//
+// A root is matched as a prefix, not as a substring: "/bin/" is in
+// ~/.local/bin/scrim, where install.sh puts the binary for a user who cannot
+// write /usr/local/bin, and treating that as managed refuses the most common
+// install this command exists to serve. A fragment can sit under any prefix,
+// so it matches anywhere, ignoring case because Windows paths do. An env root
+// is a directory the user moved the manager's data to, with envSub the part
+// of it that holds installs.
+type managedPath struct {
+	root, fragment, env, envSub string
+	manager                     PackageManager
+}
 
-// Detect reports how the binary at path was installed. moduleVersion and
-// vcsRevision are what the Go toolchain recorded: `go install pkg@version`
-// records a module version and no VCS revision, a build from a working tree
-// records a revision. The ldflags of a release build set neither a module
-// version nor a revision that makes it look like `go install`.
-func Detect(path, moduleVersion, vcsRevision string) Method {
-	if vcsRevision == "" && isModuleVersion(moduleVersion) {
-		return MethodGoInstall
+var (
+	homebrew = PackageManager{"Homebrew", "brew upgrade scrim"}
+	scoop    = PackageManager{"Scoop", "scoop update scrim"}
+	winget   = PackageManager{"WinGet", "winget upgrade scrim"}
+	mise     = PackageManager{"mise", "mise upgrade github:Heliopsy/scrim, or the name it has in your mise configuration"}
+	aqua     = PackageManager{"aqua", "aqua update scrim, then aqua install"}
+	asdf     = PackageManager{"asdf", "asdf install scrim latest, then asdf set scrim latest"}
+	flatpak  = PackageManager{"flatpak", "flatpak update"}
+	system   = PackageManager{"the system package manager", "apt, dnf, pacman or whichever tool installed the package"}
+)
+
+// managedPaths are checked in order, so the specific entries come before the
+// system roots.
+//
+// Deliberately absent: /usr/local/bin. That is where `scrim install
+// --system` copies the binary. Homebrew reaches it through a symlink into
+// its Cellar, which the resolved path exposes, so the overlap costs nothing.
+var managedPaths = []managedPath{
+	{fragment: "/Cellar/", manager: homebrew},
+	{fragment: "/Caskroom/", manager: homebrew},
+	{root: "/home/linuxbrew/.linuxbrew/", manager: homebrew},
+	{fragment: "/scoop/apps/", manager: scoop},
+	{fragment: "/WinGet/Packages/", manager: winget},
+	{fragment: "/WinGet/Links/", manager: winget},
+	{env: "MISE_DATA_DIR", envSub: "installs/", manager: mise},
+	{fragment: "/mise/installs/", manager: mise},
+	{env: "AQUA_ROOT_DIR", manager: aqua},
+	{fragment: "/aquaproj-aqua/", manager: aqua},
+	{env: "ASDF_DATA_DIR", envSub: "installs/", manager: asdf},
+	{fragment: "/.asdf/installs/", manager: asdf},
+	{root: "/nix/store/", manager: PackageManager{"nix", "nix profile upgrade, or your NixOS or home-manager configuration"}},
+	{root: "/snap/", manager: PackageManager{"snap", "sudo snap refresh scrim"}},
+	{root: "/var/lib/flatpak/", manager: flatpak},
+	{fragment: "/.local/share/flatpak/", manager: flatpak},
+	{root: "/usr/bin/", manager: system},
+	{root: "/usr/lib/", manager: system},
+	{root: "/usr/libexec/", manager: system},
+	{root: "/bin/", manager: system},
+}
+
+// match reports whether slashed, a path with forward slashes only, lies
+// under p.
+func (p managedPath) match(slashed string, getenv func(string) string) bool {
+	switch {
+	case p.root != "":
+		return strings.HasPrefix(slashed, p.root)
+	case p.fragment != "":
+		return strings.Contains(strings.ToLower(slashed), strings.ToLower(p.fragment))
 	}
+	dir := getenv(p.env)
+	if dir == "" {
+		return false
+	}
+	dir = strings.TrimSuffix(slashes(dir), "/") + "/" + p.envSub
+	return strings.HasPrefix(slashed, dir)
+}
+
+// slashes turns either separator into a forward slash. filepath.ToSlash only
+// converts the host's own, and a Windows path has to be recognised wherever
+// the table is tested.
+func slashes(path string) string {
+	return strings.ReplaceAll(path, `\`, "/")
+}
+
+// Detect reports how the binary at path was installed and, for a managed
+// install, which package manager owns it. moduleVersion and vcsRevision are
+// what the Go toolchain recorded: `go install pkg@version` records a module
+// version and no VCS revision, a build from a working tree records a
+// revision. The ldflags of a release build set neither a module version nor
+// a revision that makes it look like `go install`. getenv reads the
+// variables a package manager uses to move its data directory.
+func Detect(path, moduleVersion, vcsRevision string, getenv func(string) string) (Method, PackageManager) {
+	if vcsRevision == "" && isModuleVersion(moduleVersion) {
+		return MethodGoInstall, PackageManager{}
+	}
+	// The resolved path, because a package manager is usually reached
+	// through a symlink: /opt/homebrew/bin/scrim pointing into the Cellar
+	// looks unmanaged until it is followed.
 	resolved := path
 	if r, err := filepath.EvalSymlinks(path); err == nil {
 		resolved = r
 	}
-	slashed := filepath.ToSlash(resolved)
-	for _, root := range managedRoots {
-		if strings.HasPrefix(slashed, root) {
-			return MethodManaged
+	slashed := slashes(resolved)
+	for _, p := range managedPaths {
+		if p.match(slashed, getenv) {
+			return MethodManaged, p.manager
 		}
 	}
-	for _, frag := range managedFragments {
-		if strings.Contains(slashed, frag) {
-			return MethodManaged
-		}
-	}
-	return MethodRelease
+	return MethodRelease, PackageManager{}
 }
 
 var pseudoVersion = regexp.MustCompile(`[0-9]{14}-[0-9a-f]{12}(\+[0-9A-Za-z.-]+)?$`)
