@@ -358,9 +358,107 @@ func TestDetect(t *testing.T) {
 		{"user flatpak", "/home/ada/.local/share/flatpak/app/x/scrim", "", "", selfupdate.MethodManaged},
 		{"distro package", "/usr/bin/scrim", "", "", selfupdate.MethodManaged},
 	} {
-		if got := selfupdate.Detect(tc.path, tc.modVer, tc.rev); got != tc.want {
+		if got, _ := selfupdate.Detect(tc.path, tc.modVer, tc.rev, noEnv); got != tc.want {
 			t.Errorf("%s: Detect(%q, %q, %q) = %v, want %v", tc.name, tc.path, tc.modVer, tc.rev, got, tc.want)
 		}
+	}
+}
+
+func noEnv(string) string { return "" }
+
+// TestDetectNamesThePackageManager covers every package manager scrim
+// recognises, each path with both separators: a Windows path must be
+// recognised wherever the test runs.
+func TestDetectNamesThePackageManager(t *testing.T) {
+	env := map[string]string{
+		"AQUA_ROOT_DIR": "/srv/aqua",
+		"ASDF_DATA_DIR": "/srv/asdf",
+		"MISE_DATA_DIR": "/srv/mise",
+	}
+	getenv := func(k string) string { return env[k] }
+	for _, tc := range []struct {
+		path, manager, upgrade string
+	}{
+		{"/opt/homebrew/Cellar/scrim/3.1.0/bin/scrim", "Homebrew", "brew upgrade scrim"},
+		{"/usr/local/Cellar/scrim/3.1.0/bin/scrim", "Homebrew", "brew upgrade scrim"},
+		{"/opt/homebrew/Caskroom/scrim/3.1.0/scrim", "Homebrew", "brew upgrade scrim"},
+		{"/home/linuxbrew/.linuxbrew/opt/scrim/bin/scrim", "Homebrew", "brew upgrade scrim"},
+		{"/home/linuxbrew/.linuxbrew/Cellar/scrim/3.1.0/bin/scrim", "Homebrew", "brew upgrade scrim"},
+		{"C:/Users/ada/scoop/apps/scrim/current/scrim.exe", "Scoop", "scoop update scrim"},
+		{"D:/Tools/Scoop/Apps/scrim/3.1.0/scrim.exe", "Scoop", "scoop update scrim"},
+		{"C:/Users/ada/AppData/Local/Microsoft/WinGet/Packages/Heliopsy.scrim_Microsoft.Winget.Source_8wekyb3d8bbwe/scrim.exe", "WinGet", "winget upgrade"},
+		{"C:/Users/ada/AppData/Local/Microsoft/winget/links/scrim.exe", "WinGet", "winget upgrade"},
+		{"/home/ada/.local/share/mise/installs/github-heliopsy-scrim/3.1.0/scrim", "mise", "mise upgrade"},
+		{"/srv/mise/installs/scrim/3.1.0/scrim", "mise", "mise upgrade"},
+		{"/home/ada/.local/share/aquaproj-aqua/pkgs/github_release/github.com/Heliopsy/scrim/v3.1.0/scrim", "aqua", "aqua update scrim"},
+		{"/srv/aqua/pkgs/github_release/github.com/Heliopsy/scrim/v3.1.0/scrim", "aqua", "aqua update scrim"},
+		{"/home/ada/.asdf/installs/scrim/3.1.0/bin/scrim", "asdf", "asdf install scrim latest"},
+		{"/srv/asdf/installs/scrim/3.1.0/bin/scrim", "asdf", "asdf install scrim latest"},
+		{"/nix/store/abc-scrim-3.1.0/bin/scrim", "nix", "nix profile upgrade"},
+		{"/snap/scrim/12/bin/scrim", "snap", "snap refresh scrim"},
+		{"/var/lib/flatpak/app/x/scrim", "flatpak", "flatpak update"},
+		{"/home/ada/.local/share/flatpak/app/x/scrim", "flatpak", "flatpak update"},
+		{"/usr/bin/scrim", "the system package manager", "apt, dnf, pacman"},
+		{"/usr/lib/scrim/scrim", "the system package manager", "apt, dnf, pacman"},
+		{"/usr/libexec/scrim/scrim", "the system package manager", "apt, dnf, pacman"},
+		{"/bin/scrim", "the system package manager", "apt, dnf, pacman"},
+	} {
+		for _, sep := range []string{"/", `\`} {
+			path := strings.ReplaceAll(tc.path, "/", sep)
+			method, owner := selfupdate.Detect(path, "", "", getenv)
+			if method != selfupdate.MethodManaged {
+				t.Errorf("Detect(%q) = %v, want MethodManaged", path, method)
+				continue
+			}
+			if owner.Name != tc.manager {
+				t.Errorf("Detect(%q) manager = %q, want %q", path, owner.Name, tc.manager)
+			}
+			if !strings.Contains(owner.Upgrade, tc.upgrade) {
+				t.Errorf("Detect(%q) upgrade = %q, want it to contain %q", path, owner.Upgrade, tc.upgrade)
+			}
+		}
+	}
+}
+
+// TestDetectLeavesUnmanagedPathsAlone holds the near misses: a directory
+// whose name only starts like a package manager's, a data directory with
+// no installs/ under it, and the places scrim's own installs go.
+func TestDetectLeavesUnmanagedPathsAlone(t *testing.T) {
+	env := map[string]string{
+		"AQUA_ROOT_DIR": "/srv/aqua",
+		"ASDF_DATA_DIR": "/srv/asdf",
+		"MISE_DATA_DIR": "/srv/mise",
+	}
+	getenv := func(k string) string { return env[k] }
+	for _, p := range []string{
+		"/home/ada/.local/bin/scrim",
+		"/usr/local/bin/scrim",
+		"/home/ada/bin/scrim",
+		"/home/ada/tools/apps/scrim",
+		"/home/ada/scoop/shims-old/scrim.exe",
+		"/home/ada/scoopapps/scrim",
+		"/home/ada/WinGet/scrim.exe",
+		"/srv/aquarium/scrim",
+		"/srv/aqua-backup/scrim",
+		"/srv/mise-notes/scrim",
+		"/srv/mise/shims/scrim",
+		"/home/ada/mise/install/scrim",
+		"/srv/asdf/shims/scrim",
+		"/home/ada/.asdf/shims-old/scrim",
+		"/home/ada/Cellarfiles/scrim",
+		"/home/linuxbrew/scrim",
+		"/opt/nix/store/scrim",
+		"/home/ada/usr/bin/scrim",
+	} {
+		for _, sep := range []string{"/", `\`} {
+			path := strings.ReplaceAll(p, "/", sep)
+			if method, owner := selfupdate.Detect(path, "", "", getenv); method != selfupdate.MethodRelease {
+				t.Errorf("Detect(%q) = %v (%q), want MethodRelease", path, method, owner.Name)
+			}
+		}
+	}
+	if method, _ := selfupdate.Detect(`C:\Users\ada\bin\scrim.exe`, "", "", noEnv); method != selfupdate.MethodRelease {
+		t.Errorf("a Windows user bin is managed: %v", method)
 	}
 }
 

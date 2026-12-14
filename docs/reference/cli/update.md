@@ -16,9 +16,9 @@ signature over checksums.txt (issued to the release workflow of Heliopsy/scrim t
 checked against the Sigstore public-good trust root fetched through TUF), checks the archive's sha256 against it, and
 writes the new binary beside this one and renames it over it. Any failure stops it before anything is written.
 
-Refused before downloading: a directory this user cannot write, a binary installed with go install, and a binary under a
-package manager's prefix (nix store, Homebrew Cellar, snap, flatpak, /usr/bin); the refusal names the command to use
-instead.
+Refused before downloading: a directory this user cannot write, a binary installed with go install, and a binary a
+package manager owns (Homebrew, Scoop, WinGet, mise, aqua, asdf, nix, snap, flatpak, /usr/bin and /usr/lib); the refusal
+names the package manager and its upgrade command.
 
 Afterwards a user service of `scrim install --user` that runs this binary is restarted (systemctl --user try-restart);
 for the system service the command prints what to run as root, and for a Quadlet container the install command that

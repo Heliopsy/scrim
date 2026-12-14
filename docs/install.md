@@ -178,7 +178,7 @@ What it refuses, before downloading anything:
 | --- | --- |
 | In a directory you cannot write (`/usr/local/bin/scrim` as a user) | `sudo /usr/local/bin/scrim update` |
 | Installed with `go install` | `go install github.com/heliopsy/scrim@latest` |
-| Under a package manager: the nix store, a Homebrew Cellar, snap, flatpak, `/usr/bin` | that package manager's upgrade |
+| Under a package manager: Homebrew, Scoop, WinGet, mise, aqua, asdf, nix, snap, flatpak, `/usr/bin` | that package manager's upgrade, which the refusal names ([upgrading.md](upgrading.md#scrim-update-and-package-managers)) |
 
 After the replacement it looks for the services `scrim install` set up ([service.md](service.md)):
 

@@ -1,5 +1,31 @@
 # Upgrading
 
+## `scrim update` and package managers
+
+`scrim update` replaces a binary from a release archive or `scrim install`
+([install.md](install.md#upgrading)). A binary a package manager installed is that tool's to upgrade:
+overwriting it leaves the tool's records describing a file that is no longer there, and its next
+upgrade silently puts the old version back. So `scrim update` refuses, before downloading anything,
+and names the package manager and its upgrade command. It recognises them by where the binary lives
+once symbolic links are followed. Either path separator matches and the directory names ignore case,
+so a Windows path is recognised as one.
+
+| Package manager | Path | Upgrade with |
+| --- | --- | --- |
+| Homebrew | `/Cellar/`, `/Caskroom/`, `/home/linuxbrew/.linuxbrew/` | `brew upgrade scrim` |
+| Scoop | `\scoop\apps\` | `scoop update scrim` |
+| WinGet | `\WinGet\Packages\`, `\WinGet\Links\` | `winget upgrade scrim` |
+| mise | `/mise/installs/`, or `installs/` under `MISE_DATA_DIR` | `mise upgrade github:Heliopsy/scrim`, or the name in your mise configuration |
+| aqua | `/aquaproj-aqua/`, or `AQUA_ROOT_DIR` | `aqua update scrim`, then `aqua install` |
+| asdf | `/.asdf/installs/`, or `installs/` under `ASDF_DATA_DIR` | `asdf install scrim latest`, then `asdf set scrim latest` |
+| nix | `/nix/store/` | `nix profile upgrade`, or your NixOS or home-manager configuration |
+| snap | `/snap/` | `sudo snap refresh scrim` |
+| flatpak | `/var/lib/flatpak/`, `~/.local/share/flatpak/` | `flatpak update` |
+| the system package manager | `/usr/bin/`, `/usr/lib/`, `/usr/libexec/`, `/bin/` | `apt`, `dnf`, `pacman` or whichever installed it |
+
+`/usr/local/bin` is not on the list: `scrim install --system` copies the binary there. Homebrew's
+link in `/usr/local/bin` resolves into its Cellar, so it is still recognised.
+
 ## The guard no longer refuses past its repair limit
 
 Up to 3.0.2 the guard refused a request (422 `guard_refused`, `too_many_repairs`) when it needed
