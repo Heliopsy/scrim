@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "scrim": {
+      "command": "scrim",
+      "args": ["mcp", "--plugin"]
+    }
+  }
+}

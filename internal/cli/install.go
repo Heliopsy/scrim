@@ -392,18 +392,7 @@ func agentInstaller(in *install.Installer, cmd *cobra.Command, e *Env, f install
 	if in.StateDir, err = cfg.StateDir(); err != nil {
 		return nil, err
 	}
-	in.ClaudeConfigDir = filepath.Join(in.Home, ".claude")
-	if d := getenv("CLAUDE_CONFIG_DIR"); d != "" && filepath.IsAbs(d) {
-		in.ClaudeConfigDir = d
-	}
-	in.CodexHome = filepath.Join(in.Home, ".codex")
-	if d := getenv("CODEX_HOME"); d != "" && filepath.IsAbs(d) {
-		in.CodexHome = d
-	}
-	in.GeminiHome = in.Home
-	if d := getenv("GEMINI_CLI_HOME"); d != "" && filepath.IsAbs(d) {
-		in.GeminiHome = d
-	}
+	_, in.ClaudeConfigDir, in.CodexHome, in.GeminiHome = install.AgentHomes(getenv)
 	if installing {
 		exe, err := installExecutable()
 		if err != nil {

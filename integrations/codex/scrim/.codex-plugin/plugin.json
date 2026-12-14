@@ -1,0 +1,30 @@
+{
+  "name": "scrim",
+  "version": "3.1.0",
+  "description": "Runs scrim's hooks and MCP server in Codex: tool calls are checked against scrim's rules, tool results and prompts are redacted, and secrets are used by reference. Needs the scrim binary on PATH.",
+  "author": {
+    "name": "Heliopsy",
+    "url": "https://github.com/heliopsy"
+  },
+  "homepage": "https://github.com/heliopsy/scrim/blob/main/docs/agent-plugins.md",
+  "repository": "https://github.com/heliopsy/scrim",
+  "license": "AGPL-3.0-only",
+  "keywords": [
+    "secrets",
+    "redaction",
+    "security",
+    "mcp",
+    "hooks"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "hooks": "./hooks/hooks.json",
+  "interface": {
+    "displayName": "scrim",
+    "shortDescription": "Keep secret values out of what Codex sends to the model",
+    "longDescription": "Checks tool calls against scrim's rules, redacts tool results and prompts through scrim's local data plane, and adds scrim's secret tools. Needs the scrim binary on PATH and a running scrim.",
+    "developerName": "Heliopsy",
+    "category": "Security",
+    "websiteURL": "https://github.com/heliopsy/scrim"
+  }
+}

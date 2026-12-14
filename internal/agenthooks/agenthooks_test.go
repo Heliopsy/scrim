@@ -178,3 +178,30 @@ func TestBadInput(t *testing.T) {
 		t.Fatalf("a call without a result answered %q, %v (%d calls)", got, err, r.calls)
 	}
 }
+
+// TestPluginDefers: a plugin's hook leaves a call to hooks install wrote,
+// and under scrim run leaves redaction to the session while still deciding
+// tool calls, which scrim run does not do without a hook.
+func TestPluginDefers(t *testing.T) {
+	for _, c := range []struct {
+		event            string
+		installed, inRun bool
+		want             bool
+	}{
+		{EventPreToolUse, false, false, false},
+		{EventPostToolUse, false, false, false},
+		{EventUserPromptSubmit, false, false, false},
+		{EventBeforeTool, false, false, false},
+		{EventPreToolUse, true, false, true},
+		{EventPostToolUse, true, false, true},
+		{EventBeforeTool, true, true, true},
+		{EventPreToolUse, false, true, false},
+		{EventBeforeTool, false, true, false},
+		{EventPostToolUse, false, true, true},
+		{EventUserPromptSubmit, false, true, true},
+	} {
+		if got := PluginDefers(c.event, c.installed, c.inRun); got != c.want {
+			t.Errorf("PluginDefers(%s, installed=%v, scrim run=%v) = %v, want %v", c.event, c.installed, c.inRun, got, c.want)
+		}
+	}
+}

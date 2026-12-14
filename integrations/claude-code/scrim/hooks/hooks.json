@@ -1,0 +1,36 @@
+{
+  "description": "scrim's hooks (scrim hooks run --plugin); each does nothing when scrim install --hooks put the same hook in your settings",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [
+          {"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}\"/scripts/scrim-hook claude SessionStart", "timeout": 10}
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}\"/scripts/scrim-hook claude PreToolUse", "timeout": 660}
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}\"/scripts/scrim-hook claude PostToolUse", "timeout": 30}
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}\"/scripts/scrim-hook claude UserPromptSubmit", "timeout": 30}
+        ]
+      }
+    ]
+  }
+}

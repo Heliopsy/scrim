@@ -461,6 +461,87 @@ func HasHooks(doc []byte, agent string) bool {
 	return true
 }
 
+// AgentHomes are the directories each agent keeps its user configuration
+// in, from the environment getenv reads: $CLAUDE_CONFIG_DIR or ~/.claude,
+// $CODEX_HOME or ~/.codex, and $GEMINI_CLI_HOME or ~ (which holds .gemini).
+// Relative overrides are ignored, as the agents' own lookups would not
+// match them. home is empty when $HOME is unset or relative.
+func AgentHomes(getenv func(string) string) (home, claude, codex, gemini string) {
+	home = getenv("HOME")
+	if home == "" || !filepath.IsAbs(home) {
+		home = ""
+	}
+	pick := func(env, def string) string {
+		if d := getenv(env); d != "" && filepath.IsAbs(d) {
+			return d
+		}
+		if home == "" {
+			return ""
+		}
+		return def
+	}
+	claude = pick("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	codex = pick("CODEX_HOME", filepath.Join(home, ".codex"))
+	gemini = pick("GEMINI_CLI_HOME", home)
+	return home, claude, codex, gemini
+}
+
+// InstalledHook reports whether a hook handler scrim installed (one whose
+// command ends with HookMarker) runs on event in agent, and the file it is
+// in. It reads the files `scrim install --hooks` writes, located from the
+// environment getenv reads: the agent's user file and, for Claude Code,
+// the local settings of the project in $CLAUDE_PROJECT_DIR. The agent
+// plugins use it to leave a call to those hooks rather than handle it
+// twice (specs/interception "Agent plugins do not duplicate scrim's
+// hooks").
+func InstalledHook(agent, event string, getenv func(string) string) (string, bool) {
+	_, claude, codex, gemini := AgentHomes(getenv)
+	var files []string
+	switch agent {
+	case AgentClaude:
+		if claude != "" {
+			files = append(files, filepath.Join(claude, "settings.json"))
+		}
+		if p := getenv("CLAUDE_PROJECT_DIR"); p != "" && filepath.IsAbs(p) {
+			files = append(files, filepath.Join(p, filepath.FromSlash(ClaudeProjectSettings)))
+		}
+	case AgentCodex:
+		if codex != "" {
+			files = append(files, filepath.Join(codex, "hooks.json"))
+		}
+	case AgentGemini:
+		if gemini != "" {
+			files = append(files, filepath.Join(gemini, ".gemini", "settings.json"))
+		}
+	}
+	for _, f := range files {
+		b, err := os.ReadFile(f) // #nosec G304 -- the agent's own settings file
+		if err == nil && hasHookFor(b, event) {
+			return f, true
+		}
+	}
+	return "", false
+}
+
+// hasHookFor reports whether doc holds a hook handler scrim installed for
+// event.
+func hasHookFor(doc []byte, event string) bool {
+	o, err := parseObject(doc)
+	if err != nil {
+		return false
+	}
+	hooks, err := parseObject(o.vals["hooks"])
+	if err != nil {
+		return false
+	}
+	var groups []any
+	if json.Unmarshal(hooks.vals[event], &groups) != nil {
+		return false
+	}
+	_, ours := withoutOurs(groups)
+	return ours
+}
+
 // ProjectHooksManifestName is the name of the manifest of the project hooks
 // of dir, in the user state directory.
 func ProjectHooksManifestName(dir string) string {

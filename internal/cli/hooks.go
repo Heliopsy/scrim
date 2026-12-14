@@ -5,13 +5,17 @@ package cli
 import (
 	"context"
 	"errors"
+	"io"
+	"slices"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/heliopsy/scrim/internal/agenthooks"
 	"github.com/heliopsy/scrim/internal/agenttools"
+	"github.com/heliopsy/scrim/internal/install"
 	"github.com/heliopsy/scrim/internal/localapi"
+	agentrun "github.com/heliopsy/scrim/internal/run"
 )
 
 // hookWait bounds one hook's call to scrim, below the hook timeout the
@@ -35,6 +39,7 @@ func (Commands) Hooks(e *Env) *cobra.Command {
 			"`scrim uninstall --hooks`; docs/interception.md (method 6).",
 	}
 	var call agenthooks.Call
+	var plugin bool
 	run := &cobra.Command{
 		Use:   "run --agent claude|codex|gemini --event PreToolUse|BeforeTool|PostToolUse|UserPromptSubmit",
 		Short: "Handle one hook call: the agent's hook JSON on standard input, the answer on standard output",
@@ -48,6 +53,15 @@ func (Commands) Hooks(e *Env) *cobra.Command {
 			"result is withheld and the prompt blocked. Input that is not hook JSON exits 2.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if plugin && slices.Contains(agenthooks.Agents, call.Agent) {
+				_, installed := install.InstalledHook(call.Agent, call.Event, e.getenv)
+				if agenthooks.PluginDefers(call.Event, installed, e.getenv(agentrun.EnvSessionID) != "") {
+					// Read the input the agent sends, so it never sees a
+					// broken pipe, and answer nothing: the call goes on.
+					_, _ = io.Copy(io.Discard, io.LimitReader(cmd.InOrStdin(), 64<<20))
+					return nil
+				}
+			}
 			var r agenthooks.API = unavailableAPI{}
 			if c, err := agentClient(e); err == nil {
 				defer c.Close()
@@ -70,6 +84,10 @@ func (Commands) Hooks(e *Env) *cobra.Command {
 	run.Flags().StringVar(&call.Event, "event", "", "the hook event: PreToolUse, PostToolUse or UserPromptSubmit (Claude Code, Codex); BeforeTool (Gemini CLI)")
 	run.Flags().BoolVar(&call.FailClosed, "fail-closed", false,
 		"PreToolUse and BeforeTool: deny a tool call scrim cannot decide (not running, cannot redact) instead of letting it run with a warning")
+	run.Flags().BoolVar(&plugin, "plugin", false,
+		"run as the hook of scrim's agent plugin or extension: do nothing when scrim install --hooks installed scrim's own hook "+
+			"for the same agent and event, and for PostToolUse and UserPromptSubmit inside scrim run, which redacts on its own "+
+			"(docs/agent-plugins.md)")
 	_ = run.MarkFlagRequired("agent")
 	_ = run.MarkFlagRequired("event")
 	cmd.AddCommand(run)
