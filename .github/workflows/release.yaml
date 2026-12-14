@@ -1224,3 +1224,65 @@ jobs:
           cmd=$(sed -n 's/^SCRIM_VERSION_CMD=//p' "$GITHUB_WORKSPACE/scripts/release/release.env")
           ./scrim "$cmd" | tee version.txt
           grep -qF "$VERSION" version.txt
+
+  # Lists the release in the official MCP Registry as io.github.Heliopsy/scrim
+  # (server.json; docs/agent-tools.md, "MCP directories"), once the published
+  # release has verified. The registry grants io.github.<owner>/* to this
+  # repository's GitHub OIDC token, so no secret is stored. Versions there are
+  # immutable: a version the registry already has is skipped with a notice, so
+  # a rerun is safe. Pre-releases are not listed, so the registry's latest
+  # stays the latest release.
+  mcp-registry:
+    name: MCP Registry
+    needs: [plan, verify]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
+          sparse-checkout: scripts/release
+      - name: Check whether to publish
+        id: check
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          PRERELEASE: ${{ needs.plan.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if [ "$PRERELEASE" = true ]; then
+            echo "::notice::$VERSION is a pre-release; it is not listed in the MCP Registry"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          jq --arg v "$VERSION" '.version = $v' server.json > "$RUNNER_TEMP/server.json"
+          mv "$RUNNER_TEMP/server.json" server.json
+          name=$(jq -r .name server.json)
+          url="https://registry.modelcontextprotocol.io/v0.1/servers/$(jq -rn --arg n "$name" '$n|@uri')/versions/$VERSION"
+          status=$(curl --silent --show-error --location --retry 5 --retry-all-errors \
+            --connect-timeout 20 --max-time 60 -o /dev/null -w '%{http_code}' "$url")
+          case "$status" in
+            200)
+              echo "::notice::$name $VERSION is already in the MCP Registry; nothing to publish"
+              echo "skip=true" >> "$GITHUB_OUTPUT" ;;
+            404) echo "skip=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::the MCP Registry answered $status for $url"; exit 1 ;;
+          esac
+      - name: Install mcp-publisher
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          scripts/release/tools.sh "$RUNNER_TEMP/tools" mcp-publisher
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      # validate checks the schema and the registry's own rules without
+      # writing. --skip-existing still accepts an identical version published
+      # since the check above, and fails on a different one.
+      - name: Publish
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          mcp-publisher validate server.json
+          mcp-publisher login github-oidc
+          mcp-publisher publish --skip-existing server.json

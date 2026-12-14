@@ -1268,3 +1268,49 @@ jobs:
       # Links and anchors, commands, setting keys and release versions named in
       # the docs, and the generated CLI reference (test/e2e/docs/doclint).
       - run: just docs-lint
+
+  # The MCP directory files at the root: server.json (official MCP Registry)
+  # and glama.json (Glama), each against the schema it names, as published.
+  # server.json must keep the name the release's OIDC token may publish
+  # (io.github.<repository owner>/..., case-sensitive) and the version
+  # release-please is at. GitHub-hosted: it needs Python.
+  mcp-metadata:
+    name: MCP directory files
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install check-jsonschema
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet check-jsonschema==0.40.0
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - name: Validate against the published schemas
+        run: |
+          set -euo pipefail
+          for f in server.json glama.json; do
+            schema=$(jq -r '."$schema"' "$f")
+            case "$schema" in
+              https://static.modelcontextprotocol.io/schemas/*/server.schema.json | https://glama.ai/mcp/schemas/*) ;;
+              *) echo "::error file=$f::unexpected \$schema $schema"; exit 1 ;;
+            esac
+            check-jsonschema --schemafile "$schema" "$f"
+          done
+      - name: Check the registry name and version
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          want="io.github.$OWNER/scrim"
+          jq -e --arg n "$want" '.name == $n' server.json >/dev/null ||
+            { echo "::error file=server.json::name must be $want"; exit 1; }
+          version=$(jq -r '."."' .release-please-manifest.json)
+          jq -e --arg v "$version" '.version == $v' server.json >/dev/null ||
+            { echo "::error file=server.json::version must be $version (.release-please-manifest.json)"; exit 1; }
+          jq -e '.websiteUrl | startswith("https://")' server.json >/dev/null ||
+            { echo "::error file=server.json::websiteUrl must be an https URL"; exit 1; }
+          jq -e '.maintainers | length > 0' glama.json >/dev/null ||
+            { echo "::error file=glama.json::maintainers is empty"; exit 1; }
