@@ -28,7 +28,7 @@ type Preset struct {
 }
 
 // Presets are the built-in agent presets, generic last.
-var Presets = []*Preset{ClaudePreset, CodexPreset, OpenCodePreset, GeminiPreset, GenericPreset}
+var Presets = []*Preset{ClaudePreset, CodexPreset, OpenCodePreset, GeminiPreset, GoosePreset, CrushPreset, KiloPreset, AiderPreset, ZedPreset, GenericPreset}
 
 // GenericPreset sets the common environment only.
 var GenericPreset = &Preset{Name: "generic"}
@@ -306,10 +306,17 @@ func PresetNamed(name string) (*Preset, error) {
 // between the agent and scrim.
 var ErrWrapperFirst = errors.New("caveman would sit between the agent and scrim and receive requests before they are redacted; run the agent directly under scrim run and chain caveman behind scrim instead (docs/run.md#chained-proxies)")
 
+// ErrRouterFirst is returned for claude-code-router as the wrapped command.
+var ErrRouterFirst = errors.New("claude-code-router would sit between the agent and scrim: it starts Claude Code with its base URL pointing at the router, " +
+	"which receives (and with request logs on, stores) every request before it is redacted; run ccr outside scrim run and chain it behind scrim instead (docs/run.md#claude-code-router)")
+
 // checkCommand refuses commands that defeat the wrapper.
 func checkCommand(cmd []string) error {
-	if filepath.Base(cmd[0]) == "caveman" {
+	switch filepath.Base(cmd[0]) {
+	case "caveman":
 		return ErrWrapperFirst
+	case "ccr":
+		return ErrRouterFirst
 	}
 	return nil
 }

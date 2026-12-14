@@ -63,10 +63,14 @@ itself unbound, which keeps the data plane not ready, so nothing is forwarded un
 The built-in routes are `/anthropic`, `/openai`, `/gemini`, `/chatgpt` and `/chatgpt-ab`, and each
 [cloud provider route](providers/README.md#routes) adds one at `/<name>`. The prefix is stripped and
 the rest of the path is appended to the upstream, so `/anthropic/v1/messages` goes to
-`https://api.anthropic.com/v1/messages`. On the forward-proxy and transparent paths there is no
-prefix: the route is picked by host name (`api.anthropic.com`, `api.openai.com`,
-`generativelanguage.googleapis.com`, `chatgpt.com`, `ab.chatgpt.com`, or a cloud route's host) and
-the whole path is forwarded.
+`https://api.anthropic.com/v1/messages`. Clients that read the Anthropic base URL as ending in the
+API version (the Vercel AI SDK) send `/anthropic/messages`: on an Anthropic route whose upstream is
+a bare origin, `/messages` and `/messages/count_tokens` go to `/v1/messages` and
+`/v1/messages/count_tokens`, so `ANTHROPIC_BASE_URL` works in both forms. OpenAI routes forward the
+path as it comes, since their clients put `/v1` in the base URL ([frameworks.md](frameworks.md)).
+On the forward-proxy and transparent paths there is no prefix: the route is picked by host name
+(`api.anthropic.com`, `api.openai.com`, `generativelanguage.googleapis.com`, `chatgpt.com`,
+`ab.chatgpt.com`, or a cloud route's host) and the whole path is forwarded.
 
 ## 1. Wrapper (`scrim run`)
 
@@ -121,6 +125,7 @@ What it sets, in short:
 | `ANTHROPIC_BASE_URL` | `http://127.0.0.1:<port>/anthropic` |
 | `OPENAI_BASE_URL` | `http://127.0.0.1:<port>/openai/v1` |
 | `GOOGLE_GEMINI_BASE_URL` | `http://127.0.0.1:<port>/gemini` |
+| `ANTHROPIC_API_URL`, `ANTHROPIC_API_BASE`, `OPENAI_API_BASE` | the same routes, for LangChain and LiteLLM ([frameworks.md](frameworks.md)) |
 | `HTTPS_PROXY`, `HTTP_PROXY` and lowercase forms | the forward proxy, when `proxy.forward-listen` is set |
 | `NO_PROXY`, `no_proxy` | loopback plus chained local upstreams |
 | `NODE_EXTRA_CA_CERTS` | the session's `scrim-ca.pem` |

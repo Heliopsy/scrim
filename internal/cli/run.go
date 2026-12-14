@@ -154,7 +154,7 @@ func (Commands) Run(e *Env) *cobra.Command {
 	f := cmd.Flags()
 	// Everything after the agent's name is the agent's.
 	f.SetInterspersed(false)
-	f.StringVar(&agent, "agent", "", "agent preset: claude, codex, opencode, gemini or generic (default: from the command name)")
+	f.StringVar(&agent, "agent", "", "agent preset: claude, codex, opencode, gemini, goose, crush, kilo, aider, zed or generic (default: from the command name)")
 	f.BoolVar(&printEnv, "print-env", false, "print what would be set for the agent and exit; the session token is never printed")
 	f.StringVarP(&output, "output", "o", "text", "--print-env format: text or json")
 	f.StringVar(&name, "name", "", "session name shown in audit and whoami (default: the agent's command name)")

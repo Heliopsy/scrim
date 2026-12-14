@@ -49,7 +49,7 @@ name could be read as a flag. `scrim run` flags go before it:
 
 | Flag | Meaning |
 | --- | --- |
-| `--agent claude\|codex\|opencode\|gemini\|generic` | Pick the preset instead of deriving it from the command name. |
+| `--agent claude\|codex\|opencode\|gemini\|goose\|crush\|kilo\|aider\|zed\|generic` | Pick the preset instead of deriving it from the command name. |
 | `--print-env` | Print what would be set and exit. Mints no session and writes no session files; when no scrim is running it starts one for the command, as a run would. `-o json` for JSON. |
 | `--name NAME` | Session name shown in `scrim api whoami` and audit (default: the command name). |
 | `--ttl 2h` | Session token lifetime between renewals (default `session.ttl`). `scrim run` renews the session while the agent runs, up to `session.max-ttl`, and ends it when the agent exits. |
@@ -76,6 +76,8 @@ name could be read as a flag. `scrim run` flags go before it:
 | `ANTHROPIC_BASE_URL` | `http://127.0.0.1:<port>/anthropic` | Anthropic SDKs and Claude Code send Messages requests to scrim's LLM proxy. |
 | `OPENAI_BASE_URL` | `http://127.0.0.1:<port>/openai/v1` | OpenAI SDKs send requests to scrim's LLM proxy. Codex ignores it (see below). |
 | `GOOGLE_GEMINI_BASE_URL` | `http://127.0.0.1:<port>/gemini` | Gemini CLI and the Google Gen AI SDKs send Gemini API requests to scrim's LLM proxy. Their own `x-goog-api-key` (or `key=`) is forwarded untouched. |
+| `ANTHROPIC_API_URL`, `ANTHROPIC_API_BASE` | `http://127.0.0.1:<port>/anthropic` | LangChain (`ANTHROPIC_API_URL`) and LiteLLM (`ANTHROPIC_API_BASE`) read these before `ANTHROPIC_BASE_URL`, so an inherited one would send them around scrim. See [frameworks.md](frameworks.md). |
+| `OPENAI_API_BASE` | `http://127.0.0.1:<port>/openai/v1` | LangChain reads it before `OPENAI_BASE_URL`; LiteLLM and CrewAI after it. |
 | `HTTPS_PROXY`, `https_proxy`, `HTTP_PROXY`, `http_proxy` | `http://<session id>:<token>@127.0.0.1:<port>`, scrim's forward proxy | Tool traffic (curl, git, SDKs) goes through scrim for credential injection and response redaction. The user info identifies the session: clients send it as `Proxy-Authorization`, which ends at the proxy, so policy and grants apply to this agent. `--print-env` mints no session, so it shows the plain forward-proxy URL and leaves out the variables that need one (`GIT_HTTP_PROXY_AUTHMETHOD`, `SSH_AUTH_SOCK`, `SCRIM_SESSION_ID`). |
 | `GIT_HTTP_PROXY_AUTHMETHOD` | `basic` | git otherwise sends proxy credentials only after a `407` challenge, which scrim's forward proxy never sends, so its tunnels would carry no session and injection toward bound hosts would be refused. Set only when the proxy URL carries the session. |
 | `NO_PROXY`, `no_proxy` | `localhost,127.0.0.1,::1` plus chained local upstreams | Loopback, including the LLM base URL, is reached directly. |
@@ -89,7 +91,15 @@ name could be read as a flag. `scrim run` flags go before it:
 | secret-looking variables of your environment | for example `GITHUB_TOKEN=⟦scrim:...⟧`, a placeholder for its value | Only with `run.environment-placeholders: true`. See [Secrets in the environment](#secrets-in-the-environment). |
 | `SSH_AUTH_SOCK` | `<session>/ssh-agent.sock` | ssh and git over SSH sign through scrim's ssh-agent, with keys from scrim's stores and with your own keys (the key files the filesystem view hides, the keys in your own agent), a policy decision per signature and an audit entry each ([ssh-agent.md](ssh-agent.md)). An inherited agent is replaced (`scrim run` still reaches it from outside the session) and `SSH_AGENT_PID` removed. Not set with `run.ssh-agent: false`, nor on Windows, where your own `SSH_AUTH_SOCK` is left as it is. |
 
-`ALL_PROXY` and `all_proxy` are removed, so nothing skips the forward proxy through them.
+`ALL_PROXY` and `all_proxy` are removed, so nothing skips the forward proxy through them. An
+inherited `GEMINI_API_BASE` is removed with a warning: LiteLLM builds its Gemini URL from it
+differently from one version to the next, so scrim sets none, and without it LiteLLM calls
+Google's host through the forward proxy ([frameworks.md](frameworks.md#litellm-and-aider)).
+
+The Anthropic route takes both forms of the base URL: clients that append `/v1/messages`
+(Anthropic SDKs, Claude Code, LangChain, LiteLLM) and clients that read `ANTHROPIC_BASE_URL` as
+ending in the version and append `/messages` (the Vercel AI SDK, Mastra) reach the provider at
+`/v1/messages`.
 
 When scrim runs without its forward proxy, the proxy and CA variables are not set; your own
 `HTTPS_PROXY` stays in place for tool traffic, and `NO_PROXY` keeps your entries with loopback
@@ -262,6 +272,110 @@ in the proxy URL and trusts scrim's CA through `NODE_EXTRA_CA_CERTS`; `NO_PROXY`
 direct. `gemini -p` has nobody to answer a tool confirmation, so allow the tools it may use with
 `--approval-mode yolo` or `--allowed-tools`. Tested with Gemini CLI 0.72.0 against a fake model.
 
+### Goose (`goose`)
+
+| Addition | Why |
+| --- | --- |
+| `ANTHROPIC_HOST`, `OPENAI_HOST`, `GOOGLE_HOST` | Goose's `anthropic`, `openai` and `google` providers take the host to call from these, set to scrim's routes (`<llm>/anthropic`, `<llm>/openai`, `<llm>/gemini`), and append their API paths (`v1/messages`, `v1/chat/completions` or `v1/responses`, `v1beta/models/...`). Goose reads a setting from the environment before its `config.yaml`, which is not changed. |
+| `OPENAI_CUSTOM_HEADERS` gets `x-scrim-session=<token>` | Identifies Goose's OpenAI requests. Goose reads this variable from the environment only when `OPENAI_API_KEY` is set there too (otherwise both come from its keyring), so it is set only then. Headers you set there yourself are kept. |
+| `--with-extension "scrim:<scrim> mcp"` after `goose run` or `goose session` | Registers `scrim mcp` for this run, and `scrim mcp bridge <name>` for each [brokered MCP server](#brokered-mcp-servers). Goose starts extensions with its own environment, so the session variables reach them without being on the command line. Not added for a bare `goose`, for other subcommands or with `run.mcp: false`. |
+
+Goose's Anthropic and Gemini requests are not identified: it has no header variable for those
+providers. They reach scrim as an unknown caller and are redacted with the global set. When
+`--provider`, `GOOSE_PROVIDER` or `active_provider` / `GOOSE_PROVIDER` in
+`~/.config/goose/config.yaml` selects a provider other than `anthropic`, `openai` or `google`,
+`scrim run` warns: that provider's requests do not go to the LLM proxy. Goose has no default
+provider; set one with `GOOSE_PROVIDER` or `goose configure`. Its HTTP client (reqwest with rustls)
+honours `HTTPS_PROXY` and `NO_PROXY`. Read from Goose 1.63's source, not tested with a running Goose.
+
+### Crush (`crush`)
+
+| Addition | Why |
+| --- | --- |
+| `ANTHROPIC_API_ENDPOINT`, `OPENAI_API_ENDPOINT`, `GEMINI_API_ENDPOINT`, and each with a `CRUSH_` prefix | Crush's provider catalog takes the endpoints of its `anthropic`, `openai` and `gemini` providers from these (`$ANTHROPIC_API_ENDPOINT` in the catalog), resolved when it builds the client: `<llm>/anthropic`, `<llm>/openai/v1`, `<llm>/gemini`. While it configures providers Crush reads a `CRUSH_<NAME>` variable in place of `<NAME>`, so both are set. |
+| `CRUSH_CLIENT_SERVER=false` | Crush runs the session itself instead of attaching to a shared Crush server another environment started. |
+
+A `providers.<id>.base_url` in your `crush.json` replaces the catalog's endpoint, so its requests
+would not reach scrim: `scrim run` warns when your global `crush.json` (in `~/.config/crush` or
+`~/.local/share/crush`, or the directories `CRUSH_GLOBAL_CONFIG` and `CRUSH_GLOBAL_DATA` name) sets
+one for these providers. A project's `crush.json` can set one too and is not checked. Crush takes
+extra headers and MCP servers only from its configuration files, so its model requests are not
+identified, and `scrim mcp` is yours to add once. Crush starts stdio MCP servers with its own
+environment plus their `env`, so under `scrim run` the server gets the session variables, and
+outside it acts as your own user:
+
+```json
+{
+  "mcp": {
+    "scrim": { "type": "stdio", "command": "scrim", "args": ["mcp"] }
+  }
+}
+```
+
+Crush's HTTP clients use Go's default transport: `HTTPS_PROXY` and, on Linux, `SSL_CERT_FILE` apply.
+The `*_API_ENDPOINT` variables come from Crush's provider catalog, not its documented settings. Read
+from Crush 1.0's source and catalog, not tested with a running Crush.
+
+### Kilo Code (`kilo`)
+
+| Addition | Why |
+| --- | --- |
+| `KILO_CONFIG_CONTENT` | Kilo's inline configuration, which it merges over its global files (`~/.config/kilo/kilo.json` and the others), `KILO_CONFIG` and project files. The same settings as the [OpenCode preset](#opencode-opencode): the `anthropic`, `openai` and `google` providers at scrim's routes with the session header by `{env:SCRIM_SESSION_TOKEN}` reference, `enabled_providers` narrowed to those (your own list narrowed, never widened), each `openai-compatible` route as a provider, and `scrim mcp`. |
+| `KILO_NO_DAEMON=1` | `kilo` and `kilo run` attach to a running Kilo daemon (`kilo daemon`) by default, which would serve the session with its own environment and configuration. With this variable Kilo starts its own server for the session. Do not pass `--attach`. |
+
+Kilo is a fork of OpenCode and reads `KILO_CONFIG_CONTENT`, not `OPENCODE_CONFIG_CONTENT`. Its
+default provider, the Kilo Gateway (`kilo`), is not served: `enabled_providers` leaves it out, a
+list of yours that holds only it is refused, and so is `-m kilo/<model>`. A configuration your
+organisation pushes from the Kilo console, or managed (MDM) configuration, ranks above
+`KILO_CONFIG_CONTENT`; `scrim run` cannot see either. Read from Kilo's source (CLI 7.8), not tested
+with a running Kilo.
+
+### Aider (`aider`)
+
+| Addition | Why |
+| --- | --- |
+| `--set-env ANTHROPIC_BASE_URL=...`, `ANTHROPIC_API_BASE`, `OPENAI_BASE_URL`, `OPENAI_API_BASE` after `aider` | Aider loads `.env` files (`~/.aider/oauth-keys.env`, then `.env` in your home, the git root and the working directory, and `--env-file`) over its environment, so a project's `.env` could move the base URLs. `--set-env` is applied after them. URLs only; the session token is never on the command line. |
+
+Aider calls providers through LiteLLM, which reads `ANTHROPIC_API_BASE` and `ANTHROPIC_BASE_URL`
+(appending `/v1/messages`) and `OPENAI_BASE_URL` and `OPENAI_API_BASE`, so its Anthropic and OpenAI
+requests go to scrim's LLM proxy. Gemini models are not given a base URL: the LiteLLM version Aider
+0.86 pins appends only `:generateContent` to `GEMINI_API_BASE`, so they call
+`generativelanguage.googleapis.com` through the forward proxy, which hands them to the LLM proxy
+(Aider's HTTP client honours `HTTPS_PROXY` and `SSL_CERT_FILE`). Aider takes extra headers only from
+a model settings file, so its base-URL requests are not identified; its tool traffic and its Gemini
+requests through the forward proxy carry the session. `--openai-api-base` sets `OPENAI_API_BASE`
+after `--set-env`; LiteLLM still sends OpenAI requests to `OPENAI_BASE_URL` first, and `scrim run`
+warns. Aider has no MCP client, so no `scrim mcp` is registered.
+
+### Zed (`zed`)
+
+`scrim run` cannot route Zed, and says so before it starts. Zed reads its model URLs only from its
+settings (`language_models.<provider>.api_url`), never from the environment, and `zed` hands the
+window to a Zed already running, which keeps its own environment. A session-scoped settings file
+would need a Zed of its own (`--user-data-dir`), without your extensions, history and sign-ins.
+Point Zed at scrim in your settings instead; this changes every Zed window, which is the point of a
+redaction proxy:
+
+```json
+{
+  "language_models": {
+    "anthropic": { "api_url": "http://127.0.0.1:9790/anthropic" },
+    "openai": { "api_url": "http://127.0.0.1:9790/openai/v1" },
+    "google": { "api_url": "http://127.0.0.1:9790/gemini" }
+  },
+  "context_servers": {
+    "scrim": { "command": "scrim", "args": ["mcp"] }
+  }
+}
+```
+
+Zed's settings expand no variables, so its model requests reach scrim as an unknown caller and are
+redacted with the global set. Zed sends the Gemini key as a `key=` query parameter, which scrim
+forwards untouched like the header. `scrim mcp` started by Zed outside `scrim run` acts as your own
+user ([identity.md](identity.md)). External agents Zed starts over ACP (`agent_servers`) inherit
+Zed's environment plus their `env` settings, so a custom agent whose `command` is `scrim` with
+`args` `["run", "--", "<adapter>"]` runs that agent under `scrim run`.
+
 ### Other agents (`generic`)
 
 Any other command gets the common environment only. Agents built on the Anthropic or OpenAI SDKs
@@ -269,7 +383,8 @@ pick up the base URLs; anything that honours the proxy variables sends its tool 
 scrim. Proxy traffic carries the session; requests to the base URL are identified only when
 the agent sends `x-scrim-session: $SCRIM_SESSION_TOKEN` with them (most SDKs take default
 headers, for example `default_headers` in the Anthropic and OpenAI Python SDKs). Without it they
-reach scrim as an unknown caller.
+reach scrim as an unknown caller. [frameworks.md](frameworks.md) has the variables and the header for
+LangChain, the Vercel AI SDK, the OpenAI Agents SDK, PydanticAI, CrewAI, Mastra and LiteLLM.
 
 ## Brokered MCP servers
 
@@ -1444,6 +1559,35 @@ Running `scrim run -- caveman claude` is refused: caveman would set the agent's 
 and see every request before scrim redacts it. If your shell exports `ANTHROPIC_BASE_URL` pointing
 at caveman, `scrim run` replaces it for the session and warns.
 
+### claude-code-router
+
+`scrim run -- ccr ...` is refused. claude-code-router (`ccr`) starts Claude Code through a wrapper
+that sets `ANTHROPIC_BASE_URL` to its own gateway (`http://127.0.0.1:3456`) in the environment and in
+a managed settings directory, so the router would receive every request before scrim redacts it, and
+with its request logs on it stores the bodies in `~/.claude-code-router`. The router belongs behind
+scrim: start it outside `scrim run` (`ccr start`), allow its gateway as a chain, and run the agent
+under `scrim run` with that chain. scrim then sends the router redacted requests only, and the
+router's logs hold placeholders.
+
+```yaml
+proxy:
+  chain:
+    allowed: [http://127.0.0.1:3456]    # claude-code-router's gateway
+```
+
+<!-- docs-test: skip: needs claude-code-router's gateway on 127.0.0.1:3456 -->
+```sh
+ANTHROPIC_API_KEY="$CCR_API_KEY" scrim run --chain http://127.0.0.1:3456 -- claude
+```
+
+The gateway requires its own API key (`sk-ccr-...`, generated by `ccr`): give it to the agent as
+its provider key, which scrim passes through to the chain. Do not let scrim hold the Anthropic key
+for that session ([Provider keys by reference](#provider-keys-by-reference)), since scrim would send
+it to the router in place of the router's key. Use `--chain` per session rather than
+`proxy.chain.url`: the chain applies to every built-in route of the sessions that take it. Leave the
+router's own intercepting proxy and its system proxy setting off. Tested against the router's
+documented paths and headers only, not a live router.
+
 ## Provider keys by reference
 
 Without configuration the agent holds its own provider key (`ANTHROPIC_API_KEY`,
@@ -1644,6 +1788,10 @@ set
     `SCRIM_E2E_REQUIRE_TOOLS=1`, then runs the four agent sessions again with
     `SCRIM_E2E_RUN_NETWORK=proxy-only`, which sets `run.network: proxy-only` for every `scrim run`
     of the suite.
+    `TestSDKBaseURLForms` needs no agent: a Python client under `scrim run --agent generic` sends a
+    `.env` of seeded secrets the way the Vercel AI SDK (`$ANTHROPIC_BASE_URL/messages`), the
+    Anthropic SDKs, LangChain (`ANTHROPIC_API_URL`, `OPENAI_API_BASE`) and the Gen AI SDK build
+    their URLs; every form must reach the fake model at the provider's real path, with no seed.
   - `e2e-tools` also runs `TestProxyOnlyNetwork`: real curl under `scrim run --run-network
     proxy-only` calls the tool API through `HTTPS_PROXY` (the API gets the real token, the session
     sees the placeholder) and the fake provider through the base URL (it gets the secret as a

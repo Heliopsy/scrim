@@ -32,8 +32,8 @@ Examples:
 Flags:
 
 ```text
-      --agent string             agent preset: claude, codex, opencode, gemini or generic (default: from the
-                                 command name)
+      --agent string             agent preset: claude, codex, opencode, gemini, goose, crush, kilo, aider, zed or
+                                 generic (default: from the command name)
       --chain string             send this session's provider requests through this chained upstream (run.chain);
                                  scrim must allow it in proxy.chain.url or proxy.chain.allowed
       --name string              session name shown in audit and whoami (default: the agent's command name)

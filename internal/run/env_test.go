@@ -660,7 +660,9 @@ func TestOpenCodeRefusesUnservedModel(t *testing.T) {
 }
 
 func TestPresetSelection(t *testing.T) {
-	for cmd, want := range map[string]string{"claude": "claude", "/x/codex": "codex", "/x/opencode": "opencode", "/x/gemini": "gemini", "aider": "generic", "claude-wrapper": "generic"} {
+	for cmd, want := range map[string]string{"claude": "claude", "/x/codex": "codex", "/x/opencode": "opencode", "/x/gemini": "gemini",
+		"/x/goose": "goose", "crush": "crush", "kilo": "kilo", "kilocode": "kilo", "aider": "aider", "zed": "zed", "zeditor": "zed",
+		"myagent": "generic", "claude-wrapper": "generic"} {
 		if got := PresetFor(cmd).Name; got != want {
 			t.Errorf("%s: %s, want %s", cmd, got, want)
 		}
@@ -668,7 +670,7 @@ func TestPresetSelection(t *testing.T) {
 	if p, err := PresetNamed("codex"); err != nil || p != CodexPreset {
 		t.Errorf("PresetNamed: %v %v", p, err)
 	}
-	if _, err := PresetNamed("nope"); err == nil || !strings.Contains(err.Error(), "claude, codex, opencode, gemini, generic") {
+	if _, err := PresetNamed("nope"); err == nil || !strings.Contains(err.Error(), "claude, codex, opencode, gemini, goose, crush, kilo, aider, zed, generic") {
 		t.Errorf("PresetNamed(nope): %v", err)
 	}
 	in := input("my-claude-build")

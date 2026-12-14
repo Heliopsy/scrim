@@ -285,6 +285,52 @@ async fn count_tokens_and_get_requests_are_routed() {
     assert!(fx.leaks(&h.upstream.received()[0].body).is_empty());
 }
 
+/// Clients whose Anthropic base URL ends in the API version (the Vercel AI SDK, which reads
+/// `ANTHROPIC_BASE_URL` with that meaning) send `/anthropic/messages`: it reaches the provider
+/// as `/v1/messages`, redacted like any Messages request. A route whose upstream has a path of
+/// its own forwards the path as it came.
+#[tokio::test(flavor = "multi_thread")]
+async fn messages_without_api_version_reach_the_provider_at_v1() {
+    let fx = fixture();
+    let up = FakeUpstream::start(Scripted::json(200, r#"{"type":"message","content":[]}"#)).await;
+    let h = start(Some(&fx), up, |_| {}).await;
+    let body = format!(
+        r#"{{"model":"m","max_tokens":8,"messages":[{{"role":"user","content":"{}"}}]}}"#,
+        fx.value("s0")
+    );
+    for (path, want) in [
+        ("/anthropic/messages", "/v1/messages"),
+        ("/anthropic/messages?beta=true", "/v1/messages?beta=true"),
+        (
+            "/anthropic/messages/count_tokens",
+            "/v1/messages/count_tokens",
+        ),
+        ("/anthropic/v1/messages", "/v1/messages"),
+    ] {
+        let r = send(&h, path, AUTH, body.clone(), false).await;
+        assert_eq!(r.status, 200, "{path}: {}", r.text());
+        let got = h.upstream.received();
+        let req = got.last().unwrap();
+        assert_eq!(req.uri, want, "{path}");
+        assert!(
+            !req.body.is_empty() && fx.leaks(&req.body).is_empty(),
+            "{path}"
+        );
+    }
+
+    let up = FakeUpstream::start(Scripted::json(200, r#"{"type":"message","content":[]}"#)).await;
+    let base = format!("{}/gateway/v1", up.url());
+    let h = start(Some(&fx), up, |c| {
+        c.routes
+            .iter_mut()
+            .for_each(|r| r.upstream.clone_from(&base));
+    })
+    .await;
+    let r = send(&h, "/anthropic/messages", AUTH, body, false).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(h.upstream.received()[0].uri, "/gateway/v1/messages");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn fallback_detectors_never_touch_signed_or_opaque_content() {
     let mut fx = fixture();
