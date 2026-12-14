@@ -59,6 +59,9 @@ type NetworkPlan struct {
 	Masked []string `json:"masked,omitempty"`
 	// Gaps are what the mode does not stop.
 	Gaps []string `json:"gaps,omitempty"`
+	// HiddenHostPorts are ports on the host's loopback the session never
+	// reaches (scrim), not even with a grant: Plan.HideHostPorts.
+	HiddenHostPorts []uint16 `json:"hidden_host_ports,omitempty"`
 }
 
 // ProxyOnly reports whether the agent gets a network namespace with
@@ -245,7 +248,11 @@ func (p *Prepared) buildNetwork(ctx context.Context, ep Endpoints) error {
 	n := p.net
 	p.Plan.Network = n
 	p.Plan.Warnings = append(p.Plan.Warnings, n.warnings...)
+	if n.Scrim() {
+		n.HiddenHostPorts = p.Plan.HideHostPorts
+	}
 	if !n.Namespaced() {
+		p.warnOutsideService()
 		return nil
 	}
 	o := p.opts
@@ -474,7 +481,7 @@ func (n *NetworkPlan) fsNetwork(keeperDir string) (*fsview.Network, map[string]s
 	fn := &fsview.Network{Mask: n.Masked}
 	targets := map[string]string{}
 	if n.Scrim() {
-		r := &fsview.Redirect{Egress: egressPort, DNS: dnsPort, IPv6: hostIPv6(), Host: hostLoopbackPorts("/proc/net")}
+		r := &fsview.Redirect{Egress: egressPort, DNS: dnsPort, IPv6: hostIPv6(), Host: withoutPorts(hostLoopbackPorts("/proc/net"), n.HiddenHostPorts)}
 		fn.Redirect, fn.KeeperDir, fn.Containers = r, keeperDir, n.Containers
 		for _, l := range sessionListeners() {
 			fn.Listen = append(fn.Listen, l.Listen)
@@ -493,6 +500,33 @@ func (n *NetworkPlan) fsNetwork(keeperDir string) (*fsview.Network, map[string]s
 		targets[b.Addr] = b.Addr
 	}
 	return fn, targets
+}
+
+// warnOutsideService says, on a network without a namespace, which of the
+// ports the session should not reach (the agent's own background service
+// outside the session) something listens on: the agent itself runs with a
+// server of its own, but a copy the agent starts would attach to it, and
+// nothing on this network stops it.
+func (p *Prepared) warnOutsideService() {
+	for _, port := range p.Plan.HideHostPorts {
+		addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port)))
+		c, err := net.DialTimeout("tcp", addr, 100*time.Millisecond)
+		if err != nil {
+			continue
+		}
+		_ = c.Close()
+		p.Plan.Warnings = append(p.Plan.Warnings, fmt.Sprintf("something listens on %s, where %s's background service runs outside the session: "+
+			"%s runs with a server of its own here, but a copy the agent starts itself would attach to it, and its model requests would not go through scrim; "+
+			"stop the service or use run.network: scrim, which keeps the session from reaching it", addr, p.Plan.Preset, p.Plan.Preset))
+	}
+}
+
+// withoutPorts is p without the ports in hide, in both families.
+func withoutPorts(p fsview.HostPorts, hide []uint16) fsview.HostPorts {
+	keep := func(ports []uint16) []uint16 {
+		return slices.DeleteFunc(slices.Clone(ports), func(port uint16) bool { return slices.Contains(hide, port) })
+	}
+	return fsview.HostPorts{V4: keep(p.V4), V6: keep(p.V6)}
 }
 
 // hostIPv6 reports whether this host has a route to the internet over IPv6:

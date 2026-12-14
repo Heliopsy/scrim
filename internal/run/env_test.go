@@ -396,10 +396,11 @@ func TestOpenCodePreset(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the expected values are Unix paths")
 	}
+	openCode2(t)
 	in := input("opencode", "run", "fix it")
 	in.Endpoints.Routes = map[string]string{ProviderAnthropic: "/a", ProviderOpenAI: "/o", ProviderGemini: "/g"}
 	p := mustBuild(t, in)
-	if p.Preset != "opencode" || !slices.Equal(p.Args, []string{"opencode", "run", "fix it"}) {
+	if p.Preset != "opencode" || !slices.Equal(p.Args, []string{"opencode", "run", "--standalone=true", "fix it"}) {
 		t.Fatalf("preset %s args %q", p.Preset, p.Args)
 	}
 	v := vars(p)[EnvOpenCodeConfig]

@@ -154,6 +154,10 @@ type Plan struct {
 	FSView *fsview.Plan `json:"fs_view,omitempty"`
 	// Network is the agent's network (run.network).
 	Network *NetworkPlan `json:"network,omitempty"`
+	// HideHostPorts are ports on the host's loopback the session network
+	// never reaches, even with a grant: the agent's own background service
+	// outside the session (the opencode preset).
+	HideHostPorts []uint16 `json:"hide_host_ports,omitempty"`
 }
 
 // Input is what a plan is built from.
