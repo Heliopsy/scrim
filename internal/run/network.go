@@ -208,6 +208,9 @@ func (p *Prepared) resolveNetwork(ctx context.Context, ep Endpoints) error {
 		probe = fsview.ProbeNetwork
 	}
 	if a := probe(ctx, o.FSView.helper()); !a.Namespace {
+		if auto && a.Seccomp && !o.AllowDegraded {
+			return degradedRefused("run.network is auto, but this host cannot give the agent a network namespace of its own", a)
+		}
 		if auto {
 			why := "this host cannot give the agent a network namespace of its own: " + a.Reason
 			if a.Fix != "" {
@@ -228,6 +231,9 @@ func (p *Prepared) resolveNetwork(ctx context.Context, ep Endpoints) error {
 		probeScrim = fsview.ProbeScrimNetwork
 	}
 	if a := probeScrim(ctx, o.FSView.helper()); !a.Namespace {
+		if auto && a.Seccomp && !o.AllowDegraded {
+			return degradedRefused("run.network is auto, but this host cannot redirect the session's connections to scrim", a)
+		}
 		if auto {
 			return open("this host cannot redirect the session's connections to scrim: %s", a.Reason)
 		}

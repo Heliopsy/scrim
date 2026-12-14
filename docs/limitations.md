@@ -449,8 +449,9 @@ every connection and DNS query of the
 session goes through scrim. What it does not cover:
 
 - **Where the host cannot give the scrim network, only traffic through the forward proxy is
-  checked.** On macOS, Windows and Linux without unprivileged user namespaces `run.network: auto`
-  is `open`: a program that ignores `HTTPS_PROXY` (most Go and Rust binaries built without proxy
+  checked.** On macOS, Windows and Linux without unprivileged user namespaces (containers under
+  Docker's default seccomp profile among them, see [Platforms](#platforms)) `run.network: auto` is
+  `open`: a program that ignores `HTTPS_PROXY` (most Go and Rust binaries built without proxy
   support, `nc`, a raw socket), a protocol other than HTTP, DNS queries and UDP go out directly, and
   the session can start processes outside it (`systemd-run --user`, a D-Bus activated service, a
   container through the podman or docker socket) that read the files as you do and are not watched.
@@ -539,6 +540,17 @@ These pages list their own limits in more detail:
   until the command runs again for it, and a profile on a path your user can write (`~/.local/bin`)
   lets anything that replaces the binary there create user namespaces. No deb or rpm package
   installs the profile, since the release ships none.
+- **Inside a container, the namespace view and the `scrim` network depend on its seccomp profile.**
+  Under podman's default profile `scrim run` gets both, also with `--cap-drop=all` and
+  `no-new-privileges`. Docker's default profile, used by Docker Engine, Docker Desktop and dev
+  containers on Docker, refuses every new namespace to a container without `CAP_SYS_ADMIN`, and no
+  order of the calls gets around it: `scrim run` can only fall back to the home mirror and the open network,
+  as on a host without user namespaces, but only with `run.allow-degraded` set; without it, the
+  default, `scrim run` refuses to start the agent. containerd's default profile (Kubernetes
+  `RuntimeDefault`) is derived from Docker's and should be expected to do the same; it, gVisor, Kata
+  and Codespaces are not tested. `scrim run` and `scrim doctor` name the seccomp filter as the cause
+  and give the fix: a profile that allows the namespace calls, or podman
+  ([install.md](install.md#containers-seccomp-and-the-namespace-view)).
 - **The macOS session view is a Seatbelt profile, not a mount.** `scrim run` hides files from the
   agent with `sandbox-exec` ([run.md](run.md#seatbelt-view-macos)). Seatbelt cannot show another file
   at a path, so a credential file a tool profile replaces with placeholders is hidden instead, and a

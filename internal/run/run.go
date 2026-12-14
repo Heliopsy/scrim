@@ -83,6 +83,10 @@ type Options struct {
 	// CredentialEnv names variables provider credentials are read from
 	// (Input.CredentialEnv).
 	CredentialEnv map[string]string
+	// AllowDegraded starts the session with the home mirror and the open
+	// network when a seccomp filter refuses the namespaces
+	// (run.allow-degraded); without it scrim run refuses.
+	AllowDegraded bool
 	// AllowUnredacted starts the agent without scrim when scrim cannot
 	// serve it (weakening; run.allow-unredacted-start).
 	AllowUnredacted bool
@@ -181,6 +185,14 @@ func (f FSViewOptions) helper() string {
 
 // ErrRefused wraps every reason scrim run refuses to start the agent.
 var ErrRefused = errors.New("scrim run: the agent was not started")
+
+// degradedRefused refuses a session the auto settings would weaken
+// because a seccomp filter refuses the namespaces, which only
+// run.allow-degraded allows.
+func degradedRefused(what string, a fsview.Availability) error {
+	return refused("%s: %s; to fix it once: %s; or set %s to start the session with the home mirror and the open network",
+		what, a.Reason, a.Fix, AllowDegraded.Name())
+}
 
 func refused(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", ErrRefused, fmt.Sprintf(format, a...))
@@ -557,16 +569,21 @@ func (p *Prepared) buildView(ctx context.Context, ep Endpoints, dir, scrimPath s
 		}
 		in.Own = append(slices.Clone(p.own), controlPaths(ep)...)
 	}
+	var avail fsview.Availability
 	in.Available = func() fsview.Availability {
 		probe := o.FSView.Probe
 		if probe == nil {
 			probe = fsview.Probe
 		}
-		return probe(ctx, o.FSView.helper())
+		avail = probe(ctx, o.FSView.helper())
+		return avail
 	}
 	v, err := fsview.Build(in)
 	if err != nil {
 		return refused("session filesystem view: %v", err)
+	}
+	if v.Fallback != "" && avail.Seccomp && !o.AllowDegraded {
+		return degradedRefused("session filesystem view: run.fs-view is auto, but this host has no unprivileged user and mount namespaces", avail)
 	}
 	p.Plan.FSView = v
 	if v.OverlaySkipped != "" {

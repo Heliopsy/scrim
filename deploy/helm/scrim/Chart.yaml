@@ -14,6 +14,21 @@ sources:
 icon: https://raw.githubusercontent.com/Heliopsy/scrim/main/docs/assets/scrim-mark.svg
 annotations:
   artifacthub.io/license: AGPL-3.0-only
+  artifacthub.io/category: security
+  artifacthub.io/links: |
+    - name: source
+      url: https://github.com/Heliopsy/scrim/tree/main/deploy/helm/scrim
+    - name: docs
+      url: https://github.com/Heliopsy/scrim/blob/main/docs/deploy/helm.md
+    - name: values
+      url: https://github.com/Heliopsy/scrim/blob/main/docs/helm-values.md
+    - name: support
+      url: https://github.com/Heliopsy/scrim/issues
+  # scripts/release/chart.sh sets "true" when it packages a pre-release. No
+  # artifacthub.io/signKey: it names a PGP key for Helm provenance (.prov)
+  # files. The chart is signed keyless with cosign, which has no key to link
+  # to; Artifact Hub finds the cosign signature in the registry by itself.
+  artifacthub.io/prerelease: "false"
   # Generated from values.yaml by ci/gen-images.py (verify.sh checks it).
   artifacthub.io/images: |
     - name: scrim

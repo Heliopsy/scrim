@@ -1,0 +1,8 @@
+[pass] data-plane: ok
+[fail] run-fs-view: scrim run refuses to start agents: a seccomp filter refuses the namespace view and run.allow-degraded is off: creating a user namespace is not allowed: fork/exec /usr/local/bin/scrim: operation not permitted (a seccomp filter refuses new namespaces, as the default profiles of Docker and containerd do for a container without CAP_SYS_ADMIN)
+       fix: run the container under a seccomp profile that allows user, mount and network namespaces: podman's default profile does, Docker's and containerd's (Kubernetes RuntimeDefault) do not; pass one that does with --security-opt seccomp=<file> or a Localhost seccompProfile, see docs/install.md, "Containers: seccomp and the namespace view"; or set run.allow-degraded: true to start sessions with the home mirror and the open network
+[fail] run-network: scrim run refuses to start agents: a seccomp filter refuses the agent's network namespace and run.allow-degraded is off: creating a user namespace is not allowed: fork/exec /usr/local/bin/scrim: operation not permitted (a seccomp filter refuses new namespaces, as the default profiles of Docker and containerd do for a container without CAP_SYS_ADMIN)
+       fix: run the container under a seccomp profile that allows user, mount and network namespaces: podman's default profile does, Docker's and containerd's (Kubernetes RuntimeDefault) do not; pass one that does with --security-opt seccomp=<file> or a Localhost seccompProfile, see docs/install.md, "Containers: seccomp and the namespace view"; or set run.allow-degraded: true to start sessions with the open network
+[pass] state: ok
+
+2 check(s) failed, 0 warning(s)

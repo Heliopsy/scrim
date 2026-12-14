@@ -94,6 +94,15 @@ func protections(redactorActive bool) []Protection {
 	}
 }
 
+const (
+	seccompReason = "creating a user namespace is not allowed: fork/exec /usr/local/bin/scrim: operation not permitted " +
+		"(a seccomp filter refuses new namespaces, as the default profiles of Docker and containerd do for a container without CAP_SYS_ADMIN)"
+	seccompFix = "run the container under a seccomp profile that allows user, mount and network namespaces: " +
+		"podman's default profile does, Docker's and containerd's (Kubernetes RuntimeDefault) do not; " +
+		"pass one that does with --security-opt seccomp=<file> or a Localhost seccompProfile, " +
+		"see docs/install.md, \"Containers: seccomp and the namespace view\""
+)
+
 // fixtures are the setups the golden files cover.
 func fixtures() map[string]Sources {
 	return map[string]Sources{
@@ -225,6 +234,27 @@ func fixtures() map[string]Sources {
 				Gaps:     []string{"tools that find the home directory through the password database instead of HOME (ssh) read the real files"}},
 			RunNetwork: &RunNetwork{Requested: "proxy-only", Reason: "making the mount tree private: permission denied",
 				Fix: "sudo /home/bob/.local/bin/scrim install --apparmor (a profile that allows user namespaces for this binary only)"},
+		},
+		// Docker's default seccomp profile in a container, run.allow-degraded
+		// off (the default): scrim run refuses, naming the filter and the fix.
+		"run-fs-view-seccomp": {
+			Version:    "0.1.0",
+			DataPlane:  fakeDP{Running: true, PID: 7, Healthy: true},
+			State:      fakeState{Backend: "memory", Healthy: true},
+			RunView:    &RunView{Requested: "auto", Mode: RunViewRefused, Fallback: seccompReason, Fix: seccompFix, Seccomp: true},
+			RunNetwork: &RunNetwork{Requested: "auto", Reason: seccompReason, Fix: seccompFix, Seccomp: true},
+		},
+		// The same with run.allow-degraded: both fall back, and the cause and
+		// fix name the seccomp profile.
+		"run-fs-view-seccomp-allowed": {
+			Version:   "0.1.0",
+			DataPlane: fakeDP{Running: true, PID: 7, Healthy: true},
+			State:     fakeState{Backend: "memory", Healthy: true},
+			RunView: &RunView{Requested: "auto", Mode: "home",
+				Fallback: seccompReason,
+				Fix:      seccompFix,
+				Gaps:     []string{"tools that find the home directory through the password database instead of HOME (ssh) read the real files"}},
+			RunNetwork: &RunNetwork{Requested: "auto", Effective: "open", Reason: seccompReason, Fix: seccompFix},
 		},
 		// Weakened settings taken from the configuration manager.
 		"config-weakened": {

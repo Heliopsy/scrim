@@ -1,0 +1,17 @@
+{
+  "ubuntu": {
+    "image": "docker.io/library/ubuntu:24.04",
+    "features": {
+      "scrim": {}
+    }
+  },
+  "pinned_version": {
+    "image": "docker.io/library/debian:13",
+    "features": {
+      "scrim": {
+        "version": "3.1.0",
+        "installPath": "/opt/scrim/bin"
+      }
+    }
+  }
+}

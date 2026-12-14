@@ -11,3 +11,7 @@ func netChild() int { return 2 }
 const envNFTChild = "SCRIM_FSVIEW_TEST_NFT"
 
 func nftChild() int { return 2 }
+
+const envSeccompChild = "SCRIM_FSVIEW_TEST_SECCOMP"
+
+func seccompChild() int { return 2 }

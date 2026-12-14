@@ -9,7 +9,8 @@
 # cosign against the release workflow's identity), and a Python virtualenv in
 # DIR/venv with ansible-lint, ansible-core and podman-compose from
 # deploy/examples/ansible/requirements-lint.txt, installed with
-# --require-hashes. linux/amd64 only, like the CI runner. The virtualenv is
+# --require-hashes, and JSON schemas generated from agent-sandbox's CRDs in
+# DIR/schemas/agent-sandbox. linux/amd64 only, like the CI runner. The virtualenv is
 # made with $PYTHON (default python3), which must be Python 3.13 or later
 # (ansible-core's floor); CI sets up the version requirements-lint.txt was
 # compiled for.
@@ -91,6 +92,25 @@ if ! [ -f "$dir/venv/.req-$stamp" ]; then
   "$py" -m venv "$dir/venv"
   "$dir/venv/bin/pip" install --quiet --disable-pip-version-check --no-deps --require-hashes -r "$req"
   touch "$dir/venv/.req-$stamp"
+fi
+
+# JSON schemas for agent-sandbox's resources, converted from the CRDs of the
+# pinned release with kubeconform's own converter (both pinned by sha256),
+# into DIR/schemas/agent-sandbox as <group>_<kind>_<version>.json.
+sb=$dir/schemas/agent-sandbox
+if ! [ -f "$sb/.$AGENT_SANDBOX_VERSION" ]; then
+  rm -rf "$sb"
+  mkdir -p "$sb/crds"
+  fetch "https://raw.githubusercontent.com/yannh/kubeconform/$KUBECONFORM_VERSION/scripts/openapi2jsonschema.py" \
+    "$CRD_SCHEMA_SCRIPT_SHA256" "$sb/crds/openapi2jsonschema.py"
+  fetch "https://github.com/kubernetes-sigs/agent-sandbox/releases/download/$AGENT_SANDBOX_VERSION/sandbox.yaml" \
+    "$AGENT_SANDBOX_CRDS_SHA256" "$sb/crds/sandbox.yaml"
+  fetch "https://github.com/kubernetes-sigs/agent-sandbox/releases/download/$AGENT_SANDBOX_VERSION/extensions.yaml" \
+    "$AGENT_SANDBOX_EXTENSIONS_SHA256" "$sb/crds/extensions.yaml"
+  (cd "$sb" && FILENAME_FORMAT='{fullgroup}_{kind}_{version}' \
+    "$dir/venv/bin/python" -I crds/openapi2jsonschema.py crds/sandbox.yaml crds/extensions.yaml >/dev/null)
+  rm -rf "$sb/crds"
+  touch "$sb/.$AGENT_SANDBOX_VERSION"
 fi
 
 echo "tools in $bin and $dir/venv/bin"

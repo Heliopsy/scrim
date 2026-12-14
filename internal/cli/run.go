@@ -67,6 +67,7 @@ func (Commands) Run(e *Env) *cobra.Command {
 				Command: args, Environ: e.Environ, Stdin: e.Stdin, Stdout: e.Stdout, Stderr: e.Stderr,
 				MCP: agentrun.MCP.Get(cfg), SessionName: name, SessionTTL: ttl,
 				AllowUnredacted:         agentrun.AllowUnredactedStart.Get(cfg),
+				AllowDegraded:           agentrun.AllowDegraded.Get(cfg),
 				Reserved:                agentrun.ReservedBy(e.Registry),
 				ScanProject:             agentrun.ScanProject.Get(cfg),
 				ScanInterval:            agentrun.ScanInterval.Get(cfg),

@@ -38,11 +38,12 @@ the minor series.
 | `*.tar.gz` | the binary, `LICENSE` and `README.md` |
 | `*.tar.gz.spdx.json` | SPDX SBOM of that archive, Go and Rust dependencies both |
 | `scrim_<version>_results*` | the release's leak and performance results ([below](#check-the-published-results)) |
-| `checksums.txt` | SHA-256 of every archive, SBOM and result file |
+| `scrim.rb` | Homebrew formula for the darwin and linux archives ([Homebrew](#homebrew)) |
+| `checksums.txt` | SHA-256 of every archive, SBOM, result file and the formula |
 | `checksums.txt.sigstore.json` | Sigstore bundle: keyless cosign signature over `checksums.txt` |
 
-Every archive, SBOM and result file also has a SLSA build provenance attestation, stored with the repository on
-GitHub. Each image is signed with cosign, has an SBOM attestation per architecture, and a build
+Every archive, SBOM, result file and the formula also has a SLSA build provenance attestation, stored with the
+repository on GitHub. Each image is signed with cosign, has an SBOM attestation per architecture, and a build
 provenance attestation in the registry.
 
 Signatures are keyless. There is no key to download: the signing certificate is issued by Sigstore
@@ -144,6 +145,39 @@ curl -fsSLO "$BASE/checksums.txt.sigstore.json"
 The SBOM for an archive is `scrim_${VERSION}_${OS}_${ARCH}.tar.gz.spdx.json`, covered by the same
 signed checksums. It lists the Go modules of the control plane and the Rust crates of the embedded
 data plane.
+
+## Package managers
+
+### mise and aqua
+
+[mise](https://mise.jdx.dev/) installs the archive for your platform straight from the GitHub
+release:
+
+<!-- docs-test: skip: downloads a published release from GitHub -->
+
+```sh
+mise use github:Heliopsy/scrim
+```
+
+An [aqua registry](https://github.com/aquaproj/aqua-registry) entry is waiting for its pull request
+(the files are in `integrations/aqua/`). Once it is merged, `aqua g -i Heliopsy/scrim` and
+`mise use aqua:Heliopsy/scrim` install scrim after checking the archive against `checksums.txt`,
+`checksums.txt` with cosign against the release workflow's identity, and the archive's build
+provenance, the same checks as steps 1 to 3 above.
+
+### Homebrew
+
+Every release carries `scrim.rb`, a formula for the macOS and Linux archives of that release with
+their SHA-256 from `checksums.txt`. Once the tap `Heliopsy/homebrew-tap` exists (it does not yet,
+see [the maintainers' part](#for-maintainers-the-homebrew-tap)), install with:
+
+<!-- docs-test: skip: the tap repository does not exist yet -->
+
+```sh
+brew install heliopsy/tap/scrim
+```
+
+Upgrade it with `brew upgrade scrim`: `scrim update` refuses a binary in a Homebrew Cellar.
 
 ## Upgrading
 
@@ -412,6 +446,69 @@ podman run --rm --read-only --cap-drop=all ghcr.io/heliopsy/scrim-dataplane:3.1.
 ```
 <!-- x-release-please-end -->
 
+## Containers: seccomp and the namespace view
+
+`scrim run` inside a container (a dev container, a Coder workspace, a Kubernetes pod an agent runs
+in) creates the same user, mount and network namespaces as on a host. Whether the container may
+create them depends on its seccomp profile, not on its capabilities:
+
+| Container runtime and seccomp profile | `scrim run` gets |
+| --- | --- |
+| podman, its default profile (also with `--cap-drop=all --security-opt=no-new-privileges`) | the namespace view and the `scrim` network |
+| Docker's default profile (Docker Engine, Docker Desktop, dev containers on Docker) | the home mirror and the open network |
+| containerd's default profile (Kubernetes `RuntimeDefault`), derived from Docker's (not tested) | expect the home mirror and the open network |
+| Docker's default profile plus the rule below | the namespace view and the `scrim` network |
+| `seccomp=unconfined` | the namespace view and the `scrim` network |
+
+Tested with rootless podman 4.9.3 on kernel 6.17, once with podman's profile and once with Docker's
+default profile (`moby/profiles` seccomp v0.3.0) passed with `--security-opt seccomp=<file>`.
+Docker's profile lets a container without `CAP_SYS_ADMIN` call `clone` only without namespace
+flags, refuses `unshare`, `setns`, `mount` and the new mount calls, and answers `clone3` with
+`ENOSYS`. No order of calls gets around it: creating the user namespace first is refused as well,
+and the filter, fixed when the container starts, would still refuse the mount namespace and the
+mounts inside it.
+
+`scrim run` and `scrim doctor` recognise the filter and say that it refuses new namespaces, with
+the fix. `scrim run` then refuses to start the agent (exit 125), also with the defaults
+(`run.fs-view: auto`, `run.network: auto`), and `scrim doctor` fails `run-fs-view` and
+`run-network`. To start the session anyway with the home mirror and the open network, set the
+weakening setting `run.allow-degraded` (`--run-allow-degraded`, `SCRIM_RUN_ALLOW_DEGRADED=true`);
+the session then prints the reason and the fix before the agent starts. A system config file can
+lock it off with `enforce: [run.allow-degraded]` ([configuration.md](configuration.md#enforcing-settings)).
+
+To get the namespace view back, pick one:
+
+- **Run the container with podman.** Its default profile allows unprivileged namespaces; nothing
+  else changes.
+- **Add the namespace calls to Docker's default profile** and give the container that profile.
+  The added rule lets processes in the container create user namespaces and mount inside them, as
+  podman's default profile does; the kernel still gives them no privilege outside their own
+  namespaces. It does widen what a process in the container can ask of the kernel.
+
+  <!-- docs-test: skip: downloads Docker's profile from GitHub -->
+
+  ```sh
+  curl -fsSLo docker-default.json \
+    https://raw.githubusercontent.com/moby/profiles/4b8214fc4971e06172938a1f1554ccff6647ee80/seccomp/default.json
+  jq '.syscalls += [{"names": ["clone", "unshare", "mount", "umount2", "open_tree", "move_mount",
+      "mount_setattr"], "action": "SCMP_ACT_ALLOW", "comment": "scrim run: user, mount and network namespaces"}]' \
+    docker-default.json >scrim-seccomp.json
+  ```
+
+  Then `docker run --security-opt seccomp=scrim-seccomp.json ...`, or in a dev container
+  `"runArgs": ["--security-opt", "seccomp=${localWorkspaceFolder}/.devcontainer/scrim-seccomp.json"]`
+  in `devcontainer.json`. In Kubernetes, copy the file to each node's
+  `/var/lib/kubelet/seccomp/profiles/scrim.json` (or with the Security Profiles Operator) and set
+  the pod's `securityContext.seccompProfile` to `type: Localhost` and
+  `localhostProfile: profiles/scrim.json`.
+- **`--security-opt seccomp=unconfined`** (Kubernetes `type: Unconfined`) drops the filter
+  altogether. It works, and weakens the whole container far more than the rule above.
+
+Adding `CAP_SYS_ADMIN` also makes Docker's profile allow the calls, but the capability gives the
+container much more than scrim needs. envbuilder ignores `securityOpt` and `runArgs`, so workspaces
+it builds keep the runtime's default profile. gVisor, Kata Containers, Codespaces and hosts with
+Ubuntu's AppArmor restriction inside the container are not tested.
+
 ## For maintainers: macOS signing and notarisation
 
 The release workflow signs and notarises the darwin binaries when five repository secrets are set
@@ -452,6 +549,55 @@ are embedded, so the copy inside `scrim` stays byte for byte the shipped `scrim-
 darwin binaries carry Apple's timestamp and are not byte-reproducible; the reproducibility check
 covers linux-amd64. Bare executables cannot carry a stapled ticket, so Gatekeeper looks the
 notarisation up online the first time a downloaded binary runs.
+
+## For maintainers: Artifact Hub
+
+The chart is published only as `oci://ghcr.io/heliopsy/charts/scrim`. Its listing on
+[Artifact Hub](https://artifacthub.io/) reads the chart's `artifacthub.io/*` annotations
+(`deploy/helm/scrim/Chart.yaml`) and, for the repository, `deploy/helm/scrim/artifacthub-repo.yml`,
+which the release workflow's chart job pushes to the tag `artifacthub.io` of the chart repository
+(`scripts/release/chart.sh metadata` and `push-metadata`, with oras). The tag is not a semver, so
+`helm pull --version` ranges, the Flux `OCIRepository` semver filter and Renovate ignore it. The
+chart's cosign signature needs no `artifacthub.io/signKey` (that annotation names a PGP key for
+`.prov` files); Artifact Hub finds the signature in the registry and shows the chart as signed.
+Pre-releases are packaged with `artifacthub.io/prerelease: "true"`.
+
+To list it:
+
+1. Sign in at artifacthub.io (optionally create an organisation such as `heliopsy` first and add
+   the repository under it). In the control panel, Repositories, Add: kind **Helm charts**, a name
+   such as `scrim`, URL `oci://ghcr.io/heliopsy/charts/scrim`. Artifact Hub indexes the semver tags
+   on its next run.
+2. Copy the repository ID from its card in the control panel. In GitHub, Settings, Secrets and
+   variables, Actions, Variables, set `ARTIFACTHUB_REPOSITORY_ID` to it. To claim ownership too,
+   set `ARTIFACTHUB_OWNER_EMAIL` to the email you sign in to Artifact Hub with (and
+   `ARTIFACTHUB_OWNER_NAME` if the owner should not be listed as Heliopsy). These are variables,
+   not secrets: the file they go into is public in the registry.
+3. The next release pushes the metadata; for a release that is already out, dispatch the release
+   workflow with its tag and `chart-only`. The verified publisher mark appears when Artifact Hub
+   next processes the repository; it reindexes an OCI repository when a new version appears.
+4. Optional, after the verified publisher mark: request the official status with Artifact Hub's
+   issue template (the publisher owns the software and the chart has documentation).
+
+## For maintainers: the Homebrew tap
+
+The release builds the formula (`scripts/release/homebrew.sh`, from
+`integrations/homebrew/scrim.rb.tmpl` and `checksums.txt`) and publishes it as `scrim.rb`; it is in
+the signed `checksums.txt` and has build provenance. Nothing is pushed to a tap. To offer
+`brew install heliopsy/tap/scrim`:
+
+1. Create the public repository `Heliopsy/homebrew-tap` (the `homebrew-` prefix is what makes
+   `brew tap heliopsy/tap` find it), with a `Formula/` directory. `brew tap-new heliopsy/tap` writes
+   a starting layout with a CI workflow.
+2. Per release, verify the release's `checksums.txt` (step 1 of
+   [Download and verify a binary](#download-and-verify-a-binary)), check `scrim.rb` against it, and
+   commit it as `Formula/scrim.rb`.
+
+Automating step 2 needs write access to another repository, which the release workflow's
+`GITHUB_TOKEN` does not have. The planned shape, not built yet: a separate job after `verify`, with
+no other permissions, that takes a token from a GitHub App installed only on the tap
+(`actions/create-github-app-token`, App ID as a variable and the private key as a secret), downloads
+and verifies `scrim.rb` from the published release, and opens a pull request on the tap.
 
 ## Build from source
 

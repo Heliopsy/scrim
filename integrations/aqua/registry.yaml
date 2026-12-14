@@ -1,0 +1,47 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/aquaproj/aqua/main/json-schema/registry.json
+packages:
+  - type: github_release
+    repo_owner: Heliopsy
+    repo_name: scrim
+    description: "Keeps your secrets away from LLM providers while AI agents keep working: a redacting LLM proxy, secret broker and approval gate for any agent or CLI"
+    version_constraint: "false"
+    version_overrides:
+      - version_constraint: semver("<= 1.0.0")
+        asset: scrim_{{trimV .Version}}_{{.OS}}_{{.Arch}}.{{.Format}}
+        format: tar.gz
+        checksum:
+          type: github_release
+          asset: checksums.txt
+          algorithm: sha256
+          cosign:
+            opts:
+              - --certificate-identity-regexp
+              - "^https://github\\.com/Heliopsy/scrim/\\.github/workflows/release\\.yaml@refs/(heads/main|tags/v.+)$"
+              - --certificate-oidc-issuer
+              - https://token.actions.githubusercontent.com
+            bundle:
+              type: github_release
+              asset: checksums.txt.sigstore.json
+        github_artifact_attestations:
+          signer_workflow: Heliopsy/scrim/.github/workflows/release.yaml
+        supported_envs:
+          - linux
+          - darwin
+      - version_constraint: "true"
+        asset: scrim_{{trimV .Version}}_{{.OS}}_{{.Arch}}.{{.Format}}
+        format: tar.gz
+        checksum:
+          type: github_release
+          asset: checksums.txt
+          algorithm: sha256
+          cosign:
+            opts:
+              - --certificate-identity-regexp
+              - "^https://github\\.com/Heliopsy/scrim/\\.github/workflows/release\\.yaml@refs/(heads/main|tags/v.+)$"
+              - --certificate-oidc-issuer
+              - https://token.actions.githubusercontent.com
+            bundle:
+              type: github_release
+              asset: checksums.txt.sigstore.json
+        github_artifact_attestations:
+          signer_workflow: Heliopsy/scrim/.github/workflows/release.yaml

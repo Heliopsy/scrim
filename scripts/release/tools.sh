@@ -4,9 +4,9 @@
 # scripts/release/tools.sh DIR TOOL...
 #
 # Installs release tools into DIR/bin at the versions release.env pins. TOOL is
-# cosign, syft, helm, mcp-publisher or cargo-auditable.
+# cosign, syft, helm, mcp-publisher, oras or cargo-auditable.
 #
-# cosign, syft, helm and mcp-publisher are release assets for linux/amd64 and are refused
+# cosign, syft, helm, mcp-publisher and oras are release assets for linux/amd64 and are refused
 # unless their sha256 is the pinned one. cargo-auditable is built from crates.io
 # with --locked, so its dependency tree is the one its Cargo.lock records and
 # every crate is checked against the registry index checksum.
@@ -53,6 +53,13 @@ for tool in "$@"; do
         "$MCP_PUBLISHER_LINUX_AMD64_SHA256" "$dir/mcp-publisher.tar.gz"
       tar -xzf "$dir/mcp-publisher.tar.gz" -C "$dir/bin" mcp-publisher
       rm -f "$dir/mcp-publisher.tar.gz"
+      ;;
+    oras)
+      v=${ORAS_VERSION#v}
+      fetch "https://github.com/oras-project/oras/releases/download/$ORAS_VERSION/oras_${v}_linux_amd64.tar.gz" \
+        "$ORAS_LINUX_AMD64_SHA256" "$dir/oras.tar.gz"
+      tar -xzf "$dir/oras.tar.gz" -C "$dir/bin" oras
+      rm -f "$dir/oras.tar.gz"
       ;;
     cargo-auditable)
       # From dataplane/, so rustup takes the toolchain rust-toolchain.toml pins

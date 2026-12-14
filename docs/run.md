@@ -65,6 +65,7 @@ name could be read as a flag. `scrim run` flags go before it:
 | `--run-fs-view auto\|namespace\|home\|off` | Session filesystem view (setting `run.fs-view`). See [Filesystem view](#filesystem-view). |
 | `--run-fs-view-allow-readable-own-files` | Weakening: start the agent even when the view cannot hide some of [scrim's own files](#scrims-own-files). |
 | `--run-network auto\|scrim\|open\|proxy-only` | The agent's network (setting `run.network`, default `auto`). See [Agent network](#agent-network). |
+| `--run-allow-degraded` | Weakening: start the session with the home mirror and the open network when a seccomp filter refuses the namespaces. See [Failing closed](#failing-closed). |
 | `--run-allow-unredacted-start` | Weakening: start the agent even when scrim cannot serve it. See [Failing closed](#failing-closed). |
 
 ## Environment contract
@@ -1137,7 +1138,9 @@ other entries, the covered path links to the generated file (or, for a hidden ss
 serves, to its public half), and a hidden path is left out. `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
 `XDG_STATE_HOME` and `XDG_CACHE_HOME` move with `HOME` when they pointed into it. `scrim run` prints
 the fallback, its reason and its gaps before the agent starts; on macOS it adds a warning that the
-agent can read every hidden file by its absolute path.
+agent can read every hidden file by its absolute path. Where the cause is a seccomp filter (a
+container under Docker's default profile), `scrim run` refuses instead unless `run.allow-degraded`
+is set ([Failing closed](#failing-closed)).
 
 Not covered by the home mirror:
 
@@ -1539,13 +1542,22 @@ container engine, `systemd --user`, D-Bus) read the real project files for it.
   rule, or `sandbox-exec` rejects the generated profile;
 - the agent's user can read one of [scrim's own files](#scrims-own-files) that the view cannot hide,
   unless `run.fs-view-allow-readable-own-files` is set;
-- `run.network` is `proxy-only` and the [agent network](#agent-network) cannot be set up.
+- `run.network` is `proxy-only` and the [agent network](#agent-network) cannot be set up;
+- a seccomp filter refuses the namespaces `run.fs-view: auto` and `run.network: auto` would use (a
+  container under Docker's or containerd's default profile,
+  [install.md](install.md#containers-seccomp-and-the-namespace-view)), unless `run.allow-degraded`
+  is set.
 
 Status 125 is the wrapper's own failure, as with `env` and `timeout`; any other status is the
 agent's. An agent killed by a signal gives 128 plus the signal number.
 
 If scrim stops while the agent runs, the agent's requests to the loopback base URL and proxy fail
 with a connection error. They do not go direct.
+
+The weakening setting `run.allow-degraded` (flag `--run-allow-degraded`, variable
+`SCRIM_RUN_ALLOW_DEGRADED`) starts a session under such a seccomp filter with the home mirror and
+the open network instead, after a warning that names the filter and the fix. Elsewhere `auto` falls
+back on its own, as before.
 
 The weakening setting `run.allow-unredacted-start` (flag `--run-allow-unredacted-start`, variable
 `SCRIM_RUN_ALLOW_UNREDACTED_START`) starts the agent anyway, with your environment unchanged, after

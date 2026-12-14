@@ -2753,6 +2753,15 @@
     "run": {
       "additionalProperties": false,
       "properties": {
+        "allow-degraded": {
+          "default": false,
+          "description": "Start scrim run sessions when a seccomp filter (a container under Docker's or containerd's default profile) refuses the namespaces run.fs-view: auto and run.network: auto would use: the session then gets the home mirror, where files stay readable at their real paths, and the open network, and scrim run prints a warning. Without it scrim run refuses to start the agent and names the fix.",
+          "type": "boolean",
+          "x-scrim-env": "SCRIM_RUN_ALLOW_DEGRADED",
+          "x-scrim-flag": "--run-allow-degraded",
+          "x-scrim-restart-required": false,
+          "x-scrim-weakening": true
+        },
         "allow-unredacted-start": {
           "default": false,
           "description": "Start the agent anyway when scrim cannot start, its data plane is not ready or no session can be minted. The agent then reaches providers directly and unredacted; scrim run prints a warning.",

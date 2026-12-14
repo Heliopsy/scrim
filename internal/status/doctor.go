@@ -173,6 +173,9 @@ func ReportChecks(r Report) []Check {
 			case v.Mode == RunViewRefused && v.Requested == "seatbelt":
 				return []Finding{{Outcome: Fail, Message: "run.fs-view is seatbelt, but this host cannot apply a Seatbelt profile: " + v.Fallback,
 					Fix: fix + "; or set run.fs-view: auto to fall back to the home mirror"}}
+			case v.Mode == RunViewRefused && v.Seccomp:
+				return []Finding{{Outcome: Fail, Message: "scrim run refuses to start agents: a seccomp filter refuses the namespace view and run.allow-degraded is off: " + v.Fallback,
+					Fix: v.Fix + "; or set run.allow-degraded: true to start sessions with the home mirror and the open network"}}
 			case v.Mode == RunViewRefused:
 				return []Finding{{Outcome: Fail, Message: "run.fs-view is namespace, but this host has no unprivileged user namespaces: " + v.Fallback,
 					Fix: fix + "; or set run.fs-view: auto to fall back to the home mirror"}}
@@ -206,6 +209,9 @@ func ReportChecks(r Report) []Check {
 	if n := r.RunNetwork; n != nil {
 		checks = append(checks, Check{Name: "run-network", Run: func(context.Context) []Finding {
 			switch {
+			case n.Seccomp:
+				return []Finding{{Outcome: Fail, Message: "scrim run refuses to start agents: a seccomp filter refuses the agent's network namespace and run.allow-degraded is off: " + n.Reason,
+					Fix: orDefault(n.Fix, "allow unprivileged user namespaces in the container") + "; or set run.allow-degraded: true to start sessions with the open network"}}
 			case n.Refused():
 				return []Finding{{Outcome: Fail, Message: "run.network is " + n.Requested + ", but this host cannot give an agent a network namespace of its own: " + n.Reason,
 					Fix: orDefault(n.Fix, "allow unprivileged user namespaces on this host") + "; or set run.network: open"}}

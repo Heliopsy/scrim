@@ -25,6 +25,9 @@ func TestMain(m *testing.M) {
 	if os.Getenv(envNFTChild) != "" {
 		os.Exit(nftChild())
 	}
+	if os.Getenv(envSeccompChild) != "" {
+		os.Exit(seccompChild())
+	}
 	os.Exit(m.Run())
 }
 

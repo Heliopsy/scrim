@@ -1,0 +1,102 @@
+# An agent-sandbox SandboxTemplate whose pods use central scrim without
+# Kyverno: the environment comes from the chart's scrim-agent-env ConfigMap,
+# the CA and the scrim-exec launcher from the scrim-ca ConfigMap, the identity
+# token from a projected volume. Everything sits in the template because a
+# SandboxWarmPool starts its pods before any SandboxClaim exists, and a claim
+# cannot change it: envVarsInjectionPolicy Disallowed refuses claim env (a claim
+# could otherwise point ANTHROPIC_BASE_URL or HTTPS_PROXY past scrim).
+#
+# Names assume the chart installed as release `scrim` in namespace `scrim`,
+# central mode, agents.namespaces [agents]: ConfigMaps scrim-agent-env and
+# scrim-ca in `agents`, scrim pods labelled app.kubernetes.io/name: scrim-proxy.
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata:
+  name: scrim-agent
+spec:
+  envVarsInjectionPolicy: Disallowed
+  # The controller keeps one NetworkPolicy for every pod of this template.
+  # Without this field it would allow the public internet, which is the way
+  # around scrim; with it the pods reach scrim's two ports and DNS, nothing
+  # else, and take no ingress. NetworkPolicies add up, so the chart's own
+  # <fullname>-agents-central policy (which selects the same label) widens
+  # nothing. A CNI that does not enforce NetworkPolicy ignores both.
+  networkPolicyManagement: Managed
+  networkPolicy:
+    egress:
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: scrim
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: scrim-proxy
+                app.kubernetes.io/instance: scrim
+        ports:
+          - {port: 9790, protocol: TCP}
+          - {port: 9791, protocol: TCP}
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: kube-system
+            podSelector:
+              matchLabels:
+                k8s-app: kube-dns
+        ports:
+          - {port: 53, protocol: UDP}
+          - {port: 53, protocol: TCP}
+  podTemplate:
+    metadata:
+      labels:
+        # scrim's own NetworkPolicy admits agent pods by this label. Without
+        # Kyverno nothing else reads it; with the chart's Kyverno policies
+        # installed they inject the same environment again, which is harmless.
+        scrim.dev/inject: central
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: agent
+          image: ghcr.io/example/agent:1
+          # A warm pod waits for its claim. Work runs through the launcher, which
+          # reads the identity token and adds it to the proxy variables:
+          #   kubectl exec ... -- /etc/scrim/trust/scrim-exec claude -p "..."
+          command: [/etc/scrim/trust/scrim-exec, sleep, infinity]
+          workingDir: /workspace
+          envFrom:
+            - configMapRef:
+                name: scrim-agent-env
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: scrim-trust
+              mountPath: /etc/scrim/trust
+              readOnly: true
+            - name: scrim-identity
+              mountPath: /var/run/secrets/scrim
+              readOnly: true
+            - name: workspace
+              mountPath: /workspace
+      volumes:
+        - name: scrim-trust
+          configMap:
+            name: scrim-ca
+            items:
+              - {key: scrim-ca.pem, path: scrim-ca.pem}
+              - {key: ca-bundle.pem, path: ca-bundle.pem}
+              - {key: scrim-exec, path: scrim-exec, mode: 0555}
+        - name: scrim-identity
+          projected:
+            defaultMode: 0444
+            sources:
+              - serviceAccountToken: {audience: scrim, expirationSeconds: 3600, path: token}
+        - name: workspace
+          emptyDir: {}

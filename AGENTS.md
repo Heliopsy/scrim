@@ -229,6 +229,11 @@ an emulator in podman. State backends follow the same shape with `state.Register
   `oci://ghcr.io/heliopsy/charts/scrim` after the images, signed keyless with the same identity,
   SBOM and provenance attested; its job gets `packages`, `id-token` and `attestations` and builds no
   code. The chart's own gate is `deploy/helm/scrim/ci/verify.sh` (`just helm-test`).
+  The same job pushes the Artifact Hub repository metadata to the repository's `artifacthub.io` tag
+  when the `ARTIFACTHUB_REPOSITORY_ID` or `ARTIFACTHUB_OWNER_EMAIL` variable is set.
+- `package.sh` renders the Homebrew formula `scrim.rb` (`integrations/homebrew/scrim.rb.tmpl`) from
+  the archives' checksums and lists it in `checksums.txt`, so it is signed and attested with them;
+  the verify job renders it again and fails on any difference. The tap repository is not written.
 - release-please creates the tag with `GITHUB_TOKEN`, which starts no workflow, so its workflow
   must dispatch the release: `gh workflow run release.yaml -f tag=vX.Y.Z`. A hand-pushed `v*` tag
   builds on its own.
