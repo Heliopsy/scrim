@@ -134,6 +134,8 @@ func (in Info) StatusDataPlane() status.DataPlane {
 	if in.DataPlane != nil {
 		dp.Version = in.DataPlane.Version
 		dp.ShortValues = in.DataPlane.ShortValues
+		dp.ImportedRules = in.DataPlane.ImportedRules
+		dp.ImportedRulesSkipped = in.DataPlane.ImportedRulesSkipped
 		dp.Detail = fmt.Sprintf("snapshot %d, %d values, policy %s, served by scrim daemon %d", in.DataPlane.Snapshot,
 			in.DataPlane.Values, in.DataPlane.PolicyEngine, in.PID)
 	}

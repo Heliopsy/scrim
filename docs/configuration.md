@@ -408,6 +408,19 @@ digits and percent-encoded spans of up to 4 KiB are decoded when their first byt
 the characters that encode a match are replaced. Encodings of encodings and base64 wrapped across
 lines are not decoded.
 
+### Imported rules
+
+`redaction.rules.import.enabled` (off by default) adds the rules of gitleaks-format TOML files,
+betterleaks files included, to the fallback detectors; `redaction.rules.import.files` lists the
+files and `redaction.rules.import.disable` leaves rules out by id. They run after the built-in
+rules, only over text those did not match, and their matches get `det-<rule id>` placeholders.
+Rules the data plane cannot run (lookaround, backreferences, a `path`, a pattern over the size
+limits) are skipped and listed by `scrim doctor` under `redaction: imported rules`; `scrim status`
+counts them under `fallback detectors`. The files are read on every snapshot push and watched.
+With the upstream gitleaks configuration a 1 MB request costs about 80 ms more and its
+`generic-api-key` rule matches identifiers in ordinary agent traffic. Supported fields, skip
+reasons and measurements: [detection.md](detection.md#imported-rules).
+
 ## Guard transforms
 
 The guard runs over the exact bytes about to leave, after the redactor, and decodes forms of a value
@@ -663,6 +676,9 @@ is out of date.
 | [`redaction.redactor-cache`](#redactionredactor-cache) | bool | `true` | hot |
 | [`redaction.remote-attachments`](#redactionremote-attachments) | string | `inline` | hot |
 | [`redaction.remote-attachments-allowed-networks`](#redactionremote-attachments-allowed-networks) | list | `[]` | hot |
+| [`redaction.rules.import.disable`](#redactionrulesimportdisable) | list | `[]` | hot |
+| [`redaction.rules.import.enabled`](#redactionrulesimportenabled) | bool | `false` | hot |
+| [`redaction.rules.import.files`](#redactionrulesimportfiles) | list | `[]` | hot |
 | [`restore.allow-reveal-credentials`](#restoreallow-reveal-credentials) | list | `[]` | hot |
 | [`restore.allow-shell-data-commands`](#restoreallow-shell-data-commands) | list | `[]` | hot |
 | [`restore.builtin-tools`](#restorebuiltin-tools) | bool | `true` | hot |
@@ -3498,6 +3514,43 @@ Networks (an IP address or CIDR range) that redaction.remote-attachments inline 
 | Flag | none |
 | Reload | hot |
 | Weakening | **yes**: logged at start-up and on reload while active, listed in `scrim status` |
+
+#### `redaction.rules.import.disable`
+
+Ids of imported rules to leave out, for a rule of a file you do not maintain that is too noisy.
+
+| | |
+|---|---|
+| Type | list of strings (env: JSON array or comma-separated, `\,` for a comma) |
+| Default | `[]` |
+| Environment | `SCRIM_REDACTION_RULES_IMPORT_DISABLE` |
+| Flag | none |
+| Reload | hot |
+
+#### `redaction.rules.import.enabled`
+
+Also run the detection rules of the files redaction.rules.import.files names (gitleaks TOML format, betterleaks files accepted) as fallback detectors, after the built-in rules. Off by default: imported rules cost redaction time and their false positives become placeholders. Rules the data plane cannot run are skipped and listed by scrim doctor. No effect while redaction.detectors.enabled is false.
+
+| | |
+|---|---|
+| Type | bool |
+| Default | `false` |
+| Environment | `SCRIM_REDACTION_RULES_IMPORT_ENABLED` |
+| Flag | none |
+| Reload | hot |
+
+#### `redaction.rules.import.files`
+
+Rule files in gitleaks TOML format to import, read in order; a later rule with an id already loaded is skipped. Read on every snapshot push and watched, so an edit applies without a restart.
+
+| | |
+|---|---|
+| Type | list of strings (env: JSON array or comma-separated, `\,` for a comma) |
+| Default | `[]` |
+| Environment | `SCRIM_REDACTION_RULES_IMPORT_FILES` |
+| Flag | none |
+| Reload | hot |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
 
 ### restore
 

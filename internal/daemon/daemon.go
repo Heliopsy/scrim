@@ -205,6 +205,10 @@ type DataPlaneInfo struct {
 	Patterns        uint32   `json:"patterns,omitempty"`
 	ShortValues     uint32   `json:"short_values,omitempty"`
 	UnprotectedRefs []string `json:"unprotected_refs,omitempty"`
+	// ImportedRules counts the imported detection rules the data plane
+	// compiled; ImportedRulesSkipped lists those it could not.
+	ImportedRules        uint32   `json:"imported_rules,omitempty"`
+	ImportedRulesSkipped []string `json:"imported_rules_skipped,omitempty"`
 }
 
 func dataPlaneInfo(st *pb.StatusResponse) *DataPlaneInfo {
@@ -214,7 +218,8 @@ func dataPlaneInfo(st *pb.StatusResponse) *DataPlaneInfo {
 	r := st.GetRedaction()
 	return &DataPlaneInfo{Version: st.GetDataPlaneVersion(), Snapshot: st.GetAppliedSnapshotVersion(), Values: st.GetValueCount(),
 		MemoryLocked: st.GetMemoryLocked(), PolicyEngine: st.GetPolicyEngine(), Matcher: r.GetEngine(),
-		Patterns: r.GetPatterns(), ShortValues: r.GetShortValues(), UnprotectedRefs: r.GetUnprotectedRefs()}
+		Patterns: r.GetPatterns(), ShortValues: r.GetShortValues(), UnprotectedRefs: r.GetUnprotectedRefs(),
+		ImportedRules: r.GetImportedRules(), ImportedRulesSkipped: r.GetImportedRulesSkipped()}
 }
 
 // Daemon is a running control plane.
@@ -725,10 +730,21 @@ func (d *Daemon) subscribe(ctx context.Context) {
 	)
 	a.PolicyParts.Rules.OnSwap(func(*policyRuleSet, uint64) { d.pusher.Trigger() })
 	a.PolicyParts.BreakGlass.OnChange(func(bool) { d.pusher.Trigger() })
+	// Imported rule files are read on every push; an edit to one pushes.
+	rules, err := newRuleWatcher(d.pusher.Trigger, 200*time.Millisecond)
+	if err != nil {
+		d.log.Warn("imported rule files are not watched; an edit applies with the next configuration change", "err", err)
+	} else {
+		rules.sync(a.Config.Current())
+		d.goRun("rule files", func() error { rules.run(ctx); return nil })
+	}
 	d.cleanup = append(d.cleanup, a.Config.Subscribe(func(old, cur *config.Config) {
 		d.reloadKeys(ctx, old, cur)
 		d.warnUnloadedProviderRefs(cur)
 		warnShort(obs.WithComponent(a.Log, "redaction"), cur)
+		if rules != nil {
+			rules.sync(cur)
+		}
 		d.pusher.Trigger()
 	}))
 }

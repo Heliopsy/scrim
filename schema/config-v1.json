@@ -2638,6 +2638,48 @@
           "x-scrim-env": "SCRIM_REDACTION_REMOTE_ATTACHMENTS_ALLOWED_NETWORKS",
           "x-scrim-restart-required": false,
           "x-scrim-weakening": true
+        },
+        "rules": {
+          "additionalProperties": false,
+          "properties": {
+            "import": {
+              "additionalProperties": false,
+              "properties": {
+                "disable": {
+                  "default": [],
+                  "description": "Ids of imported rules to leave out, for a rule of a file you do not maintain that is too noisy.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array",
+                  "x-scrim-env": "SCRIM_REDACTION_RULES_IMPORT_DISABLE",
+                  "x-scrim-restart-required": false,
+                  "x-scrim-weakening": false
+                },
+                "enabled": {
+                  "default": false,
+                  "description": "Also run the detection rules of the files redaction.rules.import.files names (gitleaks TOML format, betterleaks files accepted) as fallback detectors, after the built-in rules. Off by default: imported rules cost redaction time and their false positives become placeholders. Rules the data plane cannot run are skipped and listed by scrim doctor. No effect while redaction.detectors.enabled is false.",
+                  "type": "boolean",
+                  "x-scrim-env": "SCRIM_REDACTION_RULES_IMPORT_ENABLED",
+                  "x-scrim-restart-required": false,
+                  "x-scrim-weakening": false
+                },
+                "files": {
+                  "default": [],
+                  "description": "Rule files in gitleaks TOML format to import, read in order; a later rule with an id already loaded is skipped. Read on every snapshot push and watched, so an edit applies without a restart.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array",
+                  "x-scrim-env": "SCRIM_REDACTION_RULES_IMPORT_FILES",
+                  "x-scrim-restart-required": false,
+                  "x-scrim-weakening": false
+                }
+              },
+              "type": "object"
+            }
+          },
+          "type": "object"
         }
       },
       "type": "object"

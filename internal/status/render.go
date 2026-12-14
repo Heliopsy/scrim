@@ -259,6 +259,12 @@ func WriteHuman(w io.Writer, r Report) error {
 		p.line("  %d short values (below redaction.min-value-length): matched only whole and in their encoded forms",
 			dp.ShortValues)
 	}
+	if dp.ImportedRules > 0 || len(dp.ImportedRulesSkipped) > 0 {
+		p.line("  %d imported detection rules compiled", dp.ImportedRules)
+	}
+	for _, s := range dp.ImportedRulesSkipped {
+		p.line("  imported rule skipped by the data plane: %s", s)
+	}
 
 	if g := r.GuardDegraded; g != nil && g.Count > 0 {
 		p.section("Guard")

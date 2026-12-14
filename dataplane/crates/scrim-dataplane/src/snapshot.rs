@@ -88,6 +88,8 @@ pub struct Applied {
     pub redaction_scopes: Arc<Scopes>,
     /// The client certificates TLS listeners accept, when the snapshot has any.
     pub client_trust: Option<Arc<crate::mtls::ClientTrust>>,
+    /// The imported detection rules every core of this snapshot runs, when there are any.
+    pub imported: Option<Arc<rc::ImportedRules>>,
 }
 
 impl fmt::Debug for Applied {
@@ -125,6 +127,16 @@ impl Applied {
             short_values: u32::try_from(r.short).unwrap_or(u32::MAX),
             unprotected_refs: self.unprotected_refs(),
             duplicates: u32::try_from(r.duplicates).unwrap_or(u32::MAX),
+            imported_rules: self
+                .imported
+                .as_ref()
+                .map_or(0, |i| u32::try_from(i.loaded()).unwrap_or(u32::MAX)),
+            imported_rules_skipped: self.imported.as_ref().map_or_else(Vec::new, |i| {
+                i.skipped()
+                    .iter()
+                    .map(|k| format!("{}: {}", k.id, k.reason))
+                    .collect()
+            }),
         }
     }
 }
@@ -325,6 +337,7 @@ pub fn build(mut snap: v1::Snapshot, applied: u64, hooks: &Hooks) -> Result<Buil
         redaction: core,
         redaction_scopes: scopes,
         client_trust,
+        imported: config.detectors.imported.clone(),
     };
     Ok(Built {
         applied,
@@ -342,8 +355,58 @@ fn detector_config(r: Option<&v1::RedactionSettings>) -> rc::DetectorConfig {
         d.enabled_rules.clone_from(&r.detectors_enabled);
         d.encoded = r.detectors_encoded;
         d.entropy = r.entropy.as_ref().filter(|e| e.enabled).map(entropy_config);
+        d.imported = imported_rules(r);
     }
     d
+}
+
+/// The imported detection rules (`redaction.rules.import.*`), compiled once for every core of
+/// the snapshot. A rule that does not compile is skipped and logged by id and reason; it never
+/// rejects the snapshot. `None` when the snapshot imports none.
+fn imported_rules(r: &v1::RedactionSettings) -> Option<Arc<rc::ImportedRules>> {
+    if r.imported_rules.is_empty() {
+        return None;
+    }
+    let allow = |a: &v1::RuleAllowlist| rc::AllowlistSpec {
+        regexes: a.regexes.clone(),
+        target: match a.target() {
+            v1::AllowlistTarget::Match => rc::AllowlistTarget::Match,
+            v1::AllowlistTarget::Line => rc::AllowlistTarget::Line,
+            v1::AllowlistTarget::Secret | v1::AllowlistTarget::Unspecified => {
+                rc::AllowlistTarget::Secret
+            }
+        },
+        stopwords: a.stopwords.clone(),
+        match_all: a.match_all,
+        rules: a.rules.clone(),
+    };
+    let rules = r
+        .imported_rules
+        .iter()
+        .map(|x| rc::ImportedRuleSpec {
+            id: x.id.clone(),
+            regex: x.regex.clone(),
+            secret_group: x.secret_group,
+            entropy: if x.entropy.is_finite() {
+                x.entropy
+            } else {
+                0.0
+            },
+            keywords: x.keywords.clone(),
+            allowlists: x.allowlists.iter().map(allow).collect(),
+        })
+        .collect();
+    let global: Vec<rc::AllowlistSpec> = r.imported_allowlists.iter().map(allow).collect();
+    let set = rc::ImportedRules::compile(rules, &global);
+    for k in set.skipped() {
+        tracing::warn!(rule = %k.id, reason = %k.reason, "imported detection rule skipped");
+    }
+    tracing::info!(
+        loaded = set.loaded(),
+        skipped = set.skipped().len(),
+        "imported detection rules compiled"
+    );
+    Some(Arc::new(set))
 }
 
 /// The guard's transform decoders (`redaction.guard.enable` and `.disable`). Unset keeps the
@@ -1233,6 +1296,62 @@ mod tests {
             ..Default::default()
         });
         assert!(build(bad, 0, &Hooks::default()).is_err());
+    }
+
+    /// `redaction.rules.import.*` reaches every core of the snapshot: imported rules redact,
+    /// a rule the data plane cannot compile is skipped and reported, never rejecting the
+    /// snapshot, and the group switch turns them off.
+    #[test]
+    fn imported_rules_apply() {
+        let tok = format!("acme_{}", "q7Rz".repeat(8));
+        let settings = |off: bool| v1::RedactionSettings {
+            detectors_off: off,
+            imported_rules: vec![
+                v1::ImportedRule {
+                    id: "acme-token".into(),
+                    regex: r"acme_[A-Za-z0-9]{32}".into(),
+                    keywords: vec!["acme_".into()],
+                    ..Default::default()
+                },
+                v1::ImportedRule {
+                    id: "look".into(),
+                    regex: r"x(?=y)".into(),
+                    ..Default::default()
+                },
+            ],
+            imported_allowlists: vec![v1::RuleAllowlist {
+                stopwords: vec!["zzzz".into()],
+                target: v1::AllowlistTarget::Match.into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let redact = |b: &Built| {
+            let mut out = Vec::new();
+            b.applied
+                .redaction
+                .redactor()
+                .redact(format!("use {tok}").as_bytes(), &mut out)
+                .unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        let mut s = snap(1);
+        s.redaction = Some(settings(false));
+        let b = ok(s);
+        let out = redact(&b);
+        assert!(!out.contains(&tok), "{out}");
+        assert!(out.contains("scrim:det-acme-token:"), "{out}");
+        let st = b.applied.redaction_status();
+        assert_eq!(st.imported_rules, 1);
+        assert_eq!(st.imported_rules_skipped.len(), 1);
+        assert!(st.imported_rules_skipped[0].starts_with("look: lookaround"));
+        // The group switch.
+        let mut s = snap(1);
+        s.redaction = Some(settings(true));
+        let b = ok(s);
+        assert_eq!(redact(&b), format!("use {tok}"));
+        // None imported: the status says so.
+        assert_eq!(ok(snap(1)).applied.redaction_status().imported_rules, 0);
     }
 
     /// `redaction.guard-cache` reaches the guard: on by default, off when the control plane

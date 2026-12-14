@@ -223,6 +223,7 @@ func (b *SnapshotBuilder) Build(context.Context) (*pb.Snapshot, error) {
 	if err := detectorSettings(cfg, snap.Redaction); err != nil {
 		return nil, err
 	}
+	importSettings(cfg, snap.Redaction)
 	if err := guardSettings(cfg, snap.Redaction); err != nil {
 		return nil, err
 	}

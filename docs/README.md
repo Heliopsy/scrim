@@ -26,6 +26,7 @@ that are implemented but not archived yet.
 | [helm-values.md](helm-values.md) | Every Helm chart value (generated from values.yaml); the schema is [helm-values.schema.json](helm-values.schema.json) |
 | [service.md](service.md) | `scrim install` and `scrim uninstall`: user unit, hardened system unit, Quadlet, upgrade, logs, the VM test |
 | [configuration.md](configuration.md) | Config files, `SCRIM_*` environment variables, flags, precedence, profiles, reload and every setting |
+| [detection.md](detection.md) | Fallback detectors for secrets no store holds, and importing gitleaks and betterleaks rule files |
 | [upgrading.md](upgrading.md) | Upgrading from 1.x to 2.0: what behaves differently, who notices, and the setting that restores the old behaviour |
 
 ## Deployment

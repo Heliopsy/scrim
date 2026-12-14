@@ -28,7 +28,7 @@ fn detector_snapshot(entropy: bool) -> Snapshot {
     Snapshot::build(vec![], common::keyring(), &cfg).unwrap()
 }
 
-fn rules_hit(s: &Snapshot, text: &str) -> Vec<&'static str> {
+fn rules_hit<'s>(s: &'s Snapshot, text: &str) -> Vec<&'s str> {
     let mut v = Vec::new();
     let mut out = Vec::new();
     s.redactor()
@@ -344,7 +344,7 @@ fn cases() -> Vec<(&'static str, String, String)> {
 }
 
 /// Hits as (rule, matched text).
-fn hits_with_text(s: &Snapshot, text: &str) -> Vec<(&'static str, String)> {
+fn hits_with_text<'s>(s: &'s Snapshot, text: &str) -> Vec<(&'s str, String)> {
     let mut v = Vec::new();
     let mut out = Vec::new();
     s.redactor()

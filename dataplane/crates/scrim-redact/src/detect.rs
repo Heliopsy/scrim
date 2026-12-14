@@ -16,11 +16,14 @@
 //! readings); a rule that dropped tokens failing a guessed checksum would miss real ones when the
 //! guess is wrong, and prefix, alphabet and exact length already give no hits on the corpus.
 
+use std::sync::Arc;
+
 use aho_corasick::{AhoCorasick, Input, MatchKind};
 use regex::bytes::Regex;
 use zeroize::Zeroize;
 
 use crate::error::BuildError;
+use crate::imported::{IMPORTED_MAX_MATCH, ImportedRules};
 
 /// Name of the entropy detector, as reported in [`crate::Hit::Detected`].
 pub const ENTROPY_RULE: &str = "high-entropy";
@@ -46,6 +49,10 @@ pub struct DetectorConfig {
     /// percent-encoded text (`redaction.detectors.encoded`), and replace the characters that
     /// encode a match.
     pub encoded: bool,
+    /// Rules imported from the user's rule files (`redaction.rules.import.*`), compiled once and
+    /// shared by every core of a snapshot. They run after the built-in rules, over what those
+    /// left, and only while [`Self::rules_enabled`] is on.
+    pub imported: Option<Arc<ImportedRules>>,
 }
 
 impl Default for DetectorConfig {
@@ -56,6 +63,7 @@ impl Default for DetectorConfig {
             enabled_rules: Vec::new(),
             entropy: None,
             encoded: false,
+            imported: None,
         }
     }
 }
@@ -1136,6 +1144,8 @@ pub(crate) struct Detectors {
     /// Anchors of the enabled rules whose pattern can match a `,` or a `{`, with how far before
     /// and after a segment cut one of them rules the cut out (see [`Self::cut_ok`]).
     crossing: Vec<Crossing>,
+    /// Imported rules with at least one compiled rule, while the pattern rules are on.
+    imported: Option<Arc<ImportedRules>>,
 }
 
 /// The anchors of a rule whose match could contain the `,{` of a segment cut, and the window
@@ -1190,7 +1200,26 @@ pub(crate) fn crossing_rule_names() -> Vec<&'static str> {
     v
 }
 
-/// A detection: `[start, end)` and the rule name.
+/// A detection reported by [`Detectors::scan`]: `[start, end)` and the rule name, which for an
+/// imported rule lives in the detectors.
+#[derive(Clone, Copy)]
+pub(crate) struct Found<'a> {
+    pub start: usize,
+    pub end: usize,
+    pub rule: &'a str,
+}
+
+impl From<Detection> for Found<'_> {
+    fn from(d: Detection) -> Self {
+        Self {
+            start: d.start,
+            end: d.end,
+            rule: d.rule,
+        }
+    }
+}
+
+/// A detection of a built-in detector: `[start, end)` and the rule name.
 #[derive(Clone, Copy)]
 pub(crate) struct Detection {
     pub start: usize,
@@ -1362,15 +1391,19 @@ impl Detectors {
             entropy: cfg.entropy.clone(),
             encoded: cfg.encoded,
             crossing,
+            imported: cfg
+                .imported
+                .clone()
+                .filter(|i| cfg.rules_enabled && i.loaded() > 0),
         })
     }
 
     /// Whether the detectors allow cutting bodies into segments that are scanned on their own
     /// (the redactor's segment cache, see `redact_cache`): neither the entropy detector nor the
-    /// encoded forms are on. Both read runs of bytes without an anchor, so no window around a
-    /// cut can be checked for them.
+    /// encoded forms are on, and no imported rule. All three read runs of bytes without an
+    /// anchor, so no window around a cut can be checked for them.
     pub(crate) fn segmentable(&self) -> bool {
-        self.entropy.is_none() && !self.encoded
+        self.entropy.is_none() && !self.encoded && self.imported.is_none()
     }
 
     /// Whether position `p` of `b`, where `b[p - 2..p + 1]` is `},{`, may cut `b` into two
@@ -1440,15 +1473,40 @@ impl Detectors {
         } else {
             0
         };
-        rules.max(pem).max(ent).max(enc)
+        let imp = if self.imported.is_some() {
+            IMPORTED_MAX_MATCH
+        } else {
+            0
+        };
+        rules.max(pem).max(ent).max(enc).max(imp)
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.automata.is_empty() && self.entropy.is_none()
+        self.automata.is_empty() && self.entropy.is_none() && self.imported.is_none()
     }
 
-    /// Calls `f` for each non-overlapping detection in `hay`, in order.
-    pub(crate) fn scan(&self, hay: &[u8], mut f: impl FnMut(Detection)) {
+    /// Calls `f` for each non-overlapping detection in `hay`, in order: the built-in detectors',
+    /// and the imported rules' over the text between them.
+    pub(crate) fn scan<'s>(&'s self, hay: &[u8], mut f: impl FnMut(Found<'s>)) {
+        let Some(imp) = &self.imported else {
+            self.scan_builtin(hay, |d| f(d.into()));
+            return;
+        };
+        let mut found: Vec<Found<'s>> = Vec::new();
+        let mut prev = 0;
+        self.scan_builtin(hay, |d| {
+            imp.scan(hay, prev, d.start, &mut found);
+            found.push(d.into());
+            prev = d.end;
+        });
+        imp.scan(hay, prev, hay.len(), &mut found);
+        for d in found {
+            f(d);
+        }
+    }
+
+    /// [`Self::scan`] for the built-in detectors only.
+    fn scan_builtin(&self, hay: &[u8], mut f: impl FnMut(Detection)) {
         let mut cur = Cursor::default();
         let mut pos = 0;
         // Pattern rules first: collect the next rule hit, and run entropy over the gap before it.
@@ -2454,7 +2512,7 @@ pub(crate) fn shannon(t: &[u8]) -> f64 {
 mod tests {
     use super::*;
 
-    fn hits(d: &Detectors, s: &str) -> Vec<(&'static str, String)> {
+    fn hits<'d>(d: &'d Detectors, s: &str) -> Vec<(&'d str, String)> {
         let mut v = Vec::new();
         d.scan(s.as_bytes(), |x| {
             v.push((x.rule, s[x.start..x.end].to_string()))
