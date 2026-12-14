@@ -262,6 +262,14 @@ Every command accepts these.
                                                             keeps placeholders (for example while screen sharing).
                                                             Tool arguments follow the tool roles either way;
                                                             credentials are never restored. (default "values")
+      --run-allow-degraded[=true|false]                     Start scrim run sessions when a seccomp filter (a
+                                                            container under Docker's or containerd's default
+                                                            profile) refuses the namespaces run.fs-view: auto and
+                                                            run.network: auto would use: the session then gets the
+                                                            home mirror, where files stay readable at their real
+                                                            paths, and the open network, and scrim run prints a
+                                                            warning. Without it scrim run refuses to start the
+                                                            agent and names the fix.
       --run-allow-unredacted-start[=true|false]             Start the agent anyway when scrim cannot start, its
                                                             data plane is not ready or no session can be minted.
                                                             The agent then reaches providers directly and

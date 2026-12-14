@@ -1,16 +1,15 @@
 scrim 0.1.0
-overall: ok
+overall: DEGRADED (2 degraded, 0 weakened)
 
 Interception
   none active
 
 Filesystem view (scrim run)
-  home (fallback: creating a user namespace is not allowed: fork/exec /usr/local/bin/scrim: operation not permitted (a seccomp filter refuses new namespaces, as the default profiles of Docker and containerd do for a container without CAP_SYS_ADMIN))
+  REFUSED: run.fs-view is auto, but creating a user namespace is not allowed: fork/exec /usr/local/bin/scrim: operation not permitted (a seccomp filter refuses new namespaces, as the default profiles of Docker and containerd do for a container without CAP_SYS_ADMIN)
     to get the namespace view: run the container under a seccomp profile that allows user, mount and network namespaces: podman's default profile does, Docker's and containerd's (Kubernetes RuntimeDefault) do not; pass one that does with --security-opt seccomp=<file> or a Localhost seccompProfile, see docs/install.md, "Containers: seccomp and the namespace view"
-    not covered: tools that find the home directory through the password database instead of HOME (ssh) read the real files
 
 Agent network (scrim run)
-  open: run.network is auto, but this host cannot create the session network: creating a user namespace is not allowed: fork/exec /usr/local/bin/scrim: operation not permitted (a seccomp filter refuses new namespaces, as the default profiles of Docker and containerd do for a container without CAP_SYS_ADMIN)
+  REFUSED: run.network is auto, but creating a user namespace is not allowed: fork/exec /usr/local/bin/scrim: operation not permitted (a seccomp filter refuses new namespaces, as the default profiles of Docker and containerd do for a container without CAP_SYS_ADMIN)
     to make the session network available: run the container under a seccomp profile that allows user, mount and network namespaces: podman's default profile does, Docker's and containerd's (Kubernetes RuntimeDefault) do not; pass one that does with --security-opt seccomp=<file> or a Localhost seccompProfile, see docs/install.md, "Containers: seccomp and the namespace view"
 
 Protections
@@ -32,7 +31,8 @@ Data plane
   running, pid 7, version unknown, up 0s, healthy
 
 Degraded
-  none
+  run-fs-view: run.fs-view is auto, a seccomp filter refuses the namespace view and run.allow-degraded is off, so scrim run refuses to start agents: creating a user namespace is not allowed: fork/exec /usr/local/bin/scrim: operation not permitted (a seccomp filter refuses new namespaces, as the default profiles of Docker and containerd do for a container without CAP_SYS_ADMIN)
+  run-network: run.network is auto, a seccomp filter refuses the agent's network namespace and run.allow-degraded is off, so scrim run refuses to start agents: creating a user namespace is not allowed: fork/exec /usr/local/bin/scrim: operation not permitted (a seccomp filter refuses new namespaces, as the default profiles of Docker and containerd do for a container without CAP_SYS_ADMIN)
 
 Weakened protections
   none

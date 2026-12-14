@@ -17,9 +17,14 @@ no aqua registry entry.
 
 - `scrim run`, `scrim status` and `scrim doctor` recognise a seccomp filter that refuses new
   namespaces and name it, with the fix: podman's default profile, a profile that adds the namespace
-  calls, or starting outside the filtering sandbox. Policy is unchanged: `auto` settings start the
-  weaker session with the warning, `run.fs-view: namespace` and `run.network: scrim` or `proxy-only`
-  refuse.
+  calls, or starting outside the filtering sandbox.
+- **Behaviour change:** under such a filter `scrim run` now refuses to start the agent (exit 125)
+  also with `run.fs-view: auto` and `run.network: auto`, where it used to start it with the home
+  mirror and the open network and only warn. The new weakening setting `run.allow-degraded`
+  (`--run-allow-degraded`, off by default, lockable with `enforce:`) starts that weaker session with
+  the warning. Other causes of a missing namespace (AppArmor, `user.max_user_namespaces=0`) keep
+  falling back as before. `scrim doctor` fails `run-fs-view` and `run-network` under the filter
+  unless the setting is on.
 - Docs: the container seccomp matrix and fixes in docs/install.md, the limitation in
   docs/limitations.md.
 - New examples: a kubernetes-sigs/agent-sandbox `SandboxTemplate` with a NetworkPolicy, checked by

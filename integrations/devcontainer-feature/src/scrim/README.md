@@ -47,8 +47,9 @@ microdnf or yum) when they are missing. The script is POSIX `sh`, so images with
 them depends on the seccomp profile it runs under:
 
 - Docker-backed devcontainers (Docker Engine, Docker Desktop, and builders on top of them) use
-  Docker's default seccomp profile. It refuses those namespaces, so `scrim run` falls back to the
-  home mirror (files stay readable at their real paths) and open network, and says so. Model
+  Docker's default seccomp profile. It refuses those namespaces, so `scrim run` refuses to start
+  the agent and names the fix. With `run.allow-degraded` set it starts it with the home mirror
+  (files stay readable at their real paths) and the open network instead, and says so; model
   traffic is still redacted and proxied egress still watched.
 - Podman's default profile allows them: `scrim run` keeps its namespace view and routes the
   network through scrim.

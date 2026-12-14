@@ -215,8 +215,13 @@ type Availability struct {
 	Seatbelt bool   `json:"seatbelt,omitempty"`
 	Reason   string `json:"reason,omitempty"`
 	// Fix is the one-time step that makes the namespace view work, when
-	// the cause is known (Ubuntu's AppArmor restriction).
+	// the cause is known (Ubuntu's AppArmor restriction, a seccomp filter).
 	Fix string `json:"fix,omitempty"`
+	// Seccomp is set when a seccomp filter on scrim refuses the
+	// namespaces (a container under Docker's or containerd's default
+	// profile): scrim run then starts the weaker session only with
+	// run.allow-degraded.
+	Seccomp bool `json:"seccomp,omitempty"`
 }
 
 // Input is what a plan is built from.

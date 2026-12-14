@@ -667,6 +667,7 @@ is out of date.
 | [`restore.allow-shell-data-commands`](#restoreallow-shell-data-commands) | list | `[]` | hot |
 | [`restore.builtin-tools`](#restorebuiltin-tools) | bool | `true` | hot |
 | [`restore.display-mode`](#restoredisplay-mode) | string | `values` | hot |
+| [`run.allow-degraded`](#runallow-degraded) | bool | `false` | hot |
 | [`run.allow-unredacted-start`](#runallow-unredacted-start) | bool | `false` | hot |
 | [`run.chain`](#runchain) | string | `""` | hot |
 | [`run.daemon-idle-timeout`](#rundaemon-idle-timeout) | duration | `30s` | hot |
@@ -3553,6 +3554,19 @@ What the agent displays for display-class values: values resolves them in assist
 | Values | `values`, `placeholders` |
 
 ### run
+
+#### `run.allow-degraded`
+
+Start scrim run sessions when a seccomp filter (a container under Docker's or containerd's default profile) refuses the namespaces run.fs-view: auto and run.network: auto would use: the session then gets the home mirror, where files stay readable at their real paths, and the open network, and scrim run prints a warning. Without it scrim run refuses to start the agent and names the fix.
+
+| | |
+|---|---|
+| Type | bool |
+| Default | `false` |
+| Environment | `SCRIM_RUN_ALLOW_DEGRADED` |
+| Flag | `--run-allow-degraded` |
+| Reload | hot |
+| Weakening | **yes**: logged at start-up and on reload while active, listed in `scrim status` |
 
 #### `run.allow-unredacted-start`
 

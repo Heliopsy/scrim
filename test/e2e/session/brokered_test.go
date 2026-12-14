@@ -22,7 +22,8 @@ import (
 // binary with FAKE_MCP_SERVER=1 in the server's configured environment.
 // With SCRIM_E2E_QUICKSTART_AGENT=1 it is the fake claude of
 // TestQuickstartRealisticHome, with SCRIM_E2E_LIFECYCLE_AGENT set one of
-// TestRunDaemonOutlivesFirstRun's.
+// TestRunDaemonOutlivesFirstRun's, with SCRIM_E2E_SECCOMP_EXEC set the
+// wrapper of TestRunUnderDockerSeccompProfile.
 func TestMain(m *testing.M) {
 	if os.Getenv(fakemcp.EnvMode) == "1" {
 		fakemcp.Main()
@@ -32,6 +33,9 @@ func TestMain(m *testing.M) {
 	}
 	if os.Getenv(envLifecycleAgent) != "" {
 		os.Exit(lifecycleAgent())
+	}
+	if os.Getenv(envSeccompExec) != "" {
+		os.Exit(seccompExec())
 	}
 	os.Exit(m.Run())
 }

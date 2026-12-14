@@ -468,8 +468,9 @@ ports 9790 and 9791 and DNS only: without that field the controller's default po
 reach the public internet, around scrim.
 
 Seccomp: containerd's `RuntimeDefault` profile, which the example sets, is derived from Docker's,
-so `scrim run` started inside the sandbox should be expected to fall back to the home mirror and the
-open network ([install.md](install.md#containers-seccomp-and-the-namespace-view)). Central mode is
+so `scrim run` started inside the sandbox should be expected to refuse to start, or with
+`run.allow-degraded` to fall back to the home mirror and the open network
+([install.md](install.md#containers-seccomp-and-the-namespace-view)). Central mode is
 unaffected: the agent pod runs no scrim itself and needs only the environment, the CA and the
 NetworkPolicy.
 

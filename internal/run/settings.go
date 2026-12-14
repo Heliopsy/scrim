@@ -23,6 +23,19 @@ var (
 		Weakening: true,
 	})
 
+	// AllowDegraded starts a session with the home mirror and the open
+	// network when a seccomp filter refuses the namespaces. It weakens the
+	// session's isolation.
+	AllowDegraded = config.Register(config.Spec[bool]{
+		Key: "run.allow-degraded",
+		Description: "Start scrim run sessions when a seccomp filter (a container under Docker's or containerd's default profile) " +
+			"refuses the namespaces run.fs-view: auto and run.network: auto would use: the session then gets the home mirror, " +
+			"where files stay readable at their real paths, and the open network, and scrim run prints a warning. " +
+			"Without it scrim run refuses to start the agent and names the fix.",
+		Flag:      true,
+		Weakening: true,
+	})
+
 	// MCP registers `scrim mcp` with agents that support it.
 	MCP = config.Register(config.Spec[bool]{
 		Key:     "run.mcp",

@@ -235,9 +235,18 @@ func fixtures() map[string]Sources {
 			RunNetwork: &RunNetwork{Requested: "proxy-only", Reason: "making the mount tree private: permission denied",
 				Fix: "sudo /home/bob/.local/bin/scrim install --apparmor (a profile that allows user namespaces for this binary only)"},
 		},
-		// Docker's default seccomp profile in a container: both fall back,
-		// and the cause and fix name the seccomp profile.
+		// Docker's default seccomp profile in a container, run.allow-degraded
+		// off (the default): scrim run refuses, naming the filter and the fix.
 		"run-fs-view-seccomp": {
+			Version:    "0.1.0",
+			DataPlane:  fakeDP{Running: true, PID: 7, Healthy: true},
+			State:      fakeState{Backend: "memory", Healthy: true},
+			RunView:    &RunView{Requested: "auto", Mode: RunViewRefused, Fallback: seccompReason, Fix: seccompFix, Seccomp: true},
+			RunNetwork: &RunNetwork{Requested: "auto", Reason: seccompReason, Fix: seccompFix, Seccomp: true},
+		},
+		// The same with run.allow-degraded: both fall back, and the cause and
+		// fix name the seccomp profile.
+		"run-fs-view-seccomp-allowed": {
 			Version:   "0.1.0",
 			DataPlane: fakeDP{Running: true, PID: 7, Healthy: true},
 			State:     fakeState{Backend: "memory", Healthy: true},

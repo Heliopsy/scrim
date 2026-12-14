@@ -23,6 +23,9 @@ jobs:
     permissions:
       contents: write   # the per-Feature version tags
       packages: write   # ghcr.io
+    env:
+      # renovate: datasource=npm depName=@devcontainers/cli
+      DEVCONTAINER_CLI_VERSION: "0.92.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -35,7 +38,6 @@ jobs:
           # src/scrim/README.md is written by hand; the action's generated one
           # would replace it through a pull request.
           generate-docs: "false"
-          # renovate: datasource=npm depName=@devcontainers/cli
-          devcontainer-cli-version: "0.92.0"
+          devcontainer-cli-version: ${{ env.DEVCONTAINER_CLI_VERSION }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

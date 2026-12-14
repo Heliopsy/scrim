@@ -183,7 +183,11 @@ func runNetworkStatus(ctx context.Context, cfg *config.Config) *status.RunNetwor
 			eff = agentrun.NetworkScrim
 		}
 	}
-	return &status.RunNetwork{Requested: req, Effective: eff, Available: a.Namespace, Reason: a.Reason, Fix: a.Fix, Gaps: agentrun.NetworkGaps(eff)}
+	n := &status.RunNetwork{Requested: req, Effective: eff, Available: a.Namespace, Reason: a.Reason, Fix: a.Fix, Gaps: agentrun.NetworkGaps(eff)}
+	if req == agentrun.NetworkAuto && !a.Namespace && a.Seccomp && !agentrun.AllowDegraded.Get(cfg) {
+		n.Effective, n.Gaps, n.Seccomp = "", nil, true
+	}
+	return n
 }
 
 // runViewStatus reports the filesystem view scrim run gives sessions on
@@ -198,6 +202,10 @@ func runViewStatus(ctx context.Context, cfg *config.Config) *status.RunView {
 	mode, fallback, err := fsview.Resolve(req, avail)
 	if err != nil {
 		v.Mode, v.Fallback, v.Fix = status.RunViewRefused, avail.Reason, avail.Fix
+		return v
+	}
+	if fallback != "" && avail.Seccomp && !agentrun.AllowDegraded.Get(cfg) {
+		v.Mode, v.Fallback, v.Fix, v.Seccomp = status.RunViewRefused, avail.Reason, avail.Fix, true
 		return v
 	}
 	v.Mode, v.Fallback, v.Gaps = mode, fallback, fsview.Gaps(mode)

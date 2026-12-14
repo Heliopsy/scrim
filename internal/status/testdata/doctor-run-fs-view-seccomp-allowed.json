@@ -1,0 +1,28 @@
+{
+  "findings": [
+    {
+      "check": "data-plane",
+      "outcome": "pass",
+      "message": "ok"
+    },
+    {
+      "check": "run-fs-view",
+      "outcome": "warn",
+      "message": "scrim run falls back to the home mirror: creating a user namespace is not allowed: fork/exec /usr/local/bin/scrim: operation not permitted (a seccomp filter refuses new namespaces, as the default profiles of Docker and containerd do for a container without CAP_SYS_ADMIN); tools that bypass HOME still read the real credential files",
+      "fix": "run the container under a seccomp profile that allows user, mount and network namespaces: podman's default profile does, Docker's and containerd's (Kubernetes RuntimeDefault) do not; pass one that does with --security-opt seccomp=\u003cfile\u003e or a Localhost seccompProfile, see docs/install.md, \"Containers: seccomp and the namespace view\"; or accept the gaps listed in `scrim status`"
+    },
+    {
+      "check": "run-network",
+      "outcome": "warn",
+      "message": "run.network is auto, but this host cannot give an agent a network namespace of its own, so sessions get the open network: creating a user namespace is not allowed: fork/exec /usr/local/bin/scrim: operation not permitted (a seccomp filter refuses new namespaces, as the default profiles of Docker and containerd do for a container without CAP_SYS_ADMIN)",
+      "fix": "run the container under a seccomp profile that allows user, mount and network namespaces: podman's default profile does, Docker's and containerd's (Kubernetes RuntimeDefault) do not; pass one that does with --security-opt seccomp=\u003cfile\u003e or a Localhost seccompProfile, see docs/install.md, \"Containers: seccomp and the namespace view\""
+    },
+    {
+      "check": "state",
+      "outcome": "pass",
+      "message": "ok"
+    }
+  ],
+  "failed": 0,
+  "warned": 2
+}

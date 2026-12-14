@@ -187,6 +187,10 @@ type RunView struct {
 	Fix string `json:"fix,omitempty"`
 	// Gaps are what the view does not cover.
 	Gaps []string `json:"gaps,omitempty"`
+	// Seccomp is set when run.fs-view is auto, a seccomp filter refuses
+	// the namespaces and run.allow-degraded is off, so scrim run refuses
+	// (Mode is refused).
+	Seccomp bool `json:"seccomp,omitempty"`
 	// ReadableOwn are scrim's own secret files (file: reference targets,
 	// key and state directories; "path (origin)") that this user, the user
 	// agents run as, can read: scrim runs as that user.
@@ -211,12 +215,16 @@ type RunNetwork struct {
 	Fix string `json:"fix,omitempty"`
 	// Gaps are what the mode does not stop.
 	Gaps []string `json:"gaps,omitempty"`
+	// Seccomp is set when run.network is auto, a seccomp filter refuses
+	// the namespace and run.allow-degraded is off, so scrim run refuses.
+	Seccomp bool `json:"seccomp,omitempty"`
 }
 
 // Refused reports whether scrim run refuses to start agents: proxy-only or
-// scrim on a host without the namespace.
+// scrim on a host without the namespace, or auto under a seccomp filter
+// without run.allow-degraded.
 func (n *RunNetwork) Refused() bool {
-	return n != nil && (n.Requested == "proxy-only" || n.Requested == "scrim") && !n.Available
+	return n != nil && ((n.Requested == "proxy-only" || n.Requested == "scrim") && !n.Available || n.Seccomp)
 }
 
 // RunViewRefused is RunView.Mode when scrim run refuses to start agents.
@@ -512,10 +520,18 @@ func derive(r Report) []Component {
 		}
 	}
 	if v := r.RunView; v != nil && v.Mode == RunViewRefused {
-		out = append(out, Component{Name: "run-fs-view", Reason: "run.fs-view is " + v.Requested + " and this host has none, so scrim run refuses to start agents: " + v.Fallback})
+		why := "run.fs-view is " + v.Requested + " and this host has none"
+		if v.Seccomp {
+			why = "run.fs-view is auto, a seccomp filter refuses the namespace view and run.allow-degraded is off"
+		}
+		out = append(out, Component{Name: "run-fs-view", Reason: why + ", so scrim run refuses to start agents: " + v.Fallback})
 	}
 	if n := r.RunNetwork; n.Refused() {
-		out = append(out, Component{Name: "run-network", Reason: "run.network is proxy-only and this host cannot create the agent's network namespace, so scrim run refuses to start agents: " + n.Reason})
+		why := "run.network is " + n.Requested + " and this host cannot create the agent's network namespace"
+		if n.Seccomp {
+			why = "run.network is auto, a seccomp filter refuses the agent's network namespace and run.allow-degraded is off"
+		}
+		out = append(out, Component{Name: "run-network", Reason: why + ", so scrim run refuses to start agents: " + n.Reason})
 	}
 	if !r.DataPlane.Running || !r.DataPlane.Healthy {
 		out = append(out, Component{Name: "data-plane", Reason: orDefault(r.DataPlane.Detail, "not running or unhealthy")})

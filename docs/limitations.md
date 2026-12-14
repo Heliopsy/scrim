@@ -544,13 +544,13 @@ These pages list their own limits in more detail:
   Under podman's default profile `scrim run` gets both, also with `--cap-drop=all` and
   `no-new-privileges`. Docker's default profile, used by Docker Engine, Docker Desktop and dev
   containers on Docker, refuses every new namespace to a container without `CAP_SYS_ADMIN`, and no
-  order of the calls gets around it: `scrim run` falls back to the home mirror and the open network,
-  as on a host without user namespaces. containerd's default profile (Kubernetes `RuntimeDefault`)
-  is derived from Docker's and should be expected to do the same; it, gVisor, Kata and Codespaces are
-  not tested. `scrim run` and `scrim doctor` name the seccomp filter as the cause and give the fix: a
-  profile that allows the namespace calls, or podman
-  ([install.md](install.md#containers-seccomp-and-the-namespace-view)). With `run.fs-view: namespace`
-  or `run.network: scrim` the session is refused instead.
+  order of the calls gets around it: `scrim run` can only fall back to the home mirror and the open network,
+  as on a host without user namespaces, but only with `run.allow-degraded` set; without it, the
+  default, `scrim run` refuses to start the agent. containerd's default profile (Kubernetes
+  `RuntimeDefault`) is derived from Docker's and should be expected to do the same; it, gVisor, Kata
+  and Codespaces are not tested. `scrim run` and `scrim doctor` name the seccomp filter as the cause
+  and give the fix: a profile that allows the namespace calls, or podman
+  ([install.md](install.md#containers-seccomp-and-the-namespace-view)).
 - **The macOS session view is a Seatbelt profile, not a mount.** `scrim run` hides files from the
   agent with `sandbox-exec` ([run.md](run.md#seatbelt-view-macos)). Seatbelt cannot show another file
   at a path, so a credential file a tool profile replaces with placeholders is hidden instead, and a

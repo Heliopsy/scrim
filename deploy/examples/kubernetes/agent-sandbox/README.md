@@ -52,7 +52,8 @@ kubectl --context <ctx> -n agents exec <pod> -- /etc/scrim/trust/scrim-exec curl
 
 The template sets `seccompProfile: RuntimeDefault`. containerd's default profile is derived from
 Docker's and refuses the user and mount namespaces `scrim run` uses, so `scrim run` started inside
-the sandbox falls back to the home mirror and open network (it says so). Central mode is not
+the sandbox refuses to start, or with `run.allow-degraded` falls back to the home mirror and the open
+network (it says so). Central mode is not
 affected: the agent pod runs no scrim of its own and needs only the environment, the CA and the
 NetworkPolicy.
 

@@ -15,22 +15,29 @@
     "pid": 7,
     "healthy": true
   },
-  "degraded": [],
+  "degraded": [
+    {
+      "name": "run-fs-view",
+      "reason": "run.fs-view is auto, a seccomp filter refuses the namespace view and run.allow-degraded is off, so scrim run refuses to start agents: creating a user namespace is not allowed: fork/exec /usr/local/bin/scrim: operation not permitted (a seccomp filter refuses new namespaces, as the default profiles of Docker and containerd do for a container without CAP_SYS_ADMIN)"
+    },
+    {
+      "name": "run-network",
+      "reason": "run.network is auto, a seccomp filter refuses the agent's network namespace and run.allow-degraded is off, so scrim run refuses to start agents: creating a user namespace is not allowed: fork/exec /usr/local/bin/scrim: operation not permitted (a seccomp filter refuses new namespaces, as the default profiles of Docker and containerd do for a container without CAP_SYS_ADMIN)"
+    }
+  ],
   "weakened_protections": [],
   "run_fs_view": {
     "requested": "auto",
-    "mode": "home",
+    "mode": "refused",
     "fallback": "creating a user namespace is not allowed: fork/exec /usr/local/bin/scrim: operation not permitted (a seccomp filter refuses new namespaces, as the default profiles of Docker and containerd do for a container without CAP_SYS_ADMIN)",
     "fix": "run the container under a seccomp profile that allows user, mount and network namespaces: podman's default profile does, Docker's and containerd's (Kubernetes RuntimeDefault) do not; pass one that does with --security-opt seccomp=\u003cfile\u003e or a Localhost seccompProfile, see docs/install.md, \"Containers: seccomp and the namespace view\"",
-    "gaps": [
-      "tools that find the home directory through the password database instead of HOME (ssh) read the real files"
-    ]
+    "seccomp": true
   },
   "run_network": {
     "requested": "auto",
-    "effective": "open",
     "available": false,
     "reason": "creating a user namespace is not allowed: fork/exec /usr/local/bin/scrim: operation not permitted (a seccomp filter refuses new namespaces, as the default profiles of Docker and containerd do for a container without CAP_SYS_ADMIN)",
-    "fix": "run the container under a seccomp profile that allows user, mount and network namespaces: podman's default profile does, Docker's and containerd's (Kubernetes RuntimeDefault) do not; pass one that does with --security-opt seccomp=\u003cfile\u003e or a Localhost seccompProfile, see docs/install.md, \"Containers: seccomp and the namespace view\""
+    "fix": "run the container under a seccomp profile that allows user, mount and network namespaces: podman's default profile does, Docker's and containerd's (Kubernetes RuntimeDefault) do not; pass one that does with --security-opt seccomp=\u003cfile\u003e or a Localhost seccompProfile, see docs/install.md, \"Containers: seccomp and the namespace view\"",
+    "seccomp": true
   }
 }

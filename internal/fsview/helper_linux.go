@@ -771,7 +771,7 @@ func permissionDenied(err error, stderr string) bool {
 // restriction.
 func unavailable(reason string, denied bool, h apparmor.Host, exe string) Availability {
 	if seccompBlocksNamespaces() {
-		return Availability{Reason: reason + " (" + seccompCause + ")", Fix: seccompFix()}
+		return Availability{Reason: reason + " (" + seccompCause + ")", Fix: seccompFix(), Seccomp: true}
 	}
 	if denied {
 		if d, err := h.Diagnose(exe); err == nil {

@@ -7,6 +7,8 @@
 - [x] 1.3 Name the seccomp filter and its fix in the probe's reason; verify: `TestProbeUnderDockerSeccompProfile` (a Docker-like filter on the test binary, in and out of a container), `TestSeccompBlocksNamespacesUnfiltered`, `TestUnavailableAppArmor`
 - [x] 1.4 `scrim doctor` output; verify: `go test ./internal/status/` golden `run-fs-view-seccomp`
 - [x] 1.5 Docs: docs/install.md "Containers: seccomp and the namespace view", docs/limitations.md
+- [x] 1.6 Refuse by default under the filter, `run.allow-degraded` (flag, env, `enforce:`) starts the weaker session; verify: `TestSeccompDegradedNeedsAllowDegraded`, goldens `run-fs-view-seccomp` and `run-fs-view-seccomp-allowed`, e2e `TestRunUnderDockerSeccompProfile` (default refuses, the setting starts degraded with the warning, no filter gives the namespace view and scrim network either way), failing first with the refusal removed
+- [x] 1.7 Docs for the change: docs/run.md "Failing closed", docs/install.md, docs/limitations.md, docs/kubernetes.md, the Feature and agent-sandbox READMEs; `just config-docs`, `just cli-docs`
 
 ## 2. Examples
 

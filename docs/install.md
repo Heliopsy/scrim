@@ -468,11 +468,13 @@ flags, refuses `unshare`, `setns`, `mount` and the new mount calls, and answers 
 and the filter, fixed when the container starts, would still refuse the mount namespace and the
 mounts inside it.
 
-`scrim run` and `scrim doctor` recognise the filter: the fallback warning, the refusal and the
-`run-fs-view` and `run-network` checks say that a seccomp filter refuses new namespaces and give
-the fix. Policy is unchanged: with the defaults (`run.fs-view: auto`, `run.network: auto`) the
-session starts with the home mirror and the open network, and says so; with `run.fs-view:
-namespace` or `run.network: scrim` it is refused.
+`scrim run` and `scrim doctor` recognise the filter and say that it refuses new namespaces, with
+the fix. `scrim run` then refuses to start the agent (exit 125), also with the defaults
+(`run.fs-view: auto`, `run.network: auto`), and `scrim doctor` fails `run-fs-view` and
+`run-network`. To start the session anyway with the home mirror and the open network, set the
+weakening setting `run.allow-degraded` (`--run-allow-degraded`, `SCRIM_RUN_ALLOW_DEGRADED=true`);
+the session then prints the reason and the fix before the agent starts. A system config file can
+lock it off with `enforce: [run.allow-degraded]` ([configuration.md](configuration.md#enforcing-settings)).
 
 To get the namespace view back, pick one:
 

@@ -32,17 +32,29 @@ fix of `run-fs-view` and `run-network`.
 - **WHEN** `scrim doctor` runs under Docker's default seccomp profile
 - **THEN** `run-fs-view` and `run-network` warn, name the seccomp filter and give the fix
 
-### Requirement: Seccomp fallback follows the run settings
+### Requirement: Seccomp fallback needs run.allow-degraded
 
-A seccomp cause SHALL NOT change what `scrim run` does without the namespaces: with `run.fs-view:
-auto` and `run.network: auto` it starts the agent with the home mirror and the open network and
-warns, with `run.fs-view: namespace`, `run.network: scrim` or `proxy-only` it refuses.
+When a seccomp filter refuses the namespaces, `scrim run` SHALL refuse to start the agent with
+`run.fs-view: auto` and `run.network: auto`, naming the filter, the fix and `run.allow-degraded`.
+With the weakening setting `run.allow-degraded` (off by default, lockable with `enforce:`) it SHALL
+start the agent with the home mirror and the open network and warn. Other causes keep falling back.
 
 #### Scenario: Default settings
 
 - **WHEN** `scrim run` starts under Docker's default seccomp profile with the default settings
-- **THEN** it starts the agent with the home mirror and the open network, and its warnings name the
-  seccomp filter and the fix
+- **THEN** it refuses to start the agent with status 125, naming the seccomp filter, the fix and
+  `run.allow-degraded`, and `scrim doctor` fails `run-fs-view` and `run-network`
+
+#### Scenario: Degraded mode allowed
+
+- **WHEN** `run.allow-degraded` is set under the same profile
+- **THEN** `scrim run` starts the agent with the home mirror and the open network, and its warnings
+  name the seccomp filter and the fix
+
+#### Scenario: No seccomp filter
+
+- **WHEN** `scrim run` starts where the namespaces work, with or without `run.allow-degraded`
+- **THEN** the session gets the namespace view and the scrim network
 
 #### Scenario: Namespace view required
 

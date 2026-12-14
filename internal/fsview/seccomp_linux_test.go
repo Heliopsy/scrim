@@ -13,66 +13,19 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"unsafe"
 
-	"golang.org/x/sys/unix"
+	"github.com/heliopsy/scrim/internal/testing/seccomptest"
 )
 
 const envSeccompChild = "SCRIM_FSVIEW_TEST_SECCOMP"
 
-// dockerLikeFilter is the part of Docker's default seccomp profile (moby
-// profiles seccomp/default.json, also containerd's RuntimeDefault) that
-// matters to the namespace view, for a container without CAP_SYS_ADMIN:
-// unshare refused, clone refused when any namespace flag in 0x7E020000 is
-// set, clone3 answered with ENOSYS.
-func dockerLikeFilter() ([]unix.SockFilter, bool) {
-	var arch uint32
-	switch runtime.GOARCH {
-	case "amd64":
-		arch = unix.AUDIT_ARCH_X86_64
-	case "arm64":
-		arch = unix.AUDIT_ARCH_AARCH64
-	default:
-		return nil, false
-	}
-	const (
-		ld   = unix.BPF_LD | unix.BPF_W | unix.BPF_ABS
-		jeq  = unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K
-		jset = unix.BPF_JMP | unix.BPF_JSET | unix.BPF_K
-		ret  = unix.BPF_RET | unix.BPF_K
-	)
-	return []unix.SockFilter{
-		{Code: ld, K: 4},                                             // 0: arch
-		{Code: jeq, K: arch, Jt: 0, Jf: 6},                           // 1: other arch: allow
-		{Code: ld, K: 0},                                             // 2: syscall number
-		{Code: jeq, K: unix.SYS_UNSHARE, Jt: 5},                      // 3: EPERM
-		{Code: jeq, K: unix.SYS_CLONE3, Jt: 5},                       // 4: ENOSYS
-		{Code: jeq, K: unix.SYS_CLONE, Jf: 2},                        // 5: not clone: allow
-		{Code: ld, K: 16},                                            // 6: clone flags (low half of args[0])
-		{Code: jset, K: 0x7E020000, Jt: 1},                           // 7: namespace flag: EPERM
-		{Code: ret, K: unix.SECCOMP_RET_ALLOW},                       // 8
-		{Code: ret, K: unix.SECCOMP_RET_ERRNO | uint32(unix.EPERM)},  // 9
-		{Code: ret, K: unix.SECCOMP_RET_ERRNO | uint32(unix.ENOSYS)}, // 10
-	}, true
-}
-
-// seccompChild installs dockerLikeFilter on every thread of this test
+// seccompChild installs seccomptest.DockerLike on every thread of this test
 // binary, then probes as scrim run and scrim doctor do and prints both
 // results as JSON.
 func seccompChild() int {
 	inContainer = func() bool { return os.Getenv(envSeccompChild) == "container" }
-	f, ok := dockerLikeFilter()
-	if !ok {
-		return 3
-	}
-	prog := unix.SockFprog{Len: uint16(len(f)), Filter: &f[0]}
-	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
-		fmt.Fprintln(os.Stderr, "no_new_privs:", err)
-		return 1
-	}
-	//nolint:gosec // G103: the seccomp(2) argument is a pointer to the program
-	if _, _, e := unix.Syscall(unix.SYS_SECCOMP, unix.SECCOMP_SET_MODE_FILTER, unix.SECCOMP_FILTER_FLAG_TSYNC, uintptr(unsafe.Pointer(&prog))); e != 0 {
-		fmt.Fprintln(os.Stderr, "seccomp:", e)
+	if err := seccomptest.Install(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 	exe, err := os.Executable()
@@ -94,7 +47,7 @@ func seccompChild() int {
 // fail, and the reason names the seccomp filter, not user namespaces in
 // general, with a fix for the container's runtime.
 func TestProbeUnderDockerSeccompProfile(t *testing.T) {
-	if _, ok := dockerLikeFilter(); !ok {
+	if !seccomptest.Supported() {
 		t.Skipf("no test filter for %s", runtime.GOARCH)
 	}
 	exe, err := os.Executable()
@@ -122,6 +75,9 @@ func TestProbeUnderDockerSeccompProfile(t *testing.T) {
 			a := got[name]
 			if a.Namespace {
 				t.Fatalf("%s: %s: namespace available under the filter: %+v", where, name, a)
+			}
+			if !a.Seccomp {
+				t.Errorf("%s: %s: Seccomp not set: %+v", where, name, a)
 			}
 			if !strings.Contains(a.Reason, "("+seccompCause+")") {
 				t.Errorf("%s: %s: reason does not name seccomp: %q", where, name, a.Reason)
