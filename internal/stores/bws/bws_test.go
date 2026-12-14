@@ -50,32 +50,41 @@ func read(t *testing.T, a *Adapter, r stores.Ref) string {
 	return ""
 }
 
-func TestReadsOfficialFixtures(t *testing.T) {
+// TestReadsFixtures reads secrets another client wrote, from their
+// ciphertext alone: two secrets share one value ciphertext and two one note
+// ciphertext.
+func TestReadsFixtures(t *testing.T) {
 	f := newFake(t)
-	f.seedOfficial()
+	f.seedFixtures()
 	a := newAdapter(t, f, nil)
-	c := officialCipher
-	if got := read(t, a, ref("Production Environment/TUX")); got != c.plainTux {
-		t.Errorf("TUX = %q", got)
+	c := fixtureCipher
+	if got := read(t, a, ref("Production/API_KEY")); got != c.plainFirstValue {
+		t.Errorf("API_KEY = %q", got)
 	}
-	if got := read(t, a, ref("Development Environment/synced-secret").WithField(FieldValue)); got != c.plainSyncedV {
-		t.Errorf("synced-secret = %q", got)
+	if got := read(t, a, ref("Staging/shared-secret").WithField(FieldValue)); got != c.plainSharedValue {
+		t.Errorf("shared-secret = %q", got)
 	}
-	if got := read(t, a, ref("Production Environment/FERRIS").WithField(FieldNote)); got != c.plainTEST {
-		t.Errorf("FERRIS note = %q", got)
+	if got := read(t, a, ref("Production/DB_PASSWORD")); got != c.plainSharedValue {
+		t.Errorf("DB_PASSWORD = %q", got)
 	}
-	ms, err := a.List(t.Context(), ref("Production Environment"))
+	if got := read(t, a, ref("Production/DB_PASSWORD").WithField(FieldNote)); got != c.plainSecondNote {
+		t.Errorf("DB_PASSWORD note = %q", got)
+	}
+	if got := read(t, a, ref("Staging/other")); got != c.plainFirstValue {
+		t.Errorf("other = %q", got)
+	}
+	ms, err := a.List(t.Context(), ref("Production"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var paths []string
 	for _, m := range ms {
 		paths = append(paths, m.Ref.Path)
-		if m.Labels["bws.project"] != c.plainProd || m.Labels["bws.org"] != officialOrg {
+		if m.Labels["bws.project"] != c.plainProdName || m.Labels["bws.org"] != fixtureOrg {
 			t.Errorf("labels of %s: %v", m.Ref, m.Labels)
 		}
 	}
-	if !slices.Equal(paths, []string{"Production Environment/FERRIS", "Production Environment/TUX"}) {
+	if !slices.Equal(paths, []string{"Production/API_KEY", "Production/DB_PASSWORD"}) {
 		t.Errorf("listed %v", paths)
 	}
 }
@@ -118,7 +127,7 @@ func TestRequestsCarryOnlyCiphertext(t *testing.T) {
 			t.Errorf("a request carried %q in plaintext", p)
 		}
 	}
-	if f.sawPlain(officialSecret) && !strings.Contains(strings.Join(f.requests, "\n"), "client_secret="+officialSecret) {
+	if f.sawPlain(fixtureSecret) && !strings.Contains(strings.Join(f.requests, "\n"), "client_secret="+fixtureSecret) {
 		t.Errorf("client secret sent outside the login form")
 	}
 	// The update kept the note and the project.
@@ -222,7 +231,7 @@ func TestMetadataWithoutValues(t *testing.T) {
 		t.Errorf("metadata labels %v / %s differ from read %v / %s", m.Labels, m.Version, s.Meta.Labels, s.Meta.Version)
 	}
 	want := map[string]string{
-		"bws.org": officialOrg, "bws.id": id, "bws.key": "db/PASSWORD",
+		"bws.org": fixtureOrg, "bws.id": id, "bws.key": "db/PASSWORD",
 		"bws.project": "payments", "bws.project.payments": "true",
 		"bws.project-id": pid, "bws.project-id." + pid: "true",
 	}
@@ -374,7 +383,7 @@ func TestTamperedCiphertext(t *testing.T) {
 
 func TestLoginRefused(t *testing.T) {
 	f := newFake(t)
-	wrong := "0." + officialTokenID + ".WrongSecret" + newUUID()[:8] + ":X8vbvA0bduihIDe/qrzIQQ=="
+	wrong := "0." + fixtureTokenID + ".WrongSecret" + newUUID()[:8] + ":" + fixtureKeyB64
 	a, err := New(t.Context(), stores.Instance{Name: "bws", Kind: Kind, Options: map[string]any{"server-url": f.srv.URL, "token": "env:T"}, Resolve: resolver(wrong)})
 	if err != nil {
 		t.Fatal(err)
@@ -383,15 +392,15 @@ func TestLoginRefused(t *testing.T) {
 	if !errors.Is(err, stores.ErrPermission) {
 		t.Errorf("Health with a revoked token: %v, want ErrPermission", err)
 	}
-	if containsAny(errText(err), "WrongSecret", "X8vbvA0bduihIDe") {
+	if containsAny(errText(err), "WrongSecret", strings.TrimRight(fixtureKeyB64, "=")) {
 		t.Errorf("login error quotes the token: %v", err)
 	}
-	b, err := New(t.Context(), stores.Instance{Name: "bws", Kind: Kind, Options: map[string]any{"server-url": f.srv.URL, "token": "env:T"}, Resolve: resolver("garbage-" + officialSecret)})
+	b, err := New(t.Context(), stores.Instance{Name: "bws", Kind: Kind, Options: map[string]any{"server-url": f.srv.URL, "token": "env:T"}, Resolve: resolver("garbage-" + fixtureSecret)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	err = b.Health(t.Context())
-	if !errors.Is(err, stores.ErrPermission) || containsAny(errText(err), officialSecret) {
+	if !errors.Is(err, stores.ErrPermission) || containsAny(errText(err), fixtureSecret) {
 		t.Errorf("Health with a malformed token: %v", err)
 	}
 }
@@ -444,7 +453,7 @@ func TestCredentials(t *testing.T) {
 		got = append(got, plainOf(t, c))
 		c.Wipe()
 	}
-	for _, want := range []string{officialToken, officialSecret, "X8vbvA0bduihIDe/qrzIQQ=="} {
+	for _, want := range []string{fixtureToken, fixtureSecret, fixtureKeyB64} {
 		if !slices.Contains(got, want) {
 			t.Errorf("credentials miss a part of the access token")
 		}

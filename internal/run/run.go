@@ -574,8 +574,9 @@ func (p *Prepared) buildView(ctx context.Context, ep Endpoints, dir, scrimPath s
 		p.Plan.Overlay = nil
 	}
 	if len(v.Uncovered) > 0 {
-		p.Plan.Warnings = append(p.Plan.Warnings, fmt.Sprintf("filesystem view: %d files that should be hidden are outside $HOME and the home mirror cannot hide them: %s",
-			len(v.Uncovered), strings.Join(v.Uncovered, ", ")))
+		p.Plan.Warnings = append(p.Plan.Warnings, fmt.Sprintf("filesystem view: %s that should be hidden %s outside $HOME and the home mirror cannot hide %s: %s",
+			count(len(v.Uncovered), "file", "files"), plural(len(v.Uncovered), "is", "are"), plural(len(v.Uncovered), "it", "them"),
+			strings.Join(v.Uncovered, ", ")))
 	}
 	if v.HideBound != "" {
 		p.Plan.Warnings = append(p.Plan.Warnings, "filesystem view: the walk for "+fsview.HideOrigin+" ** patterns stopped early ("+v.HideBound+"); files beyond it are not hidden")
@@ -1002,23 +1003,27 @@ func (p *Prepared) protections() []string {
 	case v != nil && v.OverlaySkipped != "":
 		out = append(out, "protections: project files NOT hidden: "+v.OverlaySkipped)
 	case v != nil && v.Overlaid > 0:
-		out = append(out, fmt.Sprintf("protections: %d project files shown with placeholders, read-only", v.Overlaid))
+		out = append(out, fmt.Sprintf("protections: %s shown with placeholders, read-only", count(v.Overlaid, "project file", "project files")))
 	case len(p.Plan.Overlay) > 0:
-		out = append(out, fmt.Sprintf("protections: %d project files would be shown with placeholders", len(p.Plan.Overlay)))
+		out = append(out, fmt.Sprintf("protections: %s would be shown with placeholders", count(len(p.Plan.Overlay), "project file", "project files")))
 	default:
 		out = append(out, "protections: no project file holds a secret value")
 	}
 	switch n := len(p.Plan.Environment); {
 	case !p.opts.EnvironmentPlaceholders && len(p.envVars) > 0:
-		out = append(out, fmt.Sprintf("protections: %d secret-looking environment variables keep their real values: redacted from the model, watched on egress", len(p.envVars)))
+		k := len(p.envVars)
+		out = append(out, fmt.Sprintf("protections: %s %s: redacted from the model, watched on egress",
+			count(k, "secret-looking environment variable", "secret-looking environment variables"), plural(k, "keeps its real value", "keep their real values")))
 	case !p.opts.EnvironmentPlaceholders:
 		out = append(out, "protections: no inherited variable holds a secret-looking value")
 	case n > 0 && p.opts.dry():
-		out = append(out, fmt.Sprintf("protections: %d environment variables would hold placeholders", n))
+		out = append(out, fmt.Sprintf("protections: %s would hold %s", count(n, "environment variable", "environment variables"), plural(n, "a placeholder", "placeholders")))
 	case n > 0:
-		out = append(out, fmt.Sprintf("protections: %d environment variables hold placeholders", n))
+		out = append(out, fmt.Sprintf("protections: %s %s", count(n, "environment variable", "environment variables"), plural(n, "holds a placeholder", "hold placeholders")))
 	case len(p.envVars) > 0:
-		out = append(out, fmt.Sprintf("protections: %d secret-looking environment variables NOT replaced: their values are only redacted", len(p.envVars)))
+		k := len(p.envVars)
+		out = append(out, fmt.Sprintf("protections: %s NOT replaced: %s only redacted",
+			count(k, "secret-looking environment variable", "secret-looking environment variables"), plural(k, "its value is", "their values are")))
 	default:
 		out = append(out, "protections: no inherited variable holds a secret-looking value")
 	}
@@ -1034,9 +1039,9 @@ func (p *Prepared) protections() []string {
 				hidden++
 			}
 		}
-		line := fmt.Sprintf("protections: namespace view, %d paths hidden", hidden)
+		line := fmt.Sprintf("protections: namespace view, %s hidden", count(hidden, "path", "paths"))
 		if p.sshStandIns > 0 {
-			line += fmt.Sprintf(", %d ssh keys shown as their public half", p.sshStandIns)
+			line += fmt.Sprintf(", %s shown as %s public half", count(p.sshStandIns, "ssh key", "ssh keys"), plural(p.sshStandIns, "its", "their"))
 		}
 		out = append(out, line)
 	}

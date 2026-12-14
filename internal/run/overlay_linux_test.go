@@ -121,7 +121,7 @@ func TestProjectOverlayNamespace(t *testing.T) {
 	if !strings.Contains(errb.String(), "run.network: proxy-only closes this") || !strings.Contains(errb.String(), ".env.local could not be parsed") {
 		t.Errorf("scrim run did not warn about the open network or the unparsed file:\n%s", errb.String())
 	}
-	if !strings.Contains(errb.String(), "WIDGET_API_KEY (line 2): unbound") || !strings.Contains(errb.String(), "1 project files shown with placeholders") {
+	if !strings.Contains(errb.String(), "WIDGET_API_KEY (line 2): unbound") || !strings.Contains(errb.String(), "1 project file shown with placeholders") {
 		t.Errorf("scrim run did not list the overlaid file and its binding:\n%s", errb.String())
 	}
 }

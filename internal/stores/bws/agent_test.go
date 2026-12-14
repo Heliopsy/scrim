@@ -141,7 +141,7 @@ func TestAgentCanCredentialKinds(t *testing.T) {
 		Token: func() (secret.Value, error) { return secret.FromString("jwt"), nil }}}
 	wantKind(t, "federation", w.a.AgentCan(ctx, fed, stores.OpRead, db), stores.ErrUnsupported)
 	wantKind(t, "not a token", w.a.AgentCan(ctx, agentCred("a", "pw-"+newUUID()), stores.OpRead, db), stores.ErrPermission)
-	unknown := "0." + newUUID() + ".s" + newUUID()[:20] + ":X8vbvA0bduihIDe/qrzIQQ=="
+	unknown := "0." + newUUID() + ".s" + newUUID()[:20] + ":" + fixtureKeyB64
 	err := w.a.AgentCan(ctx, agentCred("a", unknown), stores.OpRead, db)
 	wantKind(t, "unknown token", err, stores.ErrPermission)
 	if err != nil && !strings.Contains(err.Error(), "invalid_client") {
@@ -230,7 +230,7 @@ func TestAgentCanLeaks(t *testing.T) {
 			}
 		}
 	}
-	bogus := "0." + newUUID() + ".bogus" + newUUID()[:12] + ":X8vbvA0bduihIDe/qrzIQQ=="
+	bogus := "0." + newUUID() + ".bogus" + newUUID()[:12] + ":" + fixtureKeyB64
 	errs = append(errs, w.a.AgentCan(ctx, agentCred("agent", bogus), stores.OpRead, ref("app/DB")))
 	refused := 0
 	for _, err := range errs {
