@@ -164,6 +164,17 @@ Every command accepts these.
                                                             never an event. One of postgres, valkey or nats is
                                                             required when deployment.replicas is more than 1.
                                                             (default "local")
+      --gateway-enabled[=true|false]                        Serve the guardrail endpoint LLM gateways call
+                                                            (LiteLLM's Generic Guardrail API, Portkey's webhook
+                                                            guardrail, agentgateway's guardrail webhook) on
+                                                            gateway.listen. Off: nothing listens. Starting with it
+                                                            on and no way to identify a gateway (gateway.callers,
+                                                            identity.kubernetes.enabled, or gateway.tls with
+                                                            identity.client-certificates.enabled) is an error.
+      --gateway-listen string                               Address of the gateway guardrail listener. A
+                                                            non-loopback address needs gateway.tls.cert-file: a
+                                                            gateway's credential never crosses a network in clear
+                                                            text. (default "127.0.0.1:9799")
       --log-format string                                   Log record format: text (logfmt) or json, one object
                                                             per line. (default "text")
       --log-level string                                    Minimum level of log records. (default "info")

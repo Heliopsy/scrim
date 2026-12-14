@@ -107,6 +107,7 @@ Grants, approvals and asks belong to a principal:
 | session | `<agent>/<session id>` |
 | Kubernetes service account | `k8s:<agent>` |
 | client certificate | `mtls:<agent>` |
+| gateway caller token ([gateways.md](gateways.md#who-may-call-it)) | `gateway:<name>` |
 
 Two `scrim run` sessions of the same agent, and the agent's plain peer identity, are three
 principals. None can see or use another's grants, approvals or asks: another principal's approval

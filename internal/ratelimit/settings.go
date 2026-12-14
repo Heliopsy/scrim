@@ -63,6 +63,7 @@ var classes = map[string]classSettings{
 	ClassAgentAPI:  class(ClassAgentAPI, "agent API calls (local API and MCP tools)", 600, time.Minute, 120),
 	ClassApprovals: class(ClassApprovals, "approval requests (tool calls and proxied requests held for a human; requests that join a pending identical approval do not count)", 300, time.Hour, 30),
 	ClassAsks:      class(ClassAsks, "secret_ask_human asks", 30, time.Hour, 5),
+	ClassGateway:   class(ClassGateway, "guardrail requests (one gateway caller on the gateway listener)", 1200, time.Minute, 200),
 }
 
 // Limits reads every class's limit.

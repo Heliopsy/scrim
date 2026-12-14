@@ -42,10 +42,13 @@ const (
 	ClassApprovals = "approvals"
 	// ClassAsks is every secret_ask_human an agent opens.
 	ClassAsks = "asks"
+	// ClassGateway is every guardrail request an LLM gateway makes to the
+	// gateway listener.
+	ClassGateway = "gateway"
 )
 
 // Classes lists every class.
-var Classes = []string{ClassAgentAPI, ClassApprovals, ClassAsks}
+var Classes = []string{ClassAgentAPI, ClassApprovals, ClassAsks, ClassGateway}
 
 // Limit allows Rate requests per Interval after an initial Burst.
 type Limit struct {

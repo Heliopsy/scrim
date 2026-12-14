@@ -1,18 +1,18 @@
 # Gateways and context proxies
 
-How scrim works next to an LLM gateway or a context-compression proxy. There are two ways today:
+How scrim works next to an LLM gateway or a context-compression proxy. There are three ways:
 
 - **scrim in front, the gateway chained behind it.** The agent talks to scrim, scrim redacts and
   sends the request to the gateway instead of the provider, and restores placeholders in the reply
   (`proxy.chain.url`, [run.md](run.md#chained-proxies)). The gateway sees placeholders in place of
   secret values; the provider key is the exception (see [Headroom](#headroom)). This needs no code
   on either side. [Headroom](#headroom) is the worked example.
-- **The gateway calls scrim.** A gateway plugin sends text to scrim's `POST /v1/redact` and
-  forwards the redacted copy ([Calling /v1/redact from a gateway](#calling-v1redact-from-a-gateway)).
-  This needs a plugin or adapter on the gateway's side that you write and run.
-
-scrim does not serve any gateway's guardrail or webhook protocol (LiteLLM's Generic Guardrail API,
-Portkey's webhook guardrail, agentgateway's webhook), nor `/v1/redact` over plain HTTP.
+- **The gateway calls scrim as a guardrail.** With `gateway.enabled` on, scrim serves LiteLLM's
+  Generic Guardrail API, Portkey's webhook guardrail and agentgateway's guardrail webhook
+  ([Guardrail endpoint](#guardrail-endpoint)). The gateway needs configuration only.
+- **A gateway plugin calls scrim.** A plugin you write sends text to scrim's `POST /v1/redact` and
+  forwards the redacted copy ([Calling /v1/redact from a gateway](#calling-v1redact-from-a-gateway)),
+  for gateways whose format scrim does not serve.
 
 ## Order matters
 
@@ -71,6 +71,182 @@ Before relying on it:
 To check what Headroom receives, start it with `--log-messages` and watch its live feed: secret
 values appear as placeholders.
 
+## Guardrail endpoint
+
+With `gateway.enabled` on, scrim listens on `gateway.listen` (`127.0.0.1:9799`) for the guardrail
+calls of three gateways. Off, the default, nothing listens. Each string in a guardrail request
+goes through the same redactor and guard as a provider request, and scrim answers with the
+gateway's own payload, secret values replaced by placeholders:
+
+| Gateway | Path | What scrim redacts | What the gateway forwards |
+| --- | --- | --- | --- |
+| [LiteLLM](#litellm) | `/beta/litellm_basic_guardrail_api` | `texts`, `tool_calls`, `structured_messages`, `tools` | the texts and tool calls scrim returns |
+| [Portkey](#portkey) | `/portkey` | every string of `request.json` (or `response.json` on an output guardrail) | the body scrim returns, whole |
+| [agentgateway](#agentgateway) | `/request`, `/response` | the `content` of each message or choice | the masked messages |
+
+scrim does not restore placeholders on the way back: the gateway's agents see them where the value
+was, and a reply that quotes a placeholder keeps it.
+
+### Who may call it
+
+A gateway is identified in one of three ways, and may only have text redacted:
+
+- **A token of its own**, `gateway.callers.<name>.token`, sent as `Authorization: Bearer <token>`
+  or `x-api-key: <token>`. It is a reference (env:, file:, cred: or a store reference), never a
+  literal, of at least 16 bytes; scrim compares it in constant time with every caller's token, and
+  it joins the redaction set like scrim's other credentials. The audit names the caller
+  `gateway:<name>`.
+- **A Kubernetes service account token**, as on the edge listener, with
+  `identity.kubernetes.enabled` ([identity.md](identity.md#kubernetes-service-accounts)).
+- **A client certificate**, when `gateway.tls.*` serves TLS and `identity.client-certificates` is
+  on ([identity.md](identity.md#client-certificates)). A gateway that presents none falls back to
+  its token.
+
+There is no unauthenticated mode. scrim does not start with `gateway.enabled` on and none of the
+three configured, nor with a non-loopback `gateway.listen` and no `gateway.tls.cert-file`:
+
+```yaml
+gateway:
+  enabled: true
+  listen: 127.0.0.1:9799
+  callers:
+    litellm:
+      token: cred:gateway-litellm      # at least 16 bytes
+```
+
+Create the token with `openssl rand -hex 32`, store it under the reference, and give the gateway
+the same value. For a gateway on another host, serve TLS with a certificate it trusts:
+
+```yaml
+gateway:
+  enabled: true
+  listen: 0.0.0.0:9799
+  tls:
+    cert-file: /etc/scrim/gateway.crt
+    key: file:/etc/scrim/gateway.key
+```
+
+### Limits and failures
+
+Every failure after the caller is identified is answered with the gateway's block answer, never
+with the text: the redactor or guard refusing, a body over `gateway.max-body-size` (8 MiB), a
+single text over 3 MiB, `gateway.timeout` (10 s), the per-caller rate limit
+`ratelimit.gateway.*` (1200 per minute, burst 200), and a body that does not parse. A refused
+caller gets `401` with the block answer in the body. The answers below block only if the gateway
+is set to fail closed, which each section gives.
+
+A guardrail call that replaced values or failed is audited as `tool.redact` under the caller, with
+the number of values replaced and their references; a refused or rate-limited caller as
+`tool.gateway`. No entry holds a value or a token.
+
+Because a gateway learns whether a string it sends is a known value, the rate limit is what keeps a
+caller from testing guesses quickly. Lower it for a gateway that serves few requests.
+
+### LiteLLM
+
+LiteLLM's [Generic Guardrail API](https://github.com/BerriAI/litellm-docs/blob/main/docs/adding_provider/generic_guardrail_api.md)
+posts to `<api_base>/beta/litellm_basic_guardrail_api` and sends `api_key` as `x-api-key`:
+
+```yaml
+guardrails:
+  - guardrail_name: scrim
+    litellm_params:
+      guardrail: generic_guardrail_api
+      mode: [pre_call, post_call]
+      api_base: http://127.0.0.1:9799
+      api_key: os.environ/SCRIM_GATEWAY_TOKEN
+      default_on: true
+      unreachable_fallback: fail_closed   # the default
+      fail_on_error: true                 # the default
+```
+
+To fail closed, keep `unreachable_fallback: fail_closed` and `fail_on_error: true`, both defaults.
+`fail_on_error: false` lets any request through when scrim answers an error or a `401`. scrim's
+`BLOCKED` answer blocks either way.
+
+scrim returns the redacted texts, tool call arguments, structured messages and tool definitions.
+With `post_call` on a streamed reply, LiteLLM drops text changes unless
+`streaming_transform_mode: incremental_diff` is set; a guardrail failure still blocks. Images are
+not redacted.
+
+### Portkey
+
+Portkey's [webhook guardrail](https://portkey.ai/docs/product/guardrails/bring-your-own-guardrails)
+posts the request and takes a verdict and, when the text changed, the whole replacement body. In an
+inline config:
+
+```json
+{
+  "input_guardrails": [
+    {
+      "deny": true,
+      "default.webhook": {
+        "webhookURL": "http://127.0.0.1:9799/portkey",
+        "headers": { "Authorization": "Bearer <the gateway's token>" },
+        "failOnError": true,
+        "timeout": 5000
+      }
+    }
+  ]
+}
+```
+
+In the Portkey app, turn on **Fail on Error** on the webhook check and **Deny** on the guardrail.
+Without `failOnError`, a webhook that errors or does not answer within `timeout` (3000 ms by
+default) passes the request; without `deny`, a failed verdict is reported and the request still
+goes out. A self-hosted Portkey gateway reaches a webhook on a private address only when the host
+is in `TRUSTED_CUSTOM_HOSTS` (loopback is trusted when the variable is unset). The token sits in the
+config, so keep that config out of the agents' reach.
+
+As an output guardrail (`output_guardrails`), scrim rewrites `response.json` the same way.
+
+### agentgateway
+
+agentgateway's [guardrail webhook](https://github.com/agentgateway/website/blob/main/content/docs/standalone/latest/documentation/llm/prompt-guards/webhooks.md)
+posts the messages to `/request` and the reply's choices to `/response`, and replaces their text
+with what scrim returns:
+
+```yaml
+llm:
+  models:
+  - name: gpt-4o
+    provider:
+      openAI: {}
+    params:
+      apiKey: "$OPENAI_API_KEY"
+    guardrails:
+      request:
+      - webhook:
+          target:
+            host: 127.0.0.1:9799
+            policies:
+              backendAuth:
+                key: "$SCRIM_GATEWAY_TOKEN"
+        failureMode: failClosed   # the default
+      response:
+      - webhook:
+          target:
+            host: 127.0.0.1:9799
+            policies:
+              backendAuth:
+                key: "$SCRIM_GATEWAY_TOKEN"
+```
+
+`backendAuth.key` sends the token as `Authorization: Bearer`. Keep `failureMode: failClosed`, the
+default, and never set the webhook's `action: audit`, which only logs scrim's answer and forwards
+the original text.
+
+agentgateway's webhook carries each message's role and text, not tool call arguments or images:
+a value in an earlier tool call's arguments reaches the provider. Use LiteLLM or Portkey, or scrim
+in front ([run.md](run.md)), when agents send tool calls through the gateway.
+
+### Tested versions
+
+`TestGatewayLiteLLM`, `TestGatewayAgentgateway` and `TestGatewayPortkey` run LiteLLM v1.113.4,
+agentgateway v1.8.1 and the Portkey gateway 1.15.2 in rootless podman in front of scrim's fake
+provider, and check that the provider receives placeholders only, that a wrong token and a stopped
+scrim block the request, and that no value reaches the gateway's logs.
+
 ## Calling /v1/redact from a gateway
 
 `POST /v1/redact` on the [local agent API](agent-tools.md#local-agent-api) runs text through the
@@ -128,19 +304,16 @@ the edge CA. A gateway pod presents its Kubernetes service account token as
 `Authorization: Bearer <token>`, or a client certificate when `identity.client-certificates` is on
 ([edge-forwarder.md](edge-forwarder.md#the-channel)). A static API key is not accepted.
 
-## Fail closed
+## Fail closed with a plugin
+
+For the [guardrail endpoint](#guardrail-endpoint), each gateway's section above gives the settings
+that make it block when scrim answers a block or does not answer.
 
 Gateway hooks let traffic through when a guardrail errors or times out, unless told otherwise. A
-plugin or adapter that calls scrim must fail the request when scrim answers an error, and the
+plugin or adapter that calls `/v1/redact` must fail the request when scrim answers an error, and the
 gateway must be set to stop on that failure:
 
 | Gateway | Setting |
 | --- | --- |
-| [Portkey](https://portkey.ai/docs/product/guardrails/bring-your-own-guardrails) | Turn on **Fail on Error** (`failOnError: true` in an inline config) on the guardrail check, and **Deny** on the hook. Without it, a webhook that does not answer within its timeout (3000 ms by default) passes the request. A self-hosted gateway reaches a webhook on a private network only when it is listed in `TRUSTED_CUSTOM_HOSTS`. |
 | [ContextForge](https://github.com/IBM/mcp-context-forge/blob/main/docs/docs/using/plugins/index.md) | Set `plugin_settings.fail_on_plugin_error: true`, and run the plugin in `mode: sequential` without `on_error: ignore`. With the default `false`, a plugin in `transform` mode lets errors through. |
 | [LiteLLM](https://github.com/BerriAI/litellm-docs/blob/main/docs/proxy/guardrails/custom_guardrail.md) | A custom guardrail that calls the socket raises an exception when scrim answers an error; it must not return the original text. |
-
-Portkey's webhook guardrail posts a JSON description of the request and expects a verdict and,
-for a change, the whole replacement body. scrim does not speak that format, so the webhook has to
-be an adapter you run next to scrim that calls `/v1/redact` for each text field. The same holds
-for a ContextForge external plugin and a LiteLLM custom guardrail.

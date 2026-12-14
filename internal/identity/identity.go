@@ -37,6 +37,10 @@ const (
 	// SourceSession is a caller that presented a valid session token from a
 	// matching peer.
 	SourceSession Source = "session"
+	// SourceGateway is an LLM gateway identified by a token of its own on
+	// the gateway guardrail listener (gateway.callers). It may only have
+	// text redacted.
+	SourceGateway Source = "gateway"
 )
 
 // Scope names one class of agent tool a caller may use.
@@ -123,6 +127,8 @@ func (i Identity) Principal() string {
 	case i.Source == SourceCertificate:
 		// Derived agent names hold slashes too.
 		return "mtls:" + i.Agent
+	case i.Source == SourceGateway:
+		return "gateway:" + i.Agent
 	default:
 		return i.Agent
 	}
