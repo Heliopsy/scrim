@@ -31,6 +31,8 @@ func restrictedHost(t *testing.T, on string) apparmor.Host {
 // A probe denied under Ubuntu's restriction names the cause and the fix;
 // any other failure gets neither.
 func TestUnavailableAppArmor(t *testing.T) {
+	defer func(f func() bool) { seccompBlocksNamespaces = f }(seccompBlocksNamespaces)
+	seccompBlocksNamespaces = func() bool { return false }
 	const exe = "/home/bob/.local/bin/scrim"
 	a := unavailable("making the mount tree private: permission denied", true, restrictedHost(t, "1"), exe)
 	if a.Namespace || !strings.Contains(a.Reason, "making the mount tree private: permission denied (AppArmor restricts unprivileged user namespaces") ||

@@ -767,8 +767,12 @@ func permissionDenied(err error, stderr string) bool {
 }
 
 // unavailable is the Availability of a failed probe: the reason with its
-// cause, and the fix when the cause is the AppArmor restriction.
+// cause, and the fix when the cause is a seccomp filter or the AppArmor
+// restriction.
 func unavailable(reason string, denied bool, h apparmor.Host, exe string) Availability {
+	if seccompBlocksNamespaces() {
+		return Availability{Reason: reason + " (" + seccompCause + ")", Fix: seccompFix()}
+	}
 	if denied {
 		if d, err := h.Diagnose(exe); err == nil {
 			return Availability{Reason: reason + " (" + d.Cause + ")", Fix: d.Fix}
@@ -1171,4 +1175,46 @@ func netAddrPort(addr string) (netip.AddrPort, error) {
 		return netip.AddrPort{}, fmt.Errorf("%q is not an IP address and port: %w", addr, err)
 	}
 	return netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()), nil
+}
+
+// seccompCause names a seccomp filter as the reason the namespaces are
+// unavailable.
+const seccompCause = "a seccomp filter refuses new namespaces, as the default profiles of Docker and containerd do " +
+	"for a container without CAP_SYS_ADMIN"
+
+// seccompBlocksNamespaces reports whether a seccomp filter on this process
+// refuses clone with CLONE_NEWUSER, as Docker's default profile does for a
+// container without CAP_SYS_ADMIN (and containerd's RuntimeDefault, which
+// is derived from it). CLONE_NEWUSER with CLONE_FS is invalid, and the
+// kernel answers EINVAL before any permission or namespace check, so the
+// call never creates a process; any other answer came from the filter.
+// Filters are inherited, so the probe's child had the same one.
+var seccompBlocksNamespaces = func() bool {
+	_, _, e := unix.RawSyscall6(unix.SYS_CLONE, unix.CLONE_NEWUSER|unix.CLONE_FS, 0, 0, 0, 0, 0)
+	return e != 0 && e != unix.EINVAL
+}
+
+// seccompFix is the fix for a seccomp filter that refuses namespaces: in
+// a container, a profile that allows them; elsewhere, starting outside the
+// sandbox or service that applies the filter.
+func seccompFix() string {
+	if inContainer() {
+		return "run the container under a seccomp profile that allows user, mount and network namespaces: " +
+			"podman's default profile does, Docker's and containerd's (Kubernetes RuntimeDefault) do not; " +
+			"pass one that does with --security-opt seccomp=<file> or a Localhost seccompProfile, " +
+			"see docs/install.md, \"Containers: seccomp and the namespace view\""
+	}
+	return "start scrim run outside the sandbox or service whose seccomp filter refuses namespaces " +
+		"(for example systemd's RestrictNamespaces=), or allow user, mount and network namespaces in it"
+}
+
+// inContainer reports whether scrim runs in a container: podman's and
+// Docker's marker files, or a Kubernetes pod's environment.
+var inContainer = func() bool {
+	for _, f := range []string{"/run/.containerenv", "/.dockerenv"} {
+		if _, err := os.Stat(f); err == nil {
+			return true
+		}
+	}
+	return os.Getenv("KUBERNETES_SERVICE_HOST") != ""
 }
