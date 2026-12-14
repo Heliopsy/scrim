@@ -286,7 +286,7 @@ providers. They reach scrim as an unknown caller and are redacted with the globa
 `~/.config/goose/config.yaml` selects a provider other than `anthropic`, `openai` or `google`,
 `scrim run` warns: that provider's requests do not go to the LLM proxy. Goose has no default
 provider; set one with `GOOSE_PROVIDER` or `goose configure`. Its HTTP client (reqwest with rustls)
-honours `HTTPS_PROXY` and `NO_PROXY`. Read from Goose 1.63's source, not tested with a running Goose.
+honours `HTTPS_PROXY` and `NO_PROXY`.
 
 ### Crush (`crush`)
 
@@ -312,9 +312,9 @@ outside it acts as your own user:
 }
 ```
 
-Crush's HTTP clients use Go's default transport: `HTTPS_PROXY` and, on Linux, `SSL_CERT_FILE` apply.
-The `*_API_ENDPOINT` variables come from Crush's provider catalog, not its documented settings. Read
-from Crush 1.0's source and catalog, not tested with a running Crush.
+Crush's HTTP clients use Go's default transport: `HTTPS_PROXY` and, on Linux, `SSL_CERT_FILE` apply,
+so without the preset its requests to the providers' hosts still go through the forward proxy. The
+`*_API_ENDPOINT` variables come from Crush's provider catalog, not its documented settings.
 
 ### Kilo Code (`kilo`)
 
@@ -327,8 +327,7 @@ Kilo is a fork of OpenCode and reads `KILO_CONFIG_CONTENT`, not `OPENCODE_CONFIG
 default provider, the Kilo Gateway (`kilo`), is not served: `enabled_providers` leaves it out, a
 list of yours that holds only it is refused, and so is `-m kilo/<model>`. A configuration your
 organisation pushes from the Kilo console, or managed (MDM) configuration, ranks above
-`KILO_CONFIG_CONTENT`; `scrim run` cannot see either. Read from Kilo's source (CLI 7.8), not tested
-with a running Kilo.
+`KILO_CONFIG_CONTENT`; `scrim run` cannot see either.
 
 ### Aider (`aider`)
 
@@ -1788,6 +1787,14 @@ set
     `SCRIM_E2E_REQUIRE_TOOLS=1`, then runs the four agent sessions again with
     `SCRIM_E2E_RUN_NETWORK=proxy-only`, which sets `run.network: proxy-only` for every `scrim run`
     of the suite.
+    `TestGooseSession` (openai and anthropic providers), `TestCrushSession`, `TestKiloSession` and
+    `TestAiderSession` run the presets for those agents: Goose and Kilo call scrim's `secrets_list`
+    over the MCP server their preset registers, and Goose's openai provider and Kilo run under the
+    same session-only policy rule; Crush and Aider get the `.env` in their prompt, and Aider's
+    project `.env` points `ANTHROPIC_API_BASE` at a closed port, so the run only reaches the model
+    through the preset's `--set-env`. `SCRIM_E2E_GOOSE`, `SCRIM_E2E_CRUSH`, `SCRIM_E2E_KILO` and
+    `SCRIM_E2E_AIDER` name the binaries (release archives checked against their published sums,
+    Aider from PyPI); CI installs them with the other agents.
     `TestSDKBaseURLForms` needs no agent: a Python client under `scrim run --agent generic` sends a
     `.env` of seeded secrets the way the Vercel AI SDK (`$ANTHROPIC_BASE_URL/messages`), the
     Anthropic SDKs, LangChain (`ANTHROPIC_API_URL`, `OPENAI_API_BASE`) and the Gen AI SDK build

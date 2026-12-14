@@ -17,5 +17,5 @@
 ## 3. Docs
 
 - [x] 3.1 docs/run.md sections per preset, chain recipe for claude-code-router, docs/frameworks.md
-- [ ] 3.2 Live runs with Goose, Crush and Kilo against the fake model (the presets are written from
-  their source; no binary was run)
+- [x] 3.2 Live runs against the fake model; verify: `TestGooseSession`, `TestCrushSession`,
+  `TestKiloSession`, `TestAiderSession` (e2e session, CI agent job)
