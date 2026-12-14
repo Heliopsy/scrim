@@ -644,6 +644,73 @@ OpenCode's `OPENCODE_CONFIG_CONTENT` is merged over its files, and Gemini CLI's 
 settings gets scrim's entry in place of yours. `scrim run` says when it replaces an
 entry of the project's `.mcp.json`. Nothing is written to the agent's files.
 
+## MCP directories
+
+`scrim mcp` is listed in MCP directories so agents and people can find it. Every listing describes
+it as what it is: part of scrim, a client of the local agent API. Listing tools and starting the
+server work anywhere, with no daemon and no configuration; a tool call needs a scrim daemon on the
+same machine ([Running the agent API](#running-the-agent-api)) and answers `unavailable` without
+one. Install scrim with [install.md](install.md) first, then register the server as in
+[MCP setup](#mcp-setup).
+
+### Official MCP Registry
+
+The [official MCP Registry](https://registry.modelcontextprotocol.io) lists scrim as
+`io.github.Heliopsy/scrim`. The entry is [`server.json`](../server.json) at the repository root,
+against the registry's published schema
+(`https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json`). It has a
+`websiteUrl` that points here and no package: the registry's package types are npm, PyPI, NuGet,
+crates.io, OCI images and MCPB bundles, and none of them gives a server that works on its own.
+
+- An OCI package would start `scrim mcp` in a container. The daemon identifies callers by their
+  socket peer credentials ([identity.md](identity.md)), and a container's process does not run as
+  the user the daemon maps, so every tool call would be refused. The registry's moderation removes
+  servers that do not work.
+- An MCPB bundle would carry a second copy of the `scrim` binary, about 30 MB per platform, for a
+  client that still needs scrim installed and running, and the bundle's copy could be a different
+  release than the daemon it talks to. Installing scrim and registering `scrim mcp` gives the same
+  result without either problem.
+
+The release workflow publishes each release once it is published and verified (job `mcp-registry`
+in `.github/workflows/release.yaml`). It logs in with the workflow's GitHub OIDC token, which the
+registry accepts for `io.github.<repository owner>/*`, so no secret is stored. The name is
+compared case-sensitively with the owner in that token, which is why it is spelled
+`io.github.Heliopsy`. The job sets `version` from the tag, runs `mcp-publisher validate`, then
+`mcp-publisher publish`. It skips, with a notice, a pre-release (so the registry's latest stays the
+latest release) and a version the registry already has: published versions cannot be changed or
+removed, only hidden, so a rerun never tries to publish twice. CI (job `mcp-metadata`) checks
+`server.json` against the published schema, its name against the repository owner and its version
+against `.release-please-manifest.json`; release-please moves the version with every release.
+
+Check the listing:
+
+<!-- docs-test: skip: queries the public MCP Registry -->
+
+```sh
+curl -s 'https://registry.modelcontextprotocol.io/v0.1/servers/io.github.Heliopsy%2Fscrim/versions/latest' | jq .server
+```
+
+### Glama
+
+[Glama](https://glama.ai/mcp/servers) indexes public MCP servers. Its page for an organisation's
+repository is claimed through [`glama.json`](../glama.json) at the repository root, which names the
+GitHub accounts that maintain the listing; after a change to the file, run Glama's claim flow
+again. Glama scores a server after it builds an image for it and checks that it starts and answers
+`initialize` and `tools/list`. The repository's own `Containerfile` is assembled from release
+binaries in the release workflow, so Glama cannot build it from the tree. The image is entered in
+Glama's admin page for the server instead, taking `scrim` from the published image:
+
+```dockerfile
+FROM ghcr.io/heliopsy/scrim:latest AS scrim
+FROM debian:stable-slim
+COPY --from=scrim /usr/local/bin/scrim /usr/local/bin/scrim
+ENTRYPOINT ["scrim", "mcp"]
+```
+
+The binary is static, so the base only has to suit Glama's build. In this image `scrim mcp` lists
+its ten tools and answers each call with `unavailable` (no daemon), which is what a user without
+scrim installed would see too.
+
 ## Audit
 
 Every tool call writes an audit entry (action `tool.<name>`) with the agent, principal, user and

@@ -95,6 +95,11 @@
         {
           "type": "generic",
           "path": "scripts/deploy-examples/cloud-init.py"
+        },
+        {
+          "type": "json",
+          "path": "server.json",
+          "jsonpath": "$.version"
         }
       ]
     }
