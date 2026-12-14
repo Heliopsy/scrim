@@ -1,0 +1,13 @@
+# One agent session: takes a warm pod of the pool. The claim can add labels and
+# annotations, but no environment (the template disallows it), so the pod
+# keeps scrim as its base URL and proxy.
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata:
+  name: reviewer
+spec:
+  warmPoolRef:
+    name: scrim-agent
+  additionalPodMetadata:
+    labels:
+      app.kubernetes.io/part-of: reviewer

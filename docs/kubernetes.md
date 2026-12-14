@@ -431,9 +431,9 @@ spec:
         - name: scrim-trust
           mountPath: /etc/scrim/trust
           readOnly: true
-    - name: scrim-identity
-      mountPath: /var/run/secrets/scrim
-      readOnly: true
+        - name: scrim-identity
+          mountPath: /var/run/secrets/scrim
+          readOnly: true
   volumes:
     - name: scrim-trust
       configMap:
@@ -454,6 +454,24 @@ container win over `envFrom`, so remove any `ANTHROPIC_BASE_URL` or proxy variab
 sets. Sidecar mode without Kyverno means copying the sidecar and guard containers into your pod
 spec: `helm template --set kyverno.enabled=true --show-only templates/kyverno.yaml` prints them, as
 JSON, in the `initContainers` and `volumes` variables of the `-inject-sidecar` MutatingPolicy.
+
+### agent-sandbox
+
+[kubernetes-sigs/agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox) pods use central
+mode the same way. [deploy/examples/kubernetes/agent-sandbox](../deploy/examples/kubernetes/agent-sandbox/README.md)
+has a SandboxTemplate whose pod takes `envFrom` the `scrim-agent-env` ConfigMap, mounts the CA,
+`scrim-exec` and the identity token as above, and carries `scrim.dev/inject: central`, plus a
+SandboxWarmPool and a SandboxClaim. The environment and the NetworkPolicy are in the template, since
+a warm pool starts its pods before any claim exists, and `envVarsInjectionPolicy: Disallowed` keeps a
+claim from replacing the base URL or proxy variables. The template's `networkPolicy` allows scrim's
+ports 9790 and 9791 and DNS only: without that field the controller's default policy lets the pod
+reach the public internet, around scrim.
+
+Seccomp: containerd's `RuntimeDefault` profile, which the example sets, is derived from Docker's,
+so `scrim run` started inside the sandbox should be expected to fall back to the home mirror and the
+open network ([install.md](install.md#containers-seccomp-and-the-namespace-view)). Central mode is
+unaffected: the agent pod runs no scrim itself and needs only the environment, the CA and the
+NetworkPolicy.
 
 ## NetworkPolicy
 

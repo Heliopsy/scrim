@@ -19,6 +19,7 @@ show is in [`deploy/examples/`](../../deploy/examples/) and checked in CI (see
 | Agents in Kubernetes, you apply YAML yourself | raw manifests | [kubernetes.md](kubernetes.md#raw-manifests) |
 | Same, with dev, staging and prod differences | Kustomize base and overlays | [kubernetes.md](kubernetes.md#kustomize) |
 | Agents in Kubernetes, injection by label, service account identity, NetworkPolicy, sidecars | Helm chart | [helm.md](helm.md) |
+| Agents in kubernetes-sigs/agent-sandbox Sandboxes and warm pools | Helm chart, central mode, a SandboxTemplate | [../kubernetes.md](../kubernetes.md#agent-sandbox) |
 | Clusters managed by Flux | HelmRelease or Kustomization, image automation | [flux.md](flux.md) |
 | Clusters managed by Argo CD | Applications, ApplicationSet, sync waves | [argocd.md](argocd.md) |
 | Store credentials, keys and the CA in a GitOps repository | SOPS, External Secrets | [gitops-secrets.md](gitops-secrets.md) |
@@ -71,7 +72,7 @@ sha256 in [`scripts/deploy-examples/tools.env`](../../scripts/deploy-examples/to
 | Check | Covers |
 | --- | --- |
 | `scrim config validate` in the image built from the same commit (`scripts/deploy-examples/image.sh`), with the mounts each example gives it | every config file: workstation, systemd, OpenBao drop-in, podman, compose, the raw ConfigMap, each kustomize overlay's ConfigMap, the config each Helm values file and the chart's `examples/production.yaml` render |
-| kubeconform `-strict`, Kubernetes 1.37 schemas and the CRD catalog, both pinned by commit | raw manifests, kube play YAML, kustomize overlays, rendered Helm values, Flux, Argo CD, Kyverno and External Secrets objects |
+| kubeconform `-strict`, Kubernetes 1.37 schemas and the CRD catalog, both pinned by commit, and schemas generated from agent-sandbox's CRDs, pinned by version and sha256 | raw manifests, kube play YAML, kustomize overlays, rendered Helm values, Flux, Argo CD, Kyverno, External Secrets and agent-sandbox objects |
 | `helm lint --strict` and `helm template` | each values file and the chart's `examples/production.yaml` |
 | `kustomize build` | the overlays and every kustomization in the Flux and secrets examples |
 | `systemd-analyze verify` in a scratch root, any warning fails | the system unit, with and without the OpenBao drop-in, the user unit, the unit Quadlet generates |

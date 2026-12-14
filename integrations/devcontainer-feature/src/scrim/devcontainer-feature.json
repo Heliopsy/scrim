@@ -1,0 +1,27 @@
+{
+  "id": "scrim",
+  "version": "1.0.0",
+  "name": "scrim",
+  "description": "Installs scrim, which keeps secret values away from LLM providers while AI agents keep working. Installs the signed release binary only; changes no container setting.",
+  "documentationURL": "https://github.com/Heliopsy/devcontainer-features/tree/main/src/scrim",
+  "licenseURL": "https://github.com/Heliopsy/scrim/blob/main/LICENSE",
+  "keywords": ["scrim", "secrets", "llm", "ai-agents", "redaction", "proxy"],
+  "options": {
+    "version": {
+      "type": "string",
+      "proposals": ["latest"],
+      "default": "latest",
+      "description": "scrim release to install, for example 3.1.0, or latest."
+    },
+    "installPath": {
+      "type": "string",
+      "default": "/usr/local/bin",
+      "description": "Directory the scrim binary is installed into."
+    },
+    "skipSignatureCheck": {
+      "type": "boolean",
+      "default": false,
+      "description": "Install without verifying the cosign signature of checksums.txt. The archive is still checked against checksums.txt, which then only proves download integrity. Leave off."
+    }
+  }
+}
