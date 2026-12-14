@@ -80,7 +80,7 @@ way fits which situation: [deploy/README.md](deploy/README.md).
 | [edge-forwarder.md](edge-forwarder.md) | Agent pods with a central scrim: ssh-agent, database ports and the agent API forwarded over TLS with the pod's token |
 | [providers/README.md](providers/README.md) | Cloud provider routes: Bedrock, Claude Platform on AWS, Foundry and Vertex, authenticated by scrim after redaction |
 | [agent-tools.md](agent-tools.md) | The MCP server, `scrim secret` commands, the human entry page and the MCP directory listings (official MCP Registry, Glama) |
-| [gateways.md](gateways.md) | scrim with LLM gateways and context proxies: Headroom chained behind scrim, calling `/v1/redact` from a gateway, fail-closed settings for Portkey, ContextForge and LiteLLM |
+| [gateways.md](gateways.md) | scrim with LLM gateways and context proxies: the guardrail endpoint for LiteLLM, Portkey and agentgateway, Headroom chained behind scrim, calling `/v1/redact` from a gateway, fail-closed settings |
 | [agent-plugins.md](agent-plugins.md) | The Claude Code and Codex plugins and the Gemini CLI extension: install, what they add, how they defer to `scrim install --hooks` and `scrim run` |
 | [databases.md](databases.md) | PostgreSQL and MySQL auth proxies and the read-only database tool |
 | [exec-broker.md](exec-broker.md) | `secret_exec` and `scrim exec`: allowed commands run as another user with a secret, output redacted |

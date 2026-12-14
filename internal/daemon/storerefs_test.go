@@ -101,6 +101,7 @@ func TestStoreReferencesInSettingsResolve(t *testing.T) {
 			string(f.put(t, "c-pk")) + "\n",
 		"notify.plugins": "notify:\n  plugins:\n    file:\n      command: " + plugintest.Build(t, "./examples/plugins/filenotify") +
 			"\n      options: {path: " + filepath.Join(f.dir, "approvals.jsonl") + "}\n      token: " + string(f.put(t, "c-np")) + "\n",
+		"gateway.callers": "gateway:\n  callers:\n    litellm:\n      token: " + string(f.put(t, "c-gw")) + "\n",
 		// A store's credential from another store: TestIdentityFromAnotherStore
 		// (internal/stores/sops); into itself or around a cycle:
 		// TestStoreCredentialStoreReferenceRejected (storeconfig).
@@ -114,7 +115,7 @@ func TestStoreReferencesInSettingsResolve(t *testing.T) {
 			t.Errorf("collection %s has secret fields and no case in this test", c.Key)
 		}
 	}
-	extra := collections["databases"] + collections["redaction.placeholder-keys"] + collections["notify.plugins"]
+	extra := collections["databases"] + collections["redaction.placeholder-keys"] + collections["notify.plugins"] + collections["gateway.callers"]
 
 	var logs syncBuffer
 	a, err := app.New(context.Background(), f.options(t, extra, env...), &logs)
@@ -134,7 +135,7 @@ func TestStoreReferencesInSettingsResolve(t *testing.T) {
 		}
 	}
 	for key, name := range map[string]string{"databases.app.password": "c-db", "redaction.placeholder-keys.k1.key": "c-pk",
-		"notify.plugins.file.token": "c-np"} {
+		"notify.plugins.file.token": "c-np", "gateway.callers.litellm.token": "c-gw"} {
 		if v, ok := cfg.SecretAt(key); !ok || !equalTo(v, f.values[name]) {
 			t.Errorf("%s: store reference did not resolve to the stored value (resolved %v)", key, ok)
 		}

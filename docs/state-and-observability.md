@@ -162,14 +162,16 @@ configurations` once per digest; during a rolling update that is expected.
 
 ### Rate limits
 
-Per-agent rate limits protect the agent API, the approval flow and the people behind asks. Each
-class has a rate per interval and a burst; a rate of 0 turns it off:
+Per-agent rate limits protect the agent API, the approval flow, the people behind asks and the
+gateway guardrail endpoint. Each class has a rate per interval and a burst; a rate of 0 turns it
+off:
 
 | Class | Counts | Default |
 | --- | --- | --- |
 | `ratelimit.agent-api.*` | every agent tool call (local API and MCP) | 600 per minute, burst 120 |
 | `ratelimit.approvals.*` | every approval created for an agent, by `secret_request` or a proxied request policy holds (a request that joins a pending identical approval creates none) | 300 per hour, burst 30 |
 | `ratelimit.asks.*` | every `secret_ask_human` | 30 per hour, burst 5 |
+| `ratelimit.gateway.*` | every guardrail request of one gateway caller ([gateways.md](gateways.md#guardrail-endpoint)) | 1200 per minute, burst 200 |
 
 A refused call answers `rate_limited` (HTTP 429 on the local API) with the time to retry and is
 audited with outcome `refused`; a refused approval denies the request with the same reason.

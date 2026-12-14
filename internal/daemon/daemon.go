@@ -144,6 +144,9 @@ type Addrs struct {
 	Databases map[string]string `json:"databases,omitempty"`
 	// Edge is the edge listener agent pods' forwarders connect to, host:port.
 	Edge string `json:"edge,omitempty"`
+	// Gateway is the guardrail listener LLM gateways call, host:port
+	// (gateway.enabled).
+	Gateway string `json:"gateway,omitempty"`
 	// Issuer is the identity issuer's discovery and JWKS listener, host:port.
 	Issuer string `json:"issuer,omitempty"`
 }
@@ -636,6 +639,10 @@ func Start(ctx context.Context, o Options) (_ *Daemon, err error) {
 		return nil, err
 	}
 	if err := d.startEdge(runCtx, cfg, o.CA); err != nil {
+		d.runtime.Close()
+		return nil, err
+	}
+	if err := d.startGateway(runCtx, cfg); err != nil {
 		d.runtime.Close()
 		return nil, err
 	}

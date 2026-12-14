@@ -953,6 +953,96 @@
       },
       "type": "object"
     },
+    "gateway": {
+      "additionalProperties": false,
+      "properties": {
+        "callers": {
+          "additionalProperties": {
+            "properties": {
+              "token": {
+                "pattern": "^$|^(env:[A-Za-z_][A-Za-z0-9_]*|file:/.*|cred:[A-Za-z0-9_@.:-]+|[a-z][a-z0-9+.-]*://[^#].*)$",
+                "type": "string",
+                "x-scrim-secret-ref": true
+              }
+            },
+            "required": [
+              "token"
+            ],
+            "type": "object"
+          },
+          "description": "Gateways that identify with a bearer token of their own, by name: `token` is a reference (env:, file:, cred: or a store reference, never a literal) to at least 16 bytes. A gateway sends it as `Authorization: Bearer` or `x-api-key`. It is accepted on the gateway listener only and allows redaction only; it joins the redaction set as one of scrim's own credentials.",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+          },
+          "type": "object",
+          "x-scrim-collection": true,
+          "x-scrim-env": "SCRIM_GATEWAY_CALLERS",
+          "x-scrim-restart-required": false
+        },
+        "enabled": {
+          "default": false,
+          "description": "Serve the guardrail endpoint LLM gateways call (LiteLLM's Generic Guardrail API, Portkey's webhook guardrail, agentgateway's guardrail webhook) on gateway.listen. Off: nothing listens. Starting with it on and no way to identify a gateway (gateway.callers, identity.kubernetes.enabled, or gateway.tls with identity.client-certificates.enabled) is an error.",
+          "type": "boolean",
+          "x-scrim-env": "SCRIM_GATEWAY_ENABLED",
+          "x-scrim-flag": "--gateway-enabled",
+          "x-scrim-restart-required": true,
+          "x-scrim-weakening": false
+        },
+        "listen": {
+          "default": "127.0.0.1:9799",
+          "description": "Address of the gateway guardrail listener. A non-loopback address needs gateway.tls.cert-file: a gateway's credential never crosses a network in clear text.",
+          "type": "string",
+          "x-scrim-env": "SCRIM_GATEWAY_LISTEN",
+          "x-scrim-flag": "--gateway-listen",
+          "x-scrim-restart-required": true,
+          "x-scrim-weakening": false
+        },
+        "max-body-size": {
+          "default": 8388608,
+          "description": "Largest guardrail request body in bytes. A larger one is blocked, never passed through. One text in it may be at most 3 MiB, the redactor's own limit.",
+          "maximum": 9223372036854775807,
+          "minimum": -9223372036854775808,
+          "type": "integer",
+          "x-scrim-env": "SCRIM_GATEWAY_MAX_BODY_SIZE",
+          "x-scrim-restart-required": true,
+          "x-scrim-weakening": false
+        },
+        "timeout": {
+          "default": "10s",
+          "description": "How long redacting one guardrail request may take before scrim answers that the request is blocked. Keep it below the gateway's own timeout for the guardrail call.",
+          "pattern": "^[-+]?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$",
+          "type": "string",
+          "x-scrim-env": "SCRIM_GATEWAY_TIMEOUT",
+          "x-scrim-restart-required": true,
+          "x-scrim-weakening": false
+        },
+        "tls": {
+          "additionalProperties": false,
+          "properties": {
+            "cert-file": {
+              "default": "",
+              "description": "PEM certificate chain the gateway listener presents (end entity first). Set with gateway.tls.key to serve TLS 1.3; then a gateway may also identify with a client certificate (identity.client-certificates). Empty serves plain HTTP, on a loopback address only.",
+              "type": "string",
+              "x-scrim-env": "SCRIM_GATEWAY_TLS_CERT_FILE",
+              "x-scrim-restart-required": true,
+              "x-scrim-weakening": false
+            },
+            "key": {
+              "default": "",
+              "description": "Reference to the PEM private key of gateway.tls.cert-file (file:, env:, cred: or a store reference). One of scrim's own credentials: redacted from provider traffic and never logged.",
+              "pattern": "^$|^(env:[A-Za-z_][A-Za-z0-9_]*|file:/.*|cred:[A-Za-z0-9_@.:-]+|[a-z][a-z0-9+.-]*://[^#].*)$",
+              "type": "string",
+              "x-scrim-env": "SCRIM_GATEWAY_TLS_KEY",
+              "x-scrim-restart-required": true,
+              "x-scrim-secret-ref": true,
+              "x-scrim-weakening": false
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
     "grants": {
       "additionalProperties": false,
       "properties": {
@@ -2352,6 +2442,41 @@
           "x-scrim-flag": "--ratelimit-backend",
           "x-scrim-restart-required": true,
           "x-scrim-weakening": false
+        },
+        "gateway": {
+          "additionalProperties": false,
+          "properties": {
+            "burst": {
+              "default": 200,
+              "description": "How many guardrail requests (one gateway caller on the gateway listener) one agent may make at once before ratelimit.gateway.rate applies.",
+              "maximum": 9223372036854775807,
+              "minimum": -9223372036854775808,
+              "type": "integer",
+              "x-scrim-env": "SCRIM_RATELIMIT_GATEWAY_BURST",
+              "x-scrim-restart-required": false,
+              "x-scrim-weakening": false
+            },
+            "interval": {
+              "default": "1m0s",
+              "description": "The interval ratelimit.gateway.rate counts over.",
+              "pattern": "^[-+]?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$",
+              "type": "string",
+              "x-scrim-env": "SCRIM_RATELIMIT_GATEWAY_INTERVAL",
+              "x-scrim-restart-required": false,
+              "x-scrim-weakening": false
+            },
+            "rate": {
+              "default": 1200,
+              "description": "How many guardrail requests (one gateway caller on the gateway listener) one agent may make per ratelimit.gateway.interval, after its burst; 0 turns the limit off.",
+              "maximum": 9223372036854775807,
+              "minimum": -9223372036854775808,
+              "type": "integer",
+              "x-scrim-env": "SCRIM_RATELIMIT_GATEWAY_RATE",
+              "x-scrim-restart-required": false,
+              "x-scrim-weakening": false
+            }
+          },
+          "type": "object"
         },
         "valkey": {
           "additionalProperties": false,

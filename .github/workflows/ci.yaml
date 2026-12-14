@@ -286,6 +286,40 @@ jobs:
         if: always()
         run: podman ps -aq --filter name=scrim-sshagent- | xargs -r podman rm -f -v
 
+  # GitHub-hosted: LiteLLM, agentgateway and the Portkey gateway in rootless
+  # containers call scrim's gateway guardrail endpoint on the real data plane
+  # in front of the fake provider. Containers are named scrim-gw-*; the
+  # gateway images are removed at the end.
+  gateways:
+    name: Gateway guardrails (podman)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: podman version
+      - run: rustup toolchain install && cargo build --locked -p scrim-dataplane
+        working-directory: dataplane
+      - name: LiteLLM, agentgateway and Portkey against scrim
+        run: go test -race -count=1 -timeout 20m -v -run 'TestGatewayLiteLLM|TestGatewayAgentgateway|TestGatewayPortkey' ./internal/daemon/
+        env:
+          SCRIM_TEST_PODMAN: "1"
+          SCRIM_TEST_CONTAINER_PREFIX: scrim-gw
+          SCRIM_TEST_DATAPLANE: ${{ github.workspace }}/dataplane/target/debug/scrim-dataplane
+      - name: Remove leftover containers and gateway images
+        if: always()
+        run: |
+          podman ps -a --filter name=scrim-gw- --format '{{.Names}}'
+          podman ps -aq --filter name=scrim-gw- | xargs -r podman rm -f -t 0 -v || true
+          podman images --format '{{.Repository}}:{{.Tag}}' | grep -E 'litellm|agentgateway|portkeyai' | xargs -r podman rmi -f || true
+
   # GitHub-hosted: the database auth proxies and the read-only database tool
   # against PostgreSQL, MySQL and MariaDB in rootless containers with TLS from
   # a test CA, then the daemon end to end on the real data plane. Containers

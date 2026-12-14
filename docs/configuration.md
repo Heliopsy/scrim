@@ -547,6 +547,12 @@ is out of date.
 | [`exec.path`](#execpath) | string | `/usr/local/bin:/usr/bin:/bin` | hot |
 | [`exec.timeout`](#exectimeout) | duration | `2m0s` | hot |
 | [`exec.user`](#execuser) | string | `""` | hot |
+| [`gateway.enabled`](#gatewayenabled) | bool | `false` | restart required |
+| [`gateway.listen`](#gatewaylisten) | string | `127.0.0.1:9799` | restart required |
+| [`gateway.max-body-size`](#gatewaymax-body-size) | int | `8388608` | restart required |
+| [`gateway.timeout`](#gatewaytimeout) | duration | `10s` | restart required |
+| [`gateway.tls.cert-file`](#gatewaytlscert-file) | string | `""` | restart required |
+| [`gateway.tls.key`](#gatewaytlskey) | secret-ref | empty | restart required |
 | [`grants.default-ttl`](#grantsdefault-ttl) | duration | `30m0s` | hot |
 | [`grants.max-ttl`](#grantsmax-ttl) | duration | `8h0m0s` | hot |
 | [`identity.client-certificates.agents`](#identityclient-certificatesagents) | map | `{}` | restart required |
@@ -653,6 +659,9 @@ is out of date.
 | [`ratelimit.asks.interval`](#ratelimitasksinterval) | duration | `1h0m0s` | hot |
 | [`ratelimit.asks.rate`](#ratelimitasksrate) | int | `30` | hot |
 | [`ratelimit.backend`](#ratelimitbackend) | string | `local` | restart required |
+| [`ratelimit.gateway.burst`](#ratelimitgatewayburst) | int | `200` | hot |
+| [`ratelimit.gateway.interval`](#ratelimitgatewayinterval) | duration | `1m0s` | hot |
+| [`ratelimit.gateway.rate`](#ratelimitgatewayrate) | int | `1200` | hot |
 | [`ratelimit.valkey.prefix`](#ratelimitvalkeyprefix) | string | `scrim:rl:` | restart required |
 | [`redaction.allow-empty-targets`](#redactionallow-empty-targets) | bool | `false` | restart required |
 | [`redaction.binary`](#redactionbinary) | string | `scan` | hot |
@@ -733,6 +742,7 @@ is out of date.
 | [`catalog.entries.<name>.*`](#catalogentriesname) | collection | empty | hot |
 | [`databases.<name>.*`](#databasesname) | collection | empty | restart required |
 | [`exec.commands.<name>.*`](#execcommandsname) | collection | empty | hot |
+| [`gateway.callers.<name>.*`](#gatewaycallersname) | collection | empty | hot |
 | [`mcp.servers.<name>.*`](#mcpserversname) | collection | empty | hot |
 | [`notify.plugins.<name>.*`](#notifypluginsname) | collection | empty | restart required |
 | [`providers.<name>.*`](#providersname) | collection | empty | hot |
@@ -775,6 +785,18 @@ Commands the exec broker may run with secrets, by the name agents call them: `pa
 | Environment | `SCRIM_EXEC_COMMANDS` (JSON object of instances, replaces the collection); `SCRIM_EXEC_COMMANDS_<NAME>_<FIELD>` for one field |
 | Required fields | `path`, `secrets` |
 | Path fields | `interpreter`, `path`, `read-only-dirs` (a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables)) |
+| Reload | hot |
+
+### `gateway.callers.<name>`
+
+Gateways that identify with a bearer token of their own, by name: `token` is a reference (env:, file:, cred: or a store reference, never a literal) to at least 16 bytes. A gateway sends it as `Authorization: Bearer` or `x-api-key`. It is accepted on the gateway listener only and allows redaction only; it joins the redaction set as one of scrim's own credentials.
+
+| | |
+|---|---|
+| Type | collection of named instances (names: lower-case words with dashes) |
+| Environment | `SCRIM_GATEWAY_CALLERS` (JSON object of instances, replaces the collection); `SCRIM_GATEWAY_CALLERS_<NAME>_<FIELD>` for one field |
+| Required fields | `token` |
+| Secret fields | `token` (references; literals rejected) |
 | Reload | hot |
 
 ### `mcp.servers.<name>`
@@ -1901,6 +1923,81 @@ User name or numeric ID brokered commands run as, with that user's primary group
 | Environment | `SCRIM_EXEC_USER` |
 | Flag | none |
 | Reload | hot |
+
+### gateway
+
+#### `gateway.enabled`
+
+Serve the guardrail endpoint LLM gateways call (LiteLLM's Generic Guardrail API, Portkey's webhook guardrail, agentgateway's guardrail webhook) on gateway.listen. Off: nothing listens. Starting with it on and no way to identify a gateway (gateway.callers, identity.kubernetes.enabled, or gateway.tls with identity.client-certificates.enabled) is an error.
+
+| | |
+|---|---|
+| Type | bool |
+| Default | `false` |
+| Environment | `SCRIM_GATEWAY_ENABLED` |
+| Flag | `--gateway-enabled` |
+| Reload | restart required |
+
+#### `gateway.listen`
+
+Address of the gateway guardrail listener. A non-loopback address needs gateway.tls.cert-file: a gateway's credential never crosses a network in clear text.
+
+| | |
+|---|---|
+| Type | string |
+| Default | `127.0.0.1:9799` |
+| Environment | `SCRIM_GATEWAY_LISTEN` |
+| Flag | `--gateway-listen` |
+| Reload | restart required |
+
+#### `gateway.max-body-size`
+
+Largest guardrail request body in bytes. A larger one is blocked, never passed through. One text in it may be at most 3 MiB, the redactor's own limit.
+
+| | |
+|---|---|
+| Type | int |
+| Default | `8388608` |
+| Environment | `SCRIM_GATEWAY_MAX_BODY_SIZE` |
+| Flag | none |
+| Reload | restart required |
+
+#### `gateway.timeout`
+
+How long redacting one guardrail request may take before scrim answers that the request is blocked. Keep it below the gateway's own timeout for the guardrail call.
+
+| | |
+|---|---|
+| Type | duration (`90s`, `5m`, `1h30m`) |
+| Default | `10s` |
+| Environment | `SCRIM_GATEWAY_TIMEOUT` |
+| Flag | none |
+| Reload | restart required |
+
+#### `gateway.tls.cert-file`
+
+PEM certificate chain the gateway listener presents (end entity first). Set with gateway.tls.key to serve TLS 1.3; then a gateway may also identify with a client certificate (identity.client-certificates). Empty serves plain HTTP, on a loopback address only.
+
+| | |
+|---|---|
+| Type | string |
+| Default | `""` |
+| Environment | `SCRIM_GATEWAY_TLS_CERT_FILE` |
+| Flag | none |
+| Reload | restart required |
+| Path | a leading `~/` and `${NAME}` are expanded, see [Paths and variables](#paths-and-variables) |
+
+#### `gateway.tls.key`
+
+Reference to the PEM private key of gateway.tls.cert-file (file:, env:, cred: or a store reference). One of scrim's own credentials: redacted from provider traffic and never logged.
+
+| | |
+|---|---|
+| Type | secret reference (`env:`, `file:`, `cred:` or a store reference; literals rejected) |
+| Default | empty |
+| Environment | `SCRIM_GATEWAY_TLS_KEY` |
+| Flag | none |
+| Reload | restart required |
 
 ### grants
 
@@ -3226,6 +3323,42 @@ Where per-agent rate limits are counted. local counts in each replica's memory, 
 | Flag | `--ratelimit-backend` |
 | Reload | restart required |
 | Values | `local`, `valkey` |
+
+#### `ratelimit.gateway.burst`
+
+How many guardrail requests (one gateway caller on the gateway listener) one agent may make at once before ratelimit.gateway.rate applies.
+
+| | |
+|---|---|
+| Type | int |
+| Default | `200` |
+| Environment | `SCRIM_RATELIMIT_GATEWAY_BURST` |
+| Flag | none |
+| Reload | hot |
+
+#### `ratelimit.gateway.interval`
+
+The interval ratelimit.gateway.rate counts over.
+
+| | |
+|---|---|
+| Type | duration (`90s`, `5m`, `1h30m`) |
+| Default | `1m0s` |
+| Environment | `SCRIM_RATELIMIT_GATEWAY_INTERVAL` |
+| Flag | none |
+| Reload | hot |
+
+#### `ratelimit.gateway.rate`
+
+How many guardrail requests (one gateway caller on the gateway listener) one agent may make per ratelimit.gateway.interval, after its burst; 0 turns the limit off.
+
+| | |
+|---|---|
+| Type | int |
+| Default | `1200` |
+| Environment | `SCRIM_RATELIMIT_GATEWAY_RATE` |
+| Flag | none |
+| Reload | hot |
 
 #### `ratelimit.valkey.prefix`
 
