@@ -1,18 +1,18 @@
 # How scrim compares
 
-Each project as its own documentation described it on 8 December 2026. ✓ means documented, ◐
-means partly (the cell says how), ✗ means the documentation rules it out, and – means it is not
-documented, which is not proof that it is missing.
+Each project as its own documentation described it on 8 December 2026 (fnox on 14 December 2026).
+✓ means documented, ◐ means partly (the cell says how), ✗ means the documentation rules it out, and –
+means it is not documented, which is not proof that it is missing.
 
 | | scrim | [OneCLI](https://github.com/onecli/onecli) | [Infisical Agent Vault](https://infisical.com/docs/documentation/platform/agent-vault/overview) | [fnox](https://github.com/jdx/fnox) | [veil](https://github.com/lemonadesaltbagel/veil) | [tokenizer](https://github.com/superfly/tokenizer) | [Claude Code sandbox](https://code.claude.com/docs/en/sandboxing) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Redacts secrets from requests to the model | ✓ | – | – | ✗ bodies never rewritten | ✓ secrets and personal data | ✗ | – |
 | Encoded forms and a second, independent check | ✓ | – | – | – | ✓ | – | – |
 | Restores values into tool calls, per tool | ✓ | – | – | – | ✓ | – | – |
-| Injects credentials at a proxy | ✓ | ✓ | ✓ | ✓ | ◐ cloud model calls only | ✓ | ✓ experimental TLS termination |
+| Injects credentials at a proxy | ✓ | ✓ | ✓ | ✓ secrets or short-lived leases, echoed values redacted from responses | ◐ cloud model calls only | ✓ | ✓ experimental TLS termination |
 | Credentials bound to destination hosts | ✓ | ✓ | ✓ | ✓ | – | ✓ | ✓ |
 | Uses your existing secret stores | ✓ 17 kinds and plugins | ◐ own vault, Bitwarden, 1Password | ✗ Infisical only | ✓ many | ◐ own vault and five references | ✗ client-sealed | ✗ local env and files |
-| Agent tools that never return a value | ✓ MCP and CLI | ◐ CLI | ◐ CLI | ✓ MCP | ◐ read-only database MCP | – | ✗ |
+| Agent tools that never return a value | ✓ MCP and CLI | ◐ CLI | ◐ CLI | ◐ MCP `exec` redacts output; the default `get_secret` returns the value outside `fnox proxy run` | ◐ read-only database MCP | – | ✗ |
 | Policy with human approval per use | ✓ | ✓ | ◐ hooks | ◐ static rules | ◐ restore policy | ◐ host rules | ◐ network prompts |
 | Audit log without values | ✓ | ✓ | ✓ | ✓ | ◐ request capture | – | – |
 | Hides credential files from the agent | ✓ Linux, macOS | ✗ | – | ✓ in its sandbox | ✗ | – | ✓ shell commands only |
