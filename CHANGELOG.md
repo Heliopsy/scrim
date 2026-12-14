@@ -1,5 +1,23 @@
 # Changelog
 
+## [3.2.0](https://github.com/Heliopsy/scrim/compare/v3.1.0...v3.2.0) (2026-12-14)
+
+
+### Features
+
+* Claude Code and Codex plugins and a Gemini CLI extension ([#328](https://github.com/Heliopsy/scrim/issues/328)) ([78f38cd](https://github.com/Heliopsy/scrim/commit/78f38cd9c7a17867fbc11fd024d57fe5ab0a408f))
+* diagnose container seccomp, add agent-sandbox and Dev Container examples, Artifact Hub, Homebrew and aqua ([#331](https://github.com/Heliopsy/scrim/issues/331)) ([63711cb](https://github.com/Heliopsy/scrim/commit/63711cb5ff2ce6f5f37a03fd01f4802de4a7608b))
+* **gateway:** guardrail endpoint for LiteLLM, Portkey and agentgateway ([#334](https://github.com/Heliopsy/scrim/issues/334)) ([066dfb6](https://github.com/Heliopsy/scrim/commit/066dfb661ee5b1821368476c6109c4dfce5c7b84))
+* **redaction:** import gitleaks-format detection rules behind a flag ([#333](https://github.com/Heliopsy/scrim/issues/333)) ([826c5fd](https://github.com/Heliopsy/scrim/commit/826c5fd2a7a41c2e4e81f0ef3820dd16e9061f0d))
+* **release:** list scrim mcp in the MCP Registry and on Glama ([#327](https://github.com/Heliopsy/scrim/issues/327)) ([9a3caa8](https://github.com/Heliopsy/scrim/commit/9a3caa8277dfdde191011f003599b9a061a94977))
+* **run:** presets for Goose, Crush, Kilo Code, Aider and Zed ([#329](https://github.com/Heliopsy/scrim/issues/329)) ([1f2933f](https://github.com/Heliopsy/scrim/commit/1f2933fc24c63cabb139b51026892a2e72a2f369))
+
+
+### Bug Fixes
+
+* **run:** run OpenCode 2 with a server of its own in the session ([#330](https://github.com/Heliopsy/scrim/issues/330)) ([f9b2efa](https://github.com/Heliopsy/scrim/commit/f9b2efa7039952a9553007dde179ef99e5114657))
+* **update:** refuse binaries Scoop, WinGet, mise, aqua, asdf and Homebrew casks own ([#335](https://github.com/Heliopsy/scrim/issues/335)) ([66f10e3](https://github.com/Heliopsy/scrim/commit/66f10e392a337f525c2374be182d9ca201ad5a6d))
+
 ## [3.1.0](https://github.com/Heliopsy/scrim/compare/v3.0.2...v3.1.0) (2026-12-13)
 
 

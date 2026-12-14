@@ -1,11 +1,14 @@
 {
   "name": "scrim",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "description": "scrim's tool-call rules and secret tools for Gemini CLI. Needs the scrim binary (github.com/heliopsy/scrim); run gemini under scrim run for request redaction.",
   "mcpServers": {
     "scrim": {
       "command": "scrim",
-      "args": ["mcp", "--plugin"]
+      "args": [
+        "mcp",
+        "--plugin"
+      ]
     }
   },
   "contextFileName": "GEMINI.md"
