@@ -2,7 +2,8 @@ name: Release
 
 # Builds, signs and publishes one release: the scrim and scrim-dataplane
 # binaries for linux, darwin and windows on amd64 and arm64 (the darwin ones
-# signed and notarised by Apple when the signing secrets are set), their SBOMs, a signed
+# signed and notarised by Apple when the signing secrets are set), their SBOMs, a
+# Homebrew formula for the darwin and linux archives (scrim.rb), a signed
 # checksums file, SLSA build provenance for every file, and the two multi-arch
 # images on ghcr.io, signed and attested, and the release's leak and performance
 # results (leak suite, end-to-end matrix, fuzzing, latency report, redaction
@@ -84,6 +85,7 @@ on:
     paths:
       - .github/workflows/release.yaml
       - scripts/release/**
+      - integrations/homebrew/**
       - Containerfile
       - Containerfile.dataplane
       - scripts/fuzz.sh
@@ -1098,9 +1100,9 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.commit }}
           persist-credentials: false
-      - name: Install helm, cosign and syft
+      - name: Install helm, cosign, syft and oras
         run: |
-          scripts/release/tools.sh "$RUNNER_TEMP/tools" helm cosign syft
+          scripts/release/tools.sh "$RUNNER_TEMP/tools" helm cosign syft oras
           echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
       - name: Package
         id: package
@@ -1173,6 +1175,22 @@ jobs:
             --certificate-identity "$RELEASE_IDENTITY" --certificate-oidc-issuer "$issuer" "$REPO@$DIGEST" >/dev/null
           gh attestation verify "oci://$REPO@$DIGEST" --repo "$GITHUB_REPOSITORY" >/dev/null
           echo "signature, SBOM and provenance verified: $REPO@$DIGEST"
+      # Artifact Hub reads the repository's metadata from the tag artifacthub.io
+      # beside the chart versions (a non-semver tag, so no semver filter picks
+      # it). Pushed once the owner has listed the repository and set the
+      # variables (docs/install.md, Artifact Hub); every release overwrites
+      # the tag with the same content. oras reads the login cosign wrote.
+      - name: Push the Artifact Hub repository metadata
+        if: env.PUBLISH == 'true' && (vars.ARTIFACTHUB_REPOSITORY_ID != '' || vars.ARTIFACTHUB_OWNER_EMAIL != '')
+        env:
+          ARTIFACTHUB_REPOSITORY_ID: ${{ vars.ARTIFACTHUB_REPOSITORY_ID }}
+          ARTIFACTHUB_OWNER_EMAIL: ${{ vars.ARTIFACTHUB_OWNER_EMAIL }}
+          ARTIFACTHUB_OWNER_NAME: ${{ vars.ARTIFACTHUB_OWNER_NAME }}
+        run: |
+          set -euo pipefail
+          scripts/release/chart.sh metadata > "$RUNNER_TEMP/artifacthub-repo.yml"
+          cat "$RUNNER_TEMP/artifacthub-repo.yml"
+          scripts/release/chart.sh push-metadata "$RUNNER_TEMP/artifacthub-repo.yml"
 
   # Checks the release the way docs/install.md tells a user to: from what was
   # published, not from what this run believes it uploaded.
@@ -1187,7 +1205,9 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.commit }}
           persist-credentials: false
-          sparse-checkout: scripts/release
+          sparse-checkout: |
+            scripts/release
+            integrations/homebrew
       - name: Install cosign
         run: |
           scripts/release/tools.sh "$RUNNER_TEMP/tools" cosign
@@ -1213,11 +1233,13 @@ jobs:
               --signer-workflow "$GH_REPO/.github/workflows/release.yaml" >/dev/null
             echo "provenance verified: $f"
           done
-          for f in scrim_"${VERSION}"_results*; do
+          for f in scrim_"${VERSION}"_results* scrim.rb; do
             gh attestation verify "$f" --repo "$GH_REPO" \
               --signer-workflow "$GH_REPO/.github/workflows/release.yaml" >/dev/null
             echo "provenance verified: $f"
           done
+          # The published formula is the one the template gives for these sums.
+          SCRIM_VERSION=$VERSION "$GITHUB_WORKSPACE/scripts/release/homebrew.sh" checksums.txt | cmp - scrim.rb
           jq -e '.pass' "scrim_${VERSION}_results_leak-report.json" >/dev/null
           jq -e 'all(.[]; .pass)' "scrim_${VERSION}_results_e2e-matrix.json" >/dev/null
           tar -xzf "scrim_${VERSION}_linux_amd64.tar.gz" ./scrim

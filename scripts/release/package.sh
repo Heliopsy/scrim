@@ -13,6 +13,8 @@
 #   scrim_<version>_<os>_<arch>.tar.gz             scrim, LICENSE, README.md
 #   scrim-dataplane_<version>_<os>_<arch>.tar.gz   scrim-dataplane, LICENSE, README.md
 #   <archive>.spdx.json                            SBOM per archive (syft)
+#   scrim.rb                                       Homebrew formula for the darwin and linux
+#                                                  archives (homebrew.sh), when all four are here
 #   checksums.txt                                  sha256 of every file above
 #
 # scripts/release/results.sh assemble later adds the release's leak and
@@ -90,5 +92,21 @@ done
 [ "$found" = 1 ] || die "no platform directories under $bin_dir"
 
 write_checksums "$out"
+# The formula holds the archives' sums, so it is written from a first
+# checksums file and then listed in the final one. A build of fewer platforms
+# (a laptop) has no formula.
+rm -f "$out/scrim.rb"
+brew_ok=1
+for platform in darwin-arm64 darwin-amd64 linux-arm64 linux-amd64; do
+  [ -f "$out/scrim_${SCRIM_VERSION}_${platform%-*}_${platform#*-}.tar.gz" ] || brew_ok=0
+done
+if [ "$brew_ok" = 1 ]; then
+  "$ROOT/scripts/release/homebrew.sh" "$out/checksums.txt" >"$out/scrim.rb.tmp"
+  mv "$out/scrim.rb.tmp" "$out/scrim.rb"
+  log "$out/scrim.rb"
+  write_checksums "$out"
+else
+  log "no Homebrew formula: the darwin and linux archives are not all here"
+fi
 log "$out/checksums.txt"
 cat "$out/checksums.txt" >&2

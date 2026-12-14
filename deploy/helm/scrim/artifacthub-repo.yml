@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Artifact Hub repository metadata for oci://ghcr.io/heliopsy/charts/scrim
+# (https://artifacthub.io/docs/topics/repositories/helm-charts/). Not part of
+# the chart (.helmignore). The release workflow's chart job pushes it to the
+# tag artifacthub.io of that repository (scripts/release/chart.sh metadata and
+# push-metadata), with these fields added from repository variables:
+#
+#   repositoryID   vars.ARTIFACTHUB_REPOSITORY_ID, the ID on the repository's
+#                  card in the Artifact Hub control panel (verified publisher)
+#   owners         vars.ARTIFACTHUB_OWNER_EMAIL, the email the owner signs in
+#                  to Artifact Hub with (ownership claim), named
+#                  vars.ARTIFACTHUB_OWNER_NAME or Heliopsy
+#
+# Nothing is pushed while neither variable is set. docs/install.md
+# (Artifact Hub) has the listing steps.

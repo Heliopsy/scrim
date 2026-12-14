@@ -11,3 +11,5 @@ examples/
 *.rej
 *~
 .DS_Store
+# Artifact Hub repository metadata, pushed to its own OCI tag by the release.
+artifacthub-repo.yml
