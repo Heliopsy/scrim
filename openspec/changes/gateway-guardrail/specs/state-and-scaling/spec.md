@@ -3,11 +3,11 @@
 ### Requirement: Rate-limited operations
 
 Four classes SHALL be limited per agent, each with a rate, an interval and a burst
-(`ratelimit.<class>.*`, a rate of 0 turning it off): `agent-api` (every agent tool call), `approvals`
-(every approval created; a request that joins a pending identical approval creates none), `asks`
-(every `secret_ask_human`) and `gateway` (every guardrail request of one gateway caller). A request
-the backend cannot decide SHALL be refused. Backend keys SHALL be a hash of class and agent. Both
-backends SHALL pass one contract suite.
+(`ratelimit.<class>.*`, rate 0 turns it off): `agent-api` (agent tool calls), `approvals`
+(approvals created; joining a pending identical one creates none), `asks` (`secret_ask_human`) and
+`gateway` (guardrail requests per gateway caller). A request the backend cannot decide SHALL be
+refused. Backend keys SHALL be a hash of class and agent. Both backends SHALL pass one contract
+suite.
 
 #### Scenario: Agent API limit
 
