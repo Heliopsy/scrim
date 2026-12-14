@@ -97,6 +97,22 @@ type Call struct {
 	FailClosed bool
 }
 
+// PluginDefers reports whether a hook run by scrim's agent plugin or
+// extension (`scrim hooks run --plugin`) leaves the call alone, so no call
+// is handled twice (specs/interception "Agent plugins do not duplicate
+// scrim's hooks"). installed says `scrim install --hooks` put scrim's own
+// hook on the same event, which handles it. inRun says the agent runs under
+// `scrim run`, whose proxy already redacts everything the model gets, so the
+// redaction hooks (PostToolUse, UserPromptSubmit) stand down there; the
+// tool-call hooks still run, because scrim run decides no tool calls
+// without them.
+func PluginDefers(event string, installed, inRun bool) bool {
+	if installed {
+		return true
+	}
+	return inRun && (event == EventPostToolUse || event == EventUserPromptSubmit)
+}
+
 // ErrBadInput is returned for hook input that is not the agent's JSON. The
 // caller exits 2, which the agents treat as a hook error.
 var ErrBadInput = errors.New("hook input is not the agent's hook JSON")

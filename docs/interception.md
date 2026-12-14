@@ -939,6 +939,11 @@ nothing else is left in it.
 Codex runs a new user hook only after you trust it in `/hooks`. Linux only, like the rest of
 `scrim install`.
 
+The same hooks, with scrim's MCP server, also come as a Claude Code or Codex plugin or a Gemini CLI
+extension, which also works on macOS and edits no settings file
+([agent-plugins.md](agent-plugins.md)). A plugin's hook does nothing on an event where these
+installed hooks run, so the two can be combined.
+
 `--project` is for Claude Code only (`--agent codex` is refused) and writes the project's local
 settings, not the shared `.claude/settings.json`: the command names the scrim binary on this machine,
 and a teammate without it would have every prompt blocked by `onFailure: "block"`. Keep

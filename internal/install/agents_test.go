@@ -391,3 +391,83 @@ func TestProjectHooksRefuseCodex(t *testing.T) {
 		}
 	}
 }
+
+// TestInstalledHookFindsWhatInstallWrote checks the lookup the agent plugins
+// use to defer to hooks `scrim install --hooks` wrote: the user files of each
+// agent, and Claude Code's project-local settings.
+func TestInstalledHookFindsWhatInstallWrote(t *testing.T) {
+	home := t.TempDir()
+	project := t.TempDir()
+	env := map[string]string{"HOME": home}
+	getenv := func(k string) string { return env[k] }
+
+	for _, agent := range HookAgents {
+		for _, ev := range EventsFor(agent) {
+			if p, ok := InstalledHook(agent, ev, getenv); ok {
+				t.Fatalf("%s %s: found hooks at %s before install", agent, ev, p)
+			}
+		}
+	}
+
+	write := func(path string, doc []byte) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, doc, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	merge := func(agent string) []byte {
+		t.Helper()
+		b, err := MergeHooks(nil, "/usr/local/bin/scrim", agent, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	write(filepath.Join(home, ".codex", "hooks.json"), merge(AgentCodex))
+	write(filepath.Join(home, ".gemini", "settings.json"), merge(AgentGemini))
+	for _, c := range []struct{ agent, event string }{
+		{AgentCodex, "PreToolUse"}, {AgentCodex, "PostToolUse"}, {AgentCodex, "UserPromptSubmit"},
+		{AgentGemini, "BeforeTool"},
+	} {
+		if _, ok := InstalledHook(c.agent, c.event, getenv); !ok {
+			t.Errorf("%s %s: installed hook not found", c.agent, c.event)
+		}
+	}
+	if _, ok := InstalledHook(AgentClaude, "PreToolUse", getenv); ok {
+		t.Fatal("Claude Code hooks found with none installed")
+	}
+
+	// A user's own hook on the same event is not scrim's.
+	write(filepath.Join(home, ".claude", "settings.json"), []byte(userSettings))
+	if _, ok := InstalledHook(AgentClaude, "PostToolUse", getenv); ok {
+		t.Fatal("a user's own hook was taken for scrim's")
+	}
+
+	// Project hooks count only for the project Claude Code runs in.
+	write(filepath.Join(project, filepath.FromSlash(ClaudeProjectSettings)), merge(AgentClaude))
+	if _, ok := InstalledHook(AgentClaude, "PostToolUse", getenv); ok {
+		t.Fatal("project hooks found without CLAUDE_PROJECT_DIR")
+	}
+	env["CLAUDE_PROJECT_DIR"] = project
+	if p, ok := InstalledHook(AgentClaude, "PostToolUse", getenv); !ok || !strings.HasPrefix(p, project) {
+		t.Fatalf("project hooks not found: %q %v", p, ok)
+	}
+
+	// $CLAUDE_CONFIG_DIR, $CODEX_HOME and $GEMINI_CLI_HOME move the user files.
+	delete(env, "CLAUDE_PROJECT_DIR")
+	other := t.TempDir()
+	env["CLAUDE_CONFIG_DIR"], env["CODEX_HOME"], env["GEMINI_CLI_HOME"] = other, other, other
+	write(filepath.Join(other, "settings.json"), merge(AgentClaude))
+	if _, ok := InstalledHook(AgentClaude, "UserPromptSubmit", getenv); !ok {
+		t.Fatal("hooks under $CLAUDE_CONFIG_DIR not found")
+	}
+	if _, ok := InstalledHook(AgentCodex, "PreToolUse", getenv); ok {
+		t.Fatal("$CODEX_HOME ignored")
+	}
+	if _, ok := InstalledHook(AgentGemini, "BeforeTool", getenv); ok {
+		t.Fatal("$GEMINI_CLI_HOME ignored")
+	}
+}

@@ -202,6 +202,7 @@ The full list is in [docs/limitations.md](docs/limitations.md) and the guarantee
 | Require a person's approval before a secret is used | [docs/policy.md](docs/policy.md), [docs/approvals.md](docs/approvals.md) |
 | Give agents tools to request or create secrets without seeing them | [docs/agent-tools.md](docs/agent-tools.md) |
 | Use scrim with an LLM gateway or context proxy (Headroom, Portkey, ContextForge, LiteLLM) | [docs/gateways.md](docs/gateways.md) |
+| Add scrim's hooks and tools to Claude Code, Codex or Gemini CLI as a plugin (`/plugin install scrim --marketplace heliopsy/scrim`) | [docs/agent-plugins.md](docs/agent-plugins.md) |
 | Run scrim as a service, in containers or on Kubernetes | [docs/deploy](docs/deploy/README.md), [docs/kubernetes.md](docs/kubernetes.md) |
 | Check for yourself what the provider received | [docs/getting-started.md](docs/getting-started.md#4-check-what-the-provider-saw), [docs/leak-assurance.md](docs/leak-assurance.md) |
 | Understand a refused request (HTTP 422) | [docs/troubleshooting.md](docs/troubleshooting.md) |

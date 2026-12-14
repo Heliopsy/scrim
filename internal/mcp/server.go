@@ -147,6 +147,20 @@ func NewServer(api API, version string) *sdk.Server {
 	return srv
 }
 
+// InRunInstructions is what the agent plugin's server says inside a scrim
+// run session, where it offers no tools.
+const InRunInstructions = "This agent runs under scrim run, which registers scrim's tools as the session's own MCP server " +
+	"(named scrim). Use that server's tools; this copy from the scrim plugin offers none, so the tools are not listed twice."
+
+// NewInRunServer returns the server the agent plugin starts inside a scrim
+// run session (`scrim mcp --plugin`): no tools, only InRunInstructions, so
+// the session's own server is the one the agent uses (specs/interception
+// "Agent plugins do not duplicate scrim's hooks").
+func NewInRunServer(version string) *sdk.Server {
+	return sdk.NewServer(&sdk.Implementation{Name: "scrim", Version: version},
+		&sdk.ServerOptions{Instructions: InRunInstructions})
+}
+
 // toolError is a tool failure as the model reads it: the same code and
 // message the local API and the CLI report.
 type toolError struct{ e *agenttools.Error }

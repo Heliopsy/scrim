@@ -1,0 +1,20 @@
+{
+  "name": "scrim",
+  "interface": {
+    "displayName": "scrim"
+  },
+  "plugins": [
+    {
+      "name": "scrim",
+      "source": {
+        "source": "local",
+        "path": "./integrations/codex/scrim"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Security"
+    }
+  ]
+}

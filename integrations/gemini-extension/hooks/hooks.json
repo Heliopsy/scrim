@@ -1,0 +1,20 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [
+          {"name": "scrim-plugin-check", "type": "command", "command": "sh \"${extensionPath}${/}scripts${/}scrim-hook\" gemini SessionStart", "timeout": 10000}
+        ]
+      }
+    ],
+    "BeforeTool": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {"name": "scrim-plugin-tool-rules", "type": "command", "command": "sh \"${extensionPath}${/}scripts${/}scrim-hook\" gemini BeforeTool", "timeout": 660000}
+        ]
+      }
+    ]
+  }
+}

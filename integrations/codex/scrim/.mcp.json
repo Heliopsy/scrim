@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "scrim": {
+      "command": "scrim",
+      "args": ["mcp", "--plugin"],
+      "env_vars": ["XDG_RUNTIME_DIR", "SCRIM_API_SOCKET", "SCRIM_CONFIG", "SCRIM_SESSION_ID"]
+    }
+  }
+}

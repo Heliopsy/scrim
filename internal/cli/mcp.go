@@ -14,11 +14,13 @@ import (
 
 	"github.com/heliopsy/scrim/internal/agentapi"
 	"github.com/heliopsy/scrim/internal/mcp"
+	agentrun "github.com/heliopsy/scrim/internal/run"
 	"github.com/heliopsy/scrim/internal/version"
 )
 
 // MCP serves the agent tools over MCP on stdio.
 func (Commands) MCP(e *Env) *cobra.Command {
+	var plugin bool
 	cmd := &cobra.Command{
 		Use:   "mcp",
 		Short: "Serve the agent tools over MCP (stdio)",
@@ -28,6 +30,9 @@ func (Commands) MCP(e *Env) *cobra.Command {
 			"Register it with an agent, for example: claude mcp add scrim -- scrim mcp",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if plugin && e.getenv(agentrun.EnvSessionID) != "" {
+				return mcp.Serve(cmd.Context(), mcp.NewInRunServer(version.Version), e.Stdin, e.Stdout)
+			}
 			c, err := agentClient(e)
 			if err != nil {
 				return err
@@ -36,6 +41,9 @@ func (Commands) MCP(e *Env) *cobra.Command {
 			return mcp.Serve(cmd.Context(), mcp.NewServer(c, version.Version), e.Stdin, e.Stdout)
 		},
 	}
+	cmd.Flags().BoolVar(&plugin, "plugin", false,
+		"run as the MCP server of scrim's agent plugin or extension: inside scrim run, which registers its own scrim server, "+
+			"offer no tools (docs/agent-plugins.md)")
 	cmd.AddCommand(mcpBridge(e))
 	return cmd
 }

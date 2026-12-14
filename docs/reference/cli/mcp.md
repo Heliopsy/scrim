@@ -9,7 +9,7 @@ Global flags are listed in [the CLI reference](README.md#global-flags).
 Serve the agent tools over MCP (stdio).
 
 ```text
-scrim mcp
+scrim mcp [flags]
 scrim mcp [command]
 
 Serves secrets_list, secret_request, secret_gen, secret_capture, secret_ask_human, approval_status, grants_list,
@@ -22,6 +22,13 @@ Register it with an agent, for example: claude mcp add scrim -- scrim mcp
 | Subcommand | Description |
 | --- | --- |
 | [`scrim mcp bridge`](#scrim-mcp-bridge) | Relay stdio to a brokered MCP server scrim runs outside the session |
+
+Flags:
+
+```text
+      --plugin[=true|false]   run as the MCP server of scrim's agent plugin or extension: inside scrim run, which
+                              registers its own scrim server, offer no tools (docs/agent-plugins.md)
+```
 
 ## scrim mcp bridge
 

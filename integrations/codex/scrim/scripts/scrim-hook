@@ -1,0 +1,38 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# scrim-hook AGENT EVENT
+#
+# The hook command of scrim's agent plugins (docs/agent-plugins.md). It runs
+# `scrim hooks run --plugin`, which does nothing when `scrim install --hooks`
+# already put scrim's own hook on the event, so no call is handled twice.
+# It never blocks the agent when scrim is missing: the tool hooks then do
+# nothing, and the SessionStart hook says why, once per session.
+#
+# The same file ships in each plugin (integrations/*/scripts/scrim-hook);
+# test/agentplugins keeps the copies identical.
+agent=$1
+event=$2
+install=https://github.com/heliopsy/scrim/blob/main/docs/install.md
+
+notice() {
+	printf '{"systemMessage":"scrim plugin: %s"}\n' "$1"
+}
+
+if ! command -v scrim >/dev/null 2>&1; then
+	cat >/dev/null
+	if [ "$event" = SessionStart ]; then
+		notice "the scrim binary is not on PATH, so scrim's hooks and tools are off in this session. Install it: $install"
+	fi
+	exit 0
+fi
+
+if [ "$event" = SessionStart ]; then
+	cat >/dev/null
+	if ! scrim hooks run --help 2>/dev/null | grep -q -- '--plugin'; then
+		notice "the scrim binary on PATH is older than this plugin (scrim hooks run has no --plugin), so its hooks and tools fail. Update it: $install"
+	fi
+	exit 0
+fi
+
+exec scrim hooks run --agent "$agent" --event "$event" --plugin

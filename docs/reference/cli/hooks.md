@@ -46,4 +46,8 @@ Flags:
                                    Codex); BeforeTool (Gemini CLI)
       --fail-closed[=true|false]   PreToolUse and BeforeTool: deny a tool call scrim cannot decide (not running,
                                    cannot redact) instead of letting it run with a warning
+      --plugin[=true|false]        run as the hook of scrim's agent plugin or extension: do nothing when scrim
+                                   install --hooks installed scrim's own hook for the same agent and event, and
+                                   for PostToolUse and UserPromptSubmit inside scrim run, which redacts on its own
+                                   (docs/agent-plugins.md)
 ```

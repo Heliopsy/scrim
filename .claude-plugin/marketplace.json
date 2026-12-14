@@ -1,0 +1,17 @@
+{
+  "name": "scrim",
+  "description": "scrim keeps secret values out of what coding agents send to model providers",
+  "owner": {
+    "name": "Heliopsy",
+    "url": "https://github.com/heliopsy"
+  },
+  "plugins": [
+    {
+      "name": "scrim",
+      "source": "./integrations/claude-code/scrim",
+      "description": "scrim's tool-call rules, tool-result and prompt redaction, and secret tools in Claude Code (needs the scrim binary)",
+      "category": "security",
+      "homepage": "https://github.com/heliopsy/scrim/blob/main/docs/agent-plugins.md"
+    }
+  ]
+}

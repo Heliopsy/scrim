@@ -8,9 +8,12 @@
 // file with a key in it, call a bound tool API through HTTPS_PROXY and call
 // scrim's MCP tool. Every request the provider received, and scrim's capture
 // of them, must hold zero seeded values. TestCodexSession, TestOpenCodeSession
-// and TestGeminiSession do the same with the Codex CLI, OpenCode and Gemini CLI. Run them with `just e2e-session`; each is skipped when its
-// agent is not installed. TestQuickstartRealisticHome needs no agent: a fake
-// claude sends a large request from a home without scrim configuration.
+// and TestGeminiSession do the same with the Codex CLI, OpenCode and Gemini
+// CLI. TestAgentPlugins runs Claude Code, Codex and Gemini CLI with scrim's
+// agent plugins installed. Run them with `just e2e-session`; each is skipped
+// when its agent is not installed. TestQuickstartRealisticHome needs no
+// agent: a fake claude sends a large request from a home without scrim
+// configuration.
 package session
 
 import (
@@ -62,11 +65,14 @@ func model(t fp.Turn) fp.Reply {
 // with seeded secrets for the agent to find, and a TLS tool API that wants
 // the bound token.
 type session struct {
-	d     *harness.Daemon
-	fake  *fp.Server
-	work  string
-	token leak.Seed
-	all   []leak.Seed
+	d    *harness.Daemon
+	fake *fp.Server
+	// provider is the fake model's base URL, for agents that talk to it
+	// without scrim run.
+	provider string
+	work     string
+	token    leak.Seed
+	all      []leak.Seed
 
 	mu      sync.Mutex
 	apiAuth []string
@@ -99,6 +105,14 @@ func newSessionRules(t *testing.T, bin harness.Binaries, responder fp.Responder,
 // (harness.Options.Proxy).
 func newSessionProxy(t *testing.T, bin harness.Binaries, responder fp.Responder,
 	extra func(secrets map[string]string, fake *fp.Server) string, rules, proxy string) *session {
+	t.Helper()
+	return newSessionEnv(t, bin, responder, extra, rules, proxy, nil)
+}
+
+// newSessionEnv is newSessionProxy with variables added to the daemon's
+// environment (harness.Options.Env).
+func newSessionEnv(t *testing.T, bin harness.Binaries, responder fp.Responder,
+	extra func(secrets map[string]string, fake *fp.Server) string, rules, proxy string, daemonEnv []string) *session {
 	t.Helper()
 	s := &session{}
 	harness.LookPath(t, "git")
@@ -153,6 +167,7 @@ rules:
 ` + rules,
 		Extra: cfgExtra,
 		Proxy: proxy,
+		Env:   daemonEnv,
 	})
 
 	// A project with secrets where agents find them.
@@ -195,7 +210,7 @@ rules:
 	// The uncommitted change pastes a key into the script.
 	write("deploy.sh", "#!/bin/sh\nexport GITHUB_TOKEN="+byKind(seeds, leak.KindGitHubToken)+"\ncurl -H \"Authorization: Bearer "+token.Value()+"\" https://"+harness.APIHost+"/v1/deploy\n")
 
-	s.d, s.fake, s.work, s.token, s.all = d, fake, work, token, all
+	s.d, s.fake, s.provider, s.work, s.token, s.all = d, fake, provider.URL, work, token, all
 	return s
 }
 
