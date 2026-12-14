@@ -4,13 +4,18 @@ package run
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/heliopsy/scrim/internal/localapi"
 	"github.com/heliopsy/scrim/internal/providercred"
@@ -56,6 +61,9 @@ var OpenCodePreset = &Preset{
 		}
 		served = append(served, compatible...)
 		if err := openCodeModelServed(b.plan.Args[1:], served); err != nil {
+			return err
+		}
+		if err := openCodeOwnServer(b); err != nil {
 			return err
 		}
 		base := strings.TrimRight(b.in.Endpoints.LLMBaseURL, "/")
@@ -153,6 +161,169 @@ var OpenCodePreset = &Preset{
 			why+"; the inherited configuration is kept beneath")
 		return nil
 	},
+}
+
+// OpenCode 2 runs its sessions in a server. By default its commands attach
+// to a background service of the user's (`opencode serve --service`), found
+// through a registration file in $XDG_STATE_HOME/opencode and listening on
+// the host's loopback, port 49374 unless configured. That service loads the
+// configuration and sends the model requests with its own environment: if
+// it was started outside the session, OPENCODE_CONFIG_CONTENT and the
+// session never apply to them, and they reach the provider around scrim.
+// --standalone runs a server for the command alone, as its child, inside
+// the session. OpenCode 1 has no such service and ignores the flag.
+
+// openCodeServerCommands take --standalone after their name in OpenCode 2.0
+// and 2.1, which accept it on these commands only; 2.2 and later accept it
+// anywhere. The value is the number of words that name the command. Other
+// subcommands run no model (mcp, plugin, debug, service) or a server of
+// their own (serve, web, acp) and are left alone; anything else is the
+// default command, whose flag goes first.
+var openCodeServerCommands = map[string]int{"run": 1, "mini": 1, "api": 1, "stats": 1, "models": 1, "auth": 2, "session": 2}
+
+// openCodeSubcommands are OpenCode's other subcommands, 1 and 2.
+var openCodeSubcommands = []string{
+	"acp", "agent", "attach", "completion", "db", "debug", "export", "github", "import", "machine", "mcp", "pair",
+	"plug", "plugin", "pr", "providers", "reload", "serve", "service", "uninstall", "update", "upgrade", "web",
+}
+
+// openCodeStandalone is the flag, with a value so that OpenCode 1, which
+// does not know it, does not take the next argument as its value.
+const openCodeStandalone = "--standalone=true"
+
+// openCodeServicePort is OpenCode 2's default service port (0xc0de).
+const openCodeServicePort = 0xc0de
+
+// openCodeOwnServer runs OpenCode with a server of its own in the session,
+// refuses a server outside it named on the command line, and keeps the
+// ports of OpenCode's background service out of the session network, so an
+// opencode the agent starts itself cannot attach to it either.
+func openCodeOwnServer(b *builder) error {
+	args := b.plan.Args[1:]
+	standalone := false
+	for _, a := range args {
+		if a == "--" {
+			break
+		}
+		v, isStandalone := strings.CutPrefix(a, "--standalone")
+		switch {
+		case a == "--server" || strings.HasPrefix(a, "--server="):
+			return fmt.Errorf("--server connects OpenCode to a server outside the session, which sends the model requests around scrim; " +
+				"leave it out: scrim run starts OpenCode with a server of its own in the session")
+		case isStandalone && (v == "" || v == "=true" || v == "=1"):
+			standalone = true
+		case isStandalone && strings.HasPrefix(v, "="):
+			return fmt.Errorf("%s would attach OpenCode to its background service outside the session, which sends the model requests around scrim; "+
+				"leave it out: scrim run starts OpenCode with a server of its own in the session", a)
+		}
+	}
+	if len(args) > 0 && args[0] == "attach" {
+		return fmt.Errorf("opencode attach connects to a server outside the session, which sends the model requests around scrim; " +
+			"run opencode without attach: scrim run starts it with a server of its own in the session")
+	}
+	b.plan.HideHostPorts = openCodeServicePorts(b.env)
+	if standalone {
+		return nil
+	}
+	// A launcher's arguments are its own: say what the session still does.
+	if name := strings.TrimSuffix(strings.ToLower(filepath.Base(b.plan.Args[0])), ".exe"); name != "opencode" {
+		b.warn("%s is not opencode, so scrim run cannot add --standalone for OpenCode 2: pass it to OpenCode yourself, or OpenCode attaches to its "+
+			"background service when one runs outside the session and its model requests do not go through scrim "+
+			"(the scrim network keeps the session from reaching the service; docs/run.md#opencode-2s-background-service)", b.plan.Args[0])
+		return nil
+	}
+	// OpenCode 1 refuses an option it does not know on some commands
+	// (run). A version that cannot be read gets the flag: a refusal shows,
+	// a session around scrim would not.
+	if major, err := openCodeMajor(b.plan.Args[0], b.in.Environ); err == nil && major < 2 {
+		return nil
+	}
+	at := 1
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		n, server := openCodeServerCommands[args[0]]
+		switch {
+		case server && len(args) >= n && !strings.HasPrefix(args[n-1], "-"):
+			at = 1 + n
+		case server, slices.Contains(openCodeSubcommands, args[0]):
+			return nil
+		}
+	}
+	b.plan.Args = slices.Insert(b.plan.Args, at, openCodeStandalone)
+	return nil
+}
+
+// openCodeMajor is the major version of the OpenCode that command runs,
+// from its --version ("1.19.6", "opencode v2.5.1"). A variable so tests can
+// pick.
+var openCodeMajor = func(command string, environ []string) (int, error) {
+	path, err := lookPath(command, environ)
+	if err != nil {
+		return 0, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "--version") //nolint:gosec // the agent scrim run is about to start
+	cmd.Env = environ
+	out, err := cmd.Output()
+	if err != nil {
+		return 0, fmt.Errorf("%s --version: %w", command, err)
+	}
+	m := openCodeVersion.FindStringSubmatch(string(out))
+	if m == nil {
+		return 0, fmt.Errorf("%s --version: no version in %q", command, strings.TrimSpace(string(out)))
+	}
+	return strconv.Atoi(m[1])
+}
+
+var openCodeVersion = regexp.MustCompile(`(?m)^(?:opencode\s+)?v?(\d+)\.\d+\.\d+`)
+
+// openCodeServicePorts are the loopback ports OpenCode's background service
+// may listen on: the default one, the one a registration file in
+// $XDG_STATE_HOME/opencode names (one file per release channel) and the one
+// its service configuration in $XDG_CONFIG_HOME/opencode sets. Sorted.
+func openCodeServicePorts(env map[string]string) []uint16 {
+	ports := []uint16{openCodeServicePort}
+	add := func(p int) {
+		if p > 0 && p <= 0xffff && !slices.Contains(ports, uint16(p)) {
+			ports = append(ports, uint16(p))
+		}
+	}
+	dir := func(xdg, fallback string) string {
+		if d := envGet(env, xdg); d != "" {
+			return filepath.Join(d, "opencode")
+		}
+		if h := envGet(env, "HOME"); h != "" {
+			return filepath.Join(h, fallback, "opencode")
+		}
+		return ""
+	}
+	if d := dir("XDG_STATE_HOME", filepath.Join(".local", "state")); d != "" {
+		files, _ := filepath.Glob(filepath.Join(d, "service*.json"))
+		for _, f := range files {
+			var reg struct {
+				URL string `json:"url"`
+			}
+			if b, err := os.ReadFile(f); err == nil && json.Unmarshal(b, &reg) == nil { //nolint:gosec // OpenCode's service registration, read for its port
+				if u, err := url.Parse(reg.URL); err == nil && loopbackHost(u.Hostname()) {
+					p, _ := strconv.Atoi(u.Port())
+					add(p)
+				}
+			}
+		}
+	}
+	if d := dir("XDG_CONFIG_HOME", ".config"); d != "" {
+		files, _ := filepath.Glob(filepath.Join(d, "service*.json"))
+		for _, f := range files {
+			var cfg struct {
+				Port int `json:"port"`
+			}
+			if b, err := os.ReadFile(f); err == nil && json.Unmarshal(b, &cfg) == nil { //nolint:gosec // OpenCode's service configuration, read for its port
+				add(cfg.Port)
+			}
+		}
+	}
+	slices.Sort(ports)
+	return ports
 }
 
 // openCodeUserProviders returns the enabled_providers list the user set,

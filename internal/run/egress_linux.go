@@ -58,6 +58,10 @@ type sessionNet struct {
 	// warn logs a connection out of the session that failed.
 	warn func(msg string, a ...any)
 
+	// hide are host loopback ports kept out of the session
+	// (NetworkPlan.HiddenHostPorts).
+	hide []uint16
+
 	names   *nameMemory
 	mu      sync.Mutex
 	checked map[string]bool // name -> refused
@@ -76,8 +80,8 @@ func (p *Prepared) newSessionNet() (*sessionNet, error) {
 	}
 	s := &sessionNet{
 		proxy: host, client: p.client,
-		upstream: resolvers("/etc/resolv.conf"),
-		names:    newNameMemory(maxSessionNames), checked: map[string]bool{},
+		upstream: resolvers("/etc/resolv.conf"), hide: p.Plan.Network.HiddenHostPorts,
+		names: newNameMemory(maxSessionNames), checked: map[string]bool{},
 		log: func(format string, a ...any) {
 			if p.opts.Log != nil {
 				p.opts.Log.Debug(fmt.Sprintf(format, a...))
@@ -230,7 +234,7 @@ func (s *sessionNet) watchHostPorts(l *fsview.Launch, stop <-chan struct{}) {
 	t := time.NewTicker(hostPortsInterval)
 	defer t.Stop()
 	for {
-		p := hostLoopbackPorts("/proc/net")
+		p := withoutPorts(hostLoopbackPorts("/proc/net"), s.hide)
 		if key := fmt.Sprint(p.V4, p.V6); key != last {
 			if err := l.SetHostPorts(p); err != nil {
 				select {

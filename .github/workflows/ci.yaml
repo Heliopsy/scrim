@@ -875,6 +875,8 @@ jobs:
       CODEX_VERSION: 0.171.0
       # renovate: datasource=npm depName=opencode-ai
       OPENCODE_VERSION: 1.19.6
+      # renovate: datasource=npm depName=@opencode/cli
+      OPENCODE2_VERSION: 2.5.1
       # renovate: datasource=npm depName=@google/gemini-cli
       GEMINI_CLI_VERSION: 0.72.0
     steps:
@@ -901,6 +903,10 @@ jobs:
             "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_VERSION}" \
             "opencode-ai@${OPENCODE_VERSION}" "@google/gemini-cli@${GEMINI_CLI_VERSION}"
           echo "$agents/node_modules/.bin" >> "$GITHUB_PATH"
+          # OpenCode 2 installs an opencode command too: a prefix of its own,
+          # off PATH, for TestOpenCodeOutsideService.
+          npm install --no-fund --no-audit --prefix "$RUNNER_TEMP/opencode2" "@opencode/cli@${OPENCODE2_VERSION}"
+          opencode2="$RUNNER_TEMP/opencode2/node_modules/.bin/opencode"
           # The native binaries, not the Node.js launchers: the sessions run
           # with an empty HOME.
           codex=$(find "$agents/node_modules/@openai" -path '*/bin/codex' -type f | head -n1)
@@ -909,11 +915,13 @@ jobs:
             echo "SCRIM_E2E_CLAUDE=$agents/node_modules/.bin/claude"
             echo "SCRIM_E2E_CODEX=$codex"
             echo "SCRIM_E2E_OPENCODE=$opencode"
+            echo "SCRIM_E2E_OPENCODE2=$opencode2"
             echo "SCRIM_E2E_GEMINI=$agents/node_modules/.bin/gemini"
           } >> "$GITHUB_ENV"
           "$agents/node_modules/.bin/claude" --version
           "$codex" --version
           "$opencode" --version
+          "$opencode2" --version
           "$agents/node_modules/.bin/gemini" --version
       - name: Allow unprivileged user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0

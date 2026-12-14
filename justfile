@@ -233,7 +233,7 @@ e2e-chain *args:
 
 # Realistic Claude Code, Codex, OpenCode and Gemini CLI sessions under scrim run; each skipped without
 # its agent (SCRIM_E2E_CODEX, SCRIM_E2E_OPENCODE and SCRIM_E2E_GEMINI name the codex, opencode and
-# gemini executables).
+# gemini executables; SCRIM_E2E_OPENCODE2 an OpenCode 2 opencode, for its background service).
 e2e-session *args:
     test/e2e/run.sh session {{args}}
 

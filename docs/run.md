@@ -167,6 +167,7 @@ warns before the agent starts: that provider's `base_url` is used, not scrim's. 
 | --- | --- |
 | `OPENCODE_CONFIG_CONTENT` | OpenCode's inline configuration, which it merges over its global, `OPENCODE_CONFIG` and project files. It sets `provider.anthropic`, `provider.openai` and `provider.google` `options.baseURL` to scrim's routes (`<llm>/anthropic/v1`, `<llm>/openai/v1`, `<llm>/gemini/v1beta`), `enabled_providers` to those three, and `options.headers` with `x-scrim-session: {env:SCRIM_SESSION_TOKEN}` on each. OpenCode substitutes `{env:...}` when it loads the configuration, so the token is never written into it. |
 | `scrim` under `mcp` in the same configuration | Registers `scrim mcp` as a local MCP server, with `SCRIM_API_SOCKET`, `SCRIM_SESSION_TOKEN` and `SCRIM_SESSION_ID` passed through `environment` by `{env:...}` reference, and an entry of its own name the same way for each [brokered MCP server](#brokered-mcp-servers). Not set with `run.mcp: false`. |
+| `--standalone=true` | OpenCode 2 runs with a server of its own, a child of OpenCode in the session, instead of attaching to its background service outside the session ([below](#opencode-2s-background-service)). Added after `run`, `mini`, `api`, `stats`, `models`, `auth <command>` and `session <command>`, and first for the default command. OpenCode 1 ignores it. |
 
 OpenCode builds its providers on the AI SDK, whose base URLs end in the API version
 (`ANTHROPIC_BASE_URL` without `/v1` would miss scrim's Messages route), so the preset sets them in
@@ -221,6 +222,36 @@ answer a permission prompt of `opencode run`, so allow the tools it may use unat
 Anthropic, OpenAI (Responses API) and Gemini routes and an `openai-compatible` route, against a fake
 model.
 
+#### OpenCode 2's background service
+
+OpenCode 2 (`@opencode/cli`, 2.0.0 and later) runs its sessions in a server, and by default its
+commands attach to one background service per user (`opencode serve --service`). They find it
+through a registration file in `$XDG_STATE_HOME/opencode` (`~/.local/state/opencode/service.json`),
+which names its URL on the host's loopback, port 49374 unless its service configuration sets another.
+That service loads OpenCode's configuration and sends the model requests with its own environment.
+One started outside the session (by an `opencode` you ran without scrim, or the desktop app) never
+sees `OPENCODE_CONFIG_CONTENT`: the prompts and tool results, with whatever secrets they hold,
+would go to the provider directly. So the preset:
+
+- adds `--standalone=true` (see the table), so OpenCode starts a server for the command alone, inside
+  the session, with the session's environment;
+- refuses `--server`, `--standalone=false` and `opencode attach`, which name a server outside the
+  session;
+- with the [scrim network](#the-scrim-network), keeps OpenCode's service ports (49374, the port the
+  registration names, the port `opencode service set port` saved) out of the session: a connection to
+  them refuses, whatever was approved for `connection://localhost:<port>`, so an `opencode` the agent
+  starts itself cannot attach to the service either;
+- with an [open network](#agent-network), warns before the agent starts when something listens on one
+  of those ports: OpenCode itself runs standalone, but an `opencode` the agent starts would attach.
+
+`opencode mcp`, `plugin`, `debug`, `service`, `serve`, `machine` and `pair` are left as they are:
+they run no model, or a server of their own. A command that is not `opencode` (a launcher given
+`--agent opencode`) keeps its arguments, and `scrim run` warns that it cannot add the flag. For OpenCode
+1, which has no such service and refuses options it does not know, the flag is left out: the preset
+runs `opencode --version` to tell, and adds the flag when the version cannot be read. Tested with
+OpenCode 2.5.1 and 2.1.4, the service running outside the session with a provider of its own, on the
+open and the scrim network.
+
 ### Gemini CLI (`gemini`)
 
 | Addition | Why |
@@ -270,6 +301,16 @@ scrim. Proxy traffic carries the session; requests to the base URL are identifie
 the agent sends `x-scrim-session: $SCRIM_SESSION_TOKEN` with them (most SDKs take default
 headers, for example `default_headers` in the Anthropic and OpenAI Python SDKs). Without it they
 reach scrim as an unknown caller.
+
+Some agents send their model requests from a shared background process rather than the command you
+start. Cline's CLI (npm `cline` 3.x) connects to a hub on `127.0.0.1:25463`, found through a file
+under `~/.cline/data/locks/hub`, when one is running, and the hub uses its own environment. With the
+scrim network the session reaches that port only after an `egress.raw` approval of
+`connection://localhost:25463`: deny it, and never answer it with "Always". With an open network,
+point the hub lookup into the session so Cline runs in process:
+`CLINE_HUB_DISCOVERY_PATH="$(mktemp -u)" scrim run -- cline`, or run it with `--data-dir` (its
+sandbox mode, which never uses the hub) or `CLINE_SESSION_BACKEND_MODE=local` (honoured by
+`cline "<task>"`, not by the interactive interface).
 
 ## Brokered MCP servers
 
@@ -1633,9 +1674,14 @@ set
     through the forward proxy, trusting the session CA). A policy rule denies every provider request
     that does not come from the session, so the run only completes when OpenCode sends the session
     header. `TestOpenCodeSessionProviders` runs it on the openai (Responses API) and google
-    (Gemini) providers too. `SCRIM_E2E_OPENCODE` names the native `opencode` binary (from the `opencode-ai` npm
-    package). `TestGeminiSession` runs it with `gemini -p --approval-mode yolo` on the Gemini API:
-    the same steps through `run_shell_command`, then scrim's `secrets_list` over the MCP server
+    (Gemini) providers too. `TestOpenCodeOutsideService` starts OpenCode 2's background service
+    outside the session with a provider of its own, then runs `opencode run` under `scrim run` on
+    the open network, on the scrim network with the service's port allowed by a rule or not, and
+    from a shell in the session: no request reaches the outside provider, each one goes through
+    scrim. `SCRIM_E2E_OPENCODE2` names an OpenCode 2 `opencode` (npm `@opencode/cli`).
+    `SCRIM_E2E_OPENCODE` names the native `opencode` binary (from the `opencode-ai` npm package).
+    `TestGeminiSession` runs it with `gemini -p --approval-mode yolo` on the Gemini API: the same
+    steps through `run_shell_command`, then scrim's `secrets_list` over the MCP server
     the preset registers, with the same policy rule, so the run only completes when Gemini CLI
     sends the session header. Its user settings select Google account sign-in, and the test checks
     that the session used the API key and left the settings file unchanged. `SCRIM_E2E_GEMINI`
