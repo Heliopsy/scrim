@@ -149,8 +149,9 @@ validator runs with `claude plugin validate --strict integrations/claude-code/sc
 `just e2e-session`) installs the three from this checkout into an empty `HOME` and runs real Claude
 Code, Codex and Gemini CLI sessions against a fake model and a running scrim. Without `scrim` on
 `PATH` the session completes and Claude Code and Gemini CLI show the notice. Outside `scrim run` a
-tool rule denies one command and the tool result reaches the model redacted. Under `scrim run` the
-tool rule still applies and the audit log holds no hook redaction. With `scrim install --hooks` as
+tool rule denies one command, and in Claude Code and Codex the PostToolUse hook redacts the tool
+result; Gemini CLI's tool results are redacted only under `scrim run`, by scrim's proxy. Under
+`scrim run` the tool rule still applies and the audit log holds no hook redaction. With `scrim install --hooks` as
 well, the audit log holds as many tool-call decisions and redactions as with the plugin alone. The
 Codex sessions pass `--dangerously-bypass-hook-trust`, since trusting hooks in `/hooks` needs a
 terminal.
