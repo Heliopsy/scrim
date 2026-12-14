@@ -821,6 +821,61 @@ pub struct RedactionSettings {
     /// request repaired count against the limit.
     #[prost(enumeration = "GuardOnLimit", tag = "15")]
     pub guard_on_limit: i32,
+    /// imported_rules are detection rules from the user's rule files
+    /// (redaction.rules.import.\*), already parsed and checked by the control
+    /// plane. Empty when the import is off. They run after the built-in
+    /// detectors and only while detectors_off is false. None of these fields
+    /// holds a secret value.
+    #[prost(message, repeated, tag = "16")]
+    pub imported_rules: ::prost::alloc::vec::Vec<ImportedRule>,
+    /// imported_allowlists are the rule files' global allowlists.
+    #[prost(message, repeated, tag = "17")]
+    pub imported_allowlists: ::prost::alloc::vec::Vec<RuleAllowlist>,
+}
+/// ImportedRule is one gitleaks-format detection rule.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ImportedRule {
+    /// id names the rule; placeholders carry the slug det-<id>.
+    #[prost(string, tag = "1")]
+    pub id: ::prost::alloc::string::String,
+    /// regex is the rule's regular expression (RE2 syntax).
+    #[prost(string, tag = "2")]
+    pub regex: ::prost::alloc::string::String,
+    /// secret_group is the capture group holding the secret; 0 takes the first
+    /// non-empty group, or the whole match when there is none.
+    #[prost(uint32, tag = "3")]
+    pub secret_group: u32,
+    /// entropy drops a secret whose Shannon entropy, in bits per byte, is at
+    /// most this; 0 for none.
+    #[prost(double, tag = "4")]
+    pub entropy: f64,
+    /// keywords gate the rule: it runs only over text holding one, in any
+    /// ASCII case. Empty runs it everywhere.
+    #[prost(string, repeated, tag = "5")]
+    pub keywords: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// allowlists are the rule's own allowlists.
+    #[prost(message, repeated, tag = "6")]
+    pub allowlists: ::prost::alloc::vec::Vec<RuleAllowlist>,
+}
+/// RuleAllowlist drops a detection it matches.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RuleAllowlist {
+    /// regexes are matched against target.
+    #[prost(string, repeated, tag = "1")]
+    pub regexes: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    #[prost(enumeration = "AllowlistTarget", tag = "2")]
+    pub target: i32,
+    /// stopwords drop a secret holding one, in any case.
+    #[prost(string, repeated, tag = "3")]
+    pub stopwords: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// match_all needs every check present to match (gitleaks condition AND);
+    /// false needs one.
+    #[prost(bool, tag = "4")]
+    pub match_all: bool,
+    /// rules, on a global allowlist, are the rule ids it applies to; empty for
+    /// every rule.
+    #[prost(string, repeated, tag = "5")]
+    pub rules: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// EntropySettings tune the entropy detector. Zero fields take the data
 /// plane's defaults.
@@ -1180,6 +1235,14 @@ pub struct RedactionStatus {
     /// duplicates counts entries whose value another entry already holds.
     #[prost(uint32, tag = "5")]
     pub duplicates: u32,
+    /// imported_rules counts the imported detection rules the data plane
+    /// compiled.
+    #[prost(uint32, tag = "6")]
+    pub imported_rules: u32,
+    /// imported_rules_skipped lists imported rules the data plane could not
+    /// compile, as `<id>: <reason>`.
+    #[prost(string, repeated, tag = "7")]
+    pub imported_rules_skipped: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ToolProxyStatus {
@@ -1691,6 +1754,40 @@ impl RemoteAttachments {
             "REMOTE_ATTACHMENTS_INLINE" => Some(Self::Inline),
             "REMOTE_ATTACHMENTS_REFUSE" => Some(Self::Refuse),
             "REMOTE_ATTACHMENTS_PASS" => Some(Self::Pass),
+            _ => None,
+        }
+    }
+}
+/// AllowlistTarget is what an allowlist's regexes read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum AllowlistTarget {
+    /// treated as SECRET
+    Unspecified = 0,
+    Secret = 1,
+    Match = 2,
+    Line = 3,
+}
+impl AllowlistTarget {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "ALLOWLIST_TARGET_UNSPECIFIED",
+            Self::Secret => "ALLOWLIST_TARGET_SECRET",
+            Self::Match => "ALLOWLIST_TARGET_MATCH",
+            Self::Line => "ALLOWLIST_TARGET_LINE",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "ALLOWLIST_TARGET_UNSPECIFIED" => Some(Self::Unspecified),
+            "ALLOWLIST_TARGET_SECRET" => Some(Self::Secret),
+            "ALLOWLIST_TARGET_MATCH" => Some(Self::Match),
+            "ALLOWLIST_TARGET_LINE" => Some(Self::Line),
             _ => None,
         }
     }

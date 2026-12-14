@@ -832,6 +832,56 @@ message RedactionSettings {
   // (redaction.guard.on-limit). Only places in parts of the body no earlier
   // request repaired count against the limit.
   GuardOnLimit guard_on_limit = 15;
+  // imported_rules are detection rules from the user's rule files
+  // (redaction.rules.import.*), already parsed and checked by the control
+  // plane. Empty when the import is off. They run after the built-in
+  // detectors and only while detectors_off is false. None of these fields
+  // holds a secret value.
+  repeated ImportedRule imported_rules = 16;
+  // imported_allowlists are the rule files' global allowlists.
+  repeated RuleAllowlist imported_allowlists = 17;
+}
+
+// ImportedRule is one gitleaks-format detection rule.
+message ImportedRule {
+  // id names the rule; placeholders carry the slug det-<id>.
+  string id = 1;
+  // regex is the rule's regular expression (RE2 syntax).
+  string regex = 2;
+  // secret_group is the capture group holding the secret; 0 takes the first
+  // non-empty group, or the whole match when there is none.
+  uint32 secret_group = 3;
+  // entropy drops a secret whose Shannon entropy, in bits per byte, is at
+  // most this; 0 for none.
+  double entropy = 4;
+  // keywords gate the rule: it runs only over text holding one, in any
+  // ASCII case. Empty runs it everywhere.
+  repeated string keywords = 5;
+  // allowlists are the rule's own allowlists.
+  repeated RuleAllowlist allowlists = 6;
+}
+
+// RuleAllowlist drops a detection it matches.
+message RuleAllowlist {
+  // regexes are matched against target.
+  repeated string regexes = 1;
+  AllowlistTarget target = 2;
+  // stopwords drop a secret holding one, in any case.
+  repeated string stopwords = 3;
+  // match_all needs every check present to match (gitleaks condition AND);
+  // false needs one.
+  bool match_all = 4;
+  // rules, on a global allowlist, are the rule ids it applies to; empty for
+  // every rule.
+  repeated string rules = 5;
+}
+
+// AllowlistTarget is what an allowlist's regexes read.
+enum AllowlistTarget {
+  ALLOWLIST_TARGET_UNSPECIFIED = 0;  // treated as SECRET
+  ALLOWLIST_TARGET_SECRET = 1;
+  ALLOWLIST_TARGET_MATCH = 2;
+  ALLOWLIST_TARGET_LINE = 3;
 }
 
 // GuardOnLimit is what the guard does with a request that needs more repairs
@@ -1118,6 +1168,12 @@ message RedactionStatus {
   repeated string unprotected_refs = 4;
   // duplicates counts entries whose value another entry already holds.
   uint32 duplicates = 5;
+  // imported_rules counts the imported detection rules the data plane
+  // compiled.
+  uint32 imported_rules = 6;
+  // imported_rules_skipped lists imported rules the data plane could not
+  // compile, as `<id>: <reason>`.
+  repeated string imported_rules_skipped = 7;
 }
 
 message ToolProxyStatus {

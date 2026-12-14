@@ -26,6 +26,11 @@ func redactionIdentityChecks(cfg *config.Config) []status.Check {
 			f.Check = "redaction: detectors"
 			return []status.Finding{f}
 		}},
+		{Name: "redaction: imported rules", Run: func(context.Context) []status.Finding {
+			f := daemon.ImportedRulesFinding(cfg)
+			f.Check = "redaction: imported rules"
+			return []status.Finding{f}
+		}},
 		{Name: "redaction: guard transforms", Run: func(context.Context) []status.Finding {
 			f := daemon.GuardTransformFinding(cfg)
 			f.Check = "redaction: guard transforms"

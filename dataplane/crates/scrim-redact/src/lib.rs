@@ -110,6 +110,7 @@ mod guard_oracle;
 #[cfg(test)]
 mod guard_tests;
 mod guard_tx;
+mod imported;
 mod matcher;
 mod placeholder;
 mod redact_cache;
@@ -128,6 +129,10 @@ pub use detect::{
 pub use error::{BuildError, Error, WithholdReason};
 pub use guard::{Guard, GuardFinding, GuardScratch, GuardView, MAX_ROUNDS, OnLimit, Verdict};
 pub use guard_tx::{TRANSFORM_NAMES, TransformConfig};
+pub use imported::{
+    AllowlistSpec, AllowlistTarget, IMPORTED_SIZE_LIMIT, ImportedRuleSpec, ImportedRules,
+    SkippedRule,
+};
 pub use matcher::{EngineChoice, EngineKind};
 pub use placeholder::{
     Case, Keyring, MAX_PERCENT_PLACEHOLDER_LEN, MAX_PLACEHOLDER_LEN, MIN_PLACEHOLDER_LEN,

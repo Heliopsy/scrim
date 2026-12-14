@@ -88,6 +88,11 @@ type DataPlane struct {
 	// redaction.min-value-length, which are matched only whole and in their
 	// encoded forms. Reported by a running daemon; zero otherwise.
 	ShortValues uint32 `json:"short_values,omitempty"`
+	// ImportedRules counts the imported detection rules the data plane
+	// compiled (redaction.rules.import.*), and ImportedRulesSkipped lists
+	// those it could not, as `<id>: <reason>`.
+	ImportedRules        uint32   `json:"imported_rules,omitempty"`
+	ImportedRulesSkipped []string `json:"imported_rules_skipped,omitempty"`
 }
 
 // Weakened is one weakening setting in effect.

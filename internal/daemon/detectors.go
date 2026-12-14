@@ -198,6 +198,7 @@ func detectorProtection(cfg *config.Config) status.Protection {
 	} else {
 		d += "; entropy off (redaction.detectors.entropy.enabled)"
 	}
+	d += importDetail(cfg)
 	return status.Protection{Name: "fallback detectors", Active: true, Detail: d}
 }
 

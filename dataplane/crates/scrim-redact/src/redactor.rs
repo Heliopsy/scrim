@@ -202,8 +202,8 @@ pub enum Hit<'a> {
     },
     /// A fallback detector match.
     Detected {
-        /// Rule name (`aws-access-key-id`, `high-entropy`, ...).
-        rule: &'static str,
+        /// Rule name (`aws-access-key-id`, `high-entropy`, ...), or an imported rule's id.
+        rule: &'a str,
         /// Start offset in the input.
         start: usize,
         /// End offset in the input.
@@ -237,7 +237,7 @@ pub struct Redactor {
     kind: EngineKind,
     detectors: Detectors,
     keyring: Arc<Keyring>,
-    det_slugs: Vec<(&'static str, RefSlug)>,
+    det_slugs: Vec<(Box<str>, RefSlug)>,
     resolver: Arc<Resolver>,
     max_input: usize,
     /// Longest compiled pattern.
@@ -585,11 +585,11 @@ impl Redactor {
     }
 
     /// Like [`Redactor::redact`], and reports each replacement to `on_hit` (for the audit log).
-    pub fn redact_with(
-        &self,
+    pub fn redact_with<'r>(
+        &'r self,
         input: &[u8],
         out: &mut Vec<u8>,
-        on_hit: &mut dyn FnMut(Hit<'_>),
+        on_hit: &mut dyn FnMut(Hit<'r>),
     ) -> Result<Stats, Error> {
         out.clear();
         self.redact_whole(input, out, &mut |h| on_hit(h), None)
@@ -600,11 +600,11 @@ impl Redactor {
     /// agent's next turn resends the body, and the segments remembered now are not redacted
     /// again then. The output is the one [`Redactor::redact_with`] gives. The other entry points
     /// neither read nor fill the cache: only a conversation comes back.
-    pub fn redact_turn_with(
-        &self,
+    pub fn redact_turn_with<'r>(
+        &'r self,
         input: &[u8],
         out: &mut Vec<u8>,
-        on_hit: &mut dyn FnMut(Hit<'_>),
+        on_hit: &mut dyn FnMut(Hit<'r>),
     ) -> Result<Stats, Error> {
         if let Some(cache) = &self.cache
             && input.len() >= redact_cache::MIN_BYTES
@@ -1595,7 +1595,7 @@ impl Redactor {
         self.detectors.scan(gap, |d| {
             out.extend_from_slice(&gap[pos..d.start]);
             let fallback;
-            let slug = if let Some((_, s)) = self.det_slugs.iter().find(|(r, _)| *r == d.rule) {
+            let slug = if let Some((_, s)) = self.det_slugs.iter().find(|(r, _)| **r == *d.rule) {
                 s
             } else {
                 fallback = detector_slug(d.rule);
@@ -2101,7 +2101,8 @@ impl Snapshot {
         let det_slugs = crate::detect::builtin_rule_names()
             .into_iter()
             .chain(std::iter::once(crate::detect::ENTROPY_RULE))
-            .map(|r| (r, detector_slug(r)))
+            .chain(config.detectors.imported.iter().flat_map(|i| i.ids()))
+            .map(|r| (Box::from(r), detector_slug(r)))
             .collect();
         let redactor = Redactor {
             short_any: compiled.iter().any(|c| c.short && !c.word),
