@@ -54,7 +54,7 @@ func TestSSHKeyStandInNamespace(t *testing.T) {
 	if v := lineValue(got, "write"); v == "" || v == "0" {
 		t.Errorf("the stand-in is writable: exit %q", v)
 	}
-	if !strings.Contains(errb.String(), "1 ssh keys shown as their public half") {
+	if !strings.Contains(errb.String(), "1 ssh key shown as its public half") {
 		t.Errorf("scrim run did not count the stand-in:\n%s", errb.String())
 	}
 	if b, _ := os.ReadFile(filepath.Join(home, ".ssh/id_plain")); string(b) != string(privPEM) {

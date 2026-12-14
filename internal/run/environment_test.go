@@ -100,7 +100,7 @@ func TestRunGivesSecretEnvironmentPlaceholders(t *testing.T) {
 				t.Error("a SCRIM_ variable was changed")
 			}
 			if !strings.Contains(stderr, "GITHUB_TOKEN: injected toward api.github.com") ||
-				!strings.Contains(stderr, "protections: 1 environment variables hold placeholders") {
+				!strings.Contains(stderr, "protections: 1 environment variable holds a placeholder") {
 				t.Errorf("no summary of the environment:\n%s", stderr)
 			}
 			if strings.Contains(stderr, gh.Value()) {
@@ -124,7 +124,7 @@ func TestRunEnvironmentPlaceholdersOff(t *testing.T) {
 	if env["GITHUB_TOKEN"] != gh.Value() {
 		t.Error("GITHUB_TOKEN changed with the setting off")
 	}
-	if !strings.Contains(stderr, "1 secret-looking environment variables keep their real values") {
+	if !strings.Contains(stderr, "1 secret-looking environment variable keeps its real value") {
 		t.Errorf("no protections line for the environment:\n%s", stderr)
 	}
 	if strings.Contains(stderr, gh.Value()) {

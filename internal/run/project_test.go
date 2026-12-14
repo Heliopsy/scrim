@@ -95,7 +95,7 @@ func TestRunRegistersProjectValuesBeforeTheAgentStarts(t *testing.T) {
 	if strings.Contains(errb.String(), key.Value()) || strings.Contains(out.String(), key.Value()) {
 		t.Error("scrim run printed a project value")
 	}
-	if !strings.Contains(errb.String(), "1 secret values in project files are redacted") {
+	if !strings.Contains(errb.String(), "1 secret value in project files is redacted") {
 		t.Errorf("no notice about the project values:\n%s", errb.String())
 	}
 }
@@ -130,7 +130,7 @@ func TestRunRegistersShortProjectValues(t *testing.T) {
 		t.Errorf("first registration has %d values, want all 3 including the short ones", len(c))
 	}
 	if !strings.Contains(errb.String(), "3 secret values in project files are redacted") ||
-		!strings.Contains(errb.String(), "1 secret values in project files are NOT redacted") ||
+		!strings.Contains(errb.String(), "1 secret value in project files is NOT redacted") ||
 		!strings.Contains(errb.String(), ".env:3 PIN_SECRET") {
 		t.Errorf("no warning naming the unprotected value:\n%s", errb.String())
 	}

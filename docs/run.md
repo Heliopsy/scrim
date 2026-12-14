@@ -655,7 +655,7 @@ Before Claude Code starts, `scrim run` prints what it covers:
 scrim run: .env: shown with placeholders, read-only
 scrim run:   STRIPE_SECRET_KEY (line 1): injected toward api.stripe.com (from catalog entry stripe)
 scrim run:   OPENAI_API_KEY (line 2): injected toward api.openai.com (from the provider name (.env))
-scrim run: protections: 1 project files shown with placeholders, read-only
+scrim run: protections: 1 project file shown with placeholders, read-only
 scrim run: protections: no inherited variable holds a secret-looking value
 scrim run: protections: namespace view, 14 paths hidden, 2 ssh keys shown as their public half
 scrim run: protections: network scrim: every connection goes through scrim; systemd --user, D-Bus and other outside services' sockets are masked; podman runs in the session with its own store

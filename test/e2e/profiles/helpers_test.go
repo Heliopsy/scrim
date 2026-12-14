@@ -122,7 +122,7 @@ ask "$LATER_API_TOKEN"`
 		t.Errorf("the agent did not run in the namespace filesystem view:\n%s", r.Output())
 	}
 	noDecoy(t, r)
-	if !strings.Contains(r.Stderr, "secret values in project files are redacted") {
+	if !strings.Contains(r.Stderr, "1 secret value in project files is redacted") {
 		t.Errorf("scrim run did not say it redacts the project values:\n%s", r.Stderr)
 	}
 	ex := fake.Exchanges()

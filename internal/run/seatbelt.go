@@ -62,9 +62,9 @@ func (p *Prepared) seatbeltView(ctx context.Context, rendered *profiles.Rendered
 	for _, c := range append(slices.Clone(o.FSView.ControlSockets), o.FSView.ControlFiles...) {
 		covered[c] = true
 	}
-	p.Plan.Warnings = append(p.Plan.Warnings, fmt.Sprintf("filesystem view: seatbelt (sandbox-exec profile): %d paths and %d run.fs-view-hide patterns "+
+	p.Plan.Warnings = append(p.Plan.Warnings, fmt.Sprintf("filesystem view: seatbelt (sandbox-exec profile): %s and %s "+
 		"cannot be read, written or connected to by the agent or anything it starts, by any path; not covered: %s",
-		len(covered), len(o.FSView.Hide), strings.Join(v.Gaps, "; ")))
+		count(len(covered), "path", "paths"), count(len(o.FSView.Hide), "run.fs-view-hide pattern", "run.fs-view-hide patterns"), strings.Join(v.Gaps, "; ")))
 	if o.dry() {
 		return nil
 	}

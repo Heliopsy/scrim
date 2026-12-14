@@ -119,7 +119,7 @@ func (p *Prepared) scanProject(ctx context.Context) error {
 		p.warnShownTracked(shown)
 	}
 	if n := len(p.Plan.Project); n > 0 {
-		p.Plan.Warnings = append(p.Plan.Warnings, fmt.Sprintf("%d secret values in project files are redacted for this session", n))
+		p.Plan.Warnings = append(p.Plan.Warnings, projectNotice(n))
 	}
 	if w := unprotectedWarning(res, reg); w != "" {
 		p.Plan.Warnings = append(p.Plan.Warnings, w)
@@ -140,8 +140,20 @@ func unprotectedWarning(res *projectscan.Result, reg []localapi.RegisteredValue)
 	if len(names) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("%d secret values in project files are NOT redacted: this scrim's data plane does not redact values "+
-		"shorter than 4 characters (%s); upgrade scrim", len(names), strings.Join(names, ", "))
+	return notRedactedNotice(names)
+}
+
+// projectNotice is the start-up line counting the project values redacted
+// for the session.
+func projectNotice(n int) string {
+	return fmt.Sprintf("%s in project files %s redacted for this session", count(n, "secret value", "secret values"), plural(n, "is", "are"))
+}
+
+// notRedactedNotice names the project values the data plane does not redact.
+func notRedactedNotice(names []string) string {
+	n := len(names)
+	return fmt.Sprintf("%s in project files %s NOT redacted: this scrim's data plane does not redact values "+
+		"shorter than 4 characters (%s); upgrade scrim", count(n, "secret value", "secret values"), plural(n, "is", "are"), strings.Join(names, ", "))
 }
 
 // register sends the session's whole set, which replaces the one registered
@@ -223,6 +235,11 @@ func plural(n int, one, many string) string {
 		return one
 	}
 	return many
+}
+
+// count is n followed by the noun that agrees with it: "1 file", "2 files".
+func count(n int, one, many string) string {
+	return fmt.Sprintf("%d %s", n, plural(n, one, many))
 }
 
 // describe lists the overlaid files among files with their findings and
