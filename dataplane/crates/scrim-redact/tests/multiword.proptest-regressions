@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 324e5264cf4de5406e04b7f5f03598252bc7179ded707b1d67454998c15f682c # shrinks to values = [(["Marlowe", "Marlowe"], " ", true, 0)], text = "Marlowe ", rows = [(Index(0), 1, 0)], kind = AhoCorasick
+cc 6bbd1597ea97053fe560ab802599d0193a35b637a54fa4a0a5b7bc7c701d3d7e # shrinks to values = [(["Marlowe", "Marlowe"], " ", true, 0), (["Marlowe", "Marlowe", "Marlowe"], " ", false, 0)], text = "Marlowe ", rows = [(Index(0), 0, 0), (Index(0), 1, 0)], kind = AhoCorasick

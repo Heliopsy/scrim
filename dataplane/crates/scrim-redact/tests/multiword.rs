@@ -382,3 +382,28 @@ proptest! {
         prop_assert!(serde_json::from_slice::<serde_json::Value>(p.bytes).is_ok());
     }
 }
+
+/// The minimal input `guard_finds_nothing_the_redactor_left` found in CI on scrim 3.2.0: a value
+/// whose words repeat (`Marlowe Marlowe`), its email, and a longer value made of the same word
+/// (`Marlowe Marlowe Marlowe`), in the rows of a table where the name is glued to the email or
+/// padded up to it. The redactor left bytes the guard then found.
+#[test]
+fn repeated_word_values_next_to_their_email() {
+    let email = "marlowe.marlowe.0000@corp.example";
+    let text = format!("Marlowe MARLOWE MARLOWE{email}\\nMARLOWE MARLOWE {email}\\n");
+    for kind in KINDS {
+        let mut cfg = config(kind);
+        cfg.transforms.split_fragments = false;
+        let s = snapshot_with(
+            &[
+                b"Marlowe Marlowe",
+                b"Marlowe Marlowe Marlowe",
+                email.as_bytes(),
+            ],
+            ValueClass::Display,
+            &cfg,
+        );
+        let (out, _) = clean(&s, &text, &format!("{kind:?}"));
+        assert!(!out.contains("corp.example"), "{kind:?}: {out}");
+    }
+}

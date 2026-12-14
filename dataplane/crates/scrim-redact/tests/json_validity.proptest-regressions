@@ -10,3 +10,4 @@ cc 0643043bf16212d63b59711a0fab4a4a5c36d29fec5ea98b855a2e6a919aa249 # shrinks to
 cc 816f2e943e23ec9de920859bf5801be24e9d9b71b0870c283ae2fde85706b648 # shrinks to values = [":"], pieces = [], display = false
 cc 792f1ba652dede1f4a741913f5a35987764b08463b0e5a3543ed34ce6d9fbc49 # shrinks to values = ["\"Ivan"], pieces = ["Ivan"], display = false
 cc 6410046ba1175e5b93bd3938f1c8ec9294d2191b663e9ff8145c26e24241c2d4 # shrinks to values = ["aиван"], pieces = ["Име", "Име", "Име", "Име", "Име", "Име", "\n", "иван"], display = false
+cc 7d16a06ccfe7cb2f13d64e965737ca9bb414b54526a613d30bd850eb8bb7e63d # shrinks to values = ["ИВАН", "aИВАН"], pieces = ["\n"], display = false

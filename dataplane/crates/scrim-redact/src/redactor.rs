@@ -221,6 +221,9 @@ pub(crate) struct CompiledEntry {
     pub word: bool,
     /// Below the minimum length: a match counts only where it stands as a whole word.
     pub short: bool,
+    /// A value of several words whose runs are compiled ([`Variant::Fragment`]): any bytes of
+    /// it left before another value's own form are matched again as a run.
+    pub runs: bool,
 }
 
 /// Replaces known values and detector matches with placeholders. Immutable, `Send + Sync`.
@@ -334,6 +337,13 @@ struct SegScratch {
     hit: Vec<bool>,
     /// Hits of a first-sight body: input span and entry index (`u32::MAX` for a detector's).
     seen: Vec<(usize, usize, u32)>,
+}
+
+/// Whether `v` is a value of several words whose runs the redactor compiles: worded, at least
+/// the fragment floor long, and longer than its shortest run.
+fn has_runs(v: &[u8], min_len: usize) -> bool {
+    let floor = min_len.max(8);
+    v.len() >= floor && worded(v) && fragment_min(v.len(), floor) < v.len()
 }
 
 /// Values that lie inside longer values (`test` inside `sk-test-...`, ASCII case ignored).
@@ -1089,6 +1099,11 @@ impl Redactor {
                         .iter()
                         .any(|&(s, e, _)| a < e && s < b && (a < s || e < b))
                     {
+                        // The guard reads raw bytes too (rot13 of `nИВАН` is `aИВАН`), so a span
+                        // can start or end inside a JSON escape (the `n` of `\\n`) or a UTF-8
+                        // character. Replacing it as found would leave the escape's backslash
+                        // before the placeholder; the escape and the character are taken whole.
+                        let (a, b) = crate::variants::widen_to_whole(input, a, b);
                         found.push((a, b, owner));
                     }
                 }
@@ -1211,6 +1226,35 @@ impl Redactor {
             if let Some(w) = widen.get(k)
                 && next.is_none_or(|m| m.end > w.start)
             {
+                // The guard reads a value of several words in any ASCII case, so around a nested
+                // value it can find the longer one running into another value's own form (the
+                // last word of `MARLOWE MARLOWE marlowe` is the first of
+                // `marlowe.marlowe.0000@corp.example`). Replaced whole, it would leave the rest
+                // of that form to the guard. The own form wins, as it does over a run: it is
+                // replaced whole and the bytes before it are searched again, where the runs of
+                // the longer value lie.
+                if self.entries[w.owner as usize].runs
+                    && let Some(own) = self.own_form_inside(
+                        hay.prefix(cuts.last().map_or(hay.len(), |(o, _)| o.start)),
+                        Match {
+                            start: w.start.max(pos),
+                            end: w.end,
+                            pattern: 0,
+                        },
+                    )
+                    && self
+                        .set
+                        .resolve(own.pattern, &input[own.start..own.end])
+                        .owner
+                        != w.owner
+                {
+                    k += 1;
+                    cur.seek(own.end);
+                    let mut c = Cursor::default();
+                    c.seek(pos);
+                    cuts.push((own, c));
+                    continue;
+                }
                 let (mut start, mut end) = (w.start, w.end);
                 match next {
                     Some(m) if m.start < w.end => {
@@ -1253,7 +1297,7 @@ impl Redactor {
             let info = self.set.resolve(m.pattern, text);
             // Inside the bytes before a cut, an own form found must end before the cut's own form.
             let limit = cuts.last().map_or(hay.len(), |(own, _)| own.start);
-            if info.variant == Variant::Fragment
+            if (info.variant == Variant::Fragment || self.entries[info.owner as usize].runs)
                 && let Some(own) = self.own_form_inside(hay.prefix(limit), m)
             {
                 // A run of a value of several words that another value's own form starts inside
@@ -1334,7 +1378,9 @@ impl Redactor {
         st
     }
 
-    /// For `m`, a run of a value of several words ([`Variant::Fragment`]): the leftmost-longest
+    /// For `m`, a run of a value of several words ([`Variant::Fragment`]) or that whole value in
+    /// any form (`MARLOWE MARLOWE marlowe` of `Marlowe Marlowe Marlowe`, its last word the
+    /// first of an email that follows; the words before are a run of it): the leftmost-longest
     /// match of a value's own form (any other variant) that starts inside `m` and ends past it,
     /// if there is one. Leftmost-first matching gives the run the bytes the two share, and the
     /// rest of the own form, over half of it when the run is short, would be the guard's to
@@ -1937,6 +1983,7 @@ impl Snapshot {
                 bracket,
                 word,
                 short: e.value.len() < config.min_len,
+                runs: has_runs(e.value.expose(), config.min_len),
             });
             let is_short = e.value.len() < config.min_len;
             short += usize::from(is_short);
@@ -1975,13 +2022,10 @@ impl Snapshot {
         let frag_min_len = config.min_len.max(8);
         for (i, e) in kept.iter().enumerate() {
             let v = e.value.expose();
-            if v.len() < frag_min_len || !worded(v) {
+            if !has_runs(v, config.min_len) {
                 continue;
             }
             let min = fragment_min(v.len(), frag_min_len);
-            if min >= v.len() {
-                continue;
-            }
             for form in fragment_forms(v, min) {
                 set.push(&form, i as u32, Variant::Fragment, true);
             }
