@@ -123,7 +123,7 @@ Every secret the adapter reads or lists carries these labels, which rules match 
 
 | Key | Example | Meaning |
 | --- | --- | --- |
-| `bws.org` | `f4e44a7f-...` | Organization ID. |
+| `bws.org` | `a1b2c3d4-...` | Organization ID. |
 | `bws.id` | `1c7e...` | Secret ID. |
 | `bws.key` | `db/PASSWORD` | Secret key, as written. |
 | `bws.project` | `prod` | Project name, comma-joined if there are several. |
@@ -239,8 +239,25 @@ strings. The adapter implements the protocol in Go instead:
    handled by the same `bwcrypto` package as the Vaultwarden adapter: the MAC is verified before
    anything is decrypted, and only authenticated types are accepted.
 
-Known-answer tests pin each step to vectors from the official SDK's own tests and to the login
-response and ciphertexts recorded in its fake server (`internal/stores/bws/crypto_test.go`).
+Known-answer tests pin each step (`internal/stores/bws/crypto_test.go`). Their fixtures are synthetic:
+`internal/stores/bws/internal/fixturegen` writes the access token, login response, bearer token and
+ciphertexts from fixed test inputs with its own implementation of the steps above, and the key
+derivation vectors were computed separately with Python's `hmac` and `hashlib`. Nothing is copied
+from Bitwarden's SDKs or their tests.
+
+Interoperability with Bitwarden's service is checked by a test that is skipped by default. Give it a
+machine account that can read a project, and the reference and SHA-256 of a value written in the web
+vault; it only reads:
+
+<!-- docs-test: skip: needs a Bitwarden Secrets Manager account -->
+```sh
+SCRIM_BWS_LIVE_TOKEN='0.<id>.<secret>:<key>' \
+SCRIM_BWS_LIVE_REF='<project>/<key>' \
+SCRIM_BWS_LIVE_SHA256="$(printf %s 'VALUE' | sha256sum | cut -d' ' -f1)" \
+go test -run '^TestLiveSecretsManager$' -v ./internal/stores/bws
+```
+
+`SCRIM_BWS_LIVE_SERVER_URL` selects another server, such as `https://vault.bitwarden.eu`.
 
 ## Errors
 
@@ -275,9 +292,10 @@ account in CI, so the conformance suite runs against an in-process fake in
 go test -race ./internal/stores/bws/
 ```
 
-The fake serves the official SDK's recorded login response and ciphertexts, so a login really derives
-the access token key and decrypts the organization key, and it stores only the ciphertext scrim
-sends. Its request and response shapes, the 404 for a refused authorisation, the one-project limit,
-the ciphertext length limits and the update rule that keeps an unchanged project out of the answer
-come from Bitwarden's server source. It does not reproduce rate limits, event logs, access policies
-on single secrets, secret versions or the server's exact validation messages.
+The fake serves the synthetic login response and ciphertexts above, so a login really derives the
+access token key and decrypts the organization key, and it stores only the ciphertext scrim sends.
+Its request and response shapes, the 404 for a refused authorisation, the one-project limit, the
+ciphertext length limits and the update rule that keeps an unchanged project out of the answer
+follow the server's API as observed; no code or data is taken from it. It does not reproduce rate
+limits, event logs, access policies on single secrets, secret versions or the server's exact
+validation messages.

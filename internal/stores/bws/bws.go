@@ -19,7 +19,9 @@
 // bitwarden-core, the AES-256-CBC-HMAC-SHA256 encrypted strings of
 // bitwarden-crypto (through package bwcrypto, shared with the Vaultwarden
 // adapter), and the REST endpoints bitwarden-sm calls. Known-answer tests
-// pin each step to vectors from the official SDK's own tests and fake server.
+// pin each step to vectors scrim computes itself (synthetic fixtures from
+// internal/fixturegen, derivations computed independently in Python), and
+// an opt-in test checks them against the real service (live_test.go).
 //
 // Values are decrypted straight into secret.Value and never become Go
 // strings. The bearer token is the one exception: net/http takes the

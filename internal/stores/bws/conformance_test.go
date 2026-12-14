@@ -30,7 +30,7 @@ func newAdapter(t testing.TB, f *fakeBWS, extra map[string]any) *Adapter {
 	for k, v := range extra {
 		opts[k] = v
 	}
-	a, err := New(t.Context(), stores.Instance{Name: "bws", Kind: Kind, Options: opts, Resolve: resolver(officialToken)})
+	a, err := New(t.Context(), stores.Instance{Name: "bws", Kind: Kind, Options: opts, Resolve: resolver(fixtureToken)})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
