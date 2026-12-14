@@ -54,3 +54,7 @@ func checkOwner(path string, fi fs.FileInfo) error {
 	}
 	return nil
 }
+
+// rename replaces newpath with oldpath; POSIX rename does so even while
+// another process has newpath open.
+func rename(oldpath, newpath string) error { return os.Rename(oldpath, newpath) }
