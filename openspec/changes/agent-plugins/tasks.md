@@ -14,6 +14,7 @@
 - [x] 2.3 Gemini CLI extension source; verify: `gemini extensions validate` and `link` (0.42.0) in an isolated `GEMINI_CLI_HOME`
 - [x] 2.4 release-please bumps the manifest versions; verify: `TestVersionsFollowReleases`
 - [x] 2.5 Offline checks; verify: `go test ./test/agentplugins/`
+- [x] 2.6 Real sessions with the installed plugins against a running scrim and a fake model: the missing-binary notice, a tool rule's deny, PostToolUse redaction outside `scrim run`, the redaction hooks standing down under it, and no hook running twice next to `scrim install --hooks`; verify: `TestAgentPlugins` in `test/e2e/session` (Claude Code 2.1.330, Codex 0.171.0, Gemini CLI 0.72.0)
 
 ## 3. Docs
 
@@ -22,4 +23,3 @@
 ## 4. Owner
 
 - [ ] 4.1 Create `heliopsy/scrim-gemini` with the `gemini-cli-extension` topic and a first release
-- [ ] 4.2 Run Claude Code, Codex and Gemini CLI sessions with the installed plugins against a live scrim

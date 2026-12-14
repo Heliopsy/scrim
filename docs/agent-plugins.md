@@ -65,7 +65,9 @@ codex plugin add scrim@scrim
 
 The Codex desktop app installs it from its Plugins directory once the marketplace is added. Codex
 runs a plugin's hooks only after you review and trust them in `/hooks`; an update that changes the
-hook files asks again. Codex starts MCP servers with a reduced environment, so the plugin's server
+hook files asks again. `codex exec` runs the trusted hooks too, but prints only each hook's name and
+status, not its message, so the notice about a missing `scrim` binary shows in the interactive
+Codex only. Codex starts MCP servers with a reduced environment, so the plugin's server
 passes through `XDG_RUNTIME_DIR`, `SCRIM_API_SOCKET`, `SCRIM_CONFIG` and `SCRIM_SESSION_ID`, which
 `scrim mcp` needs to find scrim's socket.
 
@@ -142,3 +144,13 @@ plugin directories, each hook command runs `scripts/scrim-hook` with the right a
 scrim handles, the script turns that into a `scrim hooks run` and `scrim mcp` command line that the
 real command tree accepts, and a session without `scrim` on `PATH` is not blocked. Claude Code's own
 validator runs with `claude plugin validate --strict integrations/claude-code/scrim`.
+
+`TestAgentPlugins` in `test/e2e/session` (the "Agent CLIs end-to-end" CI job, or
+`just e2e-session`) installs the three from this checkout into an empty `HOME` and runs real Claude
+Code, Codex and Gemini CLI sessions against a fake model and a running scrim. Without `scrim` on
+`PATH` the session completes and Claude Code and Gemini CLI show the notice. Outside `scrim run` a
+tool rule denies one command and the tool result reaches the model redacted. Under `scrim run` the
+tool rule still applies and the audit log holds no hook redaction. With `scrim install --hooks` as
+well, the audit log holds as many tool-call decisions and redactions as with the plugin alone. The
+Codex sessions pass `--dangerously-bypass-hook-trust`, since trusting hooks in `/hooks` needs a
+terminal.
