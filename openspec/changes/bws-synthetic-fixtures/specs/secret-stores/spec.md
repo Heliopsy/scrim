@@ -6,8 +6,7 @@ The system SHALL read, list, watch and write Bitwarden Secrets Manager secrets b
 and key, or by secret ID, logging in as a machine account with its access token. Keys, values, notes
 and project names SHALL be encrypted and decrypted by scrim with the organization key the login
 yields, so Bitwarden only ever receives ciphertext, and the protocol steps SHALL be pinned by
-known-answer tests whose fixtures scrim generates itself from synthetic inputs, with no fixture,
-vector or ciphertext copied from Bitwarden's software.
+known-answer tests over fixtures scrim generates itself.
 
 #### Scenario: Read through a project name
 
@@ -27,5 +26,6 @@ vector or ciphertext copied from Bitwarden's software.
 - **THEN** the access token, login response, bearer token and ciphertexts they use are the output of
   scrim's own fixture generator over synthetic inputs, and a test fails when the committed fixtures
   differ from what the generator writes
+- **AND** no fixture, vector or ciphertext is copied from Bitwarden's software
 - **AND** a test that is skipped unless a Bitwarden machine account is given checks a login, a
   project listing and a value written by Bitwarden's web vault against the real service
