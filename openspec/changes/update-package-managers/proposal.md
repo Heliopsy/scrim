@@ -22,6 +22,7 @@ matched Windows paths only on Windows.
 
 ## Impact
 
-- Specs: `deployment` (Self-update refuses binaries it does not own).
+- Specs: `deployment` (Self-update refuses binaries it does not own; new: Self-update names the
+  package manager that owns the binary).
 - Code: `internal/selfupdate` (`Detect` returns the owning package manager), `internal/cli/update.go`.
 - Docs: `docs/upgrading.md`, `docs/install.md`.

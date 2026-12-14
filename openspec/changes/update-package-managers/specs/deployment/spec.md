@@ -4,15 +4,7 @@
 
 Before downloading, `scrim update` SHALL refuse when the binary's directory is not writable, when
 the binary was installed with `go install`, and when its resolved path lies where a package manager
-keeps what it installs: Homebrew (`/Cellar/`, `/Caskroom/`, `/home/linuxbrew/.linuxbrew/`), Scoop
-(`/scoop/apps/`), WinGet (`/WinGet/Packages/`, `/WinGet/Links/`), mise (`/mise/installs/`, or
-`installs/` under `MISE_DATA_DIR`), aqua (`/aquaproj-aqua/`, or under `AQUA_ROOT_DIR`), asdf
-(`/.asdf/installs/`, or `installs/` under `ASDF_DATA_DIR`), the nix store, snap, flatpak, and the
-system paths `/usr/bin`, `/usr/lib`, `/usr/libexec` and `/bin`. Backslashes SHALL be treated as path
-separators and directory names that may sit under any prefix SHALL match regardless of case. The
-refusal SHALL name the package manager and the command that upgrades scrim through it. A directory
-whose name only resembles one of these, such as `/srv/aquarium/` or `/srv/mise-notes/`, SHALL NOT
-be refused.
+keeps what it installs, naming the command that upgrades it.
 
 #### Scenario: Installed with go install
 
@@ -23,6 +15,16 @@ be refused.
 
 - **WHEN** the user cannot write the binary's directory
 - **THEN** it refuses before downloading anything
+
+## ADDED Requirements
+
+### Requirement: Self-update names the package manager that owns the binary
+
+`scrim update` SHALL recognise Homebrew, Scoop, WinGet, mise, aqua, asdf, nix, snap, flatpak and the
+system package manager by the resolved path of the binary, including data directories moved by
+`MISE_DATA_DIR`, `AQUA_ROOT_DIR` and `ASDF_DATA_DIR`. It SHALL treat backslashes as separators,
+match directory names regardless of case, and name the package manager and its upgrade command in
+the refusal.
 
 #### Scenario: Installed with a package manager
 
