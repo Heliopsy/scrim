@@ -27,9 +27,11 @@ whole any escape or character its bytes start or end inside.
 
 A known value's own forms SHALL take precedence over a run of another value with the same bytes,
 and over a run of another value that starts before the own form and ends inside it: the run is
-cut where the own form starts. The same SHALL hold for a whole value of several words, in any
-ASCII case, that starts before the own form and ends inside it, whether the redactor matched it
-or the guard found it around a value nested in it.
+cut where the own form starts. The same SHALL hold for a whole value of several words, or one
+below the minimum length, in any ASCII case, that starts before another value's own form and ends
+inside it, whether the redactor matched it or the guard found it around a value nested in it. It
+SHALL NOT hold for another occurrence of the same value, nor for an own form that yields in turn
+to a further own form that starts inside it.
 
 #### Scenario: Run equal to another value
 
@@ -50,3 +52,25 @@ or the guard found it around a value nested in it.
   are known values and a request holds `MARLOWE MARLOWE marlowe.marlowe.0000@corp.example`
 - **THEN** the email is replaced whole with its own placeholder, `MARLOWE MARLOWE` before it is
   replaced as `Marlowe Marlowe`, and the guard finds nothing
+
+#### Scenario: Short value overlapping the start of another value
+
+- **WHEN** `42 42` and `42.marlowe.0000@corp.example` are known values and a request holds
+  `42 42.marlowe.0000@corp.example`
+- **THEN** the email is replaced whole with its own placeholder, `42 ` before it is left, and the
+  guard finds nothing
+
+#### Scenario: The same value again
+
+- **WHEN** `Suite Suite` and `suite.suite.0000@corp.example` are known values and a request holds
+  `SUITE SUITE suite.suite.0000@corp.example`, where `SUITE suite` spells the first value again
+- **THEN** `SUITE SUITE` and the email are each replaced with their own placeholder and the guard
+  finds nothing
+
+#### Scenario: Own form that yields in turn
+
+- **WHEN** `Street Street`, `Elm Street` and `street.elm.0000@corp.example` are known values and a
+  request holds `ELM STREET street.elm.0000@corp.example`, where `STREET street` (the first value)
+  starts inside `ELM STREET` and the email starts inside it
+- **THEN** `ELM STREET` and the email are each replaced with their own placeholder and the guard
+  finds nothing

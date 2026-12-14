@@ -15,9 +15,12 @@ Two property tests failed in CI on scrim 3.2.0 with inputs the redactor got wron
 
 ## What Changes
 
-- A known value's own form takes precedence over a whole multi-word value in any case, and over
-  the enclosing replacement of one, that starts before it and ends inside it, as it already did
-  over a run. The bytes before the own form are matched again.
+- A known value's own form takes precedence over a whole multi-word value in any case, over a
+  value below the minimum length, and over the enclosing replacement of either, that starts
+  before it and ends inside it, as it already did over a run. The bytes before the own form are
+  matched again. Another occurrence of the same value does not take precedence.
+- Raising the property tests' case counts found the short-value case (`42 42` before
+  `42.marlowe.0000@corp.example`), also on 3.2.0.
 - A replacement of an enclosing value takes in whole any JSON escape or UTF-8 character it starts
   or ends inside.
 

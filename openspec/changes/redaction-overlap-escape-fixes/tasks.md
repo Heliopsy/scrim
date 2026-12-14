@@ -7,3 +7,6 @@
 
 - [x] 2.1 Regression tests for both CI inputs, watched failing on main
 - [x] 2.2 CI seeds added to the proptest regression files
+- [x] 2.3 Siblings found with raised case counts fixed and seeded: a short value before an email,
+  another occurrence of the same value, an own form that yields in turn
+- [x] 2.4 The equivalence oracle recognises case-suffixed placeholders
