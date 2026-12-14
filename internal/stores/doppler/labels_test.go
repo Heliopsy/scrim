@@ -48,8 +48,8 @@ func TestLabels(t *testing.T) {
 	}
 	defer s.Wipe()
 	want := map[string]string{
-		"doppler.workplace":           "2faa85f6610102d983522",
-		"doppler.workplace.name":      "Doppler University",
+		"doppler.workplace":           "wpscrimfixture0000001",
+		"doppler.workplace.name":      "Scrim Fixtures",
 		"doppler.project":             "billing",
 		"doppler.config":              "dev_feature",
 		"doppler.environment":         "dev",
@@ -193,12 +193,12 @@ func TestWriteResponseValuesWiped(t *testing.T) {
 }
 
 // TestFakeMatchesFixtures checks the fake answers with the fields of the
-// recorded responses in testdata, so the conformance run exercises the
+// response fixtures in testdata, so the conformance run exercises the
 // documented shapes.
 func TestFakeMatchesFixtures(t *testing.T) {
 	f, toks := newFake(t)
-	f.put("billing/dev", "DATABASE", "${USER}@aws.dynamodb.com:9876", nil)
-	f.put("billing/dev", "USER", "brian", nil)
+	f.put("billing/dev", "DATABASE", "${USER}@db.fixture.test:5432", nil)
+	f.put("billing/dev", "USER", "app", nil)
 	get := func(path string, q url.Values) map[string]any {
 		t.Helper()
 		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, f.srv.URL+path+"?"+q.Encode(), nil)
@@ -251,7 +251,7 @@ func TestFakeMatchesFixtures(t *testing.T) {
 		}
 	}
 	dl := get("/v3/configs/config/secrets/download", url.Values{"project": {"billing"}, "config": {"dev"}, "format": {"json"}})
-	if dl["DATABASE"] != "brian@aws.dynamodb.com:9876" {
+	if dl["DATABASE"] != "app@db.fixture.test:5432" {
 		t.Errorf("download does not hold computed values as download.json does")
 	}
 }

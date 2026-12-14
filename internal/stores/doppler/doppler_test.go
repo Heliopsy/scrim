@@ -569,8 +569,8 @@ func TestWatchStartsDuringOutage(t *testing.T) {
 	}
 }
 
-// fixtureServer serves the recorded responses in testdata for one secret
-// read, as Doppler's API reference documents them.
+// fixtureServer serves the responses in testdata for one secret read:
+// synthetic values in the shapes Doppler's API reference documents.
 func fixtureServer(t *testing.T, secretFile string) *httptest.Server {
 	t.Helper()
 	read := func(name string) []byte {
@@ -600,23 +600,23 @@ func fixtureServer(t *testing.T, secretFile string) *httptest.Server {
 	return srv
 }
 
-// TestRecordedFixtures decodes the documented response shapes: the example
-// from the API reference, the CLI's string visibilities, the reference's
+// TestRecordedFixtures decodes the documented response shapes: the
+// reference's plain shape, the CLI's string visibilities, the reference's
 // object visibilities, and a restricted value.
 func TestRecordedFixtures(t *testing.T) {
 	for _, tc := range []struct {
 		file, name, value, vis, valueType string
 		kind                              error
 	}{
-		{"secret-get.json", "DATABASE", "brian@aws.dynamodb.com:9876", "", "", nil},
-		{"secret-get-cli.json", "DATABASE", "brian@aws.dynamodb.com:9876", "masked", "url", nil},
+		{"secret-get.json", "DATABASE", "app@db.fixture.test:5432", "", "", nil},
+		{"secret-get-cli.json", "DATABASE", "app@db.fixture.test:5432", "masked", "url", nil},
 		{"secret-get-object-visibility.json", "STRIPE", "stripe-fixture-not-a-key-0001", "masked", "string", nil},
 		{"secret-get-restricted.json", "STRIPE", "", "", "", stores.ErrPermission},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
 			srv := fixtureServer(t, tc.file)
 			a := newAdapter(t, srv.URL, "dp.st.fixture", nil)
-			r := ref("ed0c2a68b6/prd_aws/" + tc.name)
+			r := ref("billing/prd_eu/" + tc.name)
 			s, err := a.Read(t.Context(), r)
 			if tc.kind != nil {
 				if !errors.Is(err, tc.kind) {
@@ -632,10 +632,10 @@ func TestRecordedFixtures(t *testing.T) {
 				t.Errorf("value differs from the fixture's computed value")
 			}
 			want := map[string]string{
-				"doppler.workplace":           "2faa85f6610102d983522",
-				"doppler.workplace.name":      "Doppler University",
-				"doppler.project":             "ed0c2a68b6",
-				"doppler.config":              "prd_aws",
+				"doppler.workplace":           "wpscrimfixture0000001",
+				"doppler.workplace.name":      "Scrim Fixtures",
+				"doppler.project":             "billing",
+				"doppler.config":              "prd_eu",
 				"doppler.environment":         "prd",
 				"doppler.config.root":         "false",
 				"doppler.config.locked":       "false",
@@ -669,7 +669,7 @@ func TestRecordedFixtures(t *testing.T) {
 					t.Errorf("ReadMetadata label %s = %q, Read says %q", k, v, s.Meta.Labels[k])
 				}
 			}
-			_, err = a.ReadMetadata(t.Context(), ref("ed0c2a68b6/prd_aws/MISSING"))
+			_, err = a.ReadMetadata(t.Context(), ref("billing/prd_eu/MISSING"))
 			if !errors.Is(err, stores.ErrNotFound) {
 				t.Errorf("ReadMetadata of a missing secret: %v", err)
 			}

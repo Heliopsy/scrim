@@ -118,7 +118,7 @@ Labels are metadata: they never hold a secret value.
 
 | Key | Example | Meaning |
 | --- | --- | --- |
-| `doppler.workplace` | `2faa85f6610102d983522` | Workplace slug of the token, from `GET /v3/me`. |
+| `doppler.workplace` | `3c9e1f07a2b84d65e0f1a` | Workplace slug of the token, from `GET /v3/me`. |
 | `doppler.workplace.name` | `Acme` | Workplace name. |
 | `doppler.project` | `billing` | Project slug from the reference. |
 | `doppler.config` | `prd_aws` | Config name from the reference. |
@@ -285,8 +285,9 @@ replaced by `(store message withheld)`.
 There is no Doppler emulator and no test account in CI. The adapter's tests run the shared
 conformance suite (`internal/stores/storetest`) against an in-process fake of the API in
 `internal/stores/doppler/fake_test.go`, with a service account token and with a read/write service
-token. Its responses follow recorded fixtures in `internal/stores/doppler/testdata`: the examples
-from Doppler's API reference and the field types the Doppler CLI decodes. `TestRecordedFixtures`
+token. Its responses follow the fixtures in `internal/stores/doppler/testdata`: scrim's own values
+in the response shapes Doppler's API reference documents, with the field types the Doppler CLI
+decodes. `TestRecordedFixtures`
 reads those fixtures through the adapter as served, and `TestFakeMatchesFixtures` keeps the fake's
 answers in step with them.
 

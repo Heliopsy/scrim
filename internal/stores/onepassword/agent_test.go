@@ -39,7 +39,7 @@ func TestAgentCanRead(t *testing.T) {
 	a := newAdapter(t, f, nil)
 	ctx := t.Context()
 	item := ref("Prod/GitHub/deploy#password")
-	byID := ref(prod.ID + "/p7eflcy7f5mk7vg6zrzf5rjjyu#API/token")
+	byID := ref(prod.ID + "/scrimfixtureitem0000000001#API/token")
 
 	gets := f.gets()
 	n := len(f.requestLog())

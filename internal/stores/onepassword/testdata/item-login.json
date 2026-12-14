@@ -1,7 +1,7 @@
 {
-  "id": "p7eflcy7f5mk7vg6zrzf5rjjyu",
+  "id": "scrimfixtureitem0000000001",
   "title": "GitHub/deploy",
-  "vault": {"id": "ionaiwtdvgclrixbt6ztpqcxnq"},
+  "vault": {"id": "scrimfixturevault000000001"},
   "category": "LOGIN",
   "urls": [
     {"primary": true, "href": "https://github.com/login"},
@@ -28,8 +28,8 @@
     {"id": "v5dyqx2vxzqqrqkxgtmdj4ctmm", "section": {"id": "a3dq5oqxsnkbtbs4scb5xijtdm"}, "type": "STRING", "label": "unused"}
   ],
   "files": [
-    {"id": "6r65pjq33banznomn7q22sj44e", "name": "foo.txt", "size": 35,
-     "content_path": "v1/vaults/ionaiwtdvgclrixbt6ztpqcxnq/items/p7eflcy7f5mk7vg6zrzf5rjjyu/files/6r65pjq33banznomn7q22sj44e/content"}
+    {"id": "scrimfixturefile0000000001", "name": "runbook.txt", "size": 42,
+     "content_path": "v1/vaults/scrimfixturevault000000001/items/scrimfixtureitem0000000001/files/scrimfixturefile0000000001/content"}
   ],
   "lastEditedBy": "DOEU2NHY4FDGFG4ZVLKSLE5ORM",
   "createdAt": "2024-01-04T16:37:15.402Z",
