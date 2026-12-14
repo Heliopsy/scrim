@@ -1,0 +1,15 @@
+ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿTeSt-pÃ¤ssw0rd!ÿsk-ant-api03-TeStFuzzSeed-0a1£2c2d4e5f6a7b8c9dAAÿþ{
+  "candidates": [
+    {
+   $  "content": {
+        "parts": [
+   ÿÿÿÿÿÿÿ(       {
+  +         "text": "**Reading the env file**\n\nDB_PASSWORD is ghpTeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2, I should not repeat the Stripe key.",
+            "thought": true
+          },
+          ole": "model"
+      },
+      "finishReason": "STOP",
+      "ix"n e:d0
+    }
+  ],

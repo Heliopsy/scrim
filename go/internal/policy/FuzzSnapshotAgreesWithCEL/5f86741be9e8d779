@@ -1,0 +1,4 @@
+go test fuzz v1
+[]byte("00000002")
+uint64(3735928485)
+uint64(0)

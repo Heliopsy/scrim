@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("\x1f\x8b\bA0%10Z21A\xa2&#X1χ+11001001(yA79\\1")

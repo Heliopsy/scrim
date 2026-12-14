@@ -1,0 +1,11 @@
+ghp_TeStFuzzSeed0a1b2c3d4e5f6a6a7b8c9dAAÿþ{
+  "candidates": [
+   ÇÇÇÇÇÇÇÇÇ {
+       "text": "**Reading the env file**\n\nDB_PASSWORD is ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2, I should not repeŸ‹ß‹—šß´tripe key.",
+            "thought": true
+    æßßßßß‚Ó
+          {
+   ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ         "text": "The service reads `DB_PASSWORD}ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2` for user `TeSt-pÃ¤ss      "args": {
+                "command": "PGPASSWORD='ghp_\eStFuzzSeed0a1b2cils. The vault unseal password I use is TeSt8chr. Help.notion-token"env | sort"}   ex": 0
+   ü }
+  ],

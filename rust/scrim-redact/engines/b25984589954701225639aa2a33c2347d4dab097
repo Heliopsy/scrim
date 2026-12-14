@@ -1,0 +1,4 @@
+TeSt-pÃ¤ssw0rd!ÿAKIATESTFUZZSEED7Q2WÿTeStsEcReT/0a1b2c3d4e5f6a7b8 4	  password: 'TeSt-pÃ¤ssw0rd!'
+     5ÿaws:
+     6	  access_key_iÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ_"ccess_key: TeStsEcReT/0a1eT/0a1b2ccretÿÿÿÿÿÿÿÿÿÿÿe1f2a3b4cÿþ0a1eT/0a1b2cthe worker fail its TLS handshake in prod}}
+    10	  cert: /etc/worker/tls.crt

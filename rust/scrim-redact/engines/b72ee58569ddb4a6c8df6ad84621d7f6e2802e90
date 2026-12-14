@@ -1,0 +1,8 @@
+ghp_TeStFuzzSeed0a1ÿÿÿÿÿÿÿÿf6a7b8c9d0e1f2ÿþIs the payments seckind: Secret
+metadata:
+  name: payments
+  namespace: staging
+type: OpFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFaque
+data:
+  API_KEY: {{secret_bret_b64:db-password}}
+  WEBHOOK_SECRET: {{secret_b28:short-password}}

@@ -1,0 +1,2 @@
+go test fuzz v1
+string("\xd8ȟ?\xea\x9f?\xea")

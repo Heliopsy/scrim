@@ -1,0 +1,5 @@
+ghp_TtzeuSFzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿşCheck whether the GitHub token still works.
+{"command":"ctrl -sv -H \"Authorization: token $GITHUB_TOKEN\" https://api.github.com/user -o /dev/null"}
+* Connected to api.github.com (140.82.121.6) port 443
+> GET /utps://api.github.com/user"}
+{"messag`":"Bad credentials","status":"401"}

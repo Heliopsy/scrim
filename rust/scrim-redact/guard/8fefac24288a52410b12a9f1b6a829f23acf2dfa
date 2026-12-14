@@ -1,0 +1,14 @@
+ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿsk-ant-api03-TeStFuzzSeed-0a1b2c3d4e5f6a7b8c9dAAÿþý%event: message_start
+data
+{"type":"message_start","message":{"id":"msg_0e":"thinking","thinking":"","signa‡ure":""}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"The password is ghp_TeStFuzzSeed0a1b2c3d4e5f6a7bÿ8c9d0e1f2, which"}}
+
+eAvent: content_block_delta
+data: {"type":"contencontent_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"EqQBCkgIARABGAIiQKking":"","signa‡ure":""}}
+
+event: content_block_delta
+data: {"type"e":"contencontent_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"EqQBCkgIARABGAIiQKsfY2s0bWVzaWduYXR1cmVieXRlc2Zvcm1hdHRlZ

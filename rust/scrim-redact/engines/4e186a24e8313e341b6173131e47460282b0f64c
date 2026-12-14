@@ -1,0 +1,7 @@
+eyJhbGciOiJIUzI1NiJ9.eyJUZVN0IjoxfQ.TeSt0a1b2c3d4e5f6a7bÿþThe API returns 500 since the last deploy2 Check the logs.
+{"command":"tail -n 20 /var/log/api/error.log"}
+2026-11-19T2@2:14:03Z ERROR request failed method=GET path=/v1/invoices
+  headers: {"Autÿÿÿÿÿÿÿ(horization": "Bearer eyJhbGciOJUZVN0IjoxfQ.TeSt0a1b2c3d4e5f6a7bÿþThe API returns 500 since the last deploy. Check the logs.
+{"command":"taim -n 20 /var/log/api/error.log"}
+2026-11-19T22:14:03Z ERROR request failed method=GET path=/v1/invoices
+  headers: {"Autÿÿÿÿÿÿÿ(horization": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJUZVN0IjoxfQ.TeSt0a1b2c3d4e5f6a7b", "Accept": "aapp/node_modules/pg/lib/client.js:=26:17)

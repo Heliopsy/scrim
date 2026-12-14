@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("  \bx(0\"x%%41&#69 ")

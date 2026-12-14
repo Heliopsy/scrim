@@ -1,0 +1,4 @@
+ghp_TeStFuzzSeed0a1b273d4e5f6a7b8c9d0e1f2ÿþIs the p~yments secret in the staging namesnd":"kubee stname: payments
+  nts
+  naPIAPI_KEY: {{secret_b64:api-k}
+  DB_PASSWORD: {{sret_b64

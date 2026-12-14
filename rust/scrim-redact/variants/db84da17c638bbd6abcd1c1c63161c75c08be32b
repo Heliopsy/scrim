@@ -1,0 +1,5 @@
+TeSt-pÃ¹¹¹¹¹¹b4cÿþrWhy does the worker fail its TLSÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿa3b4c
+     8	tls:
+     9  key: |
+{{secret_indented:private-key}}
+    10	  cert: /etc/worker/tls.crt

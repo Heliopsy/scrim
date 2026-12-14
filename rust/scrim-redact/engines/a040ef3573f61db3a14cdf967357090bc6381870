@@ -1,0 +1,5 @@
+eyJhbGciOiJIUzI1NiJ9.eyJUZVN0IjoxfQ.TeSt0a1b2c3d4e5f6a7bˇ˛The API returns 500 since the last deploy. Check the logs.
+{"command":"tail -n 20 /var—ìêò–ûèê/error.log"}
+2026-11-19T22:14:03Z ERROR request failed method=GET path=/v1/invoices
+  headers: {"Authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJUZVN0IjoxfQ.TeSt0a1b2c3d4e5f6a7b", "Accept": "applicatiogroq-api-keyn/json"}
+  url: https://api.internal/v1/invoices?access_token={{secret_url:gdapi-k0

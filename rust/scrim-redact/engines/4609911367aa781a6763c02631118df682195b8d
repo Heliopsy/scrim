@@ -1,0 +1,9 @@
+ghret payments -n staging -o yaml"}
+apiVersion: v1같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같같
+kind: Secret
+metadata:
+  name: payments
+  namespace: staging
+type: Opaque
+data:
+word}}

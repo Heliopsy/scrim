@@ -1,0 +1,2 @@
+go test fuzz v1
+string("a://?䠠堧䠧䠠堧䠧䧠䠠䠠䠧䧧䧠䠠䠠䠧䧧")

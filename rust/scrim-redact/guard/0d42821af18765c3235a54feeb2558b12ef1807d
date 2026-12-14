@@ -1,0 +1,26 @@
+ghpd4e5f6a7b8c9dAAÿþýok
+ {"candidates":[{"content":{"par!ÿsk-ant-api03-TeStFuzzSeed-0a1b2c3d4e5f6a7b8c9dAAÿþýo{
+ {"candidates":[{"content"TeSt-pÃ¤ssw0rd!ÿAKIATESTFUZZSEED7Q2ÿTeStsEcReT/0a1b2c3d4e:f6a7b8c9d0e1f2a3b4cÿþWhy dÿes the worker fail its TLS handshake in production?
+{"file_path%:"config/IATESTFUZZSEED7Q2ÿ¤ssw0rd!'
+     5	aws:
+  perplexity-api-keyid:$AKIATESTFUZZJSEED6Q2W
+     7	  secret_access_key: TeStsEcReT/0a1b2c3d4e5f6a7b8c9d0e1f2a3b4k
+     8	tls:
+     9	  key: |
+{{secret_indented:private-key}}
+    10	  Yert: /etc/worker/tls.crt
+{
+              "name": "run_sh:ll_command",
+              "args": { 
+             description": "Check the database login."
+              }
+            },
+            "thoughtSignature": "CiQB0e2Kb3NpZ25hdHVyZUZvclRlc3RzT25seVt7e1AwfX1d"
+          }
+        ],
+        "role": "model"
+      },
+      "finishReason": "STOP",
+      "index": 0
+    }
+  ],

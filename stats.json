@@ -1,0 +1,62 @@
+{
+  "go/internal/dbproxy/FuzzPrepareNeverLeavesPlaceholderLiteral": {
+    "runs": 76035424,
+    "seconds": 7200,
+    "updated": "2026-12-14T16:55:11Z"
+  },
+  "go/internal/leak/FuzzChecker": {
+    "runs": 15583670,
+    "seconds": 7201,
+    "updated": "2026-12-14T16:55:11Z"
+  },
+  "go/internal/policy/FuzzGlob": {
+    "runs": 81429212,
+    "seconds": 7200,
+    "updated": "2026-12-14T16:55:11Z"
+  },
+  "go/internal/policy/FuzzSnapshotAgreesWithCEL": {
+    "runs": 26258802,
+    "seconds": 7200,
+    "updated": "2026-12-14T16:55:11Z"
+  },
+  "go/internal/stores/FuzzParseRef": {
+    "runs": 552114428,
+    "seconds": 7200,
+    "updated": "2026-12-14T16:55:11Z"
+  },
+  "go/internal/stores/vaultwarden/bwcrypto/FuzzParseEncString": {
+    "runs": 377992811,
+    "seconds": 7200,
+    "updated": "2026-12-14T16:55:11Z"
+  },
+  "rust/scrim-redact/engines": {
+    "runs": 293307,
+    "seconds": 7202,
+    "updated": "2026-12-14T16:55:11Z"
+  },
+  "rust/scrim-redact/guard": {
+    "runs": 417522,
+    "seconds": 7202,
+    "updated": "2026-12-14T16:55:11Z"
+  },
+  "rust/scrim-redact/restore": {
+    "runs": 618644,
+    "seconds": 7202,
+    "updated": "2026-12-14T16:55:11Z"
+  },
+  "rust/scrim-redact/shaped": {
+    "runs": 54761,
+    "seconds": 7202,
+    "updated": "2026-12-14T16:55:11Z"
+  },
+  "rust/scrim-redact/variants": {
+    "runs": 490768,
+    "seconds": 7202,
+    "updated": "2026-12-14T16:55:11Z"
+  },
+  "rust/scrim-toolproxy/sigv4": {
+    "runs": 7019189,
+    "seconds": 7202,
+    "updated": "2026-12-14T16:55:11Z"
+  }
+}

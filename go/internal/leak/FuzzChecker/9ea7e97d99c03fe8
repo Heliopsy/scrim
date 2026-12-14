@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("\\Uaaaa\\Uaaa0+\\U0aaaa%00α0")

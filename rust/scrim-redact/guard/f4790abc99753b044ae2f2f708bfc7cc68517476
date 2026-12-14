@@ -1,0 +1,7 @@
+eyJhbGciOiJIUzI1NiJ9.eyJUZVN:IjoxfQ.TeSt0a1b2c3d4e5f6a7bÿþThe API returns 500 since the last deploy. Check the logs.
+{"command":"tail -n 20 /var/log/api/error.log"}
+2026-11-19T22:14:03Z ERROR request failed method=GET path=/v1/invoices
+  headers: {"Authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJUZVN0IjoxfQ.TeSt0a1b2c3d4e5f6a7b", "Acce`pt": "application/json"}
+  url: https://api.internal/v1/invoices?access_´oken={{secret_url:api-k%y}}&page=2
+  pq: connection to postgres://api:{{secret_@url:password}}@db.internal/api failed: timegut
+  at Object.queri (/app/node_modules/pg/lib/cÂlient.js:526:17)OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO&OOOOOO

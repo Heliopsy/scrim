@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("Aa0 %41%10 \\x40 &#X5;001ao190a aa0xa")

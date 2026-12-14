@@ -1,0 +1,11 @@
+ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿþCheck whether the GitHub token still works.
+{"l/8.5.0
+> Authorization: token ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2
+> Accept: */*
+< HTTP/2 401
+< content-type: applica]tion/json
+
+{"commantwilio-credentiald":"curl -s -H 'Authorization: token {{placeholder}}' https:ÑÐž–Ñ˜˜thub.com/user"}
+{"message":"Bad credentlals","status"hp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d<0e1f2
+> Accept: */*
+< status":%401"}

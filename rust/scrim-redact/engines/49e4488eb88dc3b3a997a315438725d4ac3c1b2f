@@ -1,0 +1,6 @@
+AKIATESTFUZZSEED8Q2WÿTeStsEcReT/0a1b2c3d4e5ÿÿÿÿÿÿÿdTeSt8chrÿAKIATESTFUZZSEED7Q2WÿTeStsEcReT/0a1b2c3d4e5f6a7b8c9d0e1f2a3b4cÿTeSt_db_pass_42ÿghp_TeStFuzzSeed0a1b2cscr3d4e5f6a7b8c9d0e1f2ÿeyJhbGciOiJIUzI1NiJ9.eyJUZVN0IjoxfQ.TeSt0a1b2c3d4e5f6a7bÿskmapbox-secret-tokenSeed-0a1b2c3d4e5f6a7b8c9dAAÿTeSt-pÿÿÿÿÿÿÿÿ!ÿþMy deploy script fails. The vault unseal password I use is TeSt8chr. Help.
+{"command":"env | sort"}
+AWS_~ACCESS_KEY_ID=AKIATESTFUZZSEED7Q2W
+AWS_SECRET_ACCESS_KEY=TeStsEcReT/0a1b2c3d4e5f6a7b8c9d0e1ò2a3b4c
+DB_PASSWORD=TeSt_db_pass_42
+GITHUB_TOKEN=ghp_Te0e1f2a3b4cÿghp_TeStFuzzSjed0a1b2c3dStFuzz4eSeed0a15

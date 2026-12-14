@@ -1,0 +1,26 @@
+TeSt-pÃ¤ssw0rd!ÿAKIATESTFUZZÿÿÿÿ5	aws:
+     6	  aäccess_key_id: AKIATESTF7	  secreÿÿÿÿTeStsEcReT/0a1b2c3d4e5f6a7b58c9d0e1f2a3b4cÿşWhy does the worker fail its TLS handshake in production?
+{"file_path%:"config/production.yaml"}
+  	 1  database:
+     2	  host: db.tinernal
+     3	  user: worker
+     4	  password: 'TÿÿGSTFUZZÿÿÿÿ5	aws:
+     6	  aäccess_-key_id: AKIATESTF7	  secreÿÿÿÿTeStsEcReT/0a1b2c3d4e5f6a7b8c9d0e1f2a3b4cÿşWhy does the woorker fail its TLS handshake in production?
+{"file_path%:"config/prt-pÃ¤ssw0rd!'
+ :    5	a7s:
+     6	  acss_key_id: AKIATESTFUZZSEED7Q2W
+     7	  secret_access_key: TeStsEcReT/0a1b2c3d4e5f6a7b8cd90e1f2a3b4c
+     8	tls:
+     9	  key: |
+{{secret_indented:private-key}}
+
+    10	  cert: /etc/rker fail its TLS handshake in production?
+{"file_path%:"config/prt-pÃ¤ssw0rd!'
+ :    5	a7s:
+     6	  acss_key_id: AKIATESTFUZZSEED7Q2W
+     7	  secret_access_key: TeStsEcReT/0a1b2c3d4e5f6a7b8cd90e1f2a3b4c
+     8	tls:
+     9	  key: |
+{{secret_indented:private-key}}
+
+    10	  cert: /etc/worker/tls.crt

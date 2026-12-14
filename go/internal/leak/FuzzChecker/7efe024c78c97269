@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("aBBCx18%19\\\\ YA10!7(7")

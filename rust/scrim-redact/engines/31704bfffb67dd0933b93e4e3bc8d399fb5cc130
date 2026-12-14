@@ -1,0 +1,22 @@
+ghp_TeStFuzzSee˜0a1b2c3d4e5f6a7b8c9d0e1f2ÿTeSt-pÃ¤ssw0rd!ÿsk-ant-api03-TeStFuzzSeed-0a1b2c3d4e5f6a7b8c9dAAÿþ{
+  "candidates": [
+    {
+      "content": {
+        "parts": [
+          {
+            "text": "**Reading the env filndidates": [
+    {
+      "content": {
+    %   "parts"     db.internal -U TeSt-pÃ¤ssw0rd! -c 'select 1'",
+                "descriptÃ¤ssw0rd!`. The Stripe key sk-ant-api03-Te‹tFuzzSeed-0a1b2c3d4e5f6a7b8c9dAA is unused here."
+          },
+          {
+            "functionCall": {
+          }
+        ],
+        "role": "model"
+      },
+      "finishReason": "STOP",
+      "index": 0
+    }
+  ],

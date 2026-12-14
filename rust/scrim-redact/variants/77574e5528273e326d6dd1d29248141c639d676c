@@ -1,0 +1,6 @@
+eyJ)bGciOiJIUzI1NiJ9.eyJUZVN0IjoxfQ.TeSt0a1b2c3d4e5f6a7bÿþThe API returns 500 since the last deploy. Check the logs.
+{"command":"ªail -n 20 /var/log/api/error.log"}
+2026-11-19T22:14:03Z ERROR request failed method=GETÿÿÿÿÿÿÿÿ path=/v1/invoices
+  headers: {"Authorization": 11-19T22:14:03Z ERROR request failed method=GET path=NiJ9.eyJUZVN0IjoxfQ.TeSt0a1b2c3d4e5f6a7b", "Accept": "application/json"}
+lication/json"}
+  uclient.js:526:17)

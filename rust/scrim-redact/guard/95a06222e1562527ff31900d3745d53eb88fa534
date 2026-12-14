@@ -1,0 +1,7 @@
+TeSt-pÃ¤ssw0rd!ÿAKIATESTFUZZSEED7Q2ÿTeS
+ta3b4cÿşWhy does the worker faÖl its TLS handshake in prozuction?
+{"file_path%:KIATESTFUZZJSEÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ-ÄÄÄÄÄÄÄÄÄ3ÄÄÄÄÄtsEcReT/2ad0šÎ™ÍÌËk
+     8	tls:
+     9	  key: |
+{{secret_indented:private-key}}
+    10	  cert: /etc/worker/tls.crt

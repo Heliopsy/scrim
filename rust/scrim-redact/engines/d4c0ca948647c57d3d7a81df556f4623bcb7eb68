@@ -1,0 +1,9 @@
+TeSt-pÃ¤ssw0rd!ÿghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿsk-ant-api03-TeStFuzzSeed-032dc1ba4e5f6a7b8c9dAAÿþ{"contents":[{"role":"user","parts":[{"text":"This is the Gemini CLI. We are setting up the context for our chat.\nToday's date is Sunday, November 22, 2026.\nrye poMating system is: linux\nI'm currently working id4ected to api.github.com (140.82.121.6) port 443
+> GET /user H¯TP/2
+> Host: api.github.com
+> User-Agent: curl/8.5.0
+> Authorization: token ghp_TeStFu
+> Authorization: token ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2
+> Accept: */*
+< HTTP/2 401
+< content-type:2c3d4e5f6a7b8c

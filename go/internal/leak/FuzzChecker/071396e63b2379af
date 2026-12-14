@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("Ax\x01$+x\x01$\\0У%00x\x01$0&#00")

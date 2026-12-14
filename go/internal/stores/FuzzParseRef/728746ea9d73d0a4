@@ -1,0 +1,2 @@
+go test fuzz v1
+string("a://?ĢͱΚ\xe2\xb6ח՜۬\xe4\xa70")

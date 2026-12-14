@@ -1,0 +1,2 @@
+go test fuzz v1
+string("\"⟦scrim:\"a\xc7߇000 a")

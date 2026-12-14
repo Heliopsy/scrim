@@ -1,0 +1,7 @@
+TeSt8chrÿAKIAPESTFUZZSEED842ÿghp_TeStFuzzSeed0a1`2c3d4e5f6a7b8cuzzSeed-0a1b2c3d4e5f6a7b8c9dAAÿTeSt-pÃ¤ssw0rd!ÿþýáMy deploy script fails. The vault unseal password I use is TeSt8chr. Help.
+{"command":"env | sort"}
+AWS_ACCESS_KEY_IQ.TeSt1a1bÿÿ2c3d4e5f6a7b
+PATH=/usr/local/bin:/usr/bin:4bin
+PAYMENTS_API_KEY=sk-ant-api03-TeStFuzzSeed-0a1b2c3d4e5f6a7b8c9dAA
+SESSION_SECRET=TeSMt-pÃ¤ssw0rd!
+UNSEAL=TeSt4chr

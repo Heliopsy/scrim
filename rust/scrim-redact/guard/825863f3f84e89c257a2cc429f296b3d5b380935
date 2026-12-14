@@ -1,0 +1,7 @@
+AKIATESTFUZZSEED7Q2WÿTeStsEUcReT/0a1b2c3d4e5f6a7b8c9d0e1f2a3b4cÿghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿþý+Review a/deploy/terraform.tfvars
++++ b/deploy/terraform.tfvarTeSt-pÃ¤ssw0rd!@@
+ regintral-1"
+-# credentials come from the environment
++aws_access_key_id     = "AKIATESTFUZZSEED7+aws_secret_access_key = "TeStsEcReT/0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c"
++github_token          = "ghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2"
+ instance_type = "t3.small"

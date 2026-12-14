@@ -1,0 +1,2 @@
+go test fuzz v1
+string("a://?\x05\x05\x05\x05\x04\x14\v\v\v\v\v\v\x05\b\b\b")

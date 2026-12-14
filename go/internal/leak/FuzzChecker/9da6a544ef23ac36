@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("aaaaaaaaaa\"aa*sw8rd{aecr{versAt2gingdxpxerC}")

@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("AX8+ +1111720! !\"0e29X\\n  0EB8O7B 72 2812A0CA1E+002 210!       ")

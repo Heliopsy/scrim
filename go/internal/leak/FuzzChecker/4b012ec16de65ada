@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("A\\0b\x960A0 8A \xacA0A\"A.A'A(A000000,&%000000к00A0A000A+AA+0\x96,a070AB800A20A000.A00x000Ax")

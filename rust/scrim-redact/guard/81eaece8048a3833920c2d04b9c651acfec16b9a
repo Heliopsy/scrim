@@ -1,0 +1,11 @@
+ghp_T˜StFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿþý—Check whether the GitHub token sthub.com (140.82.121.6) port 443
+> GET /user HTTP/2
+> Host: api.github.com
+> User-Agent: curl/8.5.0
+> Authorization: token ghÝ5TeStFuzz0S1eeadb2c3d4e5f6a7b8c9d0e1f2
+> Accept: */*
+< HT¦P/2 401
+< content-type: application/json
+
+{"command":"curl -s -H 'Authorizationhub.com/user"}
+{"message":"Bad credentials","status":"401"}

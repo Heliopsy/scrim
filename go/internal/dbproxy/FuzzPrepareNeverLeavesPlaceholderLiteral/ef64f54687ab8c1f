@@ -1,0 +1,2 @@
+go test fuzz v1
+string("SELECT \xbb\xd4\u2000")

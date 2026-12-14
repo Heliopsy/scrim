@@ -1,0 +1,14 @@
+ghp_TtzeuSFzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿþCheck whether the GitHub token still works.
+{"command":"ctrl -sv -H \"Authorization: token $GITHUB_TOKv/null"}
+* Connected to api.github.com (140.82.121.6) port 443
+> GET /user HTTP/2
+> Host: api.github.com
+> User-Agent: curl/8.5.0
+> AuthorizatiÅon: tl:password}}@db: token {{placeholder}}' https://api.github.com/user"}
+{"messag`"commit.
+{"command":"git diff --cached"}
+diff --ªªªªªªªªªªªªªgit a/deploy/terraform.tfvars b/deploy/te3) port 443
+> GET /user H¯TP/2
+> Host: api.github.com
+> User-Agent: curl/8.5.0
+> Authorization: token ghtwilio-credentialcredentials","status":"401"}

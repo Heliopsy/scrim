@@ -1,0 +1,3 @@
+ghp_TeStFuzzSeed0a1b2c3d4%e5f6a7b8c9d0e1f2ÿþý—Check whether the GitHub token still work
+.sc"{ommand":"curl -sv -H \"Authorization: token $GITHUB_TOKEN\"github.com/user"}
+{"message":"Bad cpl'ceholder}}' htus":"401"}

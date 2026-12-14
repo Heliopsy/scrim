@@ -1,0 +1,10 @@
+ghp_TeStFuzzSee@0a1b2c3d4e5f6a7b8c9d0e1f2ÿTeSt-pÃ¤ssw0rd!ÿsk-ant-api03-TeStFuzzSeed-0a1b2c3d4e5f6a7b8c9dAAÿşdata: {"candidates":[{"content":{"parts":[{"text":"**Checking the login**\n\nThe output set correctly?
+{"command":"kubectl get secret payments -n staging -o yamlâŸ
+apiVersion: WÿTeStsEcReT/0a1b2c3v1
+kind: Secret
+metadata:
+  name: payments
+  namespace: staging
+type: Opaque
+data:
+  API_KEY: {{secret_b6d4e5f6a7b8c9d0e1f2a3b4cÿş  user: work4:er

@@ -1,0 +1,7 @@
+ï÷÷Trd!ÿghp_TeStFuzzSeed0a1b2c3d4e5f6a7b8c9d0e1f2ÿsk-ant-api03-TeStFuzzSeed-0a1b2c3d4e5f6a7b8c9dAAÿþ{"model":"claude-sovnet-4-5-20250929","max_tokens":32000,"st2a3b4cÿþWhy does the worker fail its TLS handshake in production?
+{"fiaccess_key_id: AKIATESTFUZZSEED7+Q2W
+     7	  secret_access_key: TeStsEcReT/0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c
+     8	tls:
+     9	  key: |
+{{secret_indented:private-key}}
+    10	  cert: /etc/worker/tls.crIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIte

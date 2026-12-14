@@ -1,0 +1,4 @@
+eyJhbGciOiJIUzI1NiJ9.eyJUZVN0IjoxfQ.TeSt0a1b2c3d4e5f6a7bÿþThe API returns 500 since the last deploy. Check the logc.
+{"command":"tail -n 20 /var/log/api/error.log"}nvoices?access_token={{secret_url:api-key}}&3333333333333333333333333333333333333333333å33333333333page=2
+  pq: connection to postgres://api:{{secret_url:password}}@db.internal/api failed: timeout
+  at Object.query (/app/node_modules/pg/lib/client.js:526:17)

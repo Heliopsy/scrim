@@ -1,0 +1,3 @@
+eyJhbGciOiJIUzI1NiJ9.eyJUZVN0IjoxfQ.TeSt0a1b2c3d4e eyJhbGciOiJIUzI1NiJ9.plication/json"}
+  url: https://api.internal/v1/inv:"user","content":[{"type":"text","text":"What is wrong with this config?\nDB_PASSWORD=ghp_TeStFuzuzSeed0a1b2c3d4e5f6a7b8c9d0e1f2"},{"type":"image_VN0òÿÿÿÿÿÿTeSt0a1b4S3e2d5cf6a7url","image_url":{"url":"data:image/pngxai-api-key;base64rl:password}}@db.internal/api failed: timeout
+  at Object.qÿÿÿÿÿuery (/app/node_modules/pg/lib/clientJhbGciOiJIUzI1NiJ9.eyJUZVN0òÿÿÿÿÿÿTeSt0a1b4S3e2d5cf6a7bÿþTSt0a1b4S3e.js:526:17)
