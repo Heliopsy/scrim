@@ -2,6 +2,7 @@
 
 //! Routing by path prefix.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use crate::auth::RouteAuth;
@@ -87,6 +88,27 @@ impl Route {
         // The path came from a valid request URI and the base from a validated URI.
         parts.path_and_query = pq.parse().ok();
         http::Uri::from_parts(parts).unwrap_or_else(|_| base.clone())
+    }
+
+    /// The path to forward for a base-URL request whose path after the prefix is `rest`. The
+    /// Anthropic API's paths start with its version, and some clients read the Anthropic base URL
+    /// as ending in it (the Vercel AI SDK, with `ANTHROPIC_BASE_URL`), so they send `/messages`
+    /// where the Anthropic SDKs send `/v1/messages`. On an Anthropic route whose upstream is a
+    /// bare origin, `/messages` and `/messages/count_tokens` are forwarded as `/v1/...`; an
+    /// upstream with a path of its own (a gateway at `/gateway/v1`) gets the path as it came.
+    pub fn base_url_path<'p>(&self, rest: &'p str) -> Cow<'p, str> {
+        let bare = self.upstream.path().trim_end_matches('/').is_empty();
+        if self.provider == Provider::Anthropic
+            && self.strip_prefix
+            && bare
+            && matches!(
+                rest.trim_end_matches('/'),
+                "/messages" | "/messages/count_tokens"
+            )
+        {
+            return Cow::Owned(format!("/v1{rest}"));
+        }
+        Cow::Borrowed(rest)
     }
 }
 

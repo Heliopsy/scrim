@@ -877,6 +877,20 @@ jobs:
       OPENCODE_VERSION: 1.19.6
       # renovate: datasource=npm depName=@google/gemini-cli
       GEMINI_CLI_VERSION: 0.72.0
+      # renovate: datasource=github-releases depName=aaif-goose/goose extractVersion=^v(?<version>.+)$
+      GOOSE_VERSION: 1.63.0
+      # sha256: https://github.com/aaif-goose/goose/releases/download/v{version}/goose-x86_64-unknown-linux-gnu.tar.gz
+      GOOSE_LINUX_X86_64_SHA256: 8d193e48ebb5deb9fe8f1f151b49127d04c7cfa8d174beb9084ab0c7e7f0842e
+      # renovate: datasource=github-releases depName=charmbracelet/crush extractVersion=^v(?<version>.+)$
+      CRUSH_VERSION: 1.0.0
+      # sha256: https://github.com/charmbracelet/crush/releases/download/v{version}/crush_{version}_Linux_x86_64.tar.gz
+      CRUSH_LINUX_X86_64_SHA256: 0f4b5c737e080a6d85dacc7b947523198732b543c89d98b686bf7a1d5dabb99e
+      # renovate: datasource=github-releases depName=Kilo-Org/kilocode extractVersion=^v(?<version>.+)$
+      KILO_VERSION: 7.8.40
+      # sha256: https://github.com/Kilo-Org/kilocode/releases/download/v{version}/kilo-linux-x64.tar.gz
+      KILO_LINUX_X64_SHA256: 5ccdd8972f1b57306c28e613a1810b87a95224d966b381897a12bdae4d9bf0d1
+      # renovate: datasource=pypi depName=aider-chat
+      AIDER_VERSION: 0.86.2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -915,6 +929,35 @@ jobs:
           "$codex" --version
           "$opencode" --version
           "$agents/node_modules/.bin/gemini" --version
+      - name: Install Goose, Crush, Kilo Code and Aider into the runner's temporary directory
+        run: |
+          set -euo pipefail
+          agents="$RUNNER_TEMP/agents"
+          fetch() { # fetch <url> <sha256> <dir> [tar args...]
+            local url="$1" sum="$2" dir="$3"; shift 3
+            curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -o "$RUNNER_TEMP/asset.tar.gz" "$url"
+            echo "$sum  $RUNNER_TEMP/asset.tar.gz" | sha256sum -c -
+            mkdir -p "$dir" && tar -xzf "$RUNNER_TEMP/asset.tar.gz" -C "$dir" "$@"
+            rm "$RUNNER_TEMP/asset.tar.gz"
+          }
+          fetch "https://github.com/aaif-goose/goose/releases/download/v${GOOSE_VERSION}/goose-x86_64-unknown-linux-gnu.tar.gz" \
+            "$GOOSE_LINUX_X86_64_SHA256" "$agents/goose"
+          fetch "https://github.com/charmbracelet/crush/releases/download/v${CRUSH_VERSION}/crush_${CRUSH_VERSION}_Linux_x86_64.tar.gz" \
+            "$CRUSH_LINUX_X86_64_SHA256" "$agents/crush" --strip-components=1
+          fetch "https://github.com/Kilo-Org/kilocode/releases/download/v${KILO_VERSION}/kilo-linux-x64.tar.gz" \
+            "$KILO_LINUX_X64_SHA256" "$agents/kilo"
+          python3 -m venv "$agents/aider"
+          "$agents/aider/bin/pip" install --quiet --disable-pip-version-check "aider-chat==${AIDER_VERSION}"
+          {
+            echo "SCRIM_E2E_GOOSE=$agents/goose/goose"
+            echo "SCRIM_E2E_CRUSH=$agents/crush/crush"
+            echo "SCRIM_E2E_KILO=$agents/kilo/kilo"
+            echo "SCRIM_E2E_AIDER=$agents/aider/bin/aider"
+          } >> "$GITHUB_ENV"
+          "$agents/goose/goose" --version
+          "$agents/crush/crush" --version
+          "$agents/kilo/kilo" --version
+          "$agents/aider/bin/aider" --version
       - name: Allow unprivileged user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # SCRIM_E2E_REQUIRE_TOOLS turns a missing agent into a failure.
@@ -924,7 +967,9 @@ jobs:
       # The same sessions with run.network: proxy-only: the agents and their
       # tools reach nothing but scrim's listeners.
       - name: Agent sessions in the proxy-only network
-        run: test/e2e/run.sh session -test.run 'TestClaudeCodeSession$|TestCodexSession$|TestOpenCodeSession$|TestGeminiSession$|TestClaudeCodeBrokeredMCP$'
+        run: >-
+          test/e2e/run.sh session -test.run
+          'TestClaudeCodeSession$|TestCodexSession$|TestOpenCodeSession$|TestGeminiSession$|TestClaudeCodeBrokeredMCP$|TestGooseSession|TestCrushSession$|TestKiloSession$|TestAiderSession$'
         env:
           SCRIM_E2E_REQUIRE_TOOLS: "1"
           SCRIM_E2E_RUN_NETWORK: proxy-only

@@ -383,7 +383,8 @@ impl Proxy {
             let r = Refusal::new(RefusalReason::NoRoute, "");
             return self.refuse(None, Api::Generic, &r);
         };
-        self.serve(snap, route, rest, req).await
+        let rest = route.base_url_path(rest);
+        self.serve(snap, route, &rest, req).await
     }
 
     /// Whether a route claims provider host `host` (see [`RouteConfig::hosts`]).

@@ -52,6 +52,19 @@ const (
 	BinDir = "bin"
 )
 
+// baseURLAliases are the other variables clients read a provider base URL
+// from, each in the form its readers expect.
+var baseURLAliases = []struct{ name, provider, suffix, why string }{
+	// LangChain's ChatAnthropic reads it before ANTHROPIC_BASE_URL and
+	// appends /v1/messages, as the Anthropic SDK does.
+	{"ANTHROPIC_API_URL", ProviderAnthropic, "", "LangChain's Anthropic base URL, read before ANTHROPIC_BASE_URL"},
+	// LiteLLM (Aider, CrewAI's LiteLLM fallback) reads it before
+	// ANTHROPIC_BASE_URL and appends /v1/messages.
+	{"ANTHROPIC_API_BASE", ProviderAnthropic, "", "LiteLLM's Anthropic base URL, read before ANTHROPIC_BASE_URL"},
+	// LangChain's ChatOpenAI reads it before OPENAI_BASE_URL, LiteLLM after.
+	{"OPENAI_API_BASE", ProviderOpenAI, "/v1", "LangChain's and LiteLLM's OpenAI base URL; LangChain reads it before OPENAI_BASE_URL"},
+}
+
 // proxyVars are set to the forward proxy, in both spellings clients read.
 var proxyVars = []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"}
 
@@ -293,6 +306,20 @@ func Build(in Input) (*Plan, error) {
 	b.override("ANTHROPIC_BASE_URL", base+ep.route(ProviderAnthropic), "Anthropic API through scrim's LLM proxy")
 	b.override("OPENAI_BASE_URL", base+ep.route(ProviderOpenAI)+"/v1", "OpenAI API through scrim's LLM proxy")
 	b.override("GOOGLE_GEMINI_BASE_URL", base+ep.route(ProviderGemini), "Gemini API through scrim's LLM proxy")
+	// Other names SDKs and frameworks read their base URLs from, ahead of
+	// the ones above: an inherited value would send them around scrim.
+	for _, a := range baseURLAliases {
+		b.override(a.name, base+ep.route(a.provider)+a.suffix, a.why)
+	}
+	// LiteLLM builds its Gemini URL from GEMINI_API_BASE differently from
+	// one version to the next ({base}/models/{model}:{method}, or only
+	// {base}:{method} in the version Aider's release pins), so no value of
+	// scrim's works for all of them. Without it LiteLLM calls Google's host,
+	// which the forward proxy hands to the LLM proxy.
+	if old := b.env["GEMINI_API_BASE"]; old != "" {
+		b.unsetVar("GEMINI_API_BASE")
+		b.warn("GEMINI_API_BASE from your environment is removed for this session: LiteLLM's Gemini requests go to Google's host, through scrim's forward proxy (docs/frameworks.md#litellm-and-aider)")
+	}
 
 	if ep.APISocket != "" {
 		b.setVar(localapi.EnvSocket, ep.APISocket, "local agent API for scrim mcp and scrim secret")
