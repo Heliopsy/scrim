@@ -35,7 +35,7 @@ use std::io::Read;
 
 use zeroize::{Zeroize, Zeroizing};
 
-use super::{MIN_UNITS, TxScratch};
+use super::{MIN_UNITS, Seg, TxScratch};
 use crate::guard::GuardView;
 
 /// Which transform decoders the guard runs. Defaults: confusables, spelled-out and split
@@ -648,11 +648,66 @@ pub(super) fn spelled(b: &[u8], s: &mut TxScratch) {
         if words >= letters {
             s.close(at, MIN_UNITS, GuardView::Spelled);
         } else {
-            s.bytes.truncate(at);
-            s.spans.truncate(at);
+            keep_worded_ends(s, at);
         }
         done = end;
         from = from.max(end);
+    }
+}
+
+/// A spelled run made mostly of single letters can still hold a value spelled mostly in words,
+/// with the single letters of the text before or after it taken into the run
+/// (`a b c d e f g h i j kilo seven mike two quebec nine xray four`). Keeps the longest part from
+/// the run's start and the longest part to its end that are mostly words, each as a run of its
+/// own when it has `MIN_UNITS` units, and drops the rest.
+fn keep_worded_ends(s: &mut TxScratch, at: usize) {
+    // A word counts +1, a single letter or digit -1, a symbol written as it is 0, as in `spelled`.
+    let weight = |s: &TxScratch, k: usize| -> i64 {
+        let (a, e) = s.spans[k];
+        if e - a > 1 {
+            1
+        } else if s.bytes[k].is_ascii_alphanumeric() {
+            -1
+        } else {
+            0
+        }
+    };
+    let n = s.bytes.len() - at;
+    let total: i64 = (at..at + n).map(|k| weight(s, k)).sum();
+    // The shortest prefix whose removal leaves a run mostly of words, and the longest prefix
+    // that is one.
+    let (mut sum, mut cut, mut head) = (0i64, None, 0);
+    for i in 0..=n {
+        if cut.is_none() && sum <= total {
+            cut = Some(i);
+        }
+        if sum >= 0 {
+            head = i;
+        }
+        if i < n {
+            sum += weight(s, at + i);
+        }
+    }
+    let cut = cut.unwrap_or(n);
+    let keep_head = head >= MIN_UNITS;
+    let keep_tail = n - cut >= MIN_UNITS;
+    if keep_tail {
+        s.bytes.extend_from_within(at + cut..at + n);
+        s.spans.extend_from_within(at + cut..at + n);
+    }
+    let head = if keep_head { head } else { 0 };
+    s.bytes.drain(at + head..at + n);
+    s.spans.drain(at + head..at + n);
+    let mut from = at;
+    for len in [head, if keep_tail { n - cut } else { 0 }] {
+        if len > 0 {
+            s.segs.push(Seg {
+                at: from as u32,
+                end: (from + len) as u32,
+                view: GuardView::Spelled,
+            });
+            from += len;
+        }
     }
 }
 

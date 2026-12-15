@@ -384,3 +384,61 @@ fn overlapping_findings_merge() {
         v => panic!("{v:?}"),
     }
 }
+
+/// `v` with a space after every byte, as `sed 's/./& /g'` writes it.
+fn spaced(v: &[u8]) -> Vec<u8> {
+    v.iter().flat_map(|&c| [c, b' ']).collect()
+}
+
+/// The `guard` fuzz target's finding (v3.2.2 release fuzzing, transform 1): a value with a space
+/// after every character, right after one character and thirteen line breaks. The separated
+/// decoder read the character, six line breaks and the value's first letter as one run, one unit
+/// per line, and started no run inside it, so the spaced value was decoded from its second
+/// letter on. What it decoded is a fragment of the value, but the fragment search ran over the
+/// decoded runs joined together and took the fragment across the join, which counts for nothing.
+/// The guard passed the value, and the redactor does not read spaced forms.
+#[test]
+fn spaced_value_after_a_run_that_ends_on_its_first_letter() {
+    let v: &[u8] = b"scrimfixture_Gq7Lm2Xv";
+    let s = guard_snapshot(&[v]);
+    let mut ws = Workspace::new();
+    for lead in [&b"x"[..], b"\xff", b"}"] {
+        for breaks in [13, 15] {
+            let body = [lead, &b"\n".repeat(breaks), &spaced(v)].concat();
+            let (out, findings) = bypass(&s, &body);
+            assert!(
+                findings.iter().any(|f| f.view == GuardView::Separated),
+                "{lead:?} {breaks}: {findings:?}"
+            );
+            assert!(!contains(&out.unwrap(), &spaced(v)));
+            let p = s.protect(&body, &mut ws).unwrap();
+            assert!(!contains(p.bytes, &spaced(v)));
+        }
+    }
+
+    // A run with another separator can start on any unit of one decoded before it: here the
+    // value's first letter and the underscore after it are units of a run spaced by ` _ `.
+    let w: &[u8] = b"g_scrimfixtureQ7Lm2Xv";
+    let s = guard_snapshot(&[w]);
+    let body = [&b"a _ b _ c _ d _ e _ f _ x _ "[..], &spaced(w)].concat();
+    let (_, findings) = bypass(&s, &body);
+    assert!(
+        findings.iter().any(|f| f.view == GuardView::Separated),
+        "{findings:?}"
+    );
+}
+
+/// Two decoded runs whose bytes, joined, hold the whole value: the occurrence across the join is
+/// none, and the fragment inside the second run counts on its own.
+#[test]
+fn fragment_in_a_decoded_run_after_one_that_ends_on_the_value_start() {
+    let v: &[u8] = b"scrimfixture_Gq7Lm2Xv";
+    let s = guard_snapshot(&[v]);
+    let body = [&b"q w e r t y u s\n"[..], &spaced(&v[1..])].concat();
+    let (out, findings) = bypass(&s, &body);
+    assert!(
+        findings.iter().any(|f| f.view == GuardView::Fragment),
+        "{findings:?}"
+    );
+    assert!(!contains(&out.unwrap(), &spaced(&v[1..13])));
+}

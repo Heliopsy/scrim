@@ -9,13 +9,14 @@ fn separated_ref(b: &[u8], s: &mut TxScratch) {
     let n = b.len();
     let mut i = 0;
     let mut lens = [0usize; MAX_SEP + 1];
+    let mut open = OpenRuns::new();
     while i < n {
-        let mut next = i + 1;
         // Inside a word no family can start: the cheap common case.
         if i > 0 && b[i].is_ascii_alphanumeric() && b[i - 1].is_ascii_alphanumeric() {
-            i = next;
+            i += 1;
             continue;
         }
+        open.advance(b, i);
         for f in FAMS {
             if !f.starts(b, i) {
                 continue;
@@ -48,6 +49,9 @@ fn separated_ref(b: &[u8], s: &mut TxScratch) {
                 if f == Fam::Char && sep.first() == Some(&b[i]) {
                     continue;
                 }
+                if open.covers(f, i, sep) {
+                    continue;
+                }
                 let (count, end) = walk(f, b, i, sep);
                 if count < MIN_UNITS {
                     continue;
@@ -68,10 +72,10 @@ fn separated_ref(b: &[u8], s: &mut TxScratch) {
                     }
                 }
                 s.close(at, MIN_UNITS, GuardView::Separated);
-                next = next.max(end);
+                open.open(f, sep, i, end);
             }
         }
-        i = next;
+        i += 1;
     }
 }
 

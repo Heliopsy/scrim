@@ -664,3 +664,30 @@ fn spelled_needs_mostly_words() {
     let (views, _) = guard_views(&s, b"a b c d e f g h juliett k");
     assert!(!views.contains(&GuardView::Spelled), "{views:?}");
 }
+
+/// A value spelled mostly in words with a sentence of single letters right before or after it:
+/// the run took the letters in, held more single letters than words, and was dropped whole, the
+/// value with it. The part of the run that is mostly words is kept.
+#[test]
+fn spelled_value_beside_single_letters() {
+    let v = "k7m2q9x4w8";
+    let s = snap(v.as_bytes(), TransformConfig::default());
+    let spelled = "kilo seven mike two quebec nine xray four whiskey eight";
+    let letters = "a b c d e f g h i j k l m n o p q r s t u v w x";
+    for text in [
+        format!("{letters} {spelled}"),
+        format!("{spelled} {letters}"),
+    ] {
+        for body in [text.clone(), responses_tool_result(&text)] {
+            assert!(spelled_leak(v, body.as_bytes()), "{body}");
+            let (views, leaked) = guard_leaks(&s, v, body.as_bytes());
+            assert!(
+                views.contains(&GuardView::Spelled) && !leaked,
+                "{views:?} {body}"
+            );
+        }
+    }
+    // The letters alone, with a word or two among them, are still the separated view's.
+    let (views, _) = guard_views(&s, format!("{letters} kilo y z").as_bytes());
+    assert!(!views.contains(&GuardView::Spelled), "{views:?}");
+}
