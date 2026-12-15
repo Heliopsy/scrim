@@ -3,7 +3,7 @@
   "name": "io.github.Heliopsy/scrim",
   "title": "scrim",
   "description": "Agent tools to request, generate and capture secrets by reference; the model never sees a value",
-  "version": "3.2.1",
+  "version": "3.2.2",
   "repository": {
     "url": "https://github.com/Heliopsy/scrim",
     "source": "github",

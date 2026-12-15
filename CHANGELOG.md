@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.2.2](https://github.com/Heliopsy/scrim/compare/v3.2.1...v3.2.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **ca:** lock the CA directory on Windows and retry replacing an open file ([#339](https://github.com/Heliopsy/scrim/issues/339)) ([ac3aa34](https://github.com/Heliopsy/scrim/commit/ac3aa34fb2002f6c1739dee2e17954ffd10de3c6))
+* **redaction:** replace a value that starts inside the digits of a \u escape ([#344](https://github.com/Heliopsy/scrim/issues/344)) ([56934a9](https://github.com/Heliopsy/scrim/commit/56934a9be03552a9ad0199d1821b70d275bdc631))
+* **run:** use the next daemon when the background one is replaced before mint, fix three flaky checks ([#342](https://github.com/Heliopsy/scrim/issues/342)) ([e5d1143](https://github.com/Heliopsy/scrim/commit/e5d114332c477041b766ded7f93df6bf216e5cc3))
+
 ## [3.2.1](https://github.com/Heliopsy/scrim/compare/v3.2.0...v3.2.1) (2026-12-15)
 
 
