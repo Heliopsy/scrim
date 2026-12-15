@@ -23,28 +23,15 @@ whole any escape or character its bytes start or end inside.
 - **WHEN** `ИВАН` and `aИВАН` are known values and a request carries `\n` followed by `ИВАН`
 - **THEN** `ИВАН` is replaced, the escape is not cut, and the body is valid JSON
 
-### Requirement: Own forms before runs
+## ADDED Requirements
 
-A known value's own forms SHALL take precedence over a run of another value with the same bytes,
-and over a run of another value that starts before the own form and ends inside it: the run is
-cut where the own form starts. The same SHALL hold for a whole value of several words, or one
-below the minimum length, in any ASCII case, that starts before another value's own form and ends
-inside it, whether the redactor matched it or the guard found it around a value nested in it. It
-SHALL NOT hold for another occurrence of the same value, nor for an own form that yields in turn
-to a further own form that starts inside it.
+### Requirement: Own forms before overlapping whole values
 
-#### Scenario: Run equal to another value
-
-- **WHEN** a run of one multi-word value has the same bytes as another known value
-- **THEN** an occurrence of those bytes is replaced with the other value's placeholder
-
-#### Scenario: Run overlapping the start of another value
-
-- **WHEN** `QUINLAN, MARLOWE` and `marlowe.quinlan.4f2a@corp.example` are known values and a table
-  row pads the name with spaces up to the email, so that ` marlowe` (a run of the name, from its
-  space) starts one byte before the email and overlaps it
-- **THEN** the email is replaced whole with its own placeholder, what is left of the run before it
-  is shorter than the guard's fragment length, and the guard finds nothing
+A known value's own form SHALL take precedence over a whole value of several words, or one below
+the minimum length, in any ASCII case, that starts before the own form and ends inside it, whether
+the redactor matched it or the guard found it around a value nested in it. The bytes before the own
+form SHALL be matched again as in "Bytes before a cut run". It SHALL NOT take precedence over
+another occurrence of the same value, nor when it yields in turn to a further own form.
 
 #### Scenario: Whole value overlapping the start of another value
 
