@@ -1241,6 +1241,7 @@ impl Redactor {
                 // the longer value lie.
                 if self.entries[w.owner as usize].yields
                     && let Some(own) = self.own_form_inside(
+                        input,
                         hay.prefix(cuts.last().map_or(hay.len(), |(o, _)| o.start)),
                         Match {
                             start: w.start.max(pos),
@@ -1301,6 +1302,7 @@ impl Redactor {
             let limit = cuts.last().map_or(hay.len(), |(own, _)| own.start);
             if (info.variant == Variant::Fragment || self.entries[info.owner as usize].yields)
                 && let Some(own) = self.own_form_inside(
+                    input,
                     hay.prefix(limit),
                     m,
                     // A whole value yields to another value's form, not to another occurrence of
@@ -1396,16 +1398,25 @@ impl Redactor {
     /// where ` hiroshi` is a run of `WHOEVER, HIROSHI`). Runs that start inside `m` are passed
     /// over: one ending past `m` is matched after it as before. `other_than` is `m`'s own value
     /// when `m` is a whole value: another occurrence of it does not win.
-    fn own_form_inside(&self, hay: Hay<'_>, m: Match, other_than: Option<u32>) -> Option<Match> {
-        self.own_form_inside_at(hay, m, other_than, 0)
+    fn own_form_inside(
+        &self,
+        input: &[u8],
+        hay: Hay<'_>,
+        m: Match,
+        other_than: Option<u32>,
+    ) -> Option<Match> {
+        self.own_form_inside_at(input, hay, m, other_than, 0)
     }
 
     /// [`Self::own_form_inside`], `depth` own forms down a chain of them. An own form that would
     /// itself yield to one further on (`STREET street` of `Street Street` before
     /// `street.elm.0000@...`) is not replaced whole, so `m` (`ELM STREET`) does not yield to it.
-    /// Past [`MAX_YIELD_DEPTH`] links nothing yields.
+    /// Past [`MAX_YIELD_DEPTH`] links nothing yields. Nor does `m` yield to an own form that the
+    /// main loop would not replace where it stands: a value below the minimum length that is not
+    /// a whole word there (`42 42` in `42 42n/a`), or a match inside the digits of a `\u` escape.
     fn own_form_inside_at(
         &self,
+        input: &[u8],
         hay: Hay<'_>,
         m: Match,
         other_than: Option<u32>,
@@ -1430,9 +1441,13 @@ impl Redactor {
             }
             if o.end > m.end
                 && let Some(owner) = own(&o)
+                && !(self.short_any
+                    && self.entries[owner as usize].short
+                    && !crate::words::whole_word(input, o.start, o.end))
+                && crate::variants::align_to_escapes(input, o.start, o.end).is_some()
                 && !(self.entries[owner as usize].yields
                     && self
-                        .own_form_inside_at(hay, o, Some(owner), depth + 1)
+                        .own_form_inside_at(input, hay, o, Some(owner), depth + 1)
                         .is_some())
             {
                 return Some(o);

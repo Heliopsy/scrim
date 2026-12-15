@@ -369,6 +369,26 @@ fn no_yield_to_an_own_form_that_yields_in_turn() {
     }
 }
 
+/// Found by `guard_finds_nothing_the_redactor_left` at 20000 cases, also on 3.2.1: `42 42`, a
+/// value below the minimum length, is no whole word in `42 42n/a`, so the redactor does not
+/// replace it there. The run `Street, 42` of `Marlowe, Street, 42` yielded to it all the same
+/// and was left for the guard.
+#[test]
+fn no_yield_to_a_short_value_that_is_not_a_word() {
+    for kind in KINDS {
+        let mut cfg = config(kind);
+        cfg.transforms.split_fragments = false;
+        let s = snapshot_with(
+            &[b"42 42", b"Marlowe, Street, 42"],
+            ValueClass::Display,
+            &cfg,
+        );
+        let (out, n) = clean(&s, "Street, 42 42n/a\\n", &format!("{kind:?}"));
+        assert_eq!(n, 1, "{kind:?}: {out}");
+        assert!(!out.contains("Street"), "{kind:?}: {out}");
+    }
+}
+
 const WORDS: &[&str] = &[
     "Marlowe", "Quinn", "Jonathan", "Smithers", "Elm", "Street", "42", "Suite", "B",
 ];

@@ -867,10 +867,10 @@ impl OracleGuard {
                 if p + 1 < raw.len() && self.starts.contains(raw[p], raw[p + 1]) {
                     let from = out.len();
                     self.point(raw, p, out);
-                    // Not an occurrence where it cuts an escape (`0441` in `\u0441`).
+                    // Not an occurrence inside an escape (`0441` in `\u0441`).
                     let tail: Vec<_> = out
                         .drain(from..)
-                        .filter(|&(a, b, _)| !super::guard::cuts_escape(raw, a, b))
+                        .filter(|&(a, b, _)| !super::guard::inside_u_escape(raw, a, b))
                         .collect();
                     out.extend(tail);
                 }

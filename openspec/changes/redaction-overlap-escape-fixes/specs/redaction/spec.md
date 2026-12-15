@@ -29,9 +29,9 @@ whole any escape or character its bytes start or end inside.
 
 A known value's own form SHALL take precedence over a whole value of several words, or one below
 the minimum length, in any ASCII case, that starts before the own form and ends inside it, whether
-the redactor matched it or the guard found it around a value nested in it. The bytes before the own
-form SHALL be matched again as in "Bytes before a cut run". It SHALL NOT take precedence over
-another occurrence of the same value, nor when it yields in turn to a further own form.
+matched by the redactor or found by the guard around a nested value. The bytes before the own form
+SHALL be matched again. It SHALL NOT take precedence over another occurrence of the same value,
+when it yields in turn, or where the redactor would not replace it.
 
 #### Scenario: Whole value overlapping the start of another value
 
@@ -61,3 +61,10 @@ another occurrence of the same value, nor when it yields in turn to a further ow
   starts inside `ELM STREET` and the email starts inside it
 - **THEN** `ELM STREET` and the email are each replaced with their own placeholder and the guard
   finds nothing
+
+#### Scenario: Short value that is no whole word
+
+- **WHEN** `42 42` and `Marlowe, Street, 42` are known values and a request holds
+  `Street, 42 42n/a`, where `42 42` runs into `n` and is not replaced
+- **THEN** the run `Street, 42` is replaced with the placeholder of `Marlowe, Street, 42` and the
+  guard finds nothing

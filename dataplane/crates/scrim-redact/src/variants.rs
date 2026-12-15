@@ -936,25 +936,29 @@ mod tests {
 }
 
 /// The span to replace for a match at `hay[start..end]` so that no JSON string escape is cut, or
-/// `None` when the match lies inside the hex digits of a `\uXXXX` escape.
+/// `None` when the match lies inside the hex digits of one `\uXXXX` escape.
 ///
 /// The digits of `\u0441` spell no text: the escape is one character (Cyrillic es), and a
 /// placeholder in place of `0441` would leave `\u` before it, which no JSON parser accepts. A
-/// two-byte escape (`\\`, `\"`, `\n`) that the match starts or ends inside is taken in whole
-/// instead, so the value is still replaced and the escape does not lose its backslash or its
-/// character. An escape starts at a backslash preceded by an even run of backslashes. Outside
-/// JSON the same bytes count the same way, which at most widens a replacement by a backslash.
+/// match that starts inside the digits and runs past the escape is text all the same (`c9d0e1f2`
+/// in `\uc9d0e1f2`: the bytes are on the wire, and the character is U+C9D0, the value's first
+/// four digits), so it takes the escape in whole. So does a two-byte escape (`\\`, `\"`, `\n`)
+/// that the match starts or ends inside, so the value is still replaced and the escape does not
+/// lose its backslash or its character; and a `\u` escape that is half of a surrogate pair takes
+/// the other half, so no lone surrogate is left beside the placeholder. An escape starts at a
+/// backslash preceded by an even run of backslashes. Outside JSON the same bytes count the same
+/// way, which at most widens a replacement by an escape.
 pub(crate) fn align_to_escapes(hay: &[u8], start: usize, end: usize) -> Option<(usize, usize)> {
     let end = end.min(hay.len());
     let mut s = start;
-    if let Some((p, _)) = escape_holding(hay, start) {
-        if hay.get(p + 1) == Some(&b'u') {
+    if let Some((p, pe)) = escape_holding(hay, start) {
+        if hay.get(p + 1) == Some(&b'u') && end <= pe {
             return None;
         }
         s = p;
     }
     let e = escape_holding(hay, end).map_or(end, |(_, pe)| pe);
-    Some((s, e))
+    Some(whole_pairs(hay, s, e))
 }
 
 /// `hay[start..end]` widened to whole JSON escapes and whole UTF-8 characters, for a repair that
@@ -968,6 +972,30 @@ pub(crate) fn widen_to_whole(hay: &[u8], start: usize, end: usize) -> (usize, us
     }
     while e < hay.len() && cont(hay[e]) {
         e += 1;
+    }
+    whole_pairs(hay, s, e)
+}
+
+/// `hay[s..e]`, whose ends are not inside an escape, widened by the other half of a surrogate
+/// pair whose first half ends it (`\ud83d` before `\ude00`) or whose second half starts it.
+fn whole_pairs(hay: &[u8], mut s: usize, mut e: usize) -> (usize, usize) {
+    let unit = |p: usize| -> Option<u16> {
+        let d = hay.get(p..p + 6)?;
+        let starts = d.starts_with(b"\\u")
+            && d[2..].iter().all(u8::is_ascii_hexdigit)
+            && hay[..p].iter().rev().take_while(|&&c| c == b'\\').count() % 2 == 0;
+        if !starts {
+            return None;
+        }
+        u16::from_str_radix(std::str::from_utf8(&d[2..]).ok()?, 16).ok()
+    };
+    let high = |x: u16| (0xD800..0xDC00).contains(&x);
+    let low = |x: u16| (0xDC00..0xE000).contains(&x);
+    if s >= 6 && unit(s).is_some_and(low) && unit(s - 6).is_some_and(high) {
+        s -= 6;
+    }
+    if e >= 6 && unit(e - 6).is_some_and(high) && unit(e).is_some_and(low) {
+        e += 6;
     }
     (s, e)
 }
@@ -1009,6 +1037,25 @@ mod escape_alignment_tests {
         assert_eq!(a(h, 27, 34), Some((26, 34)));
         // Plain text.
         assert_eq!(a(h, 0, 1), Some((0, 1)));
+    }
+
+    #[test]
+    fn matches_running_out_of_a_u_escape() {
+        let h = br"a \uc9d0e1f2 b";
+        // Inside the digits: no text.
+        assert_eq!(a(h, 4, 8), None);
+        // From inside the digits past the escape: the escape goes with it.
+        assert_eq!(a(h, 4, 12), Some((2, 12)));
+        assert_eq!(a(h, 3, 12), Some((2, 12)));
+        // A surrogate pair is taken whole from either half.
+        let p = br"x\ud83d\ude00c9d0 y\ud83d\ude00z";
+        assert_eq!(a(p, 9, 17), Some((1, 17)));
+        assert_eq!(super::widen_to_whole(p, 9, 17), (1, 17));
+        // A match ending inside the first half takes the second.
+        assert_eq!(a(p, 18, 22), Some((18, 31)));
+        // Halves that do not pair stay alone.
+        let q = br"x\ude00\ud83dc9d0";
+        assert_eq!(a(q, 9, 17), Some((7, 17)));
     }
 
     #[test]
