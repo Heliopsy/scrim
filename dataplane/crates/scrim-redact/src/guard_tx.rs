@@ -341,17 +341,31 @@ impl Transforms {
             s.hits.clear();
             scan(&s.bytes, &mut s.hits);
             let whole = s.hits.len();
-            // Fragments too: a decoded run may start or end inside the value.
-            self.frags.scan(&s.bytes, &mut s.hits, None);
+            // Fragments too: a decoded run may start or end inside the value. Run by run: a
+            // fragment found across the end of one run would hide the one inside the next.
+            for g in &s.segs {
+                let (a, b) = (g.at as usize, g.end as usize);
+                let from = s.hits.len();
+                self.frags.scan(&s.bytes[a..b], &mut s.hits, None);
+                for h in &mut s.hits[from..] {
+                    h.0 += a;
+                    h.1 += a;
+                }
+            }
+            let seg_of = |x: usize| s.segs[s.segs.partition_point(|g| g.at as usize <= x) - 1];
             for (i, &(x, y, o)) in s.hits.iter().enumerate() {
-                let k = s.segs.partition_point(|g| g.at as usize <= x);
-                let g = s.segs[k - 1];
+                let g = seg_of(x);
                 if y > g.end as usize {
                     // Straddles two decoded runs: not a real occurrence.
                     continue;
                 }
                 // A fragment inside a whole occurrence adds nothing (and would hide its view).
-                if i >= whole && s.hits[..whole].iter().any(|&(a, b, _)| a <= x && y <= b) {
+                // A whole one straddling two runs is none, so the fragments in either run count.
+                if i >= whole
+                    && s.hits[..whole]
+                        .iter()
+                        .any(|&(a, b, _)| a <= x && y <= b && b <= seg_of(a).end as usize)
+                {
                     continue;
                 }
                 let view = if i < whole {
@@ -1037,20 +1051,116 @@ fn walk(f: Fam, b: &[u8], i: usize, sep: &[u8]) -> (usize, usize) {
     (count, end)
 }
 
+/// Most decoded runs [`separated`] follows at once. A run it no longer follows is decoded again
+/// from its later units: the same bytes once more, never fewer.
+const MAX_OPEN: usize = 16;
+
+/// A run [`separated`] decoded, followed unit by unit as the scan moves on. A run of the same
+/// family and separator that starts on one of its units is the rest of it, decoded already.
+#[derive(Clone, Copy)]
+struct OpenRun {
+    fam: Fam,
+    sep: [u8; MAX_SEP],
+    sep_len: usize,
+    /// Start of the first unit at or after the scan position.
+    unit: usize,
+    end: usize,
+}
+
+/// The runs [`separated`] decoded that reach past the scan position. Only a run with the same
+/// family and separator starting on one of their units is skipped: a run with another separator
+/// can start on any unit of a decoded run, its last one included (`x`, thirteen line breaks, then
+/// a spaced value is a run of `x`, six line breaks and the value's first letter, one per line).
+struct OpenRuns {
+    runs: [OpenRun; MAX_OPEN],
+    /// The runs followed are `runs[..n]`.
+    n: usize,
+}
+
+impl OpenRuns {
+    fn new() -> Self {
+        let none = OpenRun {
+            fam: Fam::Char,
+            sep: [0; MAX_SEP],
+            sep_len: 0,
+            unit: 0,
+            end: 0,
+        };
+        Self {
+            runs: [none; MAX_OPEN],
+            n: 0,
+        }
+    }
+
+    /// Moves every run to its first unit at or after `i`; a run that ends before is dropped.
+    #[inline]
+    fn advance(&mut self, b: &[u8], i: usize) {
+        let mut k = 0;
+        while k < self.n {
+            let r = &mut self.runs[k];
+            let mut live = true;
+            while r.unit < i {
+                match unit(r.fam, b, r.unit).map(|d| r.unit + d.len) {
+                    Some(e) if e < r.end => r.unit = e + r.sep_len,
+                    _ => {
+                        live = false;
+                        break;
+                    }
+                }
+            }
+            if live {
+                k += 1;
+            } else {
+                self.n -= 1;
+                self.runs[k] = self.runs[self.n];
+            }
+        }
+    }
+
+    /// Whether a run of `f` separated by `sep` from `i` is the rest of a decoded run.
+    fn covers(&self, f: Fam, i: usize, sep: &[u8]) -> bool {
+        self.runs[..self.n]
+            .iter()
+            .any(|r| r.unit == i && r.fam == f && &r.sep[..r.sep_len] == sep)
+    }
+
+    /// Follows the run of `f` separated by `sep` decoded from `i` to `end`, in place of the run
+    /// that ends first when every slot is taken.
+    fn open(&mut self, f: Fam, sep: &[u8], i: usize, end: usize) {
+        let mut buf = [0u8; MAX_SEP];
+        buf[..sep.len()].copy_from_slice(sep);
+        let run = OpenRun {
+            fam: f,
+            sep: buf,
+            sep_len: sep.len(),
+            unit: i,
+            end,
+        };
+        let k = if self.n < MAX_OPEN {
+            self.n += 1;
+            self.n - 1
+        } else {
+            (0..MAX_OPEN).min_by_key(|&k| self.runs[k].end).unwrap_or(0)
+        };
+        self.runs[k] = run;
+    }
+}
+
 /// Finds runs of separated or escaped units in `b` and appends each one's decoded bytes.
 fn separated(b: &[u8], s: &mut TxScratch) {
     let n = b.len();
     let mut i = 0;
     let mut lens = [0usize; MAX_SEP + 1];
+    let mut open = OpenRuns::new();
     // Only where a run can start (`TxBits::sep_cand`); the positions skipped decode nothing.
     while let Some(at) = next_bit(&s.bits.sep_cand, i, n) {
         i = at;
-        let mut next = i + 1;
         // Inside a word no family can start: the cheap common case.
         if i > 0 && b[i].is_ascii_alphanumeric() && b[i - 1].is_ascii_alphanumeric() {
-            i = next;
+            i += 1;
             continue;
         }
+        open.advance(b, i);
         for f in FAMS {
             if !f.starts(b, i) {
                 continue;
@@ -1083,6 +1193,9 @@ fn separated(b: &[u8], s: &mut TxScratch) {
                 if f == Fam::Char && sep.first() == Some(&b[i]) {
                     continue;
                 }
+                if open.covers(f, i, sep) {
+                    continue;
+                }
                 let (count, end) = walk(f, b, i, sep);
                 if count < MIN_UNITS {
                     continue;
@@ -1103,10 +1216,10 @@ fn separated(b: &[u8], s: &mut TxScratch) {
                     }
                 }
                 s.close(at, MIN_UNITS, GuardView::Separated);
-                next = next.max(end);
+                open.open(f, sep, i, end);
             }
         }
-        i = next;
+        i += 1;
     }
 }
 
