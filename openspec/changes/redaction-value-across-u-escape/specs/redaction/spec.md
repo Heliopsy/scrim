@@ -3,12 +3,9 @@
 ### Requirement: JSON escapes stay whole
 
 Redaction and the guard's repairs SHALL NOT replace bytes that start or end inside the four hex
-digits of a JSON `\uXXXX` escape, so that a redacted JSON body is still valid JSON. An occurrence
-of a value that lies within one escape's digits encodes part of one character and SHALL NOT count
-as an occurrence of the value. An occurrence that starts or ends inside the digits and runs past
-the escape SHALL count, in every form the redactor compiles and in the guard's view of the raw
-bytes, and its replacement SHALL take the escape in whole, with the other half of a surrogate pair
-when the escape is one half of it.
+digits of a JSON `\uXXXX` escape. An occurrence of a value within one escape's digits SHALL NOT
+count. An occurrence that starts or ends inside the digits and runs past the escape SHALL count,
+and its replacement SHALL take the escape whole, with the other half of a surrogate pair.
 
 #### Scenario: PIN made of hex digits and Cyrillic text
 
