@@ -11,3 +11,7 @@
 - [x] 2.2 Both inputs added to `fuzz/regressions/variants`
 - [x] 2.3 `variants`, `engines`, `guard` and `shaped` fuzzed for 10 minutes each, proptests at
   20000 cases
+- [x] 2.4 Sibling found by `guard_finds_nothing_the_redactor_left` at 20000 cases: a run no
+  longer yields to a short value that is no whole word where it stands (requirement "Own forms
+  before overlapping whole values" in `redaction-overlap-escape-fixes`), with a regression test
+  and the proptest seed

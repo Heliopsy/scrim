@@ -15,9 +15,12 @@ to the value's hex form.
   together with the whole escape, by the redactor and by the guard.
 - A replacement that takes in one half of a surrogate pair takes the other half too, so no lone
   surrogate is left beside a placeholder.
+- Found while running the property tests at 20000 cases, also on 3.2.1: a run of a multi-word
+  value no longer yields to a short value that is not a whole word where it stands (`42 42` in
+  `42 42n/a`), which the redactor does not replace; the run was left for the guard.
 
 ## Impact
 
-- `dataplane/crates/scrim-redact` (`variants.rs`, `guard.rs`, `guard_oracle.rs`). No setting or
+- `dataplane/crates/scrim-redact` (`variants.rs`, `redactor.rs`, `guard.rs`, `guard_oracle.rs`). No setting or
   API change.
 - Affected: 2.3.0 to 3.2.1.
