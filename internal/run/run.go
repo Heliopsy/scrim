@@ -304,16 +304,48 @@ func Prepare(ctx context.Context, o Options) (*Prepared, error) {
 	if o.Notices == nil {
 		o.Notices = NewTerminalHold(o.Stderr)
 	}
-	p := &Prepared{opts: o}
 	if o.Daemon == nil {
 		o.Daemon = Unavailable{}
 	}
+	for attempt := 1; ; attempt++ {
+		p, err := prepare(ctx, o, attempt < daemonAttempts)
+		if !errors.Is(err, errDaemonGone) {
+			return p, err
+		}
+	}
+}
+
+// daemonAttempts bounds how often a run moves on to the next daemon when
+// the one it found went away before it minted its session.
+const daemonAttempts = 3
+
+// errDaemonGone: the shared daemon the run found stopped serving before the
+// run minted its session (GoneInstance).
+var errDaemonGone = errors.New("the scrim daemon found running went away")
+
+// gone reports whether the run should move on to the next daemon: retry is
+// set and the instance says its daemon went away. It releases the instance
+// and undoes the run's preparation so far.
+func (p *Prepared) gone(ctx context.Context, retry bool) bool {
+	g, ok := p.instance.(GoneInstance)
+	if !retry || !ok || !g.Gone(ctx) {
+		return false
+	}
+	p.Close(ctx)
+	return true
+}
+
+func prepare(ctx context.Context, o Options, retry bool) (*Prepared, error) {
+	p := &Prepared{opts: o}
 	inst, err := o.Daemon.Ensure(ctx)
 	if err != nil {
 		return p.unprotected(fmt.Errorf("scrim is not running and could not be started: %w", err))
 	}
 	p.instance = inst
 	if err := inst.Ready(ctx); err != nil {
+		if p.gone(ctx, retry) {
+			return nil, errDaemonGone
+		}
 		return p.unprotected(fmt.Errorf("scrim's data plane is not ready: %w", err))
 	}
 	ep := inst.Endpoints()
@@ -361,6 +393,9 @@ func Prepare(ctx context.Context, o Options) (*Prepared, error) {
 		p.client.Close()
 		p.client = nil
 		if err != nil {
+			if p.gone(ctx, retry) {
+				return nil, errDaemonGone
+			}
 			return p.unprotected(fmt.Errorf("minting a session failed: %w", err))
 		}
 		p.token, p.Session, p.notifiers = m.Token, m.Session, m.ApprovalNotifiers

@@ -34,33 +34,50 @@ else
 fi
 (cd "$root" && go test -c -o "$out/acceptance.test" ./test/e2e/acceptance)
 
-# The previous release, for the upgrade scenario.
+# The previous release, for the upgrade scenario: SCRIM_ACCEPTANCE_PREV_VERSION,
+# or the newest published release whose assets are uploaded. A release is
+# published before its assets are, so for a while the newest answers 404 and
+# the one before it is used.
 prev_release() {
-  local repo=Heliopsy/scrim os arch version base dir
+  local repo=Heliopsy/scrim os arch version versions
   os=linux
   case "$(uname -m)" in
     x86_64) arch=amd64 ;;
     aarch64) arch=arm64 ;;
     *) echo "acceptance: no release build for $(uname -m)" >&2; return 1 ;;
   esac
-  version="${SCRIM_ACCEPTANCE_PREV_VERSION:-}"
-  if [ -z "$version" ]; then
+  versions="${SCRIM_ACCEPTANCE_PREV_VERSION:-}"
+  if [ -z "$versions" ]; then
     local auth=()
     if [ -n "${GITHUB_TOKEN:-}" ]; then auth=(-H "Authorization: Bearer $GITHUB_TOKEN"); fi
-    version="$(curl -fsSL "${auth[@]}" "https://api.github.com/repos/$repo/releases/latest" |
-      sed -n 's/^ *"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/p' | head -n1)"
+    # Newest first; drafts are not listed without push access, and the
+    # stable tags are plain vX.Y.Z.
+    versions="$(curl -fsSL "${auth[@]}" "https://api.github.com/repos/$repo/releases?per_page=5" |
+      sed -n 's/^ *"tag_name": *"v\{0,1\}\([0-9]*\.[0-9]*\.[0-9]*\)".*/\1/p' | head -n3)"
   fi
-  [ -n "$version" ] || return 1
-  version="${version#v}"
-  base="https://github.com/$repo/releases/download/v$version"
+  for version in $versions; do
+    if fetch_release "${version#v}" "$os" "$arch"; then
+      echo "$out/prev/scrim"
+      return 0
+    fi
+    echo "acceptance: release $version has no $os/$arch archive yet" >&2
+  done
+  return 1
+}
+
+# fetch_release downloads one release's scrim into $out/prev, checksum
+# verified. It runs as the condition of an if, where set -e does not apply,
+# so every step returns on failure.
+fetch_release() {
+  local version="$1" os="$2" arch="$3" base dir
+  base="https://github.com/Heliopsy/scrim/releases/download/v$version"
   dir="$out/prev"
-  mkdir -p "$dir"
-  curl -fsSL -o "$dir/checksums.txt" "$base/checksums.txt"
-  curl -fsSL -o "$dir/scrim_${version}_${os}_${arch}.tar.gz" "$base/scrim_${version}_${os}_${arch}.tar.gz"
-  (cd "$dir" && grep " scrim_${version}_${os}_${arch}.tar.gz\$" checksums.txt | sha256sum -c --quiet -)
-  tar -xzf "$dir/scrim_${version}_${os}_${arch}.tar.gz" -C "$dir" ./scrim
+  rm -rf "$dir" && mkdir -p "$dir" || return 1
+  curl -fsSL -o "$dir/checksums.txt" "$base/checksums.txt" || return 1
+  curl -fsSL -o "$dir/scrim_${version}_${os}_${arch}.tar.gz" "$base/scrim_${version}_${os}_${arch}.tar.gz" || return 1
+  (cd "$dir" && grep " scrim_${version}_${os}_${arch}.tar.gz\$" checksums.txt | sha256sum -c --quiet -) || return 1
+  tar -xzf "$dir/scrim_${version}_${os}_${arch}.tar.gz" -C "$dir" ./scrim || return 1
   echo "$version" > "$dir/version"
-  echo "$dir/scrim"
 }
 if [ -z "${SCRIM_ACCEPTANCE_PREV:-}" ]; then
   if prev="$(prev_release)"; then

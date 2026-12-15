@@ -203,7 +203,11 @@ func TestImportedRulesEnforced(t *testing.T) {
 // follows the file list of a new configuration.
 func TestRuleFileWatcher(t *testing.T) {
 	p := writeRuleFile(t, importRuleFile)
-	other := writeRuleFile(t, importRuleFile)
+	// other sits in the watched directory, so the path filter decides.
+	other := filepath.Join(filepath.Dir(p), "other.toml")
+	if err := os.WriteFile(other, []byte(importRuleFile), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	cfg := importConfig(t, true, "", p)
 	pushed := make(chan struct{}, 16)
 	w, err := newRuleWatcher(func() { pushed <- struct{}{} }, time.Millisecond)
@@ -234,11 +238,26 @@ func TestRuleFileWatcher(t *testing.T) {
 			}
 		}
 	}
+	// settle consumes pushes until none has come for a while. One write can
+	// reach the watcher as several events (Windows reports a truncate and a
+	// write separately), and with a 1 ms debounce each can push on its own,
+	// the late ones after the first push was received.
+	settle := func() {
+		t.Helper()
+		deadline := time.After(5 * time.Second)
+		for {
+			select {
+			case <-pushed:
+			case <-time.After(300 * time.Millisecond):
+				return
+			case <-deadline:
+				t.Fatal("pushes did not stop after one edit")
+			}
+		}
+	}
 	edit(p)
 	wait(true)
-	for len(pushed) > 0 {
-		<-pushed
-	}
+	settle()
 	edit(other)
 	wait(false)
 	// Import off: nothing is watched.
