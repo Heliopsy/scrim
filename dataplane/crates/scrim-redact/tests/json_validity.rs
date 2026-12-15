@@ -165,3 +165,31 @@ fn fragment_ending_inside_a_character() {
     );
     assert!(!out.contains("иван€"), "{out}");
 }
+
+/// The minimal input `redacted_json_stays_valid` found in CI on scrim 3.2.0: a value nested in a
+/// longer one (`ИВАН` in `aИВАН`) right after a JSON escape (`\n`). The replacement took the `n`
+/// of the escape and left its backslash in front of the placeholder.
+#[test]
+fn nested_value_after_an_escape() {
+    let values: [&[u8]; 2] = ["ИВАН".as_bytes(), "aИВАН".as_bytes()];
+    for kind in [EngineKind::AhoCorasick, EngineKind::HashWindow] {
+        let cfg = Config {
+            engine: EngineChoice::Fixed(kind),
+            ..no_detectors()
+        };
+        let s = snapshot_with(&values, ValueClass::Credential, &cfg);
+        for body in [
+            "{\"m\":\"\\nИВАН\"}",
+            "{\"m\":\"\\n\\u0418\\u0412\\u0410\\u041d\"}",
+            "{\"m\":\"x\\nИВАН\\tИВАН\\\\ИВАН\"}",
+        ] {
+            let mut ws = Workspace::new();
+            let p = s.protect(body.as_bytes(), &mut ws).unwrap();
+            let out = std::str::from_utf8(p.bytes).expect("valid UTF-8");
+            let v: serde_json::Value =
+                serde_json::from_str(out).unwrap_or_else(|e| panic!("{kind:?} {body}: {e}: {out}"));
+            let m = v["m"].as_str().unwrap();
+            assert!(!m.contains("ИВАН"), "{kind:?} {body}: {out}");
+        }
+    }
+}

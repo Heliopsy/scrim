@@ -221,6 +221,11 @@ pub(crate) struct CompiledEntry {
     pub word: bool,
     /// Below the minimum length: a match counts only where it stands as a whole word.
     pub short: bool,
+    /// A match of it yields to another value's own form that starts inside it and runs past it:
+    /// a value of several words whose runs are compiled ([`Variant::Fragment`]), so the bytes
+    /// left before the own form are matched again as a run, or a value below the minimum length,
+    /// of which the guard finds no fragment.
+    pub yields: bool,
 }
 
 /// Replaces known values and detector matches with placeholders. Immutable, `Send + Sync`.
@@ -334,6 +339,17 @@ struct SegScratch {
     hit: Vec<bool>,
     /// Hits of a first-sight body: input span and entry index (`u32::MAX` for a detector's).
     seen: Vec<(usize, usize, u32)>,
+}
+
+/// How many own forms, each starting inside the one before, [`Redactor::own_form_inside`]
+/// follows to decide whether one is cut in turn.
+const MAX_YIELD_DEPTH: usize = 8;
+
+/// Whether `v` is a value of several words whose runs the redactor compiles: worded, at least
+/// the fragment floor long, and longer than its shortest run.
+fn has_runs(v: &[u8], min_len: usize) -> bool {
+    let floor = min_len.max(8);
+    v.len() >= floor && worded(v) && fragment_min(v.len(), floor) < v.len()
 }
 
 /// Values that lie inside longer values (`test` inside `sk-test-...`, ASCII case ignored).
@@ -1089,6 +1105,11 @@ impl Redactor {
                         .iter()
                         .any(|&(s, e, _)| a < e && s < b && (a < s || e < b))
                     {
+                        // The guard reads raw bytes too (rot13 of `nИВАН` is `aИВАН`), so a span
+                        // can start or end inside a JSON escape (the `n` of `\\n`) or a UTF-8
+                        // character. Replacing it as found would leave the escape's backslash
+                        // before the placeholder; the escape and the character are taken whole.
+                        let (a, b) = crate::variants::widen_to_whole(input, a, b);
                         found.push((a, b, owner));
                     }
                 }
@@ -1211,6 +1232,31 @@ impl Redactor {
             if let Some(w) = widen.get(k)
                 && next.is_none_or(|m| m.end > w.start)
             {
+                // The guard reads a value of several words in any ASCII case, so around a nested
+                // value it can find the longer one running into another value's own form (the
+                // last word of `MARLOWE MARLOWE marlowe` is the first of
+                // `marlowe.marlowe.0000@corp.example`). Replaced whole, it would leave the rest
+                // of that form to the guard. The own form wins, as it does over a run: it is
+                // replaced whole and the bytes before it are searched again, where the runs of
+                // the longer value lie.
+                if self.entries[w.owner as usize].yields
+                    && let Some(own) = self.own_form_inside(
+                        hay.prefix(cuts.last().map_or(hay.len(), |(o, _)| o.start)),
+                        Match {
+                            start: w.start.max(pos),
+                            end: w.end,
+                            pattern: 0,
+                        },
+                        Some(w.owner),
+                    )
+                {
+                    k += 1;
+                    cur.seek(own.end);
+                    let mut c = Cursor::default();
+                    c.seek(pos);
+                    cuts.push((own, c));
+                    continue;
+                }
                 let (mut start, mut end) = (w.start, w.end);
                 match next {
                     Some(m) if m.start < w.end => {
@@ -1253,8 +1299,14 @@ impl Redactor {
             let info = self.set.resolve(m.pattern, text);
             // Inside the bytes before a cut, an own form found must end before the cut's own form.
             let limit = cuts.last().map_or(hay.len(), |(own, _)| own.start);
-            if info.variant == Variant::Fragment
-                && let Some(own) = self.own_form_inside(hay.prefix(limit), m)
+            if (info.variant == Variant::Fragment || self.entries[info.owner as usize].yields)
+                && let Some(own) = self.own_form_inside(
+                    hay.prefix(limit),
+                    m,
+                    // A whole value yields to another value's form, not to another occurrence of
+                    // itself (`SUITE suite` of `Suite Suite` inside `SUITE SUITE suite.suite...`).
+                    (info.variant != Variant::Fragment).then_some(info.owner),
+                )
             {
                 // A run of a value of several words that another value's own form starts inside
                 // and runs past: the own form is matched in full and the run is cut where it
@@ -1334,18 +1386,37 @@ impl Redactor {
         st
     }
 
-    /// For `m`, a run of a value of several words ([`Variant::Fragment`]): the leftmost-longest
-    /// match of a value's own form (any other variant) that starts inside `m` and ends past it,
-    /// if there is one. Leftmost-first matching gives the run the bytes the two share, and the
-    /// rest of the own form, over half of it when the run is short, would be the guard's to
-    /// repair (`hiroshi.whoever.7cdd@...` after a padded column, where ` hiroshi` is a run of
-    /// `WHOEVER, HIROSHI`). Runs that start inside `m` are passed over: one ending past `m` is
-    /// matched after it as before.
-    fn own_form_inside(&self, hay: Hay<'_>, m: Match) -> Option<Match> {
-        let run = |p: &Match| {
-            self.set
-                .resolve(p.pattern, &hay.raw[p.start..p.end])
-                .variant
+    /// For `m`, a run of a value of several words ([`Variant::Fragment`]) or a whole value that
+    /// yields ([`CompiledEntry::yields`]: `MARLOWE MARLOWE marlowe` of `Marlowe Marlowe Marlowe`,
+    /// its last word the first of an email that follows; the words before are a run of it): the
+    /// leftmost-longest match of another value's own form (any other variant) that starts inside
+    /// `m`, ends past it and is not cut in turn, if there is one. Leftmost-first matching gives
+    /// the run the bytes the two share, and the rest of the own form, over half of it when the run
+    /// is short, would be the guard's to repair (`hiroshi.whoever.7cdd@...` after a padded column,
+    /// where ` hiroshi` is a run of `WHOEVER, HIROSHI`). Runs that start inside `m` are passed
+    /// over: one ending past `m` is matched after it as before. `other_than` is `m`'s own value
+    /// when `m` is a whole value: another occurrence of it does not win.
+    fn own_form_inside(&self, hay: Hay<'_>, m: Match, other_than: Option<u32>) -> Option<Match> {
+        self.own_form_inside_at(hay, m, other_than, 0)
+    }
+
+    /// [`Self::own_form_inside`], `depth` own forms down a chain of them. An own form that would
+    /// itself yield to one further on (`STREET street` of `Street Street` before
+    /// `street.elm.0000@...`) is not replaced whole, so `m` (`ELM STREET`) does not yield to it.
+    /// Past [`MAX_YIELD_DEPTH`] links nothing yields.
+    fn own_form_inside_at(
+        &self,
+        hay: Hay<'_>,
+        m: Match,
+        other_than: Option<u32>,
+        depth: usize,
+    ) -> Option<Match> {
+        if depth >= MAX_YIELD_DEPTH {
+            return None;
+        }
+        let own = |p: &Match| {
+            let i = self.set.resolve(p.pattern, &hay.raw[p.start..p.end]);
+            (i.variant != Variant::Fragment && Some(i.owner) != other_than).then_some(i.owner)
         };
         // Every match starting before `m.end` fits in this prefix, so it is found whole.
         let probe = hay.prefix((m.end + self.max_pattern).min(hay.len()));
@@ -1357,7 +1428,13 @@ impl Redactor {
             if o.start >= m.end {
                 return None;
             }
-            if o.end > m.end && run(&o) != Variant::Fragment {
+            if o.end > m.end
+                && let Some(owner) = own(&o)
+                && !(self.entries[owner as usize].yields
+                    && self
+                        .own_form_inside_at(hay, o, Some(owner), depth + 1)
+                        .is_some())
+            {
                 return Some(o);
             }
             from = o.start + 1;
@@ -1937,6 +2014,8 @@ impl Snapshot {
                 bracket,
                 word,
                 short: e.value.len() < config.min_len,
+                yields: e.value.len() < config.min_len
+                    || has_runs(e.value.expose(), config.min_len),
             });
             let is_short = e.value.len() < config.min_len;
             short += usize::from(is_short);
@@ -1975,13 +2054,10 @@ impl Snapshot {
         let frag_min_len = config.min_len.max(8);
         for (i, e) in kept.iter().enumerate() {
             let v = e.value.expose();
-            if v.len() < frag_min_len || !worded(v) {
+            if !has_runs(v, config.min_len) {
                 continue;
             }
             let min = fragment_min(v.len(), frag_min_len);
-            if min >= v.len() {
-                continue;
-            }
             for form in fragment_forms(v, min) {
                 set.push(&form, i as u32, Variant::Fragment, true);
             }

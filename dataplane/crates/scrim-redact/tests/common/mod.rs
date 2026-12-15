@@ -100,6 +100,23 @@ fn placeholder_spans(values: &[&[u8]], out: &[u8]) -> Vec<(usize, usize)> {
         for form in [p.as_bytes(), pct.as_bytes()] {
             spans.extend(memchr::memmem::find_iter(out, form).map(|at| (at, at + form.len())));
         }
+        // Another ASCII case of the value: the same placeholder with a case suffix before its
+        // closing bracket (`.u`, `.00f3`).
+        let close = "\u{27e7}".as_bytes();
+        let open = &p.as_bytes()[..p.len() - close.len()];
+        for at in memchr::memmem::find_iter(out, open) {
+            let rest = &out[at + open.len()..];
+            if rest.first() != Some(&b'.') {
+                continue;
+            }
+            let n = rest[1..]
+                .iter()
+                .take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+                .count();
+            if n > 0 && rest[1 + n..].starts_with(close) {
+                spans.push((at, at + open.len() + 1 + n + close.len()));
+            }
+        }
     }
     spans
 }

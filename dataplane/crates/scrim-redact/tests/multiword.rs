@@ -286,6 +286,89 @@ fn a_short_value_glued_to_a_replaced_value() {
     }
 }
 
+/// A whole value of several words before its own email: the value's second word and the email's
+/// first spell the value again (`SUITE suite` of `Suite Suite`). That occurrence of the same value
+/// does not win over the first; only another value's own form does.
+#[test]
+fn whole_value_before_its_email_keeps_its_place() {
+    for kind in KINDS {
+        let mut cfg = config(kind);
+        cfg.transforms.split_fragments = false;
+        let s = snapshot_with(
+            &[b"Suite Suite", b"suite.suite.0000@corp.example"],
+            ValueClass::Display,
+            &cfg,
+        );
+        let (out, n) = clean(
+            &s,
+            "Marlowe SUITE SUITE suite.suite.0000@corp.example\\n",
+            &format!("{kind:?}"),
+        );
+        assert_eq!(n, 2, "{kind:?}: {out}");
+        assert!(
+            !out.to_ascii_lowercase().contains("suite"),
+            "{kind:?}: {out}"
+        );
+    }
+}
+
+/// A short value (`42 42`) whose last word is the first of an email value
+/// (`42.marlowe.0000@corp.example`) yields to the email, as a run does: the guard finds no
+/// fragment of a short value, but it does of the email's rest.
+#[test]
+fn short_value_yields_to_an_email() {
+    for kind in KINDS {
+        let mut cfg = config(kind);
+        cfg.transforms.split_fragments = false;
+        let s = snapshot_with(
+            &[
+                b"Marlowe Marlowe",
+                b"Marlowe 42",
+                b"42 42",
+                b"42.marlowe.0000@corp.example",
+            ],
+            ValueClass::Display,
+            &cfg,
+        );
+        let (out, _) = clean(
+            &s,
+            "Marlowe MARLOWE 42 42.marlowe.0000@corp.example\\n",
+            &format!("{kind:?}"),
+        );
+        assert!(!out.contains("corp.example"), "{kind:?}: {out}");
+    }
+}
+
+/// A value yields only to an own form that is replaced whole: `STREET street` (of
+/// `Street Street`) starts inside `ELM STREET` but yields in turn to the email after it, so
+/// `ELM STREET` keeps its place.
+#[test]
+fn no_yield_to_an_own_form_that_yields_in_turn() {
+    for kind in KINDS {
+        let mut cfg = config(kind);
+        cfg.transforms.split_fragments = false;
+        let s = snapshot_with(
+            &[
+                b"Street Street",
+                b"Elm Street",
+                b"street.elm.0000@corp.example",
+            ],
+            ValueClass::Display,
+            &cfg,
+        );
+        let (out, n) = clean(
+            &s,
+            "Marlowe ELM STREET street.elm.0000@corp.example\\n",
+            &format!("{kind:?}"),
+        );
+        assert_eq!(n, 2, "{kind:?}: {out}");
+        assert!(
+            !out.to_ascii_lowercase().contains("street"),
+            "{kind:?}: {out}"
+        );
+    }
+}
+
 const WORDS: &[&str] = &[
     "Marlowe", "Quinn", "Jonathan", "Smithers", "Elm", "Street", "42", "Suite", "B",
 ];
@@ -380,5 +463,30 @@ proptest! {
         let p = s.protect(body.as_bytes(), &mut ws).map_err(|e| TestCaseError::fail(format!("{e:?}")))?;
         prop_assert_eq!(p.guard, GuardOutcome::Clean);
         prop_assert!(serde_json::from_slice::<serde_json::Value>(p.bytes).is_ok());
+    }
+}
+
+/// The minimal input `guard_finds_nothing_the_redactor_left` found in CI on scrim 3.2.0: a value
+/// whose words repeat (`Marlowe Marlowe`), its email, and a longer value made of the same word
+/// (`Marlowe Marlowe Marlowe`), in the rows of a table where the name is glued to the email or
+/// padded up to it. The redactor left bytes the guard then found.
+#[test]
+fn repeated_word_values_next_to_their_email() {
+    let email = "marlowe.marlowe.0000@corp.example";
+    let text = format!("Marlowe MARLOWE MARLOWE{email}\\nMARLOWE MARLOWE {email}\\n");
+    for kind in KINDS {
+        let mut cfg = config(kind);
+        cfg.transforms.split_fragments = false;
+        let s = snapshot_with(
+            &[
+                b"Marlowe Marlowe",
+                b"Marlowe Marlowe Marlowe",
+                email.as_bytes(),
+            ],
+            ValueClass::Display,
+            &cfg,
+        );
+        let (out, _) = clean(&s, &text, &format!("{kind:?}"));
+        assert!(!out.contains("corp.example"), "{kind:?}: {out}");
     }
 }
