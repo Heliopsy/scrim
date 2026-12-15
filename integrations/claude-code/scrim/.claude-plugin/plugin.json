@@ -1,6 +1,6 @@
 {
   "name": "scrim",
-  "version": "3.2.2",
+  "version": "3.2.3",
   "description": "Runs scrim's hooks and MCP server in Claude Code: tool calls are checked against scrim's rules, tool results and prompts are redacted before they enter the conversation, and secrets are used by reference. Needs the scrim binary on PATH.",
   "author": {
     "name": "Heliopsy",
