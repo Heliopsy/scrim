@@ -486,3 +486,51 @@ fn compiled_nested_form_is_redacted_after_backslashes() {
         Verdict::Repaired { findings, .. } if findings.iter().any(|f| f.view == GuardView::JsonDeep)
     ));
 }
+
+/// The `variants` fuzz target's finding (v3.2.1 release fuzzing): a value of hex digits right
+/// after `\u`, so its first four bytes are the digits of a JSON escape (`c9d0e1f2` in
+/// `\uc9d0e1f2`). The redactor and the guard both took any occurrence that started inside the
+/// digits for no text at all, and the value went out as it was. Only an occurrence that lies
+/// inside the digits is no text; one that runs past the escape takes the escape with it.
+#[test]
+fn value_starting_inside_a_u_escape_is_replaced() {
+    let v: &[u8] = b"c9d0e1f2";
+    let s = snapshot_with(&[v], ValueClass::Credential, &no_detectors());
+
+    // The minimised input: raw, after a byte that is not UTF-8.
+    let body: &[u8] = b"\xff\\uc9d0e1f20a1";
+    let mut ws = Workspace::new();
+    let p = s.protect(body, &mut ws).unwrap();
+    assert_eq!(p.bytes, [&b"\xff"[..], &ph(&s, v), b"0a1"].concat());
+    assert_eq!(p.guard, GuardOutcome::Clean);
+
+    // The guard on its own finds it in the raw bytes and repairs the escape whole.
+    let mut gs = GuardScratch::new();
+    match s.guard().check(body, &mut gs) {
+        Verdict::Repaired { bytes, findings } => {
+            assert_eq!(bytes, [&b"\xff"[..], &ph(&s, v), b"0a1"].concat());
+            assert_eq!(findings.len(), 1);
+            assert_eq!(findings[0].view, GuardView::Raw);
+        }
+        other => panic!("guard: {other:?}"),
+    }
+
+    // The hex form, which the target's run had shrunk to: `b89d0e12` as `6238396430653132`.
+    let h: &[u8] = b"b89d0e12";
+    let hs = snapshot_with(&[h], ValueClass::Credential, &no_detectors());
+    let body: &[u8] = b"1\\u6238396430653132d01";
+    let p = hs.protect(body, &mut ws).unwrap();
+    assert_eq!(p.bytes, [&b"1"[..], &ph(&hs, h), b"d01"].concat());
+
+    // In a JSON string the replacement keeps the body valid, a surrogate pair included: the
+    // value starts inside the second half of the pair, and the first half goes with it.
+    let w: &[u8] = b"de00c9d0e1f2";
+    let ps = snapshot_with(&[w], ValueClass::Credential, &no_detectors());
+    let body = br#"{"a":"x\ud83d\ude00c9d0e1f2 y"}"#;
+    let p = ps.protect(body, &mut ws).unwrap();
+    let text = serde_json::from_slice::<Value>(p.bytes).unwrap()["a"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(text.as_bytes(), [&b"x"[..], &ph(&ps, w), b" y"].concat());
+}

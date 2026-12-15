@@ -1849,10 +1849,12 @@ impl Guard {
                     let from = out.len();
                     self.point(raw, p, out);
                     // Hex digits inside `\u0441` spell no text: the escape is one character
-                    // (`с`), and repairing part of it would leave JSON no parser accepts.
+                    // (`с`). A value that starts inside the digits and runs past the escape is
+                    // on the wire all the same (`c9d0e1f2` in `\uc9d0e1f2`), and its repair
+                    // takes the escape in whole.
                     let mut kept = from;
                     for i in from..out.len() {
-                        if !cuts_escape(raw, out[i].0, out[i].1) {
+                        if !inside_u_escape(raw, out[i].0, out[i].1) {
                             out[kept] = out[i];
                             kept += 1;
                         }
@@ -2631,18 +2633,15 @@ fn url_decode(src: &[u8], v: &mut View) {
     v.bytes.extend_from_slice(&src[copied..]);
 }
 
-/// Whether `raw[start..end]` begins or ends inside the hex digits of a JSON `\uXXXX` escape. Kept
-/// apart from the redactor's check, as the guard shares no matching code with it.
-pub(crate) fn cuts_escape(raw: &[u8], start: usize, end: usize) -> bool {
-    let end = end.min(raw.len());
-    let near_end = end.saturating_sub(5).max(start);
-    (start.saturating_sub(5)..start.min(end))
-        .chain(near_end..end)
-        .any(|p| {
-            raw[p] == b'\\'
-                && raw.get(p + 1) == Some(&b'u')
-                && raw[..p].iter().rev().take_while(|&&c| c == b'\\').count() % 2 == 0
-        })
+/// Whether `raw[start..end]` lies inside one JSON `\uXXXX` escape, past its backslash (`0441` in
+/// `\u0441`). Kept apart from the redactor's check, as the guard shares no matching code with it.
+pub(crate) fn inside_u_escape(raw: &[u8], start: usize, end: usize) -> bool {
+    (start.saturating_sub(5)..start.min(raw.len())).any(|p| {
+        raw[p] == b'\\'
+            && raw.get(p + 1) == Some(&b'u')
+            && end <= p + 6
+            && raw[..p].iter().rev().take_while(|&&c| c == b'\\').count() % 2 == 0
+    })
 }
 
 #[cfg(test)]
