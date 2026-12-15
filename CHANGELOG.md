@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.2.3](https://github.com/Heliopsy/scrim/compare/v3.2.2...v3.2.3) (2026-12-15)
+
+
+### Bug Fixes
+
+* **redaction:** find a separated value that starts on the last unit of an earlier run ([#345](https://github.com/Heliopsy/scrim/issues/345)) ([39559be](https://github.com/Heliopsy/scrim/commit/39559be74ace583c00235614befb3fff9efee775))
+
 ## [3.2.2](https://github.com/Heliopsy/scrim/compare/v3.2.1...v3.2.2) (2026-12-15)
 
 
