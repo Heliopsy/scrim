@@ -34,13 +34,17 @@ name: Release
 # - linux-arm64 data plane: GitHub's ubuntu-24.04-arm. There is no self-hosted
 #   Linux arm64 runner, and a cross build would need the cross linker or
 #   cargo-zigbuild that the native musl build exists to avoid (AGENTS.md).
-# - darwin data planes: GitHub's macos-15, both targets with Apple's
+# - darwin data planes: GitHub's macos-26, both targets with Apple's
 #   toolchain, for pull requests and releases. No Mac runner is registered for
-#   the org (the self-hosted Mac belongs to other repositories).
+#   the org (the self-hosted Mac belongs to other repositories). macos-26, not
+#   macos-15: the hosted macos-15 pool ran out of capacity and left jobs,
+#   the 3.2.0 signing job among them, queued until they were cancelled.
+#   The images differ in their default Xcode (16.x on macos-15, 26.x on
+#   macos-26); nothing here selects one, the build uses the image's default.
 # - windows data planes: GitHub's windows-2025 (amd64) and windows-11-arm
 #   (arm64), each with the MSVC toolchain of its own architecture. There is no
 #   self-hosted Windows runner.
-# - sign-dataplane-macos and notarize-macos: GitHub's macos-15. They hold the
+# - sign-dataplane-macos and notarize-macos: GitHub's macos-26. They hold the
 #   Apple signing secrets, so they build nothing: they sign, and notarise,
 #   binaries the build jobs made. Without the secrets they pass the binaries
 #   through unsigned with a notice, and the release notes say so.
@@ -138,7 +142,7 @@ jobs:
           epoch=$(git log -1 --format=%ct HEAD)
           if [ "$EVENT" = pull_request ]; then
             tag="" version="0.0.0-pr.$PR" prerelease=true publish=false
-            mac_runner='"macos-15"'
+            mac_runner='"macos-26"'
             # A pull request checks the pipeline, not the code: fuzz.yaml
             # fuzzes the code it changes.
             fuzz_seconds=300
@@ -149,10 +153,10 @@ jobs:
               echo "::error::dispatch the release from $DEFAULT_BRANCH, not $GITHUB_REF"
               exit 1
             fi
-            # GitHub's macos-15 until a Mac runner is registered for the org;
-            # the self-hosted Mac belongs to other repositories, so a release
-            # job asking for it waits forever.
-            mac_runner='"macos-15"'
+            # GitHub's macos-26 (see Runners above) until a Mac runner is
+            # registered for the org; the self-hosted Mac belongs to other
+            # repositories, so a release job asking for it waits forever.
+            mac_runner='"macos-26"'
             tag=${INPUT_TAG:-$GITHUB_REF_NAME}
             if ! [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
               echo "::error::'$tag' is not a release tag (vMAJOR.MINOR.PATCH[-PRERELEASE])"
@@ -258,7 +262,7 @@ jobs:
   sign-dataplane-macos:
     name: Sign the darwin data planes
     needs: [plan, dataplane]
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 20
     permissions:
       contents: read
@@ -363,7 +367,7 @@ jobs:
   notarize-macos:
     name: Sign and notarise the darwin binaries
     needs: [plan, build, sign-dataplane-macos]
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     permissions:
       contents: read
