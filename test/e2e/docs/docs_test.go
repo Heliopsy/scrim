@@ -458,10 +458,10 @@ func (e *env) run(b Block, script string) {
 // ready waits until the process is ready or done closes: for `scrim proxy`
 // until the admin API reports it ready (its data plane holds a snapshot and
 // every listener is bound), for anything else until the agent API answers.
-func (e *env) ready(script string, done <-chan error, log *harness.SyncBuffer) error {
+func (e *env) ready(script string, pid int, done <-chan error, log *harness.SyncBuffer) error {
 	probe := func(ctx context.Context) error { return e.command(ctx, "scrim api whoami >/dev/null 2>&1").Run() }
 	if strings.HasPrefix(script, "scrim proxy") {
-		probe = e.daemonReady
+		probe = func(ctx context.Context) error { return e.daemonReady(ctx, pid) }
 	}
 	deadline := time.Now().Add(90 * time.Second)
 	for time.Now().Before(deadline) {
@@ -481,8 +481,11 @@ func (e *env) ready(script string, done <-chan error, log *harness.SyncBuffer) e
 	return fmt.Errorf("not ready after 90s:\n%s", log.String())
 }
 
-// daemonReady asks the admin API whether the daemon is ready.
-func (e *env) daemonReady(ctx context.Context) error {
+// daemonReady asks the admin API whether the daemon with process id pid is
+// ready. Until `scrim proxy` has stopped the background daemon an earlier
+// `scrim run` left (docs/run.md: it stops one with no session left), that
+// one answers on the same socket, ready, and is about to exit.
+func (e *env) daemonReady(ctx context.Context, pid int) error {
 	c := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", filepath.Join(e.dir, "admin.sock"))
 	}}}
@@ -493,10 +496,14 @@ func (e *env) daemonReady(ctx context.Context) error {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	var info struct {
+		PID   int  `json:"pid"`
 		Ready bool `json:"ready"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
 		return err
+	}
+	if info.PID != pid {
+		return fmt.Errorf("daemon %d answers, not %d", info.PID, pid)
 	}
 	if !info.Ready {
 		return errors.New("not ready")
@@ -514,7 +521,8 @@ func (e *env) start(script string) (*exec.Cmd, chan error, *harness.SyncBuffer, 
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
-	if err := e.ready(script, done, log); err != nil {
+	// exec: the process started is scrim itself, so its pid is the daemon's.
+	if err := e.ready(script, cmd.Process.Pid, done, log); err != nil {
 		_ = cmd.Process.Kill()
 		return nil, nil, log, err
 	}

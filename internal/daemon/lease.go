@@ -265,6 +265,24 @@ func (l *Lease) Ready(ctx context.Context) error {
 	return nil
 }
 
+// Gone reports whether the daemon this lease found, one `scrim run` started
+// in the background, no longer serves: its idle timeout ended it, or
+// `scrim proxy` stopped it to take its place, after the run acquired it but
+// before it minted a session. Such a daemon is gone, not broken: the run
+// acquires the next one. Always false for a daemon of this process, a
+// service or one run by `scrim proxy`.
+func (l *Lease) Gone(ctx context.Context) bool {
+	if l.own != nil || l.sys != nil || l.cfg == nil || !l.info.ExitWhenIdle {
+		return false
+	}
+	now, err := Connect(ctx, l.cfg)
+	if err != nil {
+		return true
+	}
+	// The same process answering not ready is on its way out.
+	return now.PID != l.info.PID || !now.Ready
+}
+
 // Release ends the run's use: a daemon started in this process for the run
 // stops, one that runs on its own (a service, `scrim proxy`, or the daemon
 // [SpawnOptions] started in the background) keeps running. `scrim run`

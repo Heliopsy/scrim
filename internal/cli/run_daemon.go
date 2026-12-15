@@ -219,6 +219,8 @@ func (r *runInstance) Endpoints() agentrun.Endpoints {
 
 func (r *runInstance) Ready(ctx context.Context) error { return r.l.Ready(ctx) }
 
+func (r *runInstance) Gone(ctx context.Context) bool { return r.l.Gone(ctx) }
+
 func (r *runInstance) Release(ctx context.Context) error {
 	err := r.l.Release(ctx)
 	r.closeLog()

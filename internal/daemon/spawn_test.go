@@ -386,6 +386,40 @@ func TestStopIdleBackground(t *testing.T) {
 	}
 }
 
+// A run that found the idle background daemon sees it gone once `scrim
+// proxy` has stopped it to take its place, before the run minted a session
+// (CI: "minting a session failed: unavailable: cannot reach scrim"), and
+// moves on to the next daemon instead of failing.
+func TestLeaseGoneAfterReplacement(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("reads /proc")
+	}
+	h := newHarness(t, seed(t, "tok-"))
+	o := spawnOptions(t, h, time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	l, err := Acquire(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Release(ctx) }()
+	if l.Gone(ctx) {
+		t.Fatal("a daemon that serves is gone")
+	}
+	cfg, err := config.Build(h.opts.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, release, err := StopIdleBackground(ctx, cfg, "")
+	release()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !l.Gone(ctx) {
+		t.Fatal("the stopped daemon is not gone")
+	}
+}
+
 // TestStopIdleBackgroundHoldsTheSpawnLock: between stopping the idle
 // background daemon and starting its own, `scrim proxy` holds the spawn
 // lock, so a `scrim run` started in that gap does not start another

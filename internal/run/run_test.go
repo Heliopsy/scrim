@@ -317,3 +317,80 @@ func TestLookPathUsesAgentPath(t *testing.T) {
 		}
 	}
 }
+
+// goneInstance is a shared daemon that stopped serving after the run found
+// it: its idle timeout ended it, or `scrim proxy` replaced it.
+type goneInstance struct {
+	Static
+	gone     bool
+	released *int
+}
+
+func (g *goneInstance) Gone(context.Context) bool { return g.gone }
+
+func (g *goneInstance) Release(context.Context) error { *g.released++; return nil }
+
+// sequence hands out its instances in order, the last one for every later
+// call.
+type sequence struct {
+	instances []Instance
+	calls     int
+}
+
+func (s *sequence) Ensure(context.Context) (Instance, error) {
+	i := min(s.calls, len(s.instances)-1)
+	s.calls++
+	return s.instances[i], nil
+}
+
+// A run whose daemon goes away between finding it and minting its session
+// (CI: `scrim proxy` stopped the idle background daemon the run had just
+// found, "minting a session failed: unavailable: cannot reach scrim") uses
+// the next daemon. One that is not gone still fails closed, and one that
+// keeps going away is given up after daemonAttempts.
+func TestRunUsesTheNextDaemonWhenOneGoes(t *testing.T) {
+	h := newHarness(t, true)
+	dead := filepath.Join(t.TempDir(), "none.sock")
+	notReady := func(context.Context) error { return errors.New("scrim is not ready: map[]") }
+	cases := map[string]struct {
+		first    Static
+		gone     bool
+		attempts int
+		ok       bool
+	}{
+		"gone before ready":    {first: Static{EP: h.ep, ReadyFn: notReady}, gone: true, attempts: 2, ok: true},
+		"gone before mint":     {first: Static{EP: Endpoints{APISocket: dead, LLMBaseURL: h.llm.URL}}, gone: true, attempts: 2, ok: true},
+		"not ready, not gone":  {first: Static{EP: h.ep, ReadyFn: notReady}, attempts: 1},
+		"mint fails, not gone": {first: Static{EP: Endpoints{APISocket: dead, LLMBaseURL: h.llm.URL}}, attempts: 1},
+		"keeps going away":     {first: Static{EP: h.ep, ReadyFn: notReady}, gone: true, attempts: daemonAttempts},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			released := 0
+			first := &goneInstance{Static: tc.first, gone: tc.gone, released: &released}
+			seq := &sequence{instances: []Instance{first}}
+			if tc.ok {
+				seq.instances = append(seq.instances, &Static{EP: h.ep})
+			}
+			rt := t.TempDir()
+			var out syncBuf
+			err := Run(context.Background(), Options{Command: []string{selfAgent(t)}, Environ: baseEnv(t, envAgent+"=env"),
+				Daemon: seq, Stdout: &out, RuntimeDir: rt})
+			if tc.ok != (err == nil) || (err != nil && !errors.Is(err, ErrRefused)) {
+				t.Fatalf("run: %v (want success %v)", err, tc.ok)
+			}
+			if seq.calls != tc.attempts {
+				t.Errorf("Ensure called %d times, want %d", seq.calls, tc.attempts)
+			}
+			if released != tc.attempts && !tc.ok || tc.ok && released != 1 {
+				t.Errorf("the gone instance was released %d times", released)
+			}
+			if tc.ok && envMap(strings.Split(strings.TrimSpace(out.String()), "\n"))[localapi.EnvToken] == "" {
+				t.Error("the agent got no session from the next daemon")
+			}
+			if left, _ := os.ReadDir(rt); len(left) != 0 {
+				t.Errorf("session directory left behind: %v", left)
+			}
+		})
+	}
+}

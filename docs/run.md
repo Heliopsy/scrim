@@ -2010,7 +2010,8 @@ for one that is already exiting, until it has exited, so its listeners and state
 refuses while the daemon still serves a session. A `scrim run` started meanwhile waits for the new
 daemon instead of starting another. A `scrim run` that finds a daemon still starting waits until it
 is ready, and one that finds a daemon on its way out waits for it to exit and then uses or starts the
-next one.
+next one. That includes a background daemon that stops after the run found it and before its
+session is minted, by its idle timeout or because `scrim proxy` takes its place.
 
 When the daemon runs another version than the `scrim` you start, `scrim run` says so before the
 agent starts:

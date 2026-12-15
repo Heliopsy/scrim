@@ -106,6 +106,15 @@ type Instance interface {
 	Release(ctx context.Context) error
 }
 
+// GoneInstance is an Instance that can tell whether the shared daemon it
+// found has stopped serving since: its idle timeout ended it, or `scrim
+// proxy` replaced it. A run that sees this before it has minted its session
+// uses the next daemon instead of failing.
+type GoneInstance interface {
+	Instance
+	Gone(ctx context.Context) bool
+}
+
 // ErrNoDaemon is returned by Unavailable.
 var ErrNoDaemon = errors.New("no scrim daemon is available to this command")
 
