@@ -6,8 +6,7 @@ The guard SHALL find a known value of at least the minimum length in the output 
 run over files: reversal, rot13, rot47, base64 of base64, base32, byte dumps joined across lines,
 units written one at a time with a fixed separator, runs of byte escapes, and these inside a
 base64 text data URL. Repairs SHALL cover a dump's ASCII column and keep JSON valid. Text before a
-transformed value SHALL NOT hide it, including text that reads as a run of units ending on the
-value's first unit.
+transformed value SHALL NOT hide it, even text read as a run ending on the value's first unit.
 
 #### Scenario: Reversed value in a tool result
 
@@ -53,11 +52,10 @@ SHALL search each decoded run on its own.
 ### Requirement: Spelled-out values with symbols written as they are
 
 The guard's `spelled-out` transform SHALL keep a run of spelled units when its spelled words
-(NATO, digit and symbol words) are at least as many as its single letters and digits; single
-symbols written as they are SHALL count for neither, so a value made mostly of symbols is read
-like any other. A run made mostly of single letters and digits SHALL be left to the separated
-view, except for the longest part from its start and the longest part to its end that are each
-mostly spelled words, which SHALL be kept.
+(NATO, digit and symbol words) are at least as many as its single letters and digits; symbols
+written as they are SHALL count for neither. Of a run with more single letters, it SHALL keep the
+longest part from the start and the longest part to the end that pass this test, and leave the
+rest to the separated view.
 
 #### Scenario: Password with many symbols spelled out
 
