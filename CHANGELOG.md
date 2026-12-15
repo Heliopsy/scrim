@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.2.1](https://github.com/Heliopsy/scrim/compare/v3.2.0...v3.2.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **redaction:** own forms win over overlapping whole values, enclosing spans keep escapes whole ([#340](https://github.com/Heliopsy/scrim/issues/340)) ([4f66d0f](https://github.com/Heliopsy/scrim/commit/4f66d0f186018c907451141bcfb5ea552f26200d))
+
 ## [3.2.0](https://github.com/Heliopsy/scrim/compare/v3.1.0...v3.2.0) (2026-12-14)
 
 
