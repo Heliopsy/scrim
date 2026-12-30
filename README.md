@@ -14,8 +14,11 @@
 <p align="center">
   <a href="https://github.com/heliopsy/scrim/actions/workflows/ci.yaml"><img src="https://github.com/heliopsy/scrim/actions/workflows/ci.yaml/badge.svg" alt="CI"></a>
   <a href="https://github.com/heliopsy/scrim/actions/workflows/openspec.yaml"><img src="https://github.com/heliopsy/scrim/actions/workflows/openspec.yaml/badge.svg" alt="OpenSpec"></a>
+  <a href="https://github.com/heliopsy/scrim/actions/workflows/codeql.yaml"><img src="https://github.com/heliopsy/scrim/actions/workflows/codeql.yaml/badge.svg" alt="CodeQL"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/Heliopsy/scrim"><img src="https://api.scorecard.dev/projects/github.com/Heliopsy/scrim/badge" alt="OpenSSF Scorecard"></a>
   <a href="https://github.com/heliopsy/scrim/releases/latest"><img src="https://img.shields.io/github/v/release/heliopsy/scrim?include_prereleases&sort=semver" alt="Latest release"></a>
+  <a href="CONTRIBUTORS.md"><img src="https://img.shields.io/github/contributors/heliopsy/scrim" alt="Contributors"></a>
+  <a href="SECURITY.md"><img src="https://img.shields.io/badge/security-policy-blue.svg" alt="Security policy"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue.svg" alt="License: AGPL-3.0"></a>
 </p>
 <!-- markdownlint-enable MD013 -->
@@ -233,6 +236,9 @@ Behaviour changes start in [`openspec/`](openspec/): the spec is updated first. 
 [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) before writing code. Contributions are
 accepted under the [Contributor License Agreement](CLA.md). Never put a real secret in an issue, a
 pull request or a test fixture. Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
+
+Everyone who helped is in [CONTRIBUTORS.md](CONTRIBUTORS.md). The [Code of Conduct](CODE_OF_CONDUCT.md)
+applies in all project spaces.
 
 ## License
 
