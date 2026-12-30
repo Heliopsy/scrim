@@ -114,3 +114,8 @@ whose licence forbids it or that has none.
 scrim is released under the AGPL-3.0. Contributions are accepted under the [CLA](CLA.md). The CLA
 assistant comments on your first pull request with a link; signing is one comment and covers all
 your future contributions.
+
+## Credit and conduct
+
+Add yourself to [CONTRIBUTORS.md](CONTRIBUTORS.md) in the pull request that brings your change. The
+[Code of Conduct](CODE_OF_CONDUCT.md) applies in issues, reviews and discussions.
